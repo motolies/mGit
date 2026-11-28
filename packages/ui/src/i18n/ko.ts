@@ -180,6 +180,9 @@ export const ko = {
     minutesAgo: (minutes: number) => `${minutes}분 전`,
     today: (time: string) => `오늘 ${time}`,
     yesterday: (time: string) => `어제 ${time}`,
+    // 12시간제 시각의 오전·오후 (실행 환경의 Intl 데이터 대신 쓴다 — 환경마다 "오후"/"PM" 이 달랐다)
+    am: '오전',
+    pm: '오후',
   },
   toolbar: {
     closeThisTab: '이 탭 닫기',
@@ -890,7 +893,9 @@ export const ko = {
     skipped: (repo: string, n: number) => `${repo}: 충돌 파일 ${n}개는 건너뛰었습니다.`,
     // 커밋 영역
     message: '커밋 메시지',
-    messageHint: (shortcut: string) => `커밋 메시지 (${shortcut}로 커밋)`,
+    // 커밋 키를 해제했으면 키 없이 적는다
+    messageHint: (shortcut: string | null) =>
+      shortcut ? `커밋 메시지 (${shortcut}로 커밋)` : '커밋 메시지',
     commit: '커밋',
     commitAndPush: '커밋 후 푸시…',
     committing: '커밋 중…',
@@ -2228,25 +2233,27 @@ export const ko = {
     themeDark: '테마: 다크',
     themeSystem: '테마: 시스템',
     compare: '두 시점 비교…',
-    // ⌘⇧G = 두 탭 모두 로그 필터 바로 포커스 (W26 — 필터 바는 늘 보여 여닫지 않는다, 동작 id `view.graphFilter` 유지)
+    // 두 탭 모두 로그 필터 바로 포커스 (W26 — 필터 바는 늘 보여 여닫지 않는다, 동작 id `view.graphFilter` 유지). 기본 키 없음
     graphFilter: '포커스: 로그 필터',
     terminal: '통합 터미널 열기/닫기',
     columns: '그래프 열 설정…',
     shortcuts: '단축키 설정…',
     repoSettings: '저장소 설정…',
     // 영역 단축키 (W27 정리 — 사이드바는 W25 에서 비었고, 그래프·상세는 W21 부터 두 탭 모두 Git 도구 창 로그 탭에 있다).
-    // ⌘1 은 ⌘0(Commit)과 같이 왼쪽 도구 창을 열고 포커스한다
+    // ⌘1·⌘0·⌘9 는 도구 창 키다 — 열고 포커스하고, 그 안에서 다시 누르면 숨긴다 (활성화 규칙)
     focusSidebar: '프로젝트 도구 창',
     // 프로젝트 도구 창을 열고 트리 위 이름 필터 칸으로 간다 (R1)
     projectFilter: '프로젝트 트리 이름 필터',
     focusEditor: '포커스: 편집기',
-    focusGraph: '포커스: Git 로그',
+    // ⌘9: Git 도구 창 로그 탭의 로그 칸 (동작 id `view.focusGraph` 유지)
+    focusGraph: 'Git 도구 창',
     focusDetail: '포커스: Git 로그 상세',
     toolCommit: '커밋 도구 창',
     // Pull Requests 도구 창 (W24): 제목은 호스팅 종류를 따른다 (GitLab 이면 Merge Requests)
     toolPullRequests: (title: string) => `${title} 도구 창`,
     dockMaximize: '아래 도구 창 최대화/복원',
-    dockHide: '아래 도구 창 숨기기',
+    // ⇧Esc: 포커스가 든 도구 창, 아니면 마지막 활성 도구 창을 숨긴다 (왼쪽·아래 모두, 동작 id `view.dockHide` 유지)
+    dockHide: '활성 도구 창 숨기기',
     accounts: '호스팅 계정…',
     profiles: '작성자 프로필…',
     sshKeys: 'SSH 키…',
@@ -2698,7 +2705,10 @@ export const ko = {
     disabled: '해제',
     scope: '적용 영역',
     recording: '키를 누르세요 · Esc 취소',
-    saveConflict: '단축키 충돌을 해결한 뒤 저장하세요.',
+    saveConflict: '이번에 바꾼 단축키가 다른 동작과 겹칩니다. 충돌을 해결한 뒤 저장하세요.',
+    // 저장해 둔 재지정이 새 기본값과 겹친 충돌 (저장은 막지 않는다 — 겹친 키는 사용자 키가 먼저 실행된다)
+    inheritedConflict:
+      '저장된 단축키가 다른 동작의 기본 키와 겹칩니다. 저장할 수 있고, 겹친 키는 직접 지정한 동작이 실행됩니다.',
     clear: '해제',
     selectTarget: '해당 영역에서 동작에 맞는 대상을 선택하세요.',
     notReady: '현재 선택 대상 또는 작업 상태에서는 실행할 수 없습니다.',
@@ -2716,6 +2726,7 @@ export const ko = {
     commitMissing: '현재 로그에서 커밋을 찾을 수 없습니다. 필터를 확인하세요.',
     commitLoadFailed: '커밋을 불러오지 못했습니다.',
     scopeGlobal: '앱 전체',
+    scopeProject: '프로젝트',
     scopeLog: '커밋 로그',
     scopeFiles: '파일 목록',
     scopeDiff: '변경 비교',
@@ -2723,7 +2734,7 @@ export const ko = {
     scopeBranch: '브랜치',
     scopeEditor: '편집기',
     title: '단축키',
-    hint: '변경을 누른 뒤 키를 입력하세요. Tab은 이동, Escape는 기록 취소입니다.',
+    hint: '변경을 누른 뒤 키를 입력하세요. Tab은 이동, 맨 Esc는 기록 취소입니다 (Shift 같은 수정키와 함께 누른 Esc는 기록됩니다).',
     none: '(없음)',
     press: '키를 누르세요',
     conflict: (names: string) => `충돌: ${names}`,

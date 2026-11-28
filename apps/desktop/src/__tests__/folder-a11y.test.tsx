@@ -61,6 +61,7 @@ async function mountFolder() {
       activeSessionId: id,
       dock: DEFAULT_DOCK,
       leftTool: 'project',
+      lastToolSlot: null,
       client: mock,
       repoSessions: {},
       repoSessionOpening: {},
@@ -71,14 +72,17 @@ async function mountFolder() {
   return { id };
 }
 
-/** 앱 단축키를 누른다 (jsdom 은 mac 이 아니라 mod = Ctrl) */
+/** Windows·Linux 기본 키가 Alt+숫자인 키 (도구 창 1·9·0 과 편집기 2, R2·D6) */
+const ALT_KEYS = ['0', '1', '2', '9'];
+
+/** 앱 단축키를 누른다 (jsdom 은 mac 이 아니라 mod = Ctrl, 번호 키는 Alt) */
 async function press(key: string, mods: { shift?: boolean } = {}) {
   const target = document.activeElement ?? document.body;
   act(() => {
     fireEvent.keyDown(target, {
       key,
-      ctrlKey: !['0', '1', '9'].includes(key),
-      altKey: ['0', '1', '9'].includes(key),
+      ctrlKey: !ALT_KEYS.includes(key),
+      altKey: ALT_KEYS.includes(key),
       shiftKey: mods.shift ?? false,
     });
   });
@@ -114,6 +118,7 @@ afterEach(() => {
       toasts: [],
       dock: DEFAULT_DOCK,
       leftTool: 'project',
+      lastToolSlot: null,
     }),
   );
   for (const id of mounted) {
@@ -273,10 +278,97 @@ describe('영역 단축키의 포커스 대상 (WS-11)', () => {
     await mountFolder();
     await press('9');
     expect(focusedPanel()).toBe('git-log');
+    await shiftEscape();
+    expect(useAppStore.getState().dock.tool).toBeNull();
+    expect(focusedPanel()).toBe('editor');
+  });
+});
+
+/** ⇧Esc 를 지금 포커스가 있는 곳에서 누른다 */
+async function shiftEscape() {
+  act(() => {
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', shiftKey: true });
+  });
+  await tick();
+}
+
+describe('도구 창 키의 활성화 규칙과 ⇧Esc (D1·D2, 앱 전체)', () => {
+  it('⌘1·⌘9 를 두 번 누르면 그 도구 창이 닫히고 포커스가 편집기로 간다 (AC-2)', async () => {
+    await mountFolder();
+    await press('1');
+    expect(focusedPanel()).toBe('project');
+    await press('1');
+    expect(useAppStore.getState().leftTool).toBeNull();
+    expect(focusedPanel()).toBe('editor');
+    await press('9');
+    expect(focusedPanel()).toBe('git-log');
+    await press('9');
+    expect(useAppStore.getState().dock.tool).toBeNull();
+    expect(focusedPanel()).toBe('editor');
+    // 닫힌 도구 창은 같은 키로 다시 연다
+    await press('1');
+    expect(useAppStore.getState().leftTool).toBe('project');
+    expect(focusedPanel()).toBe('project');
+  });
+
+  it('⇧Esc: Project 안에서 누르면 왼쪽 도구 창을 숨기고 포커스를 편집기로 보낸다 (아래 도구 창은 그대로, AC-1)', async () => {
+    await mountFolder();
+    await press('1');
+    await shiftEscape();
+    expect(useAppStore.getState().leftTool).toBeNull();
+    expect(useAppStore.getState().dock.tool).toBe('git');
+    expect(focusedPanel()).toBe('editor');
+  });
+
+  it('⇧Esc: ⌘1 → 편집기 → ⇧Esc 는 마지막 활성 도구 창(Project)을 숨기고, 한 번 더 누르면 아무 일도 없다 (AC-1)', async () => {
+    await mountFolder();
+    await press('1');
+    await press('2');
+    expect(focusedPanel()).toBe('editor');
+    await shiftEscape();
+    expect(useAppStore.getState().leftTool).toBeNull();
+    expect(useAppStore.getState().dock.tool).toBe('git');
+    expect(focusedPanel()).toBe('editor');
+    // 마지막 활성 도구 창이 이미 숨겨졌으므로 다른 창(아래 도구 창)을 대신 숨기지 않는다
+    await shiftEscape();
+    expect(useAppStore.getState().dock.tool).toBe('git');
+    expect(useAppStore.getState().toasts).toEqual([]);
+  });
+
+  it('⇧Esc: 앱을 막 켠 상태의 편집기에서는 아무것도 하지 않는다 — 숨기기·토스트·문서 닫기 모두 없다 (AC-1)', async () => {
+    const { id } = await mountFolder();
+    await press('2');
+    expect(focusedPanel()).toBe('editor');
+    const docs = getWorkspaceStore(id)?.getState().docs.length;
+    await shiftEscape();
+    expect(useAppStore.getState().leftTool).toBe('project');
+    expect(useAppStore.getState().dock.tool).toBe('git');
+    expect(useAppStore.getState().toasts).toEqual([]);
+    expect(getWorkspaceStore(id)?.getState().docs.length).toBe(docs);
+  });
+
+  it('아래 도구 창 머리의 숨기기 단추는 도구 창 안에 있던 포커스를 편집기로 돌린다 (AC-5)', async () => {
+    await mountFolder();
+    await press('9');
+    const dock = within(screen.getByRole('region', { name: S.dock.label }));
+    const hide = dock.getByRole('button', { name: S.dock.hide });
+    act(() => hide.focus());
     act(() => {
-      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape', shiftKey: true });
+      fireEvent.click(hide);
     });
     await tick();
+    expect(useAppStore.getState().dock.tool).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(focusedPanel()).toBe('editor');
+  });
+
+  it('⌘J: 콘솔 탭을 열고 그 영역에 포커스를 주고, 그 안에서 다시 누르면 숨긴다', async () => {
+    await mountFolder();
+    await press('2');
+    await press('j');
+    expect(useAppStore.getState().dock).toMatchObject({ tool: 'git', gitTab: 'console' });
+    expect(focusedPanel()).toBe('git-console');
+    await press('j');
     expect(useAppStore.getState().dock.tool).toBeNull();
     expect(focusedPanel()).toBe('editor');
   });

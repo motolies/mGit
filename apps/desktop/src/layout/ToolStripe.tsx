@@ -33,14 +33,18 @@ function StripeGroup({ tools }: { tools: readonly StripeTool[] }) {
   );
 }
 
+/** 띠 단추 → 그 도구 창의 키 동작 (툴팁에 지금 키를 보인다) */
+const STRIPE_COMMANDS: Readonly<Record<string, string>> = {
+  project: 'view.focusSidebar',
+  commit: 'view.toolCommit',
+  pullRequests: 'view.toolPullRequests',
+  git: 'view.focusGraph',
+  terminal: 'view.terminal',
+};
+
 /** 도구 창 단추에 현재 키맵을 표시한다. */
 function StripeButton({ tool }: { tool: StripeTool }) {
-  const ids: Record<string, string> = {
-    project: 'view.focusSidebar',
-    commit: 'view.toolCommit',
-    git: 'view.focusGraph',
-    terminal: 'view.terminal',
-  };
+  const ids = STRIPE_COMMANDS;
   const title = useCommandTitle(ids[tool.id] ?? '', tool.label);
   return (
     <button

@@ -1,6 +1,6 @@
 import type { DiffDocument, FileDiff, LineSelection } from '@mgit/ipc';
 import { settingsStorage } from '@mgit/storage';
-import { Button, isImeKey, isPrimaryModifier, S } from '@mgit/ui';
+import { Button, isImeKey, isPlainEscape, isPrimaryModifier, S } from '@mgit/ui';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -787,7 +787,7 @@ export function DiffView({
       selectAllText();
       return;
     }
-    if (selectedTextSide && e.key === 'Escape') {
+    if (selectedTextSide && isPlainEscape(e)) {
       clearAllText();
       e.preventDefault();
       e.stopPropagation();

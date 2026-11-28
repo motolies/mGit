@@ -1,5 +1,5 @@
 import { type AuthorList, type GraphQuery, hashPrefixOf, isListModeQuery } from '@mgit/ipc';
-import { Icon, type IconName, isImeKey, S, useElementWidth } from '@mgit/ui';
+import { Icon, type IconName, isImeKey, isPlainEscape, S, useElementWidth } from '@mgit/ui';
 import { type ReactNode, useId, useRef, useState } from 'react';
 import { type DropdownItem, DropdownMenu } from '../../components/DropdownMenu';
 import styles from './FilterBar.module.css';
@@ -451,8 +451,8 @@ export function FilterBar({
               if (e.key === 'Enter') {
                 e.preventDefault();
                 applyText();
-              } else if (e.key === 'Escape') {
-                // 이 칸의 Esc 는 여기서 끝낸다 (미리보기 탭 닫기 등 전역 Esc 로 가지 않는다)
+              } else if (isPlainEscape(e)) {
+                // 이 칸의 Esc 는 여기서 끝낸다 (미리보기 탭 닫기 등 전역 Esc 로 가지 않는다). ⇧Esc 는 앱 단축키로 흘려보낸다
                 e.preventDefault();
                 e.stopPropagation();
                 if (pending || textError !== null) {

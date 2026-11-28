@@ -880,47 +880,62 @@ Phase 1(MVP, 모든 P0) 구현 중 명세와 달라졌거나 명세가 비워 �
 | 충돌 편집기 (CF-06~10) | `git merge-file -p --zdiff3 --diff-algorithm=histogram --marker-size=32 --object-id :2: :1: :3:` 결과를 블록으로 파싱. **마커 크기 32** 라 본문의 7자 마커 모양과 구분된다. 결과 편집기는 CodeMirror `StateField` 가 블록 범위를 변경에 매핑하고 블록 위젯을 직접 제공, 블록 선택은 `invertedEffects` 로 **undo 1단계**. 작업 트리 파일이 git 자동 병합 결과와 다르면 "이어서/처음부터" 선택 (CF-07) | PoC-3 기준 충족 |
 | rebase 라벨 (CF-13) | ours = "`<onto>` (rebase 대상, 현재 결과)", theirs = "`<branch>` (적용 중인 내 commit — 제목)" | rebase 는 ours/theirs 의 뜻이 뒤집히므로 설명을 붙인다 |
 | 줄 끝 보존 | 파서가 첫 줄바꿈으로 LF/CRLF 와 끝 줄바꿈 유무를 기억하고 렌더 시 복원 | Windows 저장소 |
-| 커맨드 팔레트·단축키 (UX-02·03) | 동작 레지스트리 하나(`apps/desktop/src/actions.ts`)를 팔레트(cmdk)·단축키·메뉴가 공유. 단축키 표기는 `mod+shift+p` 꼴(`mod` = ⌘/Ctrl) | 중복 정의 방지 |
+| 커맨드 팔레트·단축키 (UX-02·03) | 동작 레지스트리 하나(`apps/desktop/src/actions.ts`)를 팔레트(cmdk)·단축키·메뉴가 공유. 기본 키는 `apps/desktop/src/command-keymap.ts` 의 전수 표 하나에만 둔다(7.1). 단축키 표기는 `mod+shift+a` 꼴(`mod` = ⌘/Ctrl) | 중복 정의 방지 |
 | 외부 앱 (UX-07) | 탐색기는 opener 플러그인 `reveal_item_in_dir`, 에디터·터미널은 프리셋(VS Code·IntelliJ·Terminal·iTerm·Windows Terminal·직접 입력)을 셸 없이 spawn. 폴백 `code` → `idea` → OS 기본 | 명령 주입 방지 |
 | 멀티 저장소 폴더 판별 (REPO-01) | 저장소가 아니면서 하위 저장소가 있으면 `MultiRepoFolder` 오류 → 프런트가 폴더 탭으로 폴백. 저장소 안 비최상위 폴더에 하위 저장소가 있어도 폴더로 본다 | 3.2 흐름 |
 | 탭 복원 | 열린 탭 경로를 `open_tabs` 에 저장, 시작 시 순서대로 다시 연다 (폴더 → 하위 저장소) | 콜드 스타트 |
 
 ### 7.1 기본 단축키 (UX-03)
 
-| 동작 | macOS | Windows |
+| 동작 | macOS | Windows·Linux |
 |---|---|---|
-| 커맨드 팔레트 | ⌘⇧P | Ctrl+Shift+P |
+| 커맨드 팔레트 | ⌘⇧A | Ctrl+Shift+A |
 | 저장소 열기 | ⌘O | Ctrl+O |
 | 탭 닫기 / 다음 탭 / 이전 탭 | ⌘W / ⌘⇧] / ⌘⇧[ | Ctrl+W / Ctrl+Shift+] / Ctrl+Shift+[ |
 | 탭 닫기의 에디터 분기 | ⌘W (에디터 공간에 포커스가 있으면 활성 에디터 탭만 닫는다. 닫을 탭이 없으면 아무것도 하지 않는다) | Ctrl+W |
 | 새로고침 | ⌘R | Ctrl+R |
-| Fetch / Pull / Push (저장소 탭) | ⌘⇧F / ⌘⇧L / ⌘⇧K | Ctrl+Shift+F / L / K |
+| Fetch / Pull / Push | ⌘⇧F / ⌘T / ⌘⇧K | Ctrl+Shift+F / Ctrl+T / Ctrl+Shift+K |
 | commit 검색: 저장소 탭 = 찾기 줄, 폴더 탭 = 로그 필터 텍스트 칸 | ⌘F | Ctrl+F |
-| 포커스: 로그 필터 (저장소 탭 = 텍스트 칸, 폴더 탭 = 첫 드롭다운) | ⌘⇧G | Ctrl+Shift+G |
-| branch 전환 / branch 만들기 | ⌘B / ⌘⇧B | Ctrl+B / Ctrl+Shift+B |
+| 포커스: 로그 필터 (저장소 탭 = 텍스트 칸, 폴더 탭 = 첫 드롭다운) | 기본 키 없음 (팔레트·사용자 재지정) | 〃 |
+| branch 전환 / branch 만들기 | ⌘B / 기본 키 없음 | Ctrl+B / 기본 키 없음 |
 | stash 저장 | ⌘⇧S | Ctrl+Shift+S |
-| Git 콘솔 열기/닫기 | ⌘J | Ctrl+J |
-| 통합 터미널 열기/닫기 | ⌘⇧J | Ctrl+Shift+J |
-| Project 도구 창 (열고 포커스) | ⌘1 | Ctrl+1 |
-| 포커스: 에디터 | ⌘2 | Ctrl+2 |
-| 포커스: Git 로그 상세 | ⌘3 | Ctrl+3 |
-| 포커스: Git 로그 | ⌘9 | Ctrl+9 |
-| Commit 도구 창 (열고 포커스) | ⌘0 | Ctrl+0 |
-| Pull Requests(Merge Requests) 도구 창 | 기본 키 없음 (팔레트·사용자 재지정) | 〃 |
-| 아래 도구 창 최대화/복원 / 숨기기 | ⌘⇧' / ⇧Esc | Ctrl+Shift+' / Shift+Esc |
+| Project 도구 창 (활성화) | ⌘1 | Alt+1 |
+| Commit 도구 창 (활성화) | ⌘0 | Alt+0 |
+| Pull Requests(Merge Requests) 도구 창 (활성화) | 기본 키 없음 (팔레트·사용자 재지정) | 〃 |
+| Git 도구 창 — 로그 칸 (활성화) | ⌘9 | Alt+9 |
+| Git 콘솔 (활성화) | ⌘J | Ctrl+J |
+| 통합 터미널 (활성화) | ⌥F12 | Alt+F12 |
+| 포커스: 에디터 | ⌘2 | Alt+2 |
+| 포커스: Git 로그 상세 | 기본 키 없음 (팔레트·사용자 재지정) | 〃 |
+| 아래 도구 창 최대화/복원 | ⌘⇧' | Ctrl+Shift+' |
+| 활성 도구 창 숨기기 | ⇧Esc | Shift+Esc |
+| 파일 빠른 열기 / 최근 파일 / 워크스페이스 검색 | ⌘P / ⌘E / ⌘⌥F | Ctrl+P / Ctrl+E / Ctrl+Alt+F |
 | 그래프 열 설정 | 기본 키 없음 (팔레트 "그래프 열 설정…") | 〃 |
 | Undo / Redo (ref) | ⌘Z / ⌘⇧Z | Ctrl+Z / Ctrl+Shift+Z |
 | commit (입력란에서) | ⌘↩ | Ctrl+Enter |
-| 에디터 / 터미널에서 열기 | ⌘⇧E / ⌘⇧T | Ctrl+Shift+E / T |
-| 설정 (언어·외부 앱) | ⌘, | Ctrl+, |
+| 에디터 / 터미널에서 열기 | ⌘⇧E / ⌘⇧T | Ctrl+Shift+E / Ctrl+Shift+T |
+| 설정 (언어·외부 앱) | ⌘, | Ctrl+Alt+S |
+| 영역 명령 — Project 트리: 새 파일·새 폴더·이름 바꾸기·복사·잘라내기·붙여넣기·휴지통 | ⌘N·⌘⇧N·F2·⌘C·⌘X·⌘V·⌘⌫ | Ctrl+N·Ctrl+Shift+N·F2·Ctrl+C·Ctrl+X·Ctrl+V·Delete |
+| 영역 명령 — 로그: 메시지 고치기·해시 복사·찾기 다음/이전 | F2·⌘C·⌘G / ⌘⇧G | F2·Ctrl+C·F3 / Shift+F3 |
+| 영역 명령 — 변경 목록·diff: diff 보기·다음/이전 변경 | ⌘D·F7 / ⇧F7 | Ctrl+D·F7 / Shift+F7 |
+| 영역 명령 — 편집기: 코드 정리·확대·축소 | ⌘⌥L·⌘=·⌘- | Ctrl+Alt+L·Ctrl+=·Ctrl+- |
 | 충돌 편집기: 다음/이전 충돌, 저장 | F8 / ⇧F8, ⌘S | F8 / Shift+F8, Ctrl+S |
-| 닫기 (찾기 줄 → 작업 트리·커밋·범위 diff 탭, 충돌 탭 → 미리보기 탭 순으로 하나) | Esc | Esc |
-| 에디터·Git 도구 창 탭 막대에서 그 탭 닫기 | Delete·Backspace | Delete·Backspace |
+| 닫기 (찾기 줄 → 작업 트리·커밋·범위 diff 탭, 충돌 탭 → 미리보기 탭 순으로 하나) | 맨 Esc | 맨 Esc |
+| 에디터·저장소·터미널 탭 막대에서 그 탭 닫기 | Delete·Backspace | Delete·Backspace |
 
-- 단축키는 동작 id(`apps/desktop/src/actions.ts`)로 저장되므로 사용자가 재지정한 키는 이름·기본 키가 바뀌어도 그대로 적용된다.
+- **기본값의 출처는 한 곳이다 (R1)**: `apps/desktop/src/command-keymap.ts` 의 전수 표 `DEFAULT_KEYMAP` 이 동작 레지스트리(`buildActions`)의 모든 id 를 `id → { key: 'mod+…' | { mac, other } | null, origin }` 로 담는다. 동작 정의(`actions.ts`)와 화면(툴팁·커밋 안내·필터 바 찾기 단추)에는 키 문자열을 두지 않고, 실행·툴팁·설정 화면이 같은 표와 사용자 재지정을 읽는다. 출처(`origin`)는 IntelliJ 기본 키맵을 따른 키(`intellij`)와 mGit 이 정한 키(`mgit`)를 가르고, 키가 없는 동작에는 없다 — F2 이름 바꾸기는 IntelliJ 가 ⇧F6 이라 `mgit` 이다.
+- **번호 키는 도구 창에만 (R2)**: macOS ⌘N, Windows·Linux Alt+N 이고 번호는 IntelliJ 를 따른다 (1 Project, 9 Git, 0 Commit, ⌥F12 Terminal). 예외는 ⌘2(Alt+2) 편집기 하나다.
+- **도구 창 키는 활성화 규칙 (R3)**: ⌘1·⌘0·⌘9·⌘J·⌥F12·Pull Requests 도구 창 키는 그 키가 포커스를 옮길 자리(Project·Commit·PR 영역, 로그 칸, 콘솔 탭, 터미널)에 이미 포커스가 있으면 그 자리를 숨기고 포커스를 에디터 공간(홈이면 홈 검색 칸)으로 보낸다. 아니면 열고(보이면 그대로) 그 자리로 포커스를 옮긴다. 판정은 팔레트를 열기 전의 자리(`commandTarget`)로 한다. 왼쪽 띠·툴바 단추는 보이기 토글로 남는다.
+- **⇧Esc 는 활성 도구 창 숨기기 (R4, IntelliJ 엄격)**: 포커스가 도구 창(왼쪽·아래) 안이면 그 창 → 아니면 마지막 활성 도구 창(`lastToolSlot`, 앱 루트의 `focusin` 이 기록)이 보일 때만 그 창 → 둘 다 아니면 아무것도 하지 않는다(토스트 없음, 문서도 닫지 않음). 숨길 것이 없으면 동작이 꺼지고 조용히 넘긴다(`quietWhenDisabled`).
+- **맨 Esc 는 화면 하나 닫기 (R5)**: 위 순서를 유지한다. 화면 안의 Esc 처리기(찾기 줄·필터 칸·Project 트리·diff 선택·태그 목록)는 `isPlainEscape` 로 수정키 없는 Esc 만 먹는다.
+- **같은 키는 배타 영역에서만 (R6)**: `scopesOverlap` 이 함께 활성화될 수 있는 영역만 충돌로 본다. 설정 화면은 영역 이름(앱 전체·프로젝트·커밋 로그·파일 목록·변경 비교·커밋 입력·브랜치·편집기)을 줄마다 보인다.
+- **기본값을 바꾸면 함께 고친다 (R7)**: 두 OS 기본값 표 테스트(`__tests__/actions.test.ts`), 매뉴얼 9장, 이 표.
+- 단축키는 동작 id로 저장되므로 사용자가 재지정한 키는 이름·기본 키가 바뀌어도 그대로 적용된다. 저장된 재지정과 새 기본값이 겹친 충돌은 설정 화면에서 경고만 하고 저장을 막지 않는다(이번 편집으로 생긴 충돌만 막는다).
 - Esc 는 고정 탭과 개요 탭을 닫지 않는다. 충돌 편집기 안의 Esc 는 편집기 몫이고, 초안이 있는 충돌 탭은 닫기 전에 확인한다.
-- **IntelliJ식 개편(2026-11)에서 바뀜**: ⌘2 = 가운데(그래프) 포커스 → **에디터 공간 포커스**, 그래프(로그) 포커스는 **⌘9** 로 옮겼다. ⌘1 = 사이드바 → Project 도구 창, ⌘3 = 상세 → Git 로그 상세(아래 도구 창의 오른쪽 칸). ⌘W 에 에디터 분기를 더했다(전에는 늘 폴더·저장소 탭을 닫았다). ⌘J = 아래 명령 로그 칸 → Git 도구 창의 콘솔 탭(툴바 단추 이름도 "Git 콘솔"). ⌘⇧G = 그래프 필터 바 열기/닫기 → 로그 필터 바로 포커스(필터 바는 늘 보인다). ⌘F 는 폴더 탭에서 로그 필터 텍스트 칸으로 간다. 새 키 ⌘0(Commit 도구 창), ⌘⇧'(아래 도구 창 최대화), ⇧Esc(아래 도구 창 숨기기 — 숨긴 도구 창 안에 포커스가 있었으면 에디터로), 탭 막대의 Delete·Backspace. 새 동작 "Pull Requests 도구 창"(기본 키 없음). Esc 는 옛 동작(검색 → diff·충돌 화면)을 유지하고 그 뒤에 미리보기 탭이 더해졌다. ⌘⇧'·⇧Esc 는 IntelliJ 키를 확인하지 못한 추정값이다.
+- 터미널 안에서는 `TERMINAL_COMMANDS`(⌥F12·⌘1·⌘0·⌘9·⌘2·상세 칸 이동·⇧Esc·⌘⇧')만 앱에 넘기고 나머지 키(⌘J·Ctrl+J 등)는 셸 몫이다.
+- **IntelliJ식 개편(2026-11)에서 바뀜**: ⌘2 = 가운데(그래프) 포커스 → **에디터 공간 포커스**, 그래프(로그) 포커스는 **⌘9** 로 옮겼다. ⌘1 = 사이드바 → Project 도구 창, ⌘3 = 상세 → Git 로그 상세(아래 도구 창의 오른쪽 칸). ⌘W 에 에디터 분기를 더했다(전에는 늘 폴더·저장소 탭을 닫았다). ⌘J = 아래 명령 로그 칸 → Git 도구 창의 콘솔 탭(툴바 단추 이름도 "Git 콘솔"). ⌘⇧G = 그래프 필터 바 열기/닫기 → 로그 필터 바로 포커스(필터 바는 늘 보인다). ⌘F 는 폴더 탭에서 로그 필터 텍스트 칸으로 간다. 새 키 ⌘0(Commit 도구 창), ⌘⇧'(아래 도구 창 최대화), ⇧Esc(아래 도구 창 숨기기 — 숨긴 도구 창 안에 포커스가 있었으면 에디터로), 탭 막대의 Delete·Backspace. 새 동작 "Pull Requests 도구 창"(기본 키 없음). Esc 는 옛 동작(검색 → diff·충돌 화면)을 유지하고 그 뒤에 미리보기 탭이 더해졌다. ⌘⇧'·⇧Esc 는 IntelliJ `$default.xml` 의 `MaximizeToolWindow`(`control shift QUOTE`)·`HideActiveWindow`(`shift ESCAPE`)와 같다(2026-11-28 확인 — macOS 키맵 `Mac OS X 10.5+.xml` 은 두 동작을 덮어쓰지 않고 부모 `$default` 를 물려받는다. 도구 창 번호 키는 macOS 키맵이 `meta 1`·`meta 9`·`meta 0` 으로 직접 적는다).
 - **다국어(2026-11-20)에서 바뀜**: ⌘, 가 여는 대화상자가 "외부 앱 설정" → **설정**(맨 위 언어, 그 아래 외부 앱)으로 넓어졌고, 팔레트 이름도 "외부 앱 설정…" → "설정…"(영어 "Settings…")이다. 동작 id `app.settings` 와 키는 그대로다(11절).
+- **단축키 일관성 정리(2026-11-28)에서 바뀜**: ⌘3(Windows Ctrl+3, "포커스: Git 로그 상세")의 기본 키를 없앴다(팔레트 항목과 재지정한 키는 남는다). ⌘1·⌘0·⌘9·⌘J·⌥F12·PR 도구 창 키는 열기만 하던 것에서 활성화 규칙으로 바뀌어 두 번 누르면 닫힌다. ⇧Esc 는 "아래 도구 창 숨기기" 에서 "활성 도구 창 숨기기" 로 넓어져 왼쪽 도구 창도 숨기고, 숨길 것이 없으면 "준비 안 됨" 토스트 없이 조용히 넘긴다. Windows·Linux 의 편집기 키가 Ctrl+2 → Alt+2 다. 터미널 안에서 ⌘⇧' 를 앱에 넘긴다. ⇧Esc 를 단축키로 기록할 수 있고 표기는 "⇧Esc"(Windows "Shift+Esc")다. 표에 적혀 있던 ⌘⇧P(팔레트)·⌘⇧L(Pull)·⌘⇧G(로그 필터)·⌘⇧B(branch 만들기)·⌘⇧J(터미널)·Windows Ctrl+숫자는 실제로는 쓰이지 않던 값이라 실제 값으로 바로잡았다. 결과 문서: `agent-docs/단축키-일관성-정리-결과.md`.
 
 ## 8. Phase 2 구현 메모 (2026-10-29)
 

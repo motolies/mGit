@@ -1,9 +1,10 @@
 import type { GraphQuery } from '@mgit/ipc';
 import { formatShortcut, S } from '@mgit/ui';
 import { useMemo, useState } from 'react';
-import { focusPanel, SEARCH_SHORTCUT } from '../../actions';
+import { focusPanel } from '../../actions';
+import { useCommandShortcut } from '../../components/use-command-shortcut';
 import { str, useDialogs } from '../../components/use-dialogs';
-import { getSessionStore, headBranchOf, useAppStore, useSession } from '../../store';
+import { getSessionStore, headBranchOf, useSession } from '../../store';
 import { isFavorite, readFavoriteOverrides } from '../branches/branch-favorites';
 import { buildRepoBranchTree, headCommit } from '../branches/repo-branch-tree';
 import { type AuthorSource, FilterBar, type FilterBarTool } from '../filter-bar/FilterBar';
@@ -58,7 +59,7 @@ export function RepoLogFilter() {
     moduleScope: st.moduleScope,
     modules: st.modules,
   }));
-  const searchKey = useAppStore((a) => a.shortcutOverrides['view.search']);
+  const searchKey = useCommandShortcut('view.search');
   const dialogs = useDialogs();
   // 즐겨찾기는 브랜치 트리가 바꾼다 (다른 훅 인스턴스라 바뀐 것이 여기로 오지 않는다): branch 드롭다운을 열 때마다 다시 읽어
   // 트리와 같은 순서로 보인다
@@ -140,13 +141,12 @@ export function RepoLogFilter() {
     },
   );
   // 찾기 줄(하이라이트·다음·이전·고급) 여닫기: 옛 머리줄의 "검색" 단추 자리. 툴팁에는 ⌘F(사용자가 바꿨으면 그 키)
-  const key = searchKey === undefined ? SEARCH_SHORTCUT : searchKey;
   const tools: FilterBarTool[] = [
     {
       key: 'find',
       icon: 'findInLog',
       label: S.filterBar.find,
-      title: S.filterBar.findTitle(key === null ? null : formatShortcut(key)),
+      title: S.filterBar.findTitle(searchKey ? formatShortcut(searchKey) : null),
       pressed: s.searchOpen,
       onClick: () => s.setSearchOpen(!s.searchOpen),
     },

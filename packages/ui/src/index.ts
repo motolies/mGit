@@ -18,6 +18,7 @@ export {
   formatShortcut,
   isImeKey,
   isMac,
+  isPlainEscape,
   isPrimaryModifier,
   type KeyLike,
   matchShortcut,

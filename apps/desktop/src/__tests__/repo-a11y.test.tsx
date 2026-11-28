@@ -92,14 +92,17 @@ async function mountRepo(leftTool: LeftTool | null = 'project') {
   return { id, store, st: () => store.getState() };
 }
 
-/** 앱 단축키를 누른다 (jsdom 은 mac 이 아니라 mod = Ctrl) */
+/** Windows·Linux 기본 키가 Alt+숫자인 키 (도구 창 1·9·0 과 편집기 2, R2·D6) */
+const ALT_KEYS = ['0', '1', '2', '9'];
+
+/** 앱 단축키를 누른다 (jsdom 은 mac 이 아니라 mod = Ctrl, 번호 키는 Alt) */
 async function press(key: string, mods: { shift?: boolean } = {}) {
   const target = document.activeElement ?? document.body;
   act(() => {
     fireEvent.keyDown(target, {
       key,
-      ctrlKey: !['0', '1', '9'].includes(key),
-      altKey: ['0', '1', '9'].includes(key),
+      ctrlKey: !ALT_KEYS.includes(key),
+      altKey: ALT_KEYS.includes(key),
       shiftKey: mods.shift ?? false,
     });
   });
@@ -138,6 +141,7 @@ afterEach(() => {
   act(() =>
     useAppStore.setState({
       shortcutOverrides: {},
+      lastToolSlot: null,
       sessions: {},
       sessionOrder: [],
       activeSessionId: null,
@@ -346,8 +350,10 @@ describe('저장소 탭 트리의 같은 규칙 (WS-11)', () => {
 });
 
 describe('저장소 탭 영역 단축키의 포커스 대상 (WS-11, 두 탭이 같다)', () => {
-  it('⌘1 프로젝트 트리, ⌘2 에디터, ⌘9 로그, ⌘3 상세, ⌘0 Commit 변경 목록, ⌘⇧G 필터 바 텍스트 칸', async () => {
+  it('⌘1 프로젝트 트리, ⌘2 에디터, ⌘9 로그, 재지정한 ⌘3 상세, ⌘0 Commit 변경 목록, ⌘⇧G 필터 바 텍스트 칸', async () => {
     const { store } = await mountRepo();
+    // 상세 칸은 기본 키가 없다 (D3) — 사용자가 재지정한 키는 그대로 쓴다
+    act(() => useAppStore.getState().setShortcutOverrides({ 'view.focusDetail': 'mod+3' }));
     await press('1');
     expect(document.activeElement?.getAttribute('aria-label')).toBe(S.project.tree);
     await press('2');

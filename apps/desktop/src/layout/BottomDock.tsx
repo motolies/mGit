@@ -10,7 +10,7 @@ import {
   useDefaultLayout,
   useGroupRef,
 } from 'react-resizable-panels';
-import { DOCK_ATTR } from '../actions';
+import { DOCK_ATTR, hideSlot } from '../actions';
 import { tabNavigationIndex } from '../components/tab-navigation';
 import { useCommandTitle } from '../components/use-command-shortcut';
 import { FolderTimeline } from '../features/folder/FolderTimeline';
@@ -152,19 +152,23 @@ function GitTabs() {
 /**
  * Git 도구 창의 내용: 그리는 탭 하나 (탭 패널, `shownDock`). 로그 탭은 탭 종류에 맞는 로그다 — 폴더 탭은 통합 타임라인,
  * 저장소 탭은 옛 사이드바·그래프·상세 (W21). 작업 기록 탭은 폴더 탭에만 있다. 로그 탭은 보일 때만 마운트하므로 통합
- * 타임라인은 로그 탭이 처음 보일 때 열린다 (PF-04)
+ * 타임라인은 로그 탭이 처음 보일 때 열린다 (PF-04). 콘솔 탭이면 탭 패널이 `git-console` 영역이다 (⌘J 가 포커스를 주고,
+ * 그 안에서 다시 누르면 숨긴다)
  */
 function GitToolWindow() {
   const tab = useAppStore((s) => shownDock(s).gitTab);
   const kind = useAppStore(activeTabKind);
+  const consoleTab = tab === 'console';
   return (
     <div
       className={styles.panel}
       role="tabpanel"
       id={GIT_TAB_PANEL_ID}
       aria-labelledby={gitTabId(tab)}
+      data-panel={consoleTab ? 'git-console' : undefined}
+      tabIndex={consoleTab ? -1 : undefined}
     >
-      {tab === 'console' ? (
+      {consoleTab ? (
         <CommandLogPanel />
       ) : tab === 'history' ? (
         <TaskHistoryPanel />
@@ -179,17 +183,19 @@ function GitToolWindow() {
 
 /**
  * 슬롯에 보이는 도구 창: 머리(제목·탭·최대화·숨기기)와 내용. 터미널은 보이지 않을 때도 마운트해 두고
- * `display: none` 으로만 숨긴다 — 내리면 PTY 가 닫혀 실행 중인 명령이 죽는다 (WS-02)
+ * `display: none` 으로만 숨긴다 — 내리면 PTY 가 닫혀 실행 중인 명령이 죽는다 (WS-02). 숨기기 단추는 ⇧Esc 와 같은 숨기기
+ * (`hideSlot`)라, 도구 창 안에 있던 포커스를 에디터 공간으로 돌린다
  */
 function DockWindow() {
   const tool = useAppStore((s) => shownDock(s).tool);
   const maximized = useAppStore((s) => shownDock(s).maximized);
   const toggleMaximized = useAppStore((s) => s.toggleDockMaximized);
-  const hide = useAppStore((s) => s.hideDock);
   const terminal = tool === 'terminal';
   const sizeLabel = maximized ? S.dock.restore : S.dock.maximize;
-  const sizeTitle = useCommandTitle('view.dockMaximize', sizeLabel, "mod+shift+'");
-  const hideTitle = useCommandTitle('view.dockHide', S.dock.hide, 'shift+escape');
+  const sizeTitle = useCommandTitle('view.dockMaximize', sizeLabel);
+  const hideTitle = useCommandTitle('view.dockHide', S.dock.hide);
+  /** 머리의 숨기기 단추: 아래 도구 창을 숨기고 그 안의 포커스를 돌린다 */
+  const hide = () => hideSlot(useAppStore.getState(), 'dock');
   return (
     // 숨겨진 동안에는 높이 0 으로 접혀 있을 뿐 DOM 에 남으므로 포커스·보조 기술에서 뺀다
     <section

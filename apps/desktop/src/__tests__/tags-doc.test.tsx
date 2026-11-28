@@ -208,6 +208,13 @@ describe('태그 문서 목록 (TG-10 ⑤)', () => {
     expect(selected()).toEqual(['v2.4.0']);
     press('ArrowDown', { shiftKey: true });
     expect(selected()).toEqual(['v2.4.0', 'v2.3.0']);
+    // ⇧Esc 는 선택 비우기가 아니다 — 막지 않고 앱 단축키로 흘려보낸다 (AC-4)
+    let passed = false;
+    act(() => {
+      passed = fireEvent.keyDown(list, { key: 'Escape', shiftKey: true });
+    });
+    expect(passed).toBe(true);
+    expect(selected()).toEqual(['v2.4.0', 'v2.3.0']);
     press('Escape');
     expect(selected()).toEqual([]);
     press('a', { metaKey: true, ctrlKey: true });

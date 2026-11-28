@@ -4,7 +4,11 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Action } from '../actions';
 import { SettingsDialog } from '../features/app/AppDialogs';
-import { draftActions, hasShortcutConflicts } from '../features/app/ShortcutsDialog';
+import {
+  draftActions,
+  hasNewShortcutConflicts,
+  hasShortcutConflicts,
+} from '../features/app/ShortcutsDialog';
 import { useAppStore } from '../store';
 import { createAppStore } from '../store/app-store';
 import { installDialogStub, removeDialogStub, tick } from './dialog-stub';
@@ -44,8 +48,8 @@ const actions: Action[] = [
 ];
 let save: ReturnType<typeof vi.fn<(next: Record<string, string | null>) => void>>;
 
-/** 저장된 재지정과 분리된 설정 초안을 연다. */
-async function open(overrides: Record<string, string | null> = {}) {
+/** 저장된 재지정과 분리된 설정 초안을 연다. 동작 목록을 주지 않으면 위의 세 동작이다 */
+async function open(overrides: Record<string, string | null> = {}, list: Action[] = actions) {
   save = vi.fn((next: Record<string, string | null>) =>
     useAppStore.setState({ shortcutOverrides: next }),
   );
@@ -68,8 +72,13 @@ async function open(overrides: Record<string, string | null> = {}) {
       setSettingsOpen: (settingsOpen) => useAppStore.setState({ settingsOpen }),
     }),
   );
-  render(<SettingsDialog actions={actions} />);
+  render(<SettingsDialog actions={list} />);
   await tick();
+}
+
+/** 저장 단추 */
+function saveButton() {
+  return screen.getByRole('button', { name: S.settings.save }) as HTMLButtonElement;
 }
 
 /** 해당 동작의 기록 단추를 찾는다. */
@@ -183,14 +192,103 @@ describe('단축키 초안', () => {
     expect(save).toHaveBeenCalledWith({});
   });
 
-  it('기존 충돌을 표시하고 저장을 막되 서로 배타적인 영역은 허용한다', async () => {
+  it('이어받은 충돌(저장된 재지정 × 새 기본값)은 경고만 하고 저장된다, 서로 배타적인 영역은 충돌이 아니다 (S5·AC-7)', async () => {
     await open({ 'view.refresh': 'F2' });
-    expect(
-      (screen.getByRole('button', { name: S.settings.save }) as HTMLButtonElement).disabled,
-    ).toBe(true);
-    expect(screen.getByText(S.shortcuts.saveConflict)).toBeTruthy();
-    expect(useAppStore.getState().shortcutOverrides).toEqual({ 'view.refresh': 'F2' });
+    expect(saveButton().disabled).toBe(false);
+    expect(screen.getByText(S.shortcuts.inheritedConflict)).toBeTruthy();
+    expect(screen.queryByText(S.shortcuts.saveConflict)).toBeNull();
+    // 겹친 동작에는 충돌 표시가 남는다
+    expect(screen.getAllByText(S.shortcuts.conflict('Refresh')).length).toBeGreaterThan(0);
+    // 다른 단축키를 바꿔 저장해도 이어받은 충돌 때문에 막히지 않는다
+    fireEvent.click(change('Next hunk'));
+    fireEvent.keyDown(change('Next hunk'), { key: 'F8', code: 'F8' });
+    fireEvent.click(saveButton());
+    await tick();
+    expect(save).toHaveBeenCalledWith({ 'view.refresh': 'F2', 'diff.nextHunk': 'f8' });
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(hasShortcutConflicts(draftActions(actions, { 'diff.nextHunk': 'f2' }))).toBe(false);
+  });
+
+  it('이번에 새로 기록한 충돌은 저장을 막는다 (AC-7)', async () => {
+    await open();
+    fireEvent.click(change('Refresh'));
+    fireEvent.keyDown(change('Refresh'), { key: 'F2', code: 'F2' });
+    expect(saveButton().disabled).toBe(true);
+    expect(screen.getByText(S.shortcuts.saveConflict)).toBeTruthy();
+    fireEvent.submit(saveButton().closest('form') as HTMLFormElement);
+    await tick();
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    // 이어받은 충돌 위에 같은 두 동작을 다른 키로 다시 겹치면 새 충돌이다
+    expect(
+      hasNewShortcutConflicts(actions, { 'view.refresh': 'f2' }, { 'view.refresh': 'f7' }),
+    ).toBe(true);
+    expect(
+      hasNewShortcutConflicts(actions, { 'view.refresh': 'f2' }, { 'view.refresh': 'f2' }),
+    ).toBe(false);
+  });
+
+  it('단축키 충돌이 언어 같은 일반 설정의 저장을 막지 않는다 (AC-7)', async () => {
+    const setLanguage = vi.fn(async () => {});
+    await open({ 'view.refresh': 'F2' });
+    act(() => useAppStore.setState({ setLanguage }));
+    fireEvent.click(screen.getByRole('tab', { name: S.settings.general }));
+    fireEvent.change(screen.getByLabelText(S.settings.language), { target: { value: 'en' } });
+    fireEvent.click(saveButton());
+    await tick();
+    expect(setLanguage).toHaveBeenCalledWith('en');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('⇧Esc 를 기록하고 Shift+Esc(macOS ⇧Esc)로 표기하며, 맨 Esc 는 기록을 취소한다 (AC-8)', async () => {
+    await open();
+    fireEvent.click(change('Reword'));
+    const shifted = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent(change('Reword'), shifted);
+    // 기록 중인 키는 대화상자를 닫는 Esc 로 새지 않는다
+    expect(shifted.defaultPrevented).toBe(true);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByText('Shift+Esc')).toBeTruthy();
+    fireEvent.click(saveButton());
+    await tick();
+    expect(save).toHaveBeenCalledWith({ 'log.reword': 'shift+escape' });
+  });
+
+  it('Project 명령의 영역은 "프로젝트"로, 키가 없는 동작은 출처 없이 보인다 (AC-8)', async () => {
+    await open({}, [
+      ...actions,
+      {
+        id: 'project.rename',
+        title: 'Rename file',
+        group: 'view',
+        shortcut: 'f2',
+        defaultShortcut: 'f2',
+        scope: 'project',
+        origin: 'mgit',
+        enabled: true,
+        run: vi.fn(),
+      },
+      {
+        id: 'view.focusDetail',
+        title: 'Focus detail',
+        group: 'view',
+        scope: 'global',
+        enabled: true,
+        run: vi.fn(),
+      },
+    ]);
+    const hintOf = (title: string) =>
+      screen.getByText(title).closest('li')?.querySelector('small')?.textContent;
+    expect(hintOf('Rename file')).toBe(
+      `${S.shortcuts.scopeProject} · mGit · ${S.shortcuts.default}`,
+    );
+    expect(hintOf('Reword')).toBe(`${S.shortcuts.scopeLog} · IntelliJ · ${S.shortcuts.default}`);
+    expect(hintOf('Focus detail')).toBe(`${S.shortcuts.scopeGlobal} · ${S.shortcuts.default}`);
   });
 
   it('동작명과 표시 키로 검색하고 페이지 이동 후에도 초안을 보존한다', async () => {

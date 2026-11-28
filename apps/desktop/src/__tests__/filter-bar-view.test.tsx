@@ -253,6 +253,13 @@ describe('텍스트·해시 입력 (LG-06)', () => {
     window.addEventListener('keydown', outer);
     try {
       type('fix: 주문');
+      // ⇧Esc 는 이 칸의 Esc 가 아니다: 되돌리지 않고 앱 단축키(활성 도구 창 숨기기)로 올라간다 (AC-4)
+      key('Escape', { shiftKey: true });
+      expect(input().value).toBe('fix: 주문');
+      expect(onEscape).not.toHaveBeenCalled();
+      expect(outer).toHaveBeenCalledTimes(1);
+      expect(outer.mock.calls[0]?.[0].defaultPrevented).toBe(false);
+      outer.mockClear();
       key('Escape');
       expect(input().value).toBe('fix');
       expect(onEscape).not.toHaveBeenCalled();

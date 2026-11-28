@@ -956,6 +956,12 @@ describe('Diff 본문 전체 선택', () => {
       fireEvent.keyDown(grid, { key });
       expect(grid.hasAttribute('data-text-selected')).toBe(false);
     }
+    // ⇧Esc 는 선택 해제로 먹지 않고 앱 단축키로 흘려보낸다 (AC-4)
+    selectAllCode(grid);
+    expect(fireEvent.keyDown(grid, { key: 'Escape', shiftKey: true })).toBe(true);
+    expect(grid.hasAttribute('data-text-selected')).toBe(true);
+    fireEvent.keyDown(grid, { key: 'Escape' });
+    expect(grid.hasAttribute('data-text-selected')).toBe(false);
     selectAllCode(grid);
     fireEvent.pointerDown(grid, { button: 2 });
     expect(grid.hasAttribute('data-text-selected')).toBe(true);

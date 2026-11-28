@@ -175,7 +175,7 @@ function SyncButtons({ onRemotes }: { onRemotes: () => void }) {
     pull: st.pull,
     push: st.push,
   }));
-  const fetchTitle = useCommandTitle('sync.fetch', S.remote.fetch, 'mod+shift+f');
+  const fetchTitle = useCommandTitle('sync.fetch', S.remote.fetch);
   const pullTitle = useCommandTitle('sync.pull', S.remote.pullMode[s.pullMode]);
   const pushTitle = useCommandTitle('sync.push', S.remote.push);
   const disabled = s.busy || s.op !== null;
@@ -366,8 +366,8 @@ export function Toolbar() {
   const [showRemotes, setShowRemotes] = useState(false);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const settingsTitle = useCommandTitle('app.settings', S.actions.settings);
-  const refreshTitle = useCommandTitle('view.refresh', S.toolbar.refresh, 'mod+r');
-  const logTitle = useCommandTitle('view.log', S.toolbar.log, 'mod+j');
+  const refreshTitle = useCommandTitle('view.refresh', S.toolbar.refresh);
+  const logTitle = useCommandTitle('view.log', S.toolbar.log);
   const tabsRef = useRef<HTMLDivElement>(null);
   const tabPrefix = useId();
   useRevealActiveTab(tabsRef, activeSessionId);

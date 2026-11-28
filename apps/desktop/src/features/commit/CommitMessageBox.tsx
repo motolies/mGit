@@ -1,13 +1,10 @@
 import { Button, formatShortcut, Icon, Popover, S } from '@mgit/ui';
 import { useEffect, useRef, useState } from 'react';
 import { registerCommand } from '../../command-registry';
-import { useAppStore } from '../../store';
+import { useCommandShortcut } from '../../components/use-command-shortcut';
 import styles from './CommitMessageBox.module.css';
 import { skipSummary, type TargetsSummary } from './commit-plan';
 import { RepoMessageList, type RepoMessagesProps } from './RepoMessageList';
-
-/** 커밋 단축키 (입력란 안에서만 받는다 — 저장소 탭의 커밋 폼과 같다) */
-const COMMIT_SHORTCUT = 'mod+enter';
 
 export interface CommitMessageBoxProps {
   message: string;
@@ -66,7 +63,8 @@ export function CommitMessageBox({
       setMessagesOpen(false);
     }
   }, [hasRepoMessages]);
-  const override = useAppStore((s) => s.shortcutOverrides['commit.execute']);
+  // 커밋 키 (입력란 안에서만 받는다 — 저장소 탭의 커밋 폼과 같다). 사용자가 해제했으면 없다
+  const commitKey = useCommandShortcut('commit.execute');
   // 입력 영역의 유효 명령만 등록한다. IME·수정키·사용자 재지정은 공통 키맵이 판정한다.
   useEffect(() => {
     if (!ref.current) return;
@@ -77,7 +75,7 @@ export function CommitMessageBox({
     });
   }, [blocked, committing, onCommit]);
   const t = S.commitTool;
-  const shortcut = formatShortcut(override === undefined ? COMMIT_SHORTCUT : (override ?? ''));
+  const shortcut = commitKey ? formatShortcut(commitKey) : null;
   const summary = skipSummary(skipped);
   const open = expanded && summary !== null;
   const messagesShown = messagesOpen && hasRepoMessages;
@@ -172,7 +170,7 @@ export function CommitMessageBox({
           variant="primary"
           className={styles.action}
           disabled={blocked !== null}
-          title={blocked ?? shortcut}
+          title={blocked ?? shortcut ?? undefined}
           onClick={onCommit}
         >
           <span className={styles.actionLabel}>{committing ? t.committing : t.commit}</span>

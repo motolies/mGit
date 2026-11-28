@@ -109,6 +109,7 @@ afterEach(() => {
   act(() =>
     useAppStore.setState({
       shortcutOverrides: {},
+      lastToolSlot: null,
       sessions: {},
       sessionOrder: [],
       activeSessionId: null,
@@ -402,8 +403,10 @@ describe('저장소 탭의 화면 틀 (WS-15, W21)', () => {
 });
 
 describe('저장소 탭의 단축키 (WS-20, W21)', () => {
-  it('⌘1 Project · ⌘0 Commit · ⌘2 에디터 · ⌘9 로그 · ⌘3 상세 로 포커스가 간다 (옛 영역 폴백 없이)', async () => {
+  it('⌘1 Project · ⌘0 Commit · ⌘2 에디터 · ⌘9 로그 · 재지정한 ⌘3 상세 로 포커스가 간다 (옛 영역 폴백 없이)', async () => {
     await mountRepo();
+    // 상세 칸은 기본 키가 없다 (D3) — 사용자가 재지정한 키는 그대로 쓴다
+    act(() => useAppStore.getState().setShortcutOverrides({ 'view.focusDetail': 'mod+3' }));
     press('1', /Mac/.test(navigator.platform ?? '') ? { metaKey: true } : { altKey: true });
     await tick();
     expect(focusedArea()).toBe('project');
@@ -411,7 +414,7 @@ describe('저장소 탭의 단축키 (WS-20, W21)', () => {
     await tick();
     expect(useAppStore.getState().leftTool).toBe('commit');
     expect(focusedArea()).toBe('commit');
-    press('2', MOD);
+    press('2', /Mac/.test(navigator.platform ?? '') ? { metaKey: true } : { altKey: true });
     await tick();
     expect(focusedArea()).toBe('editor');
     press('9', /Mac/.test(navigator.platform ?? '') ? { metaKey: true } : { altKey: true });

@@ -45,7 +45,7 @@ export interface TerminalViewProps {
 }
 
 /**
- * 터미널이 앱에 넘기는 키의 기본 규칙 (W19 ③): ⇧Esc(아래 도구 창 숨기기). 셸에 필요한 키(맨 Esc, Ctrl 조합 등)는
+ * 터미널이 앱에 넘기는 키의 기본 규칙 (W19 ③): ⇧Esc(활성 도구 창 숨기기). 셸에 필요한 키(맨 Esc, Ctrl 조합 등)는
  * 넘기지 않는다. macOS 의 ⌘ 조합(⌘1·⌘J 등 영역 단축키)은 xterm 이 처음부터 먹지 않아 따로 넘길 것이 없다
  */
 export function isAppShortcutKey(e: {

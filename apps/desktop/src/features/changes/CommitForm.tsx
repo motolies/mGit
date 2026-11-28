@@ -1,7 +1,8 @@
 import { Button, formatShortcut, S, shortHash } from '@mgit/ui';
 import { useEffect, useRef } from 'react';
 import { registerCommand } from '../../command-registry';
-import { useAppStore, useSession } from '../../store';
+import { useCommandShortcut } from '../../components/use-command-shortcut';
+import { useSession } from '../../store';
 import styles from './CommitForm.module.css';
 
 /** 메시지를 요약·본문으로 나눈다 (첫 빈 줄 기준) */
@@ -54,8 +55,9 @@ export function CommitForm() {
   const longBodyLine = body.split('\n').some((l) => l.length > 72);
 
   const ref = useRef<HTMLDivElement>(null);
-  const shortcut = useAppStore((st) => st.shortcutOverrides['commit.execute']);
-  const shortcutLabel = formatShortcut(shortcut === undefined ? 'mod+enter' : (shortcut ?? ''));
+  // 커밋 단추 툴팁의 키 (사용자가 해제했으면 툴팁 없음)
+  const shortcut = useCommandShortcut('commit.execute');
+  const shortcutLabel = shortcut ? formatShortcut(shortcut) : undefined;
   // 커밋 입력 영역에만 실행 명령을 등록한다. 키 판정은 공통 디스패처가 맡는다.
   useEffect(() => {
     if (!ref.current) return;

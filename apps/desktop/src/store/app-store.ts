@@ -273,6 +273,11 @@ export type LeftTool = (typeof LEFT_TOOLS)[number];
 export const DEFAULT_LEFT_TOOL: LeftTool | null = LEFT_TOOLS[0];
 
 /**
+ * 도구 창 자리: 왼쪽(Project·Commit·Pull Requests) / 아래(Git·터미널). ⇧Esc(활성 도구 창 숨기기)가 숨기는 단위다 (R4)
+ */
+export type ToolSlot = 'left' | 'dock';
+
+/**
  * 지금 보일 왼쪽 도구 창 (W24). 저장된 값이 Pull Requests 인데 지금 탭에서 보일 수 없으면(폴더 탭, 원격 프로젝트가 없는
  * 저장소 탭, 원격 프로젝트를 아직 못 읽음) Project 를 보인다. 저장된 값은 건드리지 않으므로 PR 을 보일 수 있는 탭으로
  * 돌아오면(또는 원격 프로젝트가 늦게 오면) 다시 PR 이 보인다 — 아래 도구 창의 `effectiveDock` 과 같은 방식이다.
@@ -377,6 +382,11 @@ export interface AppStore {
   leftTool: LeftTool | null;
   /** 저장소 탭 Commit 도구 창에서 보이는 탭 (앱 전역 1벌, 저장 안 함 — W23) */
   commitTab: CommitTab;
+  /**
+   * 마지막으로 키보드 포커스를 받은 도구 창 자리 (IntelliJ 의 "마지막 활성 도구 창"). 포커스가 도구 창 밖(편집기 등)으로
+   * 나가도 남고, ⇧Esc 가 그 자리가 보일 때만 숨긴다 (R4). 앱을 켜면 없음이고 저장하지 않는다
+   */
+  lastToolSlot: ToolSlot | null;
   /**
    * IPC 클라이언트 (컴포넌트가 스트리밍 API 를 직접 쓸 때). 폴더 탭의 저장소 세션 장부(W13)도 이 값으로 코어를
    * 부른다 — 화면 테스트가 앱 전역 스토어의 이 값을 가짜로 바꿔 끼운다
@@ -591,6 +601,8 @@ export interface AppStore {
   setGitDockTab(tab: GitDockTab): void;
   /** 왼쪽 도구 창을 연다. null 이면 접는다 */
   setLeftTool(tool: LeftTool | null): void;
+  /** 도구 창 자리에 포커스가 들어왔음을 기록한다 (앱 루트의 `focusin` 이 부른다). 같은 자리면 아무것도 하지 않는다 */
+  setLastToolSlot(slot: ToolSlot): void;
   /**
    * 왼쪽 띠 버튼: 그 도구 창이 지금 보이고 있으면 접고 아니면 연다. 저장된 값이 아니라 보이는 것(`effectiveLeftTool`)으로
    * 판단한다 — 저장된 값이 Pull Requests 인데 이 탭에서는 Project 가 보일 때 Project 단추를 누르면 접힌다 (W24)
@@ -1787,6 +1799,7 @@ export function createAppStore(deps: AppStoreDeps) {
         readPref<{ tool: unknown }>(PREF_LEFT_TOOL, { tool: DEFAULT_LEFT_TOOL }),
       ),
       commitTab: COMMIT_TABS[0],
+      lastToolSlot: null,
       client: deps.client,
       repoSessions: {},
       repoSessionOpening: {},
@@ -2621,6 +2634,12 @@ export function createAppStore(deps: AppStoreDeps) {
         }
         set({ leftTool: tool });
         writePref(PREF_LEFT_TOOL, { tool });
+      },
+
+      setLastToolSlot(slot) {
+        if (get().lastToolSlot !== slot) {
+          set({ lastToolSlot: slot });
+        }
       },
 
       toggleLeftTool(tool) {

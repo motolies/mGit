@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Action } from '../actions';
 import { editorKeyDoc, type GlobalKeyContext, handleGlobalKey, isModalOpen } from '../global-keys';
+import { notifyHub } from '../store/notify';
 import { type RepoDocSlot, repoSessionDocs } from '../store/workspace-store';
 
 /** 키 이벤트 */
@@ -34,6 +35,7 @@ function action(shortcut: string): Action {
 const MOD = /Mac/.test(navigator.platform ?? '') ? { metaKey: true } : { ctrlKey: true };
 
 afterEach(() => {
+  vi.restoreAllMocks();
   document.body.innerHTML = '';
 });
 
@@ -225,19 +227,57 @@ describe('handleGlobalKey', () => {
     expect(hide.run).toHaveBeenCalledTimes(1);
   });
 
-  it('⇧Esc 는 입력란 안에서도 동작하고, 꺼진 동작이면 아무것도 하지 않는다', () => {
-    document.body.innerHTML = '<input />';
+  it('⇧Esc 는 입력란·터미널 안에서도 동작하고, 꺼진 조용한 동작이면 키만 막고 아무것도 하지 않는다 (D8)', () => {
+    const notify = vi.spyOn(notifyHub, 'notify');
+    document.body.innerHTML =
+      '<input /><div data-terminal><textarea class="xterm-helper-textarea"></textarea></div>';
     const input = document.querySelector('input') as HTMLElement;
-    const hide = action('shift+escape');
+    const hide = { ...action('shift+escape'), id: 'view.dockHide' };
     handleGlobalKey(key('Escape', { shiftKey: true }, input), ctx({ actions: [hide] }));
     expect(hide.run).toHaveBeenCalledTimes(1);
+    // 터미널은 ⇧Esc 를 앱에 넘긴다 (TERMINAL_COMMANDS)
+    const term = document.querySelector('.xterm-helper-textarea') as HTMLElement;
+    handleGlobalKey(key('Escape', { shiftKey: true }, term), ctx({ actions: [hide] }));
+    expect(hide.run).toHaveBeenCalledTimes(2);
 
-    // 도구 창이 숨겨져 꺼진 동작: 키는 그 동작의 것이라 화면 닫기로 넘어가지 않는다
-    const off = { ...action('shift+escape'), enabled: false };
-    const c = ctx({ actions: [off], activeDoc: 'diff' });
-    handleGlobalKey(key('Escape', { shiftKey: true }), c);
+    // 숨길 도구 창이 없어 꺼진 동작: 키는 그 동작의 것이라 화면 닫기로 넘어가지 않고, 알림도 없다
+    const off = {
+      ...action('shift+escape'),
+      id: 'view.dockHide',
+      enabled: false,
+      quietWhenDisabled: true,
+      disabledReason: 'x',
+    };
+    const c = ctx({ actions: [off], activeDoc: 'diff', searchOpen: true });
+    const e = key('Escape', { shiftKey: true });
+    handleGlobalKey(e, c);
     expect(off.run).not.toHaveBeenCalled();
+    expect(e.defaultPrevented).toBe(true);
     expect(c.closeActiveDoc).not.toHaveBeenCalled();
+    expect(c.closeSearch).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('조용하지 않은 꺼진 동작은 이유를 알린다 (도구 창 키·⇧Esc 밖의 키)', () => {
+    const notify = vi.spyOn(notifyHub, 'notify');
+    const off = { ...action('mod+shift+x'), enabled: false, disabledReason: 'not now' };
+    const e = key('x', { ...MOD, shiftKey: true });
+    handleGlobalKey(e, ctx({ actions: [off] }));
+    expect(e.defaultPrevented).toBe(true);
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ message: 'not now' }));
+  });
+
+  it("터미널 안에서 ⌘⇧' 로 아래 도구 창을 최대화한다 (D12)", () => {
+    document.body.innerHTML =
+      '<div data-terminal><textarea class="xterm-helper-textarea"></textarea></div>';
+    const term = document.querySelector('.xterm-helper-textarea') as HTMLElement;
+    const maximize = { ...action("mod+shift+'"), id: 'view.dockMaximize' };
+    handleGlobalKey(key("'", { ...MOD, shiftKey: true }, term), ctx({ actions: [maximize] }));
+    expect(maximize.run).toHaveBeenCalledTimes(1);
+    // 터미널에 넘기지 않는 명령은 셸 몫이다
+    const other = { ...action("mod+shift+'"), id: 'view.log' };
+    handleGlobalKey(key("'", { ...MOD, shiftKey: true }, term), ctx({ actions: [other] }));
+    expect(other.run).not.toHaveBeenCalled();
   });
 
   it('수정키가 붙은 Esc 에 맞는 동작이 없으면 기존대로 화면을 닫는다', () => {

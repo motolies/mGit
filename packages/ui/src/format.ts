@@ -92,6 +92,29 @@ export interface CommitDateWords {
   /** `time` 은 "오전 10:21" 꼴 */
   today: (time: string) => string;
   yesterday: (time: string) => string;
+  /**
+   * 12시간제 시각의 오전·오후 표기 ("오전"·"오후" / "AM"·"PM"). 실행 환경의 CLDR 데이터에 맡기지 않고 사전이 준다 — Node
+   * 24.14(ICU 78.2·CLDR 48)는 ko-KR 에 "PM" 을, macOS 웹뷰는 "오후" 를 내서 같은 코드의 결과가 환경마다 달랐다
+   */
+  am: string;
+  pm: string;
+}
+
+/**
+ * 12시간제 포맷터로 시각을 쓰되 오전·오후 조각(`dayPeriod`)만 사전 표기(`words.am`·`pm`)로 바꾼다. 날짜·시·분의 순서와
+ * 구분자(영어의 좁은 공백 등)는 Intl 이 지금 언어(`getLocale`)로 정한 그대로 둔다. 오전·오후는 포맷터와 같은 로컬 시간대의
+ * 시(`getHours`)로 고른다
+ */
+function formatClock(
+  formatter: Intl.DateTimeFormat,
+  date: Date,
+  words: Pick<CommitDateWords, 'am' | 'pm'>,
+): string {
+  const period = date.getHours() < 12 ? words.am : words.pm;
+  return formatter
+    .formatToParts(date)
+    .map((part) => (part.type === 'dayPeriod' ? period : part.value))
+    .join('');
 }
 
 const MINUTE_MS = 60_000;
@@ -123,12 +146,12 @@ export function formatCommitDate(
   const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime();
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
   if (time >= today && time < tomorrow) {
-    return words.today(clockFormatter().format(date));
+    return words.today(formatClock(clockFormatter(), date, words));
   }
   if (time >= yesterday && time < today) {
-    return words.yesterday(clockFormatter().format(date));
+    return words.yesterday(formatClock(clockFormatter(), date, words));
   }
-  return dateClockFormatter().format(date);
+  return formatClock(dateClockFormatter(), date, words);
 }
 
 const DAY_MS = 24 * HOUR_MS;
@@ -146,7 +169,7 @@ export function formatFileDate(
   if (elapsed >= 0 && elapsed < DAY_MS) {
     return formatCommitDate(epochMillis / 1000, nowMillis, words);
   }
-  return dateClockFormatter().format(new Date(epochMillis));
+  return formatClock(dateClockFormatter(), new Date(epochMillis), words);
 }
 
 /** Unix epoch(밀리초)을 로컬 시간대의 "HH:mm:ss" 형식으로 바꾼다 (명령 로그) */

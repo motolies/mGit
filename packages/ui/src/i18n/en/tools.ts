@@ -94,23 +94,25 @@ export const enTools: Pick<
     themeDark: 'Theme: Dark',
     themeSystem: 'Theme: System',
     compare: 'Compare two refs…',
-    // ⌘⇧G = 로그 필터 바로 포커스 (동작 id `view.graphFilter` 유지)
+    // 로그 필터 바로 포커스 (동작 id `view.graphFilter` 유지). 기본 키 없음
     graphFilter: 'Focus: Log filter',
     terminal: 'Toggle integrated terminal',
     columns: 'Graph columns…',
     shortcuts: 'Keyboard shortcuts…',
     repoSettings: 'Repository settings…',
-    // 영역 단축키: ⌘1 은 ⌘0(Commit)과 같이 왼쪽 도구 창을 열고 포커스한다
+    // 영역 단축키: ⌘1·⌘0·⌘9 는 도구 창 키다 — 열고 포커스하고, 그 안에서 다시 누르면 숨긴다 (활성화 규칙)
     focusSidebar: 'Project tool window',
     projectFilter: 'Filter Project tree by name',
     focusEditor: 'Focus: Editor',
-    focusGraph: 'Focus: Git log',
+    // ⌘9: Git 도구 창 로그 탭의 로그 칸 (동작 id `view.focusGraph` 유지)
+    focusGraph: 'Git tool window',
     focusDetail: 'Focus: Git log details',
     toolCommit: 'Commit tool window',
     // Pull Requests 도구 창: 제목은 호스팅 종류를 따른다 (GitLab 이면 Merge Requests)
     toolPullRequests: (title: string) => `${title} tool window`,
     dockMaximize: 'Maximize/restore bottom tool window',
-    dockHide: 'Hide bottom tool window',
+    // ⇧Esc: 포커스가 든 도구 창, 아니면 마지막 활성 도구 창을 숨긴다 (동작 id `view.dockHide` 유지)
+    dockHide: 'Hide active tool window',
     accounts: 'Hosting accounts…',
     profiles: 'Author profiles…',
     sshKeys: 'SSH keys…',
@@ -569,7 +571,9 @@ export const enTools: Pick<
     disabled: 'Disabled',
     scope: 'Scope',
     recording: 'Press keys · Esc cancels',
-    saveConflict: 'Resolve shortcut conflicts before saving',
+    saveConflict: 'A shortcut you changed conflicts with another action. Resolve it before saving',
+    inheritedConflict:
+      'A saved shortcut overlaps another action’s default. You can still save; the shortcut you assigned runs first',
     clear: 'Clear',
     selectTarget: 'Select an applicable target in the command’s area',
     notReady: 'Unavailable for the current selection or operation state',
@@ -587,6 +591,7 @@ export const enTools: Pick<
     commitMissing: 'Commit not found in the current log. Check the filters.',
     commitLoadFailed: 'Could not load the commit',
     scopeGlobal: 'Global',
+    scopeProject: 'Project',
     scopeLog: 'Commit log',
     scopeFiles: 'File list',
     scopeDiff: 'Diff',
@@ -594,7 +599,7 @@ export const enTools: Pick<
     scopeBranch: 'Branch',
     scopeEditor: 'Editor',
     title: 'Keyboard shortcuts',
-    hint: 'Choose Change to record keys. Tab moves focus; Escape cancels recording',
+    hint: 'Choose Change to record keys. Tab moves focus; plain Esc cancels recording (Esc with Shift or another modifier is recorded)',
     none: '(none)',
     press: 'Press keys',
     conflict: (names: string) => `Conflicts with: ${names}`,

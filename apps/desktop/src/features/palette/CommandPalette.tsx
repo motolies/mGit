@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import type { Action } from '../../actions';
 import styles from './CommandPalette.module.css';
 
-/** 커맨드 팔레트 (UX-02, ⌘⇧P): cmdk 가 퍼지 검색·키보드 이동을 맡는다 */
+/** 커맨드 팔레트 (UX-02, ⌘⇧A): cmdk 가 퍼지 검색·키보드 이동을 맡는다 */
 export function CommandPalette({
   open,
   onOpenChange,

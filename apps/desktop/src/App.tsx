@@ -23,6 +23,7 @@ import {
   openTagsDoc,
   showCommitChanges,
   type TagsDocRequestInput,
+  toolSlotOf,
 } from './actions';
 import { captureCommandTarget } from './command-registry';
 import { ActionErrorBar } from './components/ActionErrorBar';
@@ -107,6 +108,8 @@ function pickApp(s: AppStore): ActionApp {
     shortcutOverrides: s.shortcutOverrides,
     templates: s.templates,
     dock: s.dock,
+    leftTool: s.leftTool,
+    lastToolSlot: s.lastToolSlot,
     pickDirectory: s.pickDirectory,
     cloneRepository: s.cloneRepository,
     initRepository: s.initRepository,
@@ -393,6 +396,27 @@ function useGlobalShortcuts(actions: Action[]): void {
 }
 
 /**
+ * 마지막 활성 도구 창 자리를 기록한다 (⇧Esc, R4): 키보드 포커스가 왼쪽·아래 도구 창 자리에 들어올 때마다 그 자리를 남긴다.
+ * 도구 창 밖(편집기·팔레트 등)으로 나가도 지우지 않는다. 듣기 전에 이미 도구 창 안에 포커스가 있었으면(첫 화면이 먼저
+ * 포커스를 준 경우) 그 자리부터 기록한다
+ */
+function useLastToolSlot(): void {
+  const setLastToolSlot = useAppStore((s) => s.setLastToolSlot);
+  useEffect(() => {
+    const record = (target: EventTarget | null) => {
+      const slot = toolSlotOf(target instanceof Element ? target : null);
+      if (slot !== null) {
+        setLastToolSlot(slot);
+      }
+    };
+    const onFocusIn = (e: FocusEvent) => record(e.target);
+    record(document.activeElement);
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, [setLastToolSlot]);
+}
+
+/**
  * 왼쪽 도구 창 띠 (WS-05): 위 = Project·Commit·Pull Requests(같은 자리에 번갈아), 아래 = Git·터미널. 폴더 탭·저장소 탭
  * 모두 같은 띠다 (W21). Pull Requests 단추는 원격 프로젝트(GitHub/GitLab)가 있는 저장소 탭에만 있고 이름은 호스팅 종류를
  * 따른다 (W24, WS-17). 강조는 저장된 값이 아니라 지금 보이는 도구 창이다 (`useShownLeftTool`). 탭이 없으면(홈) 그리지
@@ -589,6 +613,7 @@ export function App() {
   const [quickSwitch, setQuickSwitch] = useState(false);
   const { actions, dialogElement } = useActions(setQuickSwitch);
   useGlobalShortcuts(actions);
+  useLastToolSlot();
   const commands = useCommandSource(actions);
   const paletteOpen = useAppStore((s) => s.paletteOpen);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);

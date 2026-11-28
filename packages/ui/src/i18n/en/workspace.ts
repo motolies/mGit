@@ -169,6 +169,8 @@ export const enWorkspace: Pick<
     minutesAgo: (minutes: number) => `${minutes} min ago`,
     today: (time: string) => `Today ${time}`,
     yesterday: (time: string) => `Yesterday ${time}`,
+    am: 'AM',
+    pm: 'PM',
   },
   toolbar: {
     closeThisTab: 'Close this tab',
@@ -810,7 +812,8 @@ export const enWorkspace: Pick<
     skipped: (repo: string, n: number) =>
       `${repo}: Skipped ${formatNumber(n)} conflicted ${plural(n, 'file', 'files')}`,
     message: 'Commit message',
-    messageHint: (shortcut: string) => `Commit message (${shortcut} to commit)`,
+    messageHint: (shortcut: string | null) =>
+      shortcut ? `Commit message (${shortcut} to commit)` : 'Commit message',
     commit: 'Commit',
     commitAndPush: 'Commit and push…',
     committing: 'Committing…',

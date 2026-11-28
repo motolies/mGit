@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   formatCommitDate,
   formatDateTime,
@@ -82,6 +82,40 @@ describe('formatCommitDate (LG-04)', () => {
     expect(show(NOW + 30_000, NOW)).toBe('오늘 오후 2:50');
     expect(show(at(19, 9, 0), NOW)).toBe('2026. 11. 19. 오전 9:00');
   });
+
+  it('오전·오후는 실행 환경의 Intl 데이터가 무엇을 내든 사전 표기다 (CLDR 판마다 "오후"/"PM" 이 다르다)', () => {
+    // 어느 ICU 판에서도 같은 결과인지 보려고, Intl 이 내는 오전·오후 글자를 엉뚱한 글자로 바꿔 끼운다 (`format` 도 바꿔
+    // 두어 Intl 의 글자를 그대로 쓰는 구현으로 돌아가면 옛 ICU 에서도 실패한다)
+    const proto = Intl.DateTimeFormat.prototype;
+    const originalParts = proto.formatToParts;
+    // `format` 은 명세상 인스턴스에 묶인 함수를 돌려주는 getter 라(타입 선언은 메서드) 서술자째 바꿨다가 되돌린다
+    const formatDescriptor = Object.getOwnPropertyDescriptor(proto, 'format');
+    const parts = vi.spyOn(proto, 'formatToParts').mockImplementation(function (
+      this: Intl.DateTimeFormat,
+      date,
+    ) {
+      return originalParts
+        .call(this, date)
+        .map((part) => (part.type === 'dayPeriod' ? { ...part, value: 'XM' } : part));
+    });
+    Object.defineProperty(proto, 'format', {
+      configurable: true,
+      get(this: Intl.DateTimeFormat) {
+        const bound = formatDescriptor?.get?.call(this) as Intl.DateTimeFormat['format'];
+        return (date?: Date | number) => bound(date).replace(/AM|PM|오전|오후/, 'XM');
+      },
+    });
+    try {
+      expect(show(at(18, 10, 21), NOW)).toBe('오늘 오전 10:21');
+      expect(show(at(17, 18, 5), NOW)).toBe('어제 오후 6:05');
+      expect(show(at(11, 14, 50), NOW)).toBe('2026. 11. 11. 오후 2:50');
+    } finally {
+      parts.mockRestore();
+      if (formatDescriptor) {
+        Object.defineProperty(proto, 'format', formatDescriptor);
+      }
+    }
+  });
 });
 
 describe('formatFileDate (PT-10)', () => {
@@ -124,13 +158,14 @@ describe('UI 언어별 포맷', () => {
     expect(intlLocale('en')).toBe('en-US');
   });
 
-  it('영어로 바꾸면 시계·날짜가 영어 꼴(AM/PM, 월/일/연)이고, 한국어로 되돌리면 원래 꼴이다', () => {
+  it('영어로 바꾸면 시계·날짜의 배치가 영어 꼴(월/일/연, 시각 뒤 오전·오후)이고, 한국어로 되돌리면 원래 꼴이다', () => {
     setLocale('en');
-    // `setLocale` 만 불러 문구 사전(`S.date` 의 "오늘")은 그대로이고 시각 포맷만 영어다.
-    // ICU 판에 따라 시각과 AM/PM 사이가 일반 공백 또는 좁은 공백(U+202F)이다
-    expect(show(at(18, 10, 21))).toMatch(/^오늘 10:21\sAM$/);
-    expect(show(at(11, 14, 50))).toMatch(/^11\/11\/2026, 2:50\sPM$/);
-    expect(formatFileDate(at(1, 8, 30), NOW, S.date)).toMatch(/^11\/01\/2026, 8:30\sAM$/);
+    // `setLocale` 만 불러 문구 사전(`S.date` 의 "오늘"·"오전"·"오후")은 그대로이고 시각의 배치만 영어다 — 단어는 넘긴
+    // 사전이, 숫자 배치와 구분자는 지금 언어의 Intl 이 정한다 (영어 사전까지 바꾼 경우는 i18n.test 가 본다).
+    // ICU 판에 따라 시각과 오전·오후 사이가 일반 공백 또는 좁은 공백(U+202F)이다
+    expect(show(at(18, 10, 21))).toMatch(/^오늘 10:21\s오전$/);
+    expect(show(at(11, 14, 50))).toMatch(/^11\/11\/2026, 2:50\s오후$/);
+    expect(formatFileDate(at(1, 8, 30), NOW, S.date)).toMatch(/^11\/01\/2026, 8:30\s오전$/);
     expect(formatDateTime(1_700_000_000)).toMatch(/^\d{2}\/\d{2}\/2023, \d{2}:\d{2}$/);
     expect(formatTime(at(18, 9, 5, 7))).toBe('09:05:07');
 

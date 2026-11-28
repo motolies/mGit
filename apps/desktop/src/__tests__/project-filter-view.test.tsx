@@ -302,6 +302,9 @@ describe('Project 트리 이름 필터 (R1)', () => {
     expect(fileTree()?.selected).toBe('api/src/Main.java');
     expect(document.activeElement).toBe(treeEl());
 
+    // ⇧Esc 는 트리가 먹지 않는다 (필터 그대로, 기본 동작도 막지 않는다 — 앱 단축키 몫, AC-4)
+    expect(fireEvent.keyDown(treeEl(), { key: 'Escape', shiftKey: true })).toBe(true);
+    expect(filterInput().value).not.toBe('');
     // 트리의 Esc 는 필터를 지우고, 고른 행이 보이게 실제 트리를 펼친다 (선택은 그대로)
     fireEvent.keyDown(treeEl(), { key: 'Escape' });
     await tick();
@@ -335,6 +338,10 @@ describe('Project 트리 이름 필터 (R1)', () => {
     expect(project().getByRole('status').textContent).toBe(S.project.filter.noMatch);
     expect(shown()).toEqual(['1:f']);
 
+    // ⇧Esc 는 칸이 먹지 않는다 (글자·포커스 그대로, AC-4)
+    expect(fireEvent.keyDown(filterInput(), { key: 'Escape', shiftKey: true })).toBe(true);
+    expect(filterInput().value).toBe('z');
+    expect(document.activeElement).toBe(filterInput());
     fireEvent.keyDown(filterInput(), { key: 'Escape' });
     await tick();
     expect(filterInput().value).toBe('');

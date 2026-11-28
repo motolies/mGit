@@ -1,4 +1,10 @@
-import { matchShortcut, normalizeShortcut, shortcutFromEvent } from '@mgit/ui';
+import {
+  formatShortcut,
+  isPlainEscape,
+  matchShortcut,
+  normalizeShortcut,
+  shortcutFromEvent,
+} from '@mgit/ui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Action } from '../actions';
 import { defaultShortcut, shortcutsConflict } from '../command-keymap';
@@ -42,6 +48,13 @@ describe('OS 키맵과 정규화', () => {
     expect(normalizeShortcut('mod+shift+A')).toBe(mac ? 'command+shift+a' : 'ctrl+shift+a');
     expect(defaultShortcut('view.focusGraph')).toBe(mac ? 'mod+9' : 'alt+9');
     expect(defaultShortcut('app.settings')).toBe(mac ? 'mod+,' : 'ctrl+alt+s');
+    // 번호 키는 도구 창에만 (R2): 편집기만 예외이고 Windows·Linux 는 도구 창 키와 같은 Alt, 상세 칸은 키 없음
+    expect(defaultShortcut('view.focusEditor')).toBe(mac ? 'mod+2' : 'alt+2');
+    expect(defaultShortcut('view.focusDetail')).toBeUndefined();
+    // OS 를 인자로 줄 수도 있다
+    expect(defaultShortcut('view.toolCommit', !mac)).toBe(mac ? 'alt+0' : 'mod+0');
+    // 표에 없는 id 는 기본 키가 없다
+    expect(defaultShortcut('no.such.command')).toBeUndefined();
     expect(matchShortcut(event('s', { ctrlKey: true, altKey: true }), 'Ctrl+Alt+S')).toBe(true);
     expect(matchShortcut(event('s', { metaKey: true, altKey: true }), 'Ctrl+Alt+S')).toBe(false);
     expect(shortcutFromEvent(event('k', { ctrlKey: true, metaKey: true }))).toBe('ctrl+command+k');
@@ -55,6 +68,20 @@ describe('OS 키맵과 정규화', () => {
       expect(shortcutFromEvent(event(key))).toBeNull();
     }
     expect(shortcutFromEvent(event('F2'))).toBe('f2');
+  });
+  it('맨 Esc 는 기록 취소이고, 수정키가 붙은 Esc 는 기록하며 짧게 표기한다 (AC-8)', () => {
+    expect(shortcutFromEvent(event('Escape'))).toBeNull();
+    expect(shortcutFromEvent(event('Escape', { shiftKey: true }))).toBe('shift+escape');
+    expect(shortcutFromEvent(event('Escape', { ctrlKey: true }))).toBe('ctrl+escape');
+    expect(formatShortcut('shift+escape')).toBe('Shift+Esc');
+    expect(matchShortcut(event('Escape', { shiftKey: true }), 'shift+escape')).toBe(true);
+  });
+  it('지역 Esc 처리기는 수정키 없는 맨 Esc 만 먹는다 (isPlainEscape, R5)', () => {
+    expect(isPlainEscape(event('Escape'))).toBe(true);
+    for (const mod of ['shiftKey', 'metaKey', 'ctrlKey', 'altKey'] as const) {
+      expect(isPlainEscape(event('Escape', { [mod]: true })), mod).toBe(false);
+    }
+    expect(isPlainEscape(event('Enter'))).toBe(false);
   });
   it('같은 키라도 배타 영역은 허용하고 중첩/전역은 충돌이다', () => {
     const log = action('a', 'Control+F2', { scope: 'log' });

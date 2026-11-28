@@ -1,4 +1,4 @@
-import { Button, isImeKey, S } from '@mgit/ui';
+import { Button, isImeKey, isPlainEscape, S } from '@mgit/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useCommandTitle } from '../../components/use-command-shortcut';
 import { useSession } from '../../store';
@@ -86,7 +86,7 @@ export function GraphSearch() {
     if (e.key === 'Enter') {
       e.preventDefault();
       runAdvanced();
-    } else if (e.key === 'Escape') {
+    } else if (isPlainEscape(e)) {
       e.preventDefault();
       s.setOpen(false);
     }
@@ -108,7 +108,7 @@ export function GraphSearch() {
             if (e.key === 'Enter') {
               e.preventDefault();
               onEnter(e.shiftKey);
-            } else if (e.key === 'Escape') {
+            } else if (isPlainEscape(e)) {
               e.preventDefault();
               s.setOpen(false);
             }

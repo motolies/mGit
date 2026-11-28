@@ -11,41 +11,148 @@ export type CommandScope =
   | 'branch'
   | 'editor';
 
-/** IntelliJ OS별 기본값. 없는 ID의 기존 mGit 기본값은 그대로 유지한다. */
-export function defaultShortcut(id: string, fallback?: string, mac = isMac()): string | undefined {
-  const keys: Record<string, string | undefined> = {
-    'app.palette': 'mod+shift+a',
-    'app.settings': mac ? 'mod+,' : 'ctrl+alt+s',
-    'view.focusSidebar': mac ? 'mod+1' : 'alt+1',
-    'view.focusGraph': mac ? 'mod+9' : 'alt+9',
-    'view.toolCommit': mac ? 'mod+0' : 'alt+0',
-    'view.terminal': 'alt+f12',
-    'view.graphFilter': undefined,
-    'sync.pull': 'mod+t',
-    'sync.push': 'mod+shift+k',
-    'project.newFile': 'mod+n',
-    'project.newFolder': 'mod+shift+n',
-    'project.rename': 'f2',
-    'project.copy': 'mod+c',
-    'project.cut': 'mod+x',
-    'project.paste': 'mod+v',
-    'project.trash': mac ? 'mod+backspace' : 'delete',
-    'log.reword': 'f2',
-    'log.copyHash': 'mod+c',
-    'log.searchNext': mac ? 'mod+g' : 'f3',
-    'log.searchPrevious': mac ? 'mod+shift+g' : 'shift+f3',
-    'commit.prepare': 'mod+k',
-    'commit.execute': 'mod+enter',
-    'file.showDiff': 'mod+d',
-    'diff.nextHunk': 'f7',
-    'diff.previousHunk': 'shift+f7',
-    'branch.create': undefined,
-    'editor.format': 'mod+alt+l',
-    'workspace.recentFiles': 'mod+e',
-    'editor.zoomIn': 'mod+=',
-    'editor.zoomOut': 'mod+-',
-  };
-  return id in keys ? keys[id] : fallback;
+/** 기본 키의 출처: IntelliJ 기본 키맵(`$default.xml`·macOS 키맵)을 따른 것 / mGit 이 정한 것 (설정 화면에 보인다) */
+export type ShortcutOrigin = 'intellij' | 'mgit';
+
+/** 기본 키 하나: 두 OS 공통 표기(`mod` 는 macOS ⌘, 그 밖 Ctrl) 또는 OS별 표기. OS별 값의 null 은 그 OS 에 기본 키 없음 */
+export type DefaultKey = string | { mac: string | null; other: string | null };
+
+/** 전수 표의 항목: 기본 키와 그 출처. 키가 없는 동작은 출처도 없다 */
+export type KeymapEntry = { key: null } | { key: DefaultKey; origin: ShortcutOrigin };
+
+/** IntelliJ 기본 키맵을 따른 기본 키 */
+const ij = (key: DefaultKey): KeymapEntry => ({ key, origin: 'intellij' });
+/** mGit 이 정한 기본 키 */
+const mg = (key: DefaultKey): KeymapEntry => ({ key, origin: 'mgit' });
+/** 기본 키 없음 (팔레트와 사용자 재지정으로만 쓴다) */
+const NONE: KeymapEntry = { key: null };
+/** OS별 기본 키 (macOS / Windows·Linux) */
+const os = (mac: string | null, other: string | null): DefaultKey => ({ mac, other });
+
+/**
+ * 기본 단축키의 유일한 출처 (R1). 동작 레지스트리(`buildActions`)의 모든 id 가 하나씩 있다 — 동작 정의와 화면에는 키
+ * 문자열을 두지 않고, 실행·툴팁·설정 화면이 모두 이 표를 읽는다. 번호 키는 도구 창에만 쓰고(R2, ⌘2 편집기만 예외)
+ * 번호는 IntelliJ 를 따른다 (1 Project, 9 Git, 0 Commit). 기본값을 바꾸면 두 OS 기본값 표 테스트·매뉴얼 9장·명세
+ * 7.1 을 함께 고친다 (R7). 사용자 재지정은 동작 id 로 저장되므로 id 는 바꾸지 않는다
+ */
+export const DEFAULT_KEYMAP: Readonly<Record<string, KeymapEntry>> = {
+  // 저장소·탭
+  'repo.open': mg('mod+o'),
+  'repo.clone': NONE,
+  'repo.init': NONE,
+  'repo.close': mg('mod+w'),
+  'repo.nextTab': mg('mod+shift+]'),
+  'repo.prevTab': mg('mod+shift+['),
+  'repo.settings': NONE,
+  'repo.browseRemote': NONE,
+  'repo.cloneMany': NONE,
+  'edit.undo': mg('mod+z'),
+  'edit.redo': mg('mod+shift+z'),
+  'safety.reflog': NONE,
+  'safety.fileBackups': NONE,
+  'commit.prepare': ij('mod+k'),
+  'group.create': NONE,
+  'group.fromFolder': NONE,
+  'group.edit': NONE,
+  // 동기화
+  'sync.fetch': mg('mod+shift+f'),
+  'sync.pull': ij('mod+t'),
+  'sync.push': ij('mod+shift+k'),
+  'sync.checkRemoteTags': NONE,
+  'sync.pushAllTags': NONE,
+  'folder.runCommand': NONE,
+  // 보기: 도구 창 (R2·R3 — 번호 키는 활성화 규칙, ⇧Esc 는 활성 도구 창 숨기기)
+  'view.focusSidebar': ij(os('mod+1', 'alt+1')),
+  'view.toolCommit': ij(os('mod+0', 'alt+0')),
+  'view.toolPullRequests': NONE,
+  'view.focusGraph': ij(os('mod+9', 'alt+9')),
+  'view.terminal': ij('alt+f12'),
+  'view.log': mg('mod+j'),
+  'view.dockMaximize': ij("mod+shift+'"),
+  'view.dockHide': ij('shift+escape'),
+  // 편집기 자리는 도구 창이 아니지만 번호 키를 쓰는 유일한 예외다 (Windows·Linux 는 도구 창 키와 같은 Alt)
+  'view.focusEditor': mg(os('mod+2', 'alt+2')),
+  // 로그 탭의 상세 칸: 번호 키는 도구 창에만 쓰므로 기본 키가 없다 (D3 — 팔레트와 재지정으로 쓴다)
+  'view.focusDetail': NONE,
+  // 보기: 그 밖
+  'view.refresh': mg('mod+r'),
+  'view.search': mg('mod+f'),
+  'view.graphFilter': NONE,
+  'view.columns': NONE,
+  'view.compare': NONE,
+  'view.tagsDoc': NONE,
+  'view.projectFilter': NONE,
+  'workspace.quickOpen': mg('mod+p'),
+  'workspace.recentFiles': ij('mod+e'),
+  'workspace.searchContent': mg('mod+alt+f'),
+  // 브랜치
+  'branch.quickSwitch': mg('mod+b'),
+  'branch.create': NONE,
+  'branch.stash': mg('mod+shift+s'),
+  'branch.rename': NONE,
+  'branch.checkout': NONE,
+  // 외부 앱
+  'external.editor': mg('mod+shift+e'),
+  'external.terminal': mg('mod+shift+t'),
+  'external.reveal': NONE,
+  // 앱
+  'app.palette': ij('mod+shift+a'),
+  'app.settings': ij(os('mod+,', 'ctrl+alt+s')),
+  'app.accounts': NONE,
+  'app.profiles': NONE,
+  'app.sshKeys': NONE,
+  'app.shortcuts': NONE,
+  'app.themeLight': NONE,
+  'app.themeDark': NONE,
+  'app.themeSystem': NONE,
+  // 영역 명령 (`COMMAND_SCOPES`): 같은 키는 서로 배타인 영역에서만 함께 쓴다 (R6)
+  'project.newFile': ij('mod+n'),
+  'project.newFolder': ij('mod+shift+n'),
+  // IntelliJ 의 이름 바꾸기는 ⇧F6 이다 — F2 는 mGit 이 정했다
+  'project.rename': mg('f2'),
+  'project.copy': ij('mod+c'),
+  'project.cut': ij('mod+x'),
+  'project.paste': ij('mod+v'),
+  'project.trash': ij(os('mod+backspace', 'delete')),
+  'log.reword': ij('f2'),
+  'log.copyHash': ij('mod+c'),
+  'log.searchNext': ij(os('mod+g', 'f3')),
+  'log.searchPrevious': ij(os('mod+shift+g', 'shift+f3')),
+  'file.showDiff': ij('mod+d'),
+  'file.stage': NONE,
+  'file.unstage': NONE,
+  'file.discard': NONE,
+  'diff.nextHunk': ij('f7'),
+  'diff.previousHunk': ij('shift+f7'),
+  'diff.previousFile': NONE,
+  'diff.nextFile': NONE,
+  'commit.execute': ij('mod+enter'),
+  'editor.pin': NONE,
+  'editor.format': ij('mod+alt+l'),
+  'editor.zoomIn': ij('mod+='),
+  'editor.zoomOut': ij('mod+-'),
+  'editor.zoomReset': NONE,
+  'editor.splitRight': NONE,
+  'editor.moveToOppositeGroup': NONE,
+  'editor.unsplit': NONE,
+  'editor.focusOtherGroup': NONE,
+};
+
+/** 그 동작의 OS별 기본 키 (`DEFAULT_KEYMAP`). 기본 키가 없거나 표에 없는 id 면 undefined */
+export function defaultShortcut(id: string, mac = isMac()): string | undefined {
+  const key = DEFAULT_KEYMAP[id]?.key ?? null;
+  if (key === null || typeof key === 'string') {
+    return key ?? undefined;
+  }
+  return (mac ? key.mac : key.other) ?? undefined;
+}
+
+/** 그 동작의 기본 키 출처. 이 OS 에 기본 키가 없으면 출처도 없다 */
+export function defaultOrigin(id: string, mac = isMac()): ShortcutOrigin | undefined {
+  const entry = DEFAULT_KEYMAP[id];
+  return entry && 'origin' in entry && defaultShortcut(id, mac) !== undefined
+    ? entry.origin
+    : undefined;
 }
 
 /** 명령별 입력 정책과 활성 영역의 메타데이터. */
@@ -105,7 +212,10 @@ export function shortcutsConflict(a: Action, b: Action): boolean {
   return key !== null && key === normalizeShortcut(b.shortcut) && scopesOverlap(a.scope, b.scope);
 }
 
-/** 터미널이 앱에 전달할 수 있는 명령만 명시한다. */
+/**
+ * 터미널이 앱에 전달할 수 있는 명령만 명시한다: 도구 창·편집기 자리 이동과 아래 도구 창의 숨기기·최대화(⇧Esc·⌘⇧', D12).
+ * 셸이 쓰는 키(Ctrl+J 등)를 먹지 않도록 그 밖의 명령은 넘기지 않는다
+ */
 export const TERMINAL_COMMANDS = new Set([
   'view.terminal',
   'view.focusSidebar',
@@ -114,4 +224,5 @@ export const TERMINAL_COMMANDS = new Set([
   'view.focusEditor',
   'view.focusDetail',
   'view.dockHide',
+  'view.dockMaximize',
 ]);

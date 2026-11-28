@@ -127,6 +127,6 @@ describe('공통 본문 배율', () => {
     act(() => changeEditorZoom(1));
     fireEvent.click(screen.getByText('110%'));
     expect(getEditorPreferences().zoomPercent).toBe(100);
-    expect(defaultShortcut('view.toolCommit', undefined, true)).toBe('mod+0');
+    expect(defaultShortcut('view.toolCommit', true)).toBe('mod+0');
   });
 });

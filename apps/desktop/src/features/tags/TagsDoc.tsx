@@ -10,6 +10,7 @@ import {
   formatDateTime,
   formatTime,
   Icon,
+  isPlainEscape,
   isPrimaryModifier,
   S,
   shortHash,
@@ -411,8 +412,14 @@ export function TagsDoc() {
     }
   };
 
-  /** 목록의 키보드 (`tagListKey`) */
+  /**
+   * 목록의 키보드 (`tagListKey`). 수정키가 붙은 Esc(⇧Esc = 활성 도구 창 숨기기)는 선택 비우기로 먹지 않고 앱 단축키로
+   * 흘려보낸다 (목록이 막으면 전역 처리가 이미 처리된 키로 보고 건너뛴다)
+   */
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Escape' && !isPlainEscape(e)) {
+      return;
+    }
     const command = tagListKey(
       { key: e.key, shiftKey: e.shiftKey, mod: isPrimaryModifier(e) },
       names,

@@ -830,6 +830,29 @@ describe('작은 순수 함수', () => {
 });
 
 describe('그래프 검색 입력', () => {
+  it('맨 Esc 는 찾기 줄을 닫고, ⇧Esc 는 막지 않고 앱 단축키로 흘려보낸다 (AC-4)', () => {
+    const setSearchOpen = vi.fn();
+    h.session = {
+      search: {
+        open: true,
+        query: '',
+        rows: [],
+        total: 0,
+        truncated: false,
+        cursor: 0,
+        advanced: null,
+      },
+      runSearch: vi.fn(async () => {}),
+      setSearchOpen,
+    };
+    render(<GraphSearch />);
+    const input = screen.getByPlaceholderText(S.search.placeholder);
+    expect(fireEvent.keyDown(input, { key: 'Escape', shiftKey: true })).toBe(true);
+    expect(setSearchOpen).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(input, { key: 'Escape' })).toBe(false);
+    expect(setSearchOpen).toHaveBeenCalledWith(false);
+  });
+
   it('입력 직후 닫으면 밀린 검색이 돌지 않는다', async () => {
     const runSearch = vi.fn(async () => {});
     h.session = {

@@ -1,9 +1,21 @@
 import { S } from '@mgit/ui';
-import { COMMAND_SCOPES, type CommandScope, defaultShortcut } from './command-keymap';
+import {
+  COMMAND_SCOPES,
+  type CommandScope,
+  defaultOrigin,
+  defaultShortcut,
+  type ShortcutOrigin,
+} from './command-keymap';
 import { commandTarget, executeCommand, resolveCommand } from './command-registry';
 import { projectEditStrings } from './features/project/project-edit-strings';
 import { useSearchPanel } from './features/search/search-state';
-import { type AppStore, effectiveDock, type LeftTool, type TabKind } from './store/app-store';
+import {
+  type AppStore,
+  effectiveDock,
+  type LeftTool,
+  type TabKind,
+  type ToolSlot,
+} from './store/app-store';
 import { baseName } from './store/fs-path';
 import type { SessionState } from './store/session-store';
 import { type TagsDocRequest, tagsDoc, type WorkspaceState } from './store/workspace-store';
@@ -13,14 +25,23 @@ export interface Action {
   id: string;
   title: string;
   group: keyof typeof S.palette.groups;
-  /** `mod+shift+p` 꼴. 없으면 팔레트에서만 */
+  /**
+   * 지금 쓰는 키 (`mod+shift+a` 꼴, 사용자 재지정 반영). 없으면 팔레트에서만. 동작 정의에는 적지 않는다 — 기본값은
+   * `command-keymap` 의 전수 표(`DEFAULT_KEYMAP`)에서 `buildActions` 가 채운다 (R1)
+   */
   shortcut?: string;
   defaultShortcut?: string;
   scope?: CommandScope;
   input?: 'allow' | 'deny';
   customized?: boolean;
   disabledReason?: string;
-  origin?: 'intellij' | 'mgit';
+  /** 기본 키의 출처. 기본 키가 없으면 없다 */
+  origin?: ShortcutOrigin;
+  /**
+   * 꺼진 채로 키를 눌렀을 때 알림 없이 넘긴다 (D8): 도구 창 키와 ⇧Esc 는 숨길·열 것이 없으면 조용히 아무것도 하지 않는다.
+   * 키의 기본 동작은 그래도 막는다
+   */
+  quietWhenDisabled?: boolean;
   enabled: boolean;
   run: () => void;
 }
@@ -35,6 +56,8 @@ export type ActionApp = Pick<
   | 'shortcutOverrides'
   | 'templates'
   | 'dock'
+  | 'leftTool'
+  | 'lastToolSlot'
   | 'pickDirectory'
   | 'cloneRepository'
   | 'initRepository'
@@ -195,7 +218,7 @@ export interface FolderActions {
 /**
  * 포커스를 옮길 수 있는 화면 영역 (`data-panel` 이름). 폴더 탭·저장소 탭이 같은 이름을 쓴다 (W21). Git 도구 창 로그
  * 탭의 왼쪽 칸(`git-branches`)은 저장소 탭에서 아직 옛 사이드바다 (W22 가 브랜치 트리로 바꾼다). `pull-requests` 는
- * 저장소 탭의 Pull Requests 도구 창(W24)이다
+ * 저장소 탭의 Pull Requests 도구 창(W24)이다. `git-console` 은 Git 도구 창의 콘솔 탭이다 (⌘J)
  */
 export type PanelName =
   | 'project'
@@ -203,7 +226,8 @@ export type PanelName =
   | 'pull-requests'
   | 'editor'
   | 'git-log'
-  | 'git-detail';
+  | 'git-detail'
+  | 'git-console';
 
 /** 왼쪽 도구 창 → 그 영역 이름 (`data-panel`). 왼쪽 자리(`WorkspaceShell` 의 `leftPanel`)와 포커스 이동이 같은 이름을 쓴다 */
 export const LEFT_TOOL_PANEL = {
@@ -264,12 +288,20 @@ export function focusIsIn(name: PanelName): boolean {
 /** 아래 도구 창 슬롯 표시 (`BottomDock` 의 도구 창 자리) */
 export const DOCK_ATTR = 'data-dock';
 
-/** 지금 키보드 포커스가 아래 도구 창 안에 있는지 */
-function focusIsInDock(): boolean {
-  if (typeof document === 'undefined') {
-    return false;
+/** 왼쪽 도구 창 자리를 찾는 선택자: 그 자리의 영역 이름들 (`WorkspaceShell` 의 `data-panel`) */
+const LEFT_SLOT_SELECTOR = Object.values(LEFT_TOOL_PANEL)
+  .map((name) => `[data-panel="${name}"]`)
+  .join(', ');
+
+/** 그 요소가 든 도구 창 자리 (왼쪽·아래). 도구 창 밖(편집기·툴바·띠 등)이면 null */
+export function toolSlotOf(el: Element | null | undefined): ToolSlot | null {
+  if (!el?.closest) {
+    return null;
   }
-  return document.activeElement?.closest?.(`[${DOCK_ATTR}]`) != null;
+  if (el.closest(`[${DOCK_ATTR}]`)) {
+    return 'dock';
+  }
+  return el.closest(LEFT_SLOT_SELECTOR) ? 'left' : null;
 }
 
 /**
@@ -278,6 +310,60 @@ function focusIsInDock(): boolean {
  */
 function focusPanelSoon(name: PanelName): void {
   setTimeout(() => focusPanel(name), 0);
+}
+
+/**
+ * 숨긴 도구 창에서 포커스가 돌아갈 곳으로 보낸다: 에디터 공간, 탭이 없어(홈) 에디터 공간이 없으면 최근 목록 검색 칸.
+ * 도구 창이 접힌(`inert`) 뒤여야 하므로 한 박자 늦춘다
+ */
+function focusEditorSoon(): void {
+  setTimeout(() => {
+    if (document.querySelector('[data-panel="editor"]')) {
+      focusPanel('editor');
+    } else {
+      document.querySelector<HTMLElement>('[data-home-search]')?.focus();
+    }
+  }, 0);
+}
+
+/**
+ * 도구 창 자리를 숨긴다 (⇧Esc, 이미 그 자리에 있을 때의 도구 창 키, 아래 도구 창 머리의 숨기기 단추). 숨기기 전에 키보드
+ * 포커스가 그 자리 안에 있었으면 에디터 공간(홈이면 홈 검색 칸)으로 돌린다 — 숨긴 창에 포커스가 남아 body 로 빠지지
+ * 않게 (IntelliJ 와 같다). 판정은 팔레트를 열기 전의 자리(`commandTarget`)로 해서 팔레트에서 실행해도 같다
+ */
+export function hideSlot(app: Pick<ActionApp, 'setLeftTool' | 'hideDock'>, slot: ToolSlot): void {
+  const returnFocus = toolSlotOf(commandTarget()) === slot;
+  if (slot === 'left') {
+    app.setLeftTool(null);
+  } else {
+    app.hideDock();
+  }
+  if (returnFocus) {
+    focusEditorSoon();
+  }
+}
+
+/** 도구 창 키 하나의 활성화 규칙 (`activateTool`) */
+export interface ToolActivation {
+  /** 키가 포커스를 옮길 자리 안에 지금(팔레트면 팔레트를 열기 전) 포커스가 있는지 */
+  isHere: () => boolean;
+  /** 열고(보이지만 포커스가 없으면 그대로 두고) 그 자리로 포커스를 옮긴다 */
+  show: () => void;
+  /** 그 도구 창을 숨기고 포커스를 에디터 공간으로 돌린다 (`hideSlot`) */
+  hide: () => void;
+}
+
+/**
+ * 도구 창 키의 활성화 규칙 (IntelliJ, R3 — ⌘1·⌘0·⌘9·⌘J·⌥F12·Pull Requests): 키가 포커스를 옮길 자리에 이미 포커스가
+ * 있으면 숨기고 포커스를 편집기로 보낸다. 아니면 열고 그 자리로 포커스를 옮긴다 — 그래서 두 번 누르면 닫힌다. 띠·툴바
+ * 단추는 이것이 아니라 보이기 토글이다
+ */
+export function activateTool(tool: ToolActivation): void {
+  if (tool.isHere()) {
+    tool.hide();
+  } else {
+    tool.show();
+  }
 }
 
 /** 여는 쪽이 주는 태그 문서 요청 (차례는 `openTagsDoc` 이 붙인다) */
@@ -311,7 +397,7 @@ export function openTagsDoc(
 }
 
 /**
- * 왼쪽 도구 창(Project·Commit·Pull Requests)을 열고 그 영역에 포커스를 준다 (⌘1·⌘0, 팔레트의 Pull Requests 도구 창,
+ * 왼쪽 도구 창(Project·Commit·Pull Requests)을 열고 그 영역에 포커스를 준다 (⌘1·⌘0·Pull Requests 도구 창 키의 여는 쪽,
  * 저장소 탭 상세 빈 상태의 "Commit 도구 창 열기"). 아래 도구 창이 본문을 덮고 있으면(최대화) 먼저 푼다. 접혀 있던 영역은
  * 화면이 바뀐 뒤에 포커스한다
  */
@@ -338,15 +424,14 @@ export function showCommitChanges(
   focusPanelSoon('commit');
 }
 
-/** 로그 필터 바에서 포커스를 줄 곳: 텍스트·해시 칸(⌘F) / 첫 드롭다운(⌘⇧G) */
+/**
+ * 로그 필터 바에서 포커스를 줄 곳: 텍스트·해시 칸(폴더 탭 ⌘F) / 첫 드롭다운(폴더 탭의 "포커스: 로그 필터" — 기본 키 없음)
+ */
 export type LogFilterPart = 'text' | 'first';
 
-/** `view.search` 의 기본 키 (저장소 탭 필터 바의 찾기 단추 툴팁도 이 값을 보인다 — 사용자가 바꿨으면 그 값, W26) */
-export const SEARCH_SHORTCUT = 'mod+f';
-
 /**
- * 로그 필터 바의 그 요소에 포커스를 준다 (폴더 탭의 ⌘F·⌘⇧G, 5.7절). 텍스트 칸이면 이미 있는 글자를 전체 선택해 바로
- * 고쳐 쓸 수 있게 한다. 로그 영역에 필터 바가 없으면 아무것도 하지 않는다
+ * 로그 필터 바의 그 요소에 포커스를 준다 (폴더 탭의 ⌘F·"포커스: 로그 필터", 5.7절). 텍스트 칸이면 이미 있는 글자를 전체
+ * 선택해 바로 고쳐 쓸 수 있게 한다. 로그 영역에 필터 바가 없으면 아무것도 하지 않는다
  */
 export function focusLogFilter(part: LogFilterPart): void {
   if (typeof document === 'undefined') {
@@ -380,20 +465,30 @@ export function focusProjectFilter(): void {
   input?.select();
 }
 
-/** 사용자 재지정(UX-04)을 적용한다: null 은 해제 */
+/**
+ * 동작에 값을 더해 복사한다. 실행 시점에 판정하는 값(게터 — ⇧Esc 의 `enabled` 처럼 포커스에 따라 바뀌는 것)은 펼침
+ * (`...`)으로 복사하면 만드는 순간의 값으로 굳으므로 속성 서술자째 옮긴다
+ */
+function withFields(a: Action, fields: Partial<Action>): Action {
+  return Object.defineProperties(
+    {},
+    { ...Object.getOwnPropertyDescriptors(a), ...Object.getOwnPropertyDescriptors(fields) },
+  ) as Action;
+}
+
+/** 기본 키(전수 표 `DEFAULT_KEYMAP`)와 사용자 재지정(UX-04)을 적용한다: 재지정의 null 은 해제 */
 function applyOverrides(list: Action[], overrides: Record<string, string | null>): Action[] {
   return list.map((a) => {
-    const base = defaultShortcut(a.id, a.shortcut);
+    const base = defaultShortcut(a.id);
     const override = overrides[a.id];
     const shortcut = override === undefined ? base : (override ?? undefined);
-    return {
-      ...a,
+    return withFields(a, {
       shortcut,
       defaultShortcut: base,
       scope: a.scope ?? 'global',
       customized: override !== undefined,
-      origin: a.origin ?? (defaultShortcut(a.id, '__mgit__') !== '__mgit__' ? 'intellij' : 'mgit'),
-    };
+      origin: defaultOrigin(a.id),
+    });
   });
 }
 
@@ -404,8 +499,11 @@ export function buildActions(ctx: ActionContext): Action[] {
     ctx.app.shortcutOverrides ?? {},
   );
   return list.map((a) => {
+    // 조용한 동작(도구 창 키·⇧Esc)은 꺼져도 이유를 보이지 않는다 (D8 — ⇧Esc 의 활성 여부는 실행 시점에 판정한다)
     if (!COMMAND_SCOPES[a.id])
-      return { ...a, disabledReason: a.enabled ? undefined : S.shortcuts.notReady };
+      return a.quietWhenDisabled
+        ? a
+        : withFields(a, { disabledReason: a.enabled ? undefined : S.shortcuts.notReady });
     return {
       ...a,
       get enabled() {
@@ -445,9 +543,35 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
   const openPath = folder ? folder.root : repoPath;
   // 저장소 탭 세션의 원격 프로젝트 종류 (Pull Requests 도구 창을 보일 수 있는가 — 폴더 탭은 세션이 null 이라 없음)
   const remoteKind = session?.remoteKind ?? null;
-  const dockVisible = effectiveDock(app.dock, ctx.tabKind).tool !== null;
+  const shownDock = effectiveDock(app.dock, ctx.tabKind);
+  const dockVisible = shownDock.tool !== null;
+  // 왼쪽 도구 창이 보이는지 (탭이 없으면 왼쪽 자리가 없다. 저장된 값이 PR 이어도 보일 수 없으면 Project 가 보인다)
+  const leftVisible = ctx.tabKind !== null && app.leftTool !== null;
   // Git 도구 창의 로그 탭이 지금 보이는지 (폴더 탭·저장소 탭 모두 로그가 이 탭에 있다, W21)
   const logShown = app.dock.tool === 'git' && app.dock.gitTab === 'log';
+  // Git 도구 창의 콘솔 탭이 지금 보이는지 (콘솔은 모든 탭 종류에 있다)
+  const consoleShown = shownDock.tool === 'git' && shownDock.gitTab === 'console';
+  /** 그 도구 창 자리가 지금 보이는지 */
+  const slotShown = (slot: ToolSlot) => (slot === 'left' ? leftVisible : dockVisible);
+  /**
+   * ⇧Esc 가 숨길 자리 (IntelliJ 엄격, R4): 포커스(팔레트면 열기 전의 자리)가 든 도구 창 → 마지막 활성 도구 창(보일 때만) →
+   * 없음. 없으면 ⇧Esc 는 아무것도 하지 않는다 — 다른 창을 대신 숨기거나 문서를 닫지 않는다
+   */
+  const hideTarget = (): ToolSlot | null => {
+    const here = toolSlotOf(commandTarget());
+    if (here !== null && slotShown(here)) {
+      return here;
+    }
+    const last = app.lastToolSlot;
+    return last !== null && slotShown(last) ? last : null;
+  };
+  /** 왼쪽 도구 창 키 (⌘1·⌘0·Pull Requests): 그 도구 창 안이면 왼쪽 자리를 숨기고, 아니면 열고 포커스한다 */
+  const activateLeftTool = (tool: LeftTool) =>
+    activateTool({
+      isHere: () => focusIsIn(LEFT_TOOL_PANEL[tool]),
+      show: () => showLeftTool(app, tool),
+      hide: () => hideSlot(app, 'left'),
+    });
   /** 위쪽 영역으로 포커스를 옮긴다. 아래 도구 창이 본문을 덮고 있으면(최대화) 먼저 푼다 */
   const focusTop = (name: PanelName) => {
     app.setDockMaximized(false);
@@ -465,8 +589,8 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
     focusPanelSoon(name);
   };
   /**
-   * 폴더 탭의 ⌘F·⌘⇧G, 저장소 탭의 ⌘⇧G (5.7절): 로그 탭을 열고 필터 바에 포커스를 준다. 보기 동작이다 — 숨은 저장소
-   * 세션의 검색·필터를 건드리지 않는다 (W13 허용 목록 밖). 로그 탭은 보일 때 마운트되므로 한 박자 늦춘다
+   * 폴더 탭의 ⌘F, 두 탭의 "포커스: 로그 필터"(기본 키 없음) (5.7절): 로그 탭을 열고 필터 바에 포커스를 준다. 보기 동작이다
+   * — 숨은 저장소 세션의 검색·필터를 건드리지 않는다 (W13 허용 목록 밖). 로그 탭은 보일 때 마운트되므로 한 박자 늦춘다
    */
   const focusFilter = (part: LogFilterPart) => {
     showGitLog();
@@ -478,7 +602,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'repo.open',
       title: S.actions.openRepo,
       group: 'repo',
-      shortcut: 'mod+o',
       enabled: !app.isOpening,
       run: () => void app.openRepository(),
     },
@@ -502,7 +625,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'repo.close',
       title: S.actions.closeTab,
       group: 'repo',
-      shortcut: 'mod+w',
       enabled: activeId !== null,
       run: () => {
         if (ctx.tabKind !== null && ctx.closeEditorDoc && focusIsIn('editor')) {
@@ -524,7 +646,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'repo.nextTab',
       title: S.actions.nextTab,
       group: 'repo',
-      shortcut: 'mod+shift+]',
       enabled: order.length > 1,
       run: () => {
         const t = tabAt(idx + 1);
@@ -537,7 +658,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'repo.prevTab',
       title: S.actions.prevTab,
       group: 'repo',
-      shortcut: 'mod+shift+[',
       enabled: order.length > 1,
       run: () => {
         const t = tabAt(idx - 1);
@@ -550,7 +670,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'view.refresh',
       title: S.actions.refresh,
       group: 'view',
-      shortcut: 'mod+r',
       enabled: activeId !== null,
       run: () => void app.refreshActive(),
     },
@@ -558,7 +677,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'sync.fetch',
       title: S.actions.fetch,
       group: 'sync',
-      shortcut: 'mod+shift+f',
       enabled: folder ? folder.enabled : hasRepo && hasRemotes && !busy && !inOp,
       run: () => (folder ? folder.fetch() : void session?.fetch(null, true)),
     },
@@ -566,7 +684,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'sync.pull',
       title: S.actions.pull,
       group: 'sync',
-      shortcut: 'mod+shift+l',
       enabled: folder ? folder.enabled : hasRepo && hasUpstream && !busy && !inOp,
       run: () => (folder ? folder.pull() : void session?.pull()),
     },
@@ -574,7 +691,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'sync.push',
       title: S.actions.push,
       group: 'sync',
-      shortcut: 'mod+shift+k',
       enabled: folder ? folder.enabled : hasRepo && hasRemotes && onBranch && !busy && !inOp,
       run: () => (folder ? folder.push() : void session?.push()),
     },
@@ -584,7 +700,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'view.search',
       title: S.actions.search,
       group: 'view',
-      shortcut: SEARCH_SHORTCUT,
       enabled: hasRepo || inFolder,
       run: () => {
         if (inFolder) {
@@ -596,34 +711,33 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       },
     },
     {
+      // ⌥F12: 터미널 안이면 아래 도구 창을 숨기고 편집기로, 아니면 터미널을 열고 입력 칸으로 (활성화 규칙)
       id: 'view.terminal',
       title: S.actions.terminal,
       group: 'view',
-      shortcut: 'mod+shift+j',
       enabled: true,
-      run: () => {
-        if (commandTarget()?.closest('[data-terminal]')) {
-          app.hideDock();
-          focusPanelSoon('editor');
-          return;
-        }
-        if (app.dock.tool !== 'terminal') app.toggleDock('terminal');
-        setTimeout(() => {
-          const target =
-            document.querySelector<HTMLElement>('[data-terminal] .xterm-helper-textarea') ??
-            document.querySelector<HTMLElement>('[data-terminal] button');
-          target?.focus();
-        }, 0);
-      },
+      run: () =>
+        activateTool({
+          isHere: () => commandTarget()?.closest('[data-terminal]') != null,
+          show: () => {
+            if (app.dock.tool !== 'terminal') app.toggleDock('terminal');
+            setTimeout(() => {
+              const target =
+                document.querySelector<HTMLElement>('[data-terminal] .xterm-helper-textarea') ??
+                document.querySelector<HTMLElement>('[data-terminal] button');
+              target?.focus();
+            }, 0);
+          },
+          hide: () => hideSlot(app, 'dock'),
+        }),
     },
     {
       // 폴더 탭 = 로그 필터 바의 첫 드롭다운, 저장소 탭 = 필터 바의 텍스트 칸 (5.7절, 동작 id 유지). 저장소 탭은 필터 바가
-      // 늘 보이고(W26 — 옛 필터 바 열기/닫기는 없어졌다) ⌘F 가 찾기 줄이라, 텍스트 칸으로 가는 키를 이것이 맡는다. 두 탭
-      // 모두 로그 탭이 안 보이면 먼저 연다
+      // 늘 보이고(W26 — 옛 필터 바 열기/닫기는 없어졌다) ⌘F 가 찾기 줄이라, 텍스트 칸으로 가는 길을 이것이 맡는다. 두 탭
+      // 모두 로그 탭이 안 보이면 먼저 연다. 기본 키는 없다 (D7 — 팔레트와 재지정으로 쓴다)
       id: 'view.graphFilter',
       title: S.actions.graphFilter,
       group: 'view',
-      shortcut: 'mod+shift+g',
       enabled: hasRepo || inFolder,
       run: () => focusFilter(inFolder ? 'first' : 'text'),
     },
@@ -642,27 +756,34 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       run: ctx.promptCompare,
     },
     {
+      // ⌘1 (활성화 규칙): Project 안이면 왼쪽 도구 창을 숨기고, 아니면 Project 를 열고 트리로
       id: 'view.focusSidebar',
       title: S.actions.focusSidebar,
       group: 'view',
-      shortcut: 'mod+1',
+      quietWhenDisabled: true,
       enabled: hasRepo || inFolder,
-      run: () => showLeftTool(app, 'project'),
+      run: () => activateLeftTool('project'),
     },
     {
+      // ⌘9 (활성화 규칙, D5): 로그 칸 안이면 아래 도구 창을 숨기고, 아니면(상세 칸·콘솔 탭 포함) 로그 탭을 열고 로그로
       id: 'view.focusGraph',
       title: S.actions.focusGraph,
       group: 'view',
-      shortcut: 'mod+9',
+      quietWhenDisabled: true,
       enabled: hasRepo || inFolder,
-      run: () => focusGitLogTab('git-log'),
+      run: () =>
+        activateTool({
+          isHere: () => focusIsIn('git-log'),
+          show: () => focusGitLogTab('git-log'),
+          hide: () => hideSlot(app, 'dock'),
+        }),
     },
     {
-      // 상세는 Git 도구 창 로그 탭의 오른쪽 칸이다 (폴더 탭 W8, 저장소 탭 W21)
+      // 상세는 Git 도구 창 로그 탭의 오른쪽 칸이다 (폴더 탭 W8, 저장소 탭 W21). 번호 키는 도구 창에만 쓰므로 기본 키가
+      // 없다 (D3 — 팔레트와 재지정으로 쓴다)
       id: 'view.focusDetail',
       title: S.actions.focusDetail,
       group: 'view',
-      shortcut: 'mod+3',
       enabled: hasRepo || inFolder,
       run: () => focusGitLogTab('git-detail'),
     },
@@ -713,16 +834,14 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'branch.quickSwitch',
       title: S.actions.quickSwitch,
       group: 'branch',
-      shortcut: 'mod+b',
       enabled: folder ? folder.enabled : hasRepo && !busy,
       run: () => (folder ? folder.checkout() : ctx.openQuickSwitch()),
     },
     {
-      // 폴더 탭 = 개요 탭 일괄 줄의 "브랜치 만들기…"(고른 저장소마다). 기본 키는 없다 (command-keymap 의 IntelliJ 기본값)
+      // 폴더 탭 = 개요 탭 일괄 줄의 "브랜치 만들기…"(고른 저장소마다). 기본 키는 없다
       id: 'branch.create',
       title: S.actions.createBranch,
       group: 'branch',
-      shortcut: 'mod+shift+b',
       enabled: folder ? folder.enabled : hasRepo && !busy,
       run: () => (folder ? folder.createBranch() : ctx.promptBranch()),
     },
@@ -730,24 +849,31 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'branch.stash',
       title: S.actions.stashSave,
       group: 'branch',
-      shortcut: 'mod+shift+s',
       enabled: hasRepo && !busy && !inOp && session.hasChanges,
       run: () => void session?.stashPush(null, true, false, []),
     },
     {
+      // ⌘J (활성화 규칙): 콘솔 탭 안이면 아래 도구 창을 숨기고, 아니면 콘솔 탭을 열고 그 목록으로
       id: 'view.log',
       title: S.actions.toggleLog,
       group: 'view',
-      shortcut: 'mod+j',
+      quietWhenDisabled: true,
       enabled: true,
-      run: () => app.toggleDock('git', 'console'),
+      run: () =>
+        activateTool({
+          isHere: () => focusIsIn('git-console'),
+          show: () => {
+            if (!consoleShown) app.toggleDock('git', 'console');
+            focusPanelSoon('git-console');
+          },
+          hide: () => hideSlot(app, 'dock'),
+        }),
     },
     {
       // 탭의 루트를 연다 (폴더 탭은 폴더 루트). 일괄 작업과 겹쳐도 되는 보기 동작이라 일괄 작업 중에도 켜져 있다
       id: 'external.editor',
       title: S.actions.openEditor,
       group: 'external',
-      shortcut: 'mod+shift+e',
       enabled: openPath !== null,
       run: () => openPath && void app.openExternal('editor', openPath),
     },
@@ -755,7 +881,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'external.terminal',
       title: S.actions.openTerminal,
       group: 'external',
-      shortcut: 'mod+shift+t',
       enabled: openPath !== null,
       run: () => openPath && void app.openExternal('terminal', openPath),
     },
@@ -771,7 +896,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'app.settings',
       title: S.actions.settings,
       group: 'app',
-      shortcut: 'mod+,',
       enabled: true,
       run: () => app.setSettingsOpen(true),
     },
@@ -800,7 +924,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'edit.undo',
       title: session?.undoLabel != null ? S.safety.undoOf(session.undoLabel) : S.safety.undo,
       group: 'repo',
-      shortcut: 'mod+z',
       enabled: hasRepo && !busy && session?.undoLabel != null,
       run: () => void session?.undo(),
     },
@@ -808,7 +931,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'edit.redo',
       title: S.safety.redo,
       group: 'repo',
-      shortcut: 'mod+shift+z',
       enabled: hasRepo && !busy && (session?.canRedo ?? false),
       run: () => void session?.redo(),
     },
@@ -831,52 +953,55 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'view.dockMaximize',
       title: S.actions.dockMaximize,
       group: 'view',
-      shortcut: "mod+shift+'",
       enabled: dockVisible,
       run: () => app.toggleDockMaximized(),
     },
     {
+      // ⇧Esc = 활성 도구 창 숨기기 (IntelliJ 엄격, R4): 왼쪽·아래를 가리지 않는다. 숨길 것이 없으면 꺼져 있고 조용히
+      // 넘긴다 — 키는 이 동작의 것이라 문서를 닫는 맨 Esc 로 넘어가지 않는다 (`isBoundEscape`). 활성 여부는 포커스에 따라
+      // 바뀌므로 실행 시점에 판정한다
       id: 'view.dockHide',
       title: S.actions.dockHide,
       group: 'view',
-      shortcut: 'shift+escape',
-      enabled: dockVisible,
+      quietWhenDisabled: true,
+      get enabled() {
+        return hideTarget() !== null;
+      },
       run: () => {
-        // 숨기는 도구 창 안에 포커스가 있었으면 에디터 공간으로 돌린다 (IntelliJ 와 같다 — 숨긴 창에 포커스가 남지 않게)
-        const returnFocus = focusIsInDock();
-        app.hideDock();
-        if (returnFocus) {
-          focusPanelSoon('editor');
+        const slot = hideTarget();
+        if (slot !== null) {
+          hideSlot(app, slot);
         }
       },
     },
-    // 워크스페이스 영역 (5.7절). ⌘2 는 에디터 공간이고 그래프(로그) 포커스는 ⌘9 로 옮겼다
+    // 워크스페이스 영역 (5.7절). ⌘2(Windows·Linux Alt+2) 는 에디터 공간이고 그래프(로그) 포커스는 ⌘9 로 옮겼다
     {
       id: 'view.focusEditor',
       title: S.actions.focusEditor,
       group: 'view',
-      shortcut: 'mod+2',
       enabled: hasRepo || inFolder,
       run: () => focusTop('editor'),
     },
-    // Commit 도구 창 (W14, 5.7절): Project 자리에 열고 변경 목록에 포커스한다. 폴더 탭·저장소 탭 모두 (W21). 저장소
-    // 탭은 마지막에 보던 탭(변경·Stash)을 그대로 연다 (W23)
+    // Commit 도구 창 (W14, 5.7절, ⌘0 — 활성화 규칙): Project 자리에 열고 변경 목록에 포커스한다. 폴더 탭·저장소 탭 모두
+    // (W21). 저장소 탭은 마지막에 보던 탭(변경·Stash)을 그대로 연다 (W23). Commit 안이면 왼쪽 도구 창을 숨긴다
     {
       id: 'view.toolCommit',
       title: S.actions.toolCommit,
       group: 'view',
-      shortcut: 'mod+0',
+      quietWhenDisabled: true,
       enabled: hasRepo || inFolder,
-      run: () => showLeftTool(app, 'commit'),
+      run: () => activateLeftTool('commit'),
     },
     // Pull Requests 도구 창 (W24, WS-17): 기본 키는 없다 (계획 5.7절에 없음 — 팔레트와 사용자 재지정으로 쓴다). 원격
-    // 프로젝트(GitHub/GitLab)가 있는 저장소 탭에서만 켜지고, 제목은 호스팅 종류를 따른다. 열고 목록에 포커스한다
+    // 프로젝트(GitHub/GitLab)가 있는 저장소 탭에서만 켜지고, 제목은 호스팅 종류를 따른다. 다른 도구 창 키와 같은
+    // 활성화 규칙이다 — 열고 목록에 포커스하고, 그 안이면 왼쪽 도구 창을 숨긴다
     {
       id: 'view.toolPullRequests',
       title: S.actions.toolPullRequests(S.pr.title(remoteKind ?? 'github')),
       group: 'view',
+      quietWhenDisabled: true,
       enabled: remoteKind !== null,
-      run: () => showLeftTool(app, 'pullRequests'),
+      run: () => activateLeftTool('pullRequests'),
     },
     // 원격 tag 확인 (B5, TG-09 ③): 모든 원격의 tag 상태를 받아 브랜치 칸에 보인다. 기본 키는 없다. 쓰기가 아니라 busy 와
     // 무관하다 (D15)
@@ -930,13 +1055,12 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'workspace.quickOpen',
       title: S.workspaceSearch.quickOpen,
       group: 'view',
-      shortcut: 'mod+p',
       enabled: hasRepo || inFolder,
       input: 'allow',
       run: () => useSearchPanel.getState().open('files'),
     },
     {
-      // 최근에 연 파일만 빠른 열기 창에 보인다. 기본 키(⌘E)는 command-keymap 의 IntelliJ 기본값
+      // 최근에 연 파일만 빠른 열기 창에 보인다. 기본 키(⌘E)는 IntelliJ 를 따른다
       id: 'workspace.recentFiles',
       title: S.workspaceSearch.recentFiles,
       group: 'view',
@@ -948,7 +1072,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'workspace.searchContent',
       title: S.workspaceSearch.title,
       group: 'view',
-      shortcut: 'mod+alt+f',
       enabled: hasRepo || inFolder,
       input: 'allow',
       run: () => useSearchPanel.getState().open('content'),

@@ -1,11 +1,8 @@
 import { isImeKey, matchShortcut } from '@mgit/ui';
 import type { Action } from './actions';
-import { TERMINAL_COMMANDS } from './command-keymap';
+import { defaultShortcut, TERMINAL_COMMANDS } from './command-keymap';
 import { captureCommandTarget, resolveCommand } from './command-registry';
 import { notifyHub } from './store/notify';
-
-/** 팔레트 단축키 (레지스트리 밖: 팔레트 자체를 연다) */
-export const PALETTE_SHORTCUT = 'mod+shift+a';
 
 /**
  * Esc 가 보는 활성 문서의 종류 (결정 8번): `diff`·`conflict` 는 세션 diff·충돌 문서(작업 트리·커밋·범위 파일 diff 탭, 충돌
@@ -53,7 +50,10 @@ export function isModalOpen(root: ParentNode = document): boolean {
   return root.querySelector('dialog[open], [role="dialog"], [role="menu"]') !== null;
 }
 
-/** 수정키가 붙은 Esc 가 레지스트리 동작의 단축키인지 (⇧Esc = 아래 도구 창 숨기기 등) */
+/**
+ * 수정키가 붙은 Esc 가 레지스트리 동작의 단축키인지 (⇧Esc = 활성 도구 창 숨기기 등). 동작이 꺼져 있어도 그 동작의 키로
+ * 본다 — 숨길 도구 창이 없는 ⇧Esc 가 문서를 닫는 맨 Esc 로 넘어가지 않게
+ */
 function isBoundEscape(e: KeyboardEvent, actions: readonly Action[]): boolean {
   if (!(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey)) {
     return false;
@@ -64,10 +64,11 @@ function isBoundEscape(e: KeyboardEvent, actions: readonly Action[]): boolean {
 /**
  * 전역 단축키 (UX-03): 레지스트리의 `shortcut` 과 맞는 동작을 실행한다. Esc 는 검색 → 세션 diff·충돌 화면 →
  * 미리보기 탭 순서로 하나를 닫고, 고정 탭과 개요는 닫지 않는다 (결정 8번). 입력란(commit 메시지·편집기 등) 안의 Esc 는 그
- * 입력란 몫이라 이 화면들을 닫지 않는다 (#37 — 홈 화면에서 돌아가기만 예외). 팔레트는 ⌘⇧P. 한글 조합 중, 이미 처리된
+ * 입력란 몫이라 이 화면들을 닫지 않는다 (#37 — 홈 화면에서 돌아가기만 예외). 팔레트는 ⌘⇧A. 한글 조합 중, 이미 처리된
  * 키, 모달이 떠 있을 때는 건드리지 않는다 (모달 뒤의 화면이 닫히거나, 단축키를 재지정하는 입력란의 키가 실제 동작을
  * 실행하지 않게 한다 — 대화상자의 Esc 는 대화상자가 먼저 닫는다). 수정키가 붙은 Esc 가 레지스트리 단축키면 화면을
- * 닫지 않고 그 동작만 실행한다 (맨 Esc 는 입력란 밖에서 화면 닫기)
+ * 닫지 않고 그 동작만 실행한다 (맨 Esc 는 입력란 밖에서 화면 닫기). 꺼진 동작은 이유를 알림으로 보이되, 조용한 동작
+ * (`quietWhenDisabled` — 도구 창 키·⇧Esc)은 키만 막고 아무것도 하지 않는다 (D8)
  */
 export function handleGlobalKey(e: KeyboardEvent, ctx: GlobalKeyContext): void {
   if (isImeKey(e) || e.defaultPrevented || isModalOpen()) {
@@ -103,7 +104,13 @@ export function handleGlobalKey(e: KeyboardEvent, ctx: GlobalKeyContext): void {
     }
     return;
   }
-  if (!ctx.actions.some((a) => a.id === 'app.palette') && matchShortcut(e, PALETTE_SHORTCUT)) {
+  // 팔레트가 동작 목록에 없을 때(시험용 문맥 등)도 그 기본 키로 팔레트를 연다
+  const paletteKey = defaultShortcut('app.palette');
+  if (
+    paletteKey &&
+    !ctx.actions.some((a) => a.id === 'app.palette') &&
+    matchShortcut(e, paletteKey)
+  ) {
     e.preventDefault();
     captureCommandTarget();
     ctx.openPalette();
@@ -136,7 +143,8 @@ export function handleGlobalKey(e: KeyboardEvent, ctx: GlobalKeyContext): void {
   const enabled = handler ? handler.enabled() : action.enabled;
   const reason = handler ? handler.reason?.() : action.disabledReason;
   if (enabled) handler ? handler.run() : action.run();
-  else if (reason) notifyHub.notify({ kind: 'info', title: action.title, message: reason });
+  else if (reason && !action.quietWhenDisabled)
+    notifyHub.notify({ kind: 'info', title: action.title, message: reason });
 }
 
 /** 사용자 키 → 구체 영역 → 전역 순으로 하나만 고른다. 비활성이어도 다음 후보로 넘어가지 않는다. */

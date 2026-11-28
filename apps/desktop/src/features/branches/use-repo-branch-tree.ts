@@ -57,7 +57,7 @@ function copyText(text: string): void {
  * 저장소 탭 브랜치 트리의 상태와 동작 (BT-11). 클릭·Space = 그 커밋으로 이동(로그 탭이 열리고 그 행으로, 결정 16번),
  * 더블클릭·Enter = branch 는 그래프를 그 branch 와 기본 branch(master·origin/master, 없으면 main)로 거르기, 태그는 분리
  * checkout, 워크트리는 탭 열기(`openRepoBranch`), 우클릭 = 옛 사이드바 메뉴(checkout 포함, `repoBranchMenu`), Worktrees 그룹 끝 단추 =
- * 정리·만들기. 세로 툴바(BT-05): 접기, 새 branch(⌘⇧B 와 같은 흐름), Fetch(툴바 Fetch 와 같다), 즐겨찾기, 모두 펼치기·접기
+ * 정리·만들기. 세로 툴바(BT-05): 접기, 새 branch(팔레트의 "브랜치 만들기…" 와 같은 흐름), Fetch(툴바 Fetch 와 같다), 즐겨찾기, 모두 펼치기·접기
  */
 export function useRepoBranchTree(side: GitLogSide): RepoBranchTreeParts {
   const s = useSession((st) => ({
@@ -267,7 +267,7 @@ export function useRepoBranchTree(side: GitLogSide): RepoBranchTreeParts {
       panelOpen: !side.collapsed,
       panelLocked: side.tooNarrow ? t.sideTooNarrow : undefined,
       onTogglePanel: () => side.setOpen(!side.open),
-      // 새 branch 는 ⌘⇧B 와 같은 조건(다른 작업 실행 중이 아님), fetch 는 툴바의 Fetch 와 같은 조건
+      // 새 branch 는 팔레트의 "브랜치 만들기…" 와 같은 조건(다른 작업 실행 중이 아님), fetch 는 툴바의 Fetch 와 같은 조건
       busy: s.busy,
       fetchDisabled: s.busy || s.op !== null || !s.hasRemotes,
       onNewBranch: () => void createBranchFlow(dialogs, s.createBranch),

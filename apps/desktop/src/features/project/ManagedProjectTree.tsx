@@ -5,7 +5,7 @@ import type {
   FsSource,
   SessionId,
 } from '@mgit/ipc';
-import { Button, ConfirmDialog, Icon, isImeKey, S } from '@mgit/ui';
+import { Button, ConfirmDialog, Icon, isImeKey, isPlainEscape, S } from '@mgit/ui';
 import { type KeyboardEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { registerCommand } from '../../command-registry';
 import type { MenuItem } from '../../components/ContextMenu';
@@ -616,7 +616,8 @@ export function ManagedProjectTree({
 
   /**
    * 트리의 입력 중에는 이름 필드가 키를 독점한다. 트리에서 글자를 치면 이름 필터 칸으로 가서 이어 적는다 (IntelliJ 의 speed
-   * search — 한글 조합 키는 칸으로 포커스만 옮긴다). 이름 필터가 걸린 트리의 Esc 는 필터를 지운다 (편집기 탭을 닫지 않는다)
+   * search — 한글 조합 키는 칸으로 포커스만 옮긴다). 이름 필터가 걸린 트리의 Esc 는 필터를 지운다 (편집기 탭을 닫지 않는다).
+   * 수정키가 붙은 Esc(⇧Esc = 활성 도구 창 숨기기)는 앱 단축키 몫이라 건드리지 않는다
    */
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
@@ -624,7 +625,7 @@ export function ManagedProjectTree({
       event.target.closest('input,textarea,select,[contenteditable]')
     )
       return;
-    if (event.key === 'Escape') {
+    if (isPlainEscape(event)) {
       drag.current = null;
       setEdit(null);
       if (filter && filter.query !== '' && inTree(event.target)) {
@@ -864,7 +865,7 @@ export function ManagedProjectTree({
                     onKeyDown={(e) => {
                       // 한글 조합 중의 Enter·Esc·↓ 는 입력기 몫이다
                       if (isImeKey(e)) return;
-                      if (e.key === 'Escape') {
+                      if (isPlainEscape(e)) {
                         e.preventDefault();
                         if (filter.query !== '') filter.setQuery('');
                         focusTree();

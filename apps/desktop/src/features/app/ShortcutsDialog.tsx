@@ -1,7 +1,15 @@
-import { Button, formatShortcut, isImeKey, S, shortcutFromEvent } from '@mgit/ui';
+import {
+  Button,
+  formatShortcut,
+  isImeKey,
+  isPlainEscape,
+  normalizeShortcut,
+  S,
+  shortcutFromEvent,
+} from '@mgit/ui';
 import { useEffect, useState } from 'react';
 import type { Action } from '../../actions';
-import { shortcutsConflict } from '../../command-keymap';
+import { type CommandScope, shortcutsConflict } from '../../command-keymap';
 import styles from './ShortcutsDialog.module.css';
 
 /** 저장된 키와 분리한 초안으로 실제 적용 키를 계산한다. 없는 항목과 null을 구별한다. */
@@ -16,32 +24,59 @@ export function draftActions(
   });
 }
 
-/** 함께 활성화되는 영역의 동일 키만 저장을 막는다. */
+/** 함께 활성화되는 영역에서 같은 키를 쓰는 동작이 하나라도 있는지 (경고·저장 판단의 바탕) */
 export function hasShortcutConflicts(actions: readonly Action[]): boolean {
-  return actions.some((action, index) =>
-    actions.slice(index + 1).some((other) => shortcutsConflict(action, other)),
-  );
+  return conflictPairs(actions).size > 0;
 }
 
-/** 적용 영역 이름은 명령 레지스트리와 같은 구분을 사용한다. */
+/** 충돌하는 두 동작의 쌍을 열쇠(두 id 와 정규화한 키)로 모은다. 같은 두 동작이 다른 키로 겹치면 다른 충돌이다 */
+function conflictPairs(actions: readonly Action[]): Set<string> {
+  const pairs = new Set<string>();
+  actions.forEach((action, index) => {
+    for (const other of actions.slice(index + 1)) {
+      if (shortcutsConflict(action, other)) {
+        const ids = [action.id, other.id].sort().join(' ');
+        pairs.add(`${ids} ${normalizeShortcut(action.shortcut ?? '')}`);
+      }
+    }
+  });
+  return pairs;
+}
+
+/**
+ * 이번 편집으로 새로 생긴 충돌이 있는지 (S5 — 이것만 저장을 막는다). 이미 저장된 재지정과 새 기본값이 겹친 충돌(이어받은
+ * 충돌)은 경고로만 보인다 — 사용자가 만들지 않은 충돌 때문에 언어 같은 일반 설정이나 다른 단축키를 저장하지 못하는 일이
+ * 없게 한다. 겹친 키는 실행할 때 사용자 키가 먼저다 (`matchingAction`)
+ */
+export function hasNewShortcutConflicts(
+  actions: readonly Action[],
+  saved: Record<string, string | null>,
+  draft: Record<string, string | null>,
+): boolean {
+  const inherited = conflictPairs(draftActions(actions, saved));
+  return [...conflictPairs(draftActions(actions, draft))].some((pair) => !inherited.has(pair));
+}
+
+/** 적용 영역 이름 (명령 레지스트리의 영역과 하나씩 맞춘다 — 영역을 더하면 여기서 타입 오류가 난다, R6) */
+const SCOPE_LABEL: Readonly<Record<CommandScope, () => string>> = {
+  global: () => S.shortcuts.scopeGlobal,
+  project: () => S.shortcuts.scopeProject,
+  log: () => S.shortcuts.scopeLog,
+  files: () => S.shortcuts.scopeFiles,
+  diff: () => S.shortcuts.scopeDiff,
+  commit: () => S.shortcuts.scopeCommit,
+  branch: () => S.shortcuts.scopeBranch,
+  editor: () => S.shortcuts.scopeEditor,
+};
+
+/** 동작의 적용 영역 이름. 영역이 없으면 앱 전체다 */
 function scopeLabel(scope: Action['scope']): string {
-  const t = S.shortcuts;
-  switch (scope) {
-    case 'log':
-      return t.scopeLog;
-    case 'files':
-      return t.scopeFiles;
-    case 'diff':
-      return t.scopeDiff;
-    case 'commit':
-      return t.scopeCommit;
-    case 'branch':
-      return t.scopeBranch;
-    case 'editor':
-      return t.scopeEditor;
-    default:
-      return t.scopeGlobal;
-  }
+  return SCOPE_LABEL[scope ?? 'global']();
+}
+
+/** 기본 키의 출처 이름. 기본 키가 없는 동작은 출처를 보이지 않는다 */
+function originLabel(origin: Action['origin']): string | null {
+  return origin === 'intellij' ? 'IntelliJ' : origin === 'mgit' ? 'mGit' : null;
 }
 
 /** 통합 설정 안의 단축키 편집기. 명시적으로 기록 중인 단추만 키를 받아 초안을 바꾼다. */
@@ -110,6 +145,7 @@ export function ShortcutSettings({
                     (other) => other.id !== action.id && shortcutsConflict(action, other),
                   );
                   const capturing = recording === action.id;
+                  const origin = originLabel(action.origin);
                   return (
                     <li
                       key={action.id}
@@ -119,8 +155,7 @@ export function ShortcutSettings({
                       <div className={styles.description}>
                         <span className={styles.name}>{action.title}</span>
                         <small className={styles.hint}>
-                          {scopeLabel(action.scope)} ·{' '}
-                          {action.origin === 'intellij' ? 'IntelliJ' : 'mGit'} ·{' '}
+                          {scopeLabel(action.scope)} · {origin ? `${origin} · ` : ''}
                           {draft[action.id] === null
                             ? t.disabled
                             : overridden
@@ -150,7 +185,8 @@ export function ShortcutSettings({
                           }
                           event.preventDefault();
                           event.stopPropagation();
-                          if (event.key === 'Escape') {
+                          // 맨 Esc 는 기록 취소, 수정키가 붙은 Esc(⇧Esc 등)는 키로 기록한다
+                          if (isPlainEscape(event)) {
                             setRecording(null);
                             return;
                           }

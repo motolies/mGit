@@ -8,7 +8,12 @@ import { useModal } from '../../components/use-modal';
 import { useAppStore } from '../../store';
 import { getEditorPreferences, setEditorPreferences } from '../../store/editor-preferences';
 import type { LanguagePreference } from '../../store/language';
-import { draftActions, hasShortcutConflicts, ShortcutSettings } from './ShortcutsDialog';
+import {
+  draftActions,
+  hasNewShortcutConflicts,
+  hasShortcutConflicts,
+  ShortcutSettings,
+} from './ShortcutsDialog';
 import styles from './ShortcutsDialog.module.css';
 
 /** git·ssh 자격 증명 입력 (AU-01·03). "키체인에 저장" 을 켜면 다음부터 묻지 않는다 */
@@ -263,11 +268,14 @@ function SettingsForm({
   const [values, setValues] = useState<Record<string, string | boolean>>(() =>
     Object.fromEntries(fields.map((field) => [field.key, field.initial ?? ''])),
   );
-  const conflicts = hasShortcutConflicts(draftActions(actions, draft));
+  // 단축키 충돌 (S5): 이번 편집으로 새로 생긴 충돌만 저장을 막고, 저장된 재지정과 새 기본값이 겹친 충돌은 경고만 한다.
+  // 그래서 이어받은 충돌이 언어 같은 일반 설정의 저장을 막지 않는다
+  const blocking = hasNewShortcutConflicts(actions, overrides, draft);
+  const inherited = !blocking && hasShortcutConflicts(draftActions(actions, draft));
 
   /** 일반 설정 저장 후 단축키를 반영하고, 언어 변경은 창을 닫은 뒤 적용한다. */
   const submit = async () => {
-    if (saving || conflicts) return;
+    if (saving || blocking) return;
     const width = Number(str(values, 'printWidth'));
     if (!Number.isInteger(width) || width < 40 || width > 1000) {
       setError(S.fileEditor.printWidth);
@@ -413,9 +421,13 @@ function SettingsForm({
             active={page === 'shortcuts'}
           />
         </div>
-        {conflicts ? (
+        {blocking ? (
           <p role="status" className={styles.error}>
             {S.shortcuts.saveConflict}
+          </p>
+        ) : inherited ? (
+          <p role="status" className={styles.hint}>
+            {S.shortcuts.inheritedConflict}
           </p>
         ) : null}
         {error ? (
@@ -427,7 +439,7 @@ function SettingsForm({
           <Button onClick={() => setOpen(false)} disabled={saving}>
             {S.confirm.cancel}
           </Button>
-          <Button type="submit" variant="primary" disabled={saving || conflicts}>
+          <Button type="submit" variant="primary" disabled={saving || blocking}>
             {S.settings.save}
           </Button>
         </footer>

@@ -57,7 +57,7 @@ function WorkTreeSummary() {
 /**
  * 저장소 탭 Git 도구 창 로그 탭의 오른쪽 칸 (CD-09): 범위를 골랐으면 범위 상세, commit 을 골랐으면 commit 상세(부모·자식
  * 이동·서명·파일 메뉴·포함 branch), 아무것도 안 골랐으면 작업 트리 변경 요약. 스태시 상세는 그리지 않는다 — W23 에서
- * Commit 도구 창의 Stash 탭으로 옮겼고 로그의 선택과 독립이다. 영역 이름은 `git-detail` (⌘3)
+ * Commit 도구 창의 Stash 탭으로 옮겼고 로그의 선택과 독립이다. 영역 이름은 `git-detail` ("포커스: Git 로그 상세" — 기본 키 없음)
  */
 function RepoDetailPane() {
   const s = useSession((st) => ({

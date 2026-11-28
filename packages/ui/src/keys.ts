@@ -21,6 +21,14 @@ export function isImeKey(e: KeyLike): boolean {
   return native.isComposing === true || native.keyCode === 229;
 }
 
+/**
+ * 수정키 없는 맨 Esc 인지. 화면 안의 Esc 처리기(찾기 줄·필터 칸·트리·diff 등)는 이것만 먹는다 — 수정키가 붙은 Esc
+ * (⇧Esc = 활성 도구 창 숨기기 등)는 앱 단축키 몫이라 막지 않고 흘려보낸다 (R5)
+ */
+export function isPlainEscape(e: KeyLike): boolean {
+  return e.key === 'Escape' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey;
+}
+
 /** macOS(·iOS) 웹뷰인지. 단축키 판정·표기와 OS 별 문구("Finder 에서 보기")가 함께 쓴다 */
 export function isMac(): boolean {
   return typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform ?? '');
@@ -120,25 +128,30 @@ export function matchShortcut(e: KeyLike, shortcut: string): boolean {
   return wanted !== null && wanted === eventShortcut(e);
 }
 
-/** 공통 정규형을 OS에 맞춰 표시한다. */
+/** 공통 정규형을 OS에 맞춰 표시한다. Esc 는 짧게 적는다 (macOS `⇧Esc`, 그 밖 `Shift+Esc`) */
 export function formatShortcut(shortcut: string): string {
   const parts = (normalizeShortcut(shortcut) ?? shortcut).split('+');
   const key = parts.pop() ?? '';
   const label =
     key === 'plus'
       ? '+'
-      : key.length === 1
-        ? key.toUpperCase()
-        : key.charAt(0).toUpperCase() + key.slice(1);
+      : key === 'escape'
+        ? 'Esc'
+        : key.length === 1
+          ? key.toUpperCase()
+          : key.charAt(0).toUpperCase() + key.slice(1);
   const map: Record<string, string> = isMac()
     ? { ctrl: '⌃', command: '⌘', alt: '⌥', shift: '⇧' }
     : { ctrl: 'Ctrl', command: 'Command', alt: 'Alt', shift: 'Shift' };
   return [...parts.map((p) => map[p] ?? p), label].join(isMac() ? '' : '+');
 }
 
-/** 기록 중에만 호출한다. 일반 탐색키·취소키·IME와 단독 문자는 재지정하지 않는다. */
+/**
+ * 기록 중에만 호출한다. 일반 탐색키·취소키·IME와 단독 문자는 재지정하지 않는다. 맨 Esc 는 기록 취소라 키가 되지 않고,
+ * 수정키가 붙은 Esc(⇧Esc 등)는 기록한다
+ */
 export function shortcutFromEvent(e: KeyLike): string | null {
-  if (isImeKey(e) || ['tab', 'escape'].includes(e.key.toLowerCase())) return null;
+  if (isImeKey(e) || e.key.toLowerCase() === 'tab' || isPlainEscape(e)) return null;
   if (
     !e.metaKey &&
     !e.ctrlKey &&

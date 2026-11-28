@@ -167,6 +167,7 @@ export function HomeScreen() {
         </select>
         <input
           ref={searchRef}
+          data-home-search
           aria-label={S.home.search}
           className={styles.search}
           placeholder={S.home.search}

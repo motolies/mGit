@@ -1,10 +1,31 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { formatShortcut, isMac, matchShortcut, S } from '@mgit/ui';
+import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ActionContext, buildActions, focusPanel } from '../actions';
-import { shortcutsConflict } from '../command-keymap';
-import type { DockState, TabKind } from '../store/app-store';
+import { DEFAULT_KEYMAP, defaultOrigin, shortcutsConflict } from '../command-keymap';
+import { captureCommandTarget } from '../command-registry';
+import { useCommandShortcut } from '../components/use-command-shortcut';
+import { handleGlobalKey } from '../global-keys';
+import { useAppStore } from '../store';
+import type { DockState, LeftTool, TabKind, ToolSlot } from '../store/app-store';
+import { notifyHub } from '../store/notify';
 
-/** 최소 컨텍스트. 탭 종류를 주지 않으면 세션이 있을 때 저장소 탭, 없으면 탭 없음이다 */
+/** 시험 동안 OS 를 바꾼다 (`isMac()` 은 `navigator.platform` 을 읽는다 — jsdom 은 macOS 가 아니다, S1) */
+function onOs(mac: boolean): void {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue(mac ? 'MacIntel' : 'Win32');
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/**
+ * 최소 컨텍스트. 탭 종류를 주지 않으면 세션이 있을 때 저장소 탭, 없으면 탭 없음이다. 왼쪽 도구 창은 Project 가 열려
+ * 있고, 마지막 활성 도구 창 기록은 없다 (앱을 막 켠 상태)
+ */
 function ctx(
   partial: {
     active?: number | null;
@@ -12,6 +33,8 @@ function ctx(
     tabKind?: TabKind | null;
     dock?: Partial<DockState>;
     overrides?: Record<string, string | null>;
+    leftTool?: LeftTool | null;
+    lastToolSlot?: ToolSlot | null;
   } = {},
 ): ActionContext {
   const app = {
@@ -22,6 +45,8 @@ function ctx(
     theme: 'system',
     shortcutOverrides: partial.overrides ?? {},
     dock: { tool: null, maximized: false, gitTab: 'console', ...partial.dock },
+    leftTool: partial.leftTool === undefined ? 'project' : partial.leftTool,
+    lastToolSlot: partial.lastToolSlot ?? null,
     setLeftTool: vi.fn(),
     openRepository: vi.fn(async () => {}),
     requestCloseSession: vi.fn(async () => {}),
@@ -427,7 +452,7 @@ describe('아래 도구 창 동작 (WS-03)', () => {
     expect(c.app.setDockMaximized).toHaveBeenCalledWith(false);
   });
 
-  it('⌘J·⌘⇧J 는 단축키가 그대로이고 도구 창 토글을 부른다', () => {
+  it('⌘J·⌥F12 는 기본 키가 그대로이고, 숨겨진 도구 창을 열 때 그 도구 창을 보인다', () => {
     const c = ctx();
     const actions = byId(c);
     expect(actions['view.log']?.shortcut).toBe('mod+j');
@@ -436,19 +461,19 @@ describe('아래 도구 창 동작 (WS-03)', () => {
     expect(c.app.toggleDock).toHaveBeenLastCalledWith('git', 'console');
     actions['view.terminal']?.run();
     expect(c.app.toggleDock).toHaveBeenLastCalledWith('terminal');
-    // 숨겨져 있어도 켜져 있다 (여는 동작이기도 하므로)
+    // 숨겨져 있어도 켜져 있다 (여는 동작이기도 하므로). 둘 다 터미널 밖의 셸 키가 아니다
     expect(actions['view.log']?.enabled).toBe(true);
     expect(actions['view.terminal']?.enabled).toBe(true);
   });
 
-  it("최대화·숨기기는 도구 창이 보일 때만 켜지고 기본 단축키는 ⌘⇧' 와 ⇧Esc 다", () => {
-    const hidden = byId(ctx());
+  it("최대화는 도구 창이 보일 때만, ⇧Esc 는 숨길 활성 도구 창이 있을 때만 켜지고 기본 단축키는 ⌘⇧' 와 ⇧Esc 다", () => {
+    const hidden = byId(ctx({ lastToolSlot: 'dock' }));
     expect(hidden['view.dockMaximize']?.shortcut).toBe("mod+shift+'");
     expect(hidden['view.dockHide']?.shortcut).toBe('shift+escape');
     expect(hidden['view.dockMaximize']?.enabled).toBe(false);
     expect(hidden['view.dockHide']?.enabled).toBe(false);
 
-    const c = ctx({ dock: { tool: 'terminal' } });
+    const c = ctx({ dock: { tool: 'terminal' }, lastToolSlot: 'dock' });
     const shown = byId(c);
     expect(shown['view.dockMaximize']?.enabled).toBe(true);
     expect(shown['view.dockHide']?.enabled).toBe(true);
@@ -456,9 +481,11 @@ describe('아래 도구 창 동작 (WS-03)', () => {
     expect(c.app.toggleDockMaximized).toHaveBeenCalledTimes(1);
     shown['view.dockHide']?.run();
     expect(c.app.hideDock).toHaveBeenCalledTimes(1);
+    // 보여도 활성 도구 창 기록이 없고 포커스가 도구 창 밖이면 숨길 것이 없다 (IntelliJ 엄격)
+    expect(byId(ctx({ dock: { tool: 'terminal' } }))['view.dockHide']?.enabled).toBe(false);
   });
 
-  it('저장소 탭도 폴더 탭과 같다 (W21): 위쪽 영역(⌘1·⌘2)은 최대화를 풀고, 아래 도구 창 안의 로그·상세(⌘9·⌘3)는 로그 탭을 보일 뿐 최대화를 건드리지 않는다', () => {
+  it('저장소 탭도 폴더 탭과 같다 (W21): 위쪽 영역(⌘1·⌘2)은 최대화를 풀고, 아래 도구 창 안의 로그·상세(⌘9·상세 칸 이동)는 로그 탭을 보일 뿐 최대화를 건드리지 않는다', () => {
     const c = ctx({
       active: 2,
       session: {},
@@ -483,13 +510,14 @@ describe('아래 도구 창 동작 (WS-03)', () => {
 
   it('최대화·숨기기는 화면에 그리는 상태를 따른다: 로그 탭은 저장소 탭에서도 보이고(W21), 탭이 없을 때(홈)만 가려진다', () => {
     const log = { tool: 'git', gitTab: 'log' } as const;
-    const repo = byId(ctx({ active: 2, session: {}, dock: log }));
+    const last = { lastToolSlot: 'dock' } as const;
+    const repo = byId(ctx({ active: 2, session: {}, dock: log, ...last }));
     expect(repo['view.dockMaximize']?.enabled).toBe(true);
     expect(repo['view.dockHide']?.enabled).toBe(true);
-    const folder = byId(ctx({ active: 2, tabKind: 'folder', dock: log }));
+    const folder = byId(ctx({ active: 2, tabKind: 'folder', dock: log, ...last }));
     expect(folder['view.dockMaximize']?.enabled).toBe(true);
     expect(folder['view.dockHide']?.enabled).toBe(true);
-    const home = byId(ctx({ dock: log }));
+    const home = byId(ctx({ dock: log, ...last }));
     expect(home['view.dockMaximize']?.enabled).toBe(false);
     expect(home['view.dockHide']?.enabled).toBe(false);
   });
@@ -527,20 +555,26 @@ describe('영역 포커스 동작 (5.7절)', () => {
     document.body.innerHTML = '';
   });
 
-  it('기본 키: ⌘1 Project, ⌘2 에디터, ⌘3 상세, ⌘9 로그 (id 는 그대로)', () => {
-    const actions = byId(ctx());
-    expect(actions['view.focusSidebar']?.shortcut).toBe(isMac() ? 'mod+1' : 'alt+1');
-    expect(actions['view.focusEditor']?.shortcut).toBe('mod+2');
-    expect(actions['view.focusDetail']?.shortcut).toBe('mod+3');
-    expect(actions['view.focusGraph']?.shortcut).toBe(isMac() ? 'mod+9' : 'alt+9');
-    // 같은 기본 키를 쓰는 동작이 둘이면 뒤의 것이 죽는다
-    const configured = buildActions(ctx());
-    for (const [index, action] of configured.entries()) {
-      expect(
-        configured.slice(index + 1).filter((other) => shortcutsConflict(action, other)),
-      ).toEqual([]);
-    }
-  });
+  it.each([true, false])(
+    '기본 키 (mac=%s): ⌘1/Alt+1 Project, ⌘2/Alt+2 에디터, ⌘9/Alt+9 로그, 상세 칸은 키 없음 (id 는 그대로)',
+    (mac) => {
+      onOs(mac);
+      const actions = byId(ctx());
+      expect(actions['view.focusSidebar']?.shortcut).toBe(mac ? 'mod+1' : 'alt+1');
+      expect(actions['view.focusEditor']?.shortcut).toBe(mac ? 'mod+2' : 'alt+2');
+      expect(actions['view.focusDetail']?.shortcut).toBeUndefined();
+      expect(actions['view.focusGraph']?.shortcut).toBe(mac ? 'mod+9' : 'alt+9');
+      expect(actions['view.toolCommit']?.shortcut).toBe(mac ? 'mod+0' : 'alt+0');
+      // 같은 기본 키를 쓰는 동작이 둘이면 뒤의 것이 죽는다 (두 OS 모두 없어야 한다)
+      const configured = buildActions(ctx());
+      for (const [index, action] of configured.entries()) {
+        expect(
+          configured.slice(index + 1).filter((other) => shortcutsConflict(action, other)),
+          action.id,
+        ).toEqual([]);
+      }
+    },
+  );
 
   it('사용자가 재지정한 키는 기본 키가 바뀌어도 그대로 적용된다', () => {
     const actions = byId(
@@ -649,23 +683,26 @@ describe('영역 포커스 동작 (5.7절)', () => {
     ['숨겨져 있으면 로그 탭을 연다', { tool: null, gitTab: 'log' }, true],
     ['콘솔 탭이면 로그 탭으로 바꾼다', { tool: 'git', gitTab: 'console' }, true],
     ['로그 탭이 이미 보이면 그대로 둔다', { tool: 'git', gitTab: 'log' }, false],
-  ])('폴더 탭의 ⌘3: %s. 상세 칸(변경 파일 트리)에 포커스를 준다', (_name, dock, opens) => {
-    vi.useFakeTimers();
-    panels('editor', 'git-log*', 'git-detail*');
-    const c = ctx({ active: 2, tabKind: 'folder', dock });
-    byId(c)['view.focusDetail']?.run();
-    if (opens) {
-      expect(c.app.toggleDock).toHaveBeenCalledWith('git', 'log');
-    } else {
-      expect(c.app.toggleDock).not.toHaveBeenCalled();
-    }
-    // 상세는 아래 도구 창 안에 있으므로 최대화를 풀지 않는다
-    expect(c.app.setDockMaximized).not.toHaveBeenCalled();
-    vi.runAllTimers();
-    expect(focused()).toBe('git-detail>inner');
-  });
+  ])(
+    '폴더 탭의 상세 칸 이동(기본 키 없음): %s. 상세 칸(변경 파일 트리)에 포커스를 준다',
+    (_name, dock, opens) => {
+      vi.useFakeTimers();
+      panels('editor', 'git-log*', 'git-detail*');
+      const c = ctx({ active: 2, tabKind: 'folder', dock });
+      byId(c)['view.focusDetail']?.run();
+      if (opens) {
+        expect(c.app.toggleDock).toHaveBeenCalledWith('git', 'log');
+      } else {
+        expect(c.app.toggleDock).not.toHaveBeenCalled();
+      }
+      // 상세는 아래 도구 창 안에 있으므로 최대화를 풀지 않는다
+      expect(c.app.setDockMaximized).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(focused()).toBe('git-detail>inner');
+    },
+  );
 
-  it('저장소 탭의 ⌘1·⌘0·⌘2·⌘9·⌘3 은 폴더 탭과 같은 영역(Project·Commit·에디터·로그·상세)으로 간다 (W21)', () => {
+  it('저장소 탭의 ⌘1·⌘0·⌘2·⌘9·상세 칸 이동은 폴더 탭과 같은 영역(Project·Commit·에디터·로그·상세)으로 간다 (W21)', () => {
     vi.useFakeTimers();
     panels('project*', 'commit*', 'editor', 'git-log*', 'git-detail*');
     const c = ctx({ active: 2, session: {}, dock: { tool: null, gitTab: 'log' } });
@@ -776,10 +813,11 @@ describe('matchShortcut', () => {
     );
   });
 
-  it('새 단축키도 화면 표기로 바뀐다', () => {
-    const mac = /Mac|iPhone|iPad/.test(navigator.platform ?? '');
+  it.each([true, false])('새 단축키도 화면 표기로 바뀐다, Esc 는 짧게 (mac=%s, AC-8)', (mac) => {
+    onOs(mac);
     expect(formatShortcut("mod+shift+'")).toBe(mac ? "⌘⇧'" : "Ctrl+Shift+'");
-    expect(formatShortcut('shift+escape')).toBe(mac ? '⇧Escape' : 'Shift+Escape');
+    expect(formatShortcut('shift+escape')).toBe(mac ? '⇧Esc' : 'Shift+Esc');
+    expect(formatShortcut('alt+2')).toBe(mac ? '⌥2' : 'Alt+2');
   });
 });
 
@@ -889,16 +927,19 @@ describe('⌘F·⌘⇧G 의 탭 종류별 뜻 (5.7절, W17)', () => {
   });
 });
 
-describe('팔레트·단축키 대화상자의 제목 정리 (W27) — 동작 id·순서·기본 키는 그대로', () => {
-  /** 모든 동작의 기본 키 (사용자 재지정이 이 id 로 저장된다 — 바뀌면 안 된다, WS-20) */
-  const DEFAULT_KEYS: Record<string, string | undefined> = {
+/**
+ * 이번 정리 전의 기본 키 (OS별, 지금 화면에서 실제로 쓰던 값). 사용자 재지정이 이 id 로 저장돼 있어 id 는 바뀌면 안 되고,
+ * 값은 `CHANGED` 에 적은 것만 바뀐다 (WS-20, R7)
+ */
+function beforeKeys(mac: boolean): Record<string, string> {
+  return {
     'app.palette': 'mod+shift+a',
     'commit.prepare': 'mod+k',
     'commit.execute': 'mod+enter',
     'log.reword': 'f2',
     'log.copyHash': 'mod+c',
-    'log.searchNext': isMac() ? 'mod+g' : 'f3',
-    'log.searchPrevious': isMac() ? 'mod+shift+g' : 'shift+f3',
+    'log.searchNext': mac ? 'mod+g' : 'f3',
+    'log.searchPrevious': mac ? 'mod+shift+g' : 'shift+f3',
     'file.showDiff': 'mod+d',
     'diff.nextHunk': 'f7',
     'diff.previousHunk': 'shift+f7',
@@ -912,23 +953,52 @@ describe('팔레트·단축키 대화상자의 제목 정리 (W27) — 동작 id
     'sync.push': 'mod+shift+k',
     'view.search': 'mod+f',
     'view.terminal': 'alt+f12',
-    'view.focusSidebar': isMac() ? 'mod+1' : 'alt+1',
-    'view.focusGraph': isMac() ? 'mod+9' : 'alt+9',
+    'view.focusSidebar': mac ? 'mod+1' : 'alt+1',
+    'view.focusGraph': mac ? 'mod+9' : 'alt+9',
     'view.focusDetail': 'mod+3',
     'branch.quickSwitch': 'mod+b',
     'branch.stash': 'mod+shift+s',
     'view.log': 'mod+j',
     'external.editor': 'mod+shift+e',
     'external.terminal': 'mod+shift+t',
-    'app.settings': isMac() ? 'mod+,' : 'ctrl+alt+s',
+    'app.settings': mac ? 'mod+,' : 'ctrl+alt+s',
     'edit.undo': 'mod+z',
     'edit.redo': 'mod+shift+z',
     'view.dockMaximize': "mod+shift+'",
     'view.dockHide': 'shift+escape',
     'view.focusEditor': 'mod+2',
-    'view.toolCommit': isMac() ? 'mod+0' : 'alt+0',
+    'view.toolCommit': mac ? 'mod+0' : 'alt+0',
+    'workspace.quickOpen': 'mod+p',
+    'workspace.recentFiles': 'mod+e',
+    'workspace.searchContent': 'mod+alt+f',
+    'editor.format': 'mod+alt+l',
+    'editor.zoomIn': 'mod+=',
+    'editor.zoomOut': 'mod+-',
+    'project.newFile': 'mod+n',
+    'project.newFolder': 'mod+shift+n',
+    'project.rename': 'f2',
+    'project.copy': 'mod+c',
+    'project.cut': 'mod+x',
+    'project.paste': 'mod+v',
+    'project.trash': mac ? 'mod+backspace' : 'delete',
   };
+}
 
+/** 이번에 바꾸기로 한 기본 키 (undefined = 해제): ⌘3 해제(D3), Windows·Linux 편집기 키 Alt+2(D6) */
+function changedKeys(mac: boolean): Record<string, string | undefined> {
+  return mac
+    ? { 'view.focusDetail': undefined }
+    : { 'view.focusDetail': undefined, 'view.focusEditor': 'alt+2' };
+}
+
+/** 기본 키가 있는 동작만 id → 키 */
+function keysOf(list: readonly { id: string; shortcut?: string }[]): Record<string, string> {
+  return Object.fromEntries(
+    list.filter((a) => a.shortcut !== undefined).map((a) => [a.id, a.shortcut as string]),
+  );
+}
+
+describe('팔레트·단축키 대화상자의 제목 정리 (W27) — 동작 id·순서는 그대로', () => {
   it('W20~W26 으로 뜻이 바뀐 동작의 제목이 지금 동작을 말한다', () => {
     const titles = Object.fromEntries(
       buildActions(ctx({ active: 2, session: {} })).map((a) => [a.id, a.title]),
@@ -942,7 +1012,7 @@ describe('팔레트·단축키 대화상자의 제목 정리 (W27) — 동작 id
     }).toEqual({
       graphFilter: '포커스: 로그 필터',
       focusSidebar: '프로젝트 도구 창',
-      focusGraph: '포커스: Git 로그',
+      focusGraph: 'Git 도구 창',
       focusDetail: '포커스: Git 로그 상세',
       log: 'Git 콘솔 열기/닫기',
     });
@@ -950,29 +1020,419 @@ describe('팔레트·단축키 대화상자의 제목 정리 (W27) — 동작 id
     expect(titles['view.search']).toBe(S.actions.search);
     expect(titles['view.toolCommit']).toBe('커밋 도구 창');
     expect(titles['view.focusEditor']).toBe('포커스: 편집기');
+    // ⇧Esc 는 왼쪽·아래를 가리지 않는다
+    expect(titles['view.dockHide']).toBe('활성 도구 창 숨기기');
   });
 
-  it('동작 id·순서와 모든 기본 키가 그대로다', () => {
+  it('동작 id·순서가 그대로다 (재지정은 id 로 저장된다)', () => {
     const list = buildActions(ctx({ active: 2, session: {} }));
     expect(list.map((a) => a.id).slice(0, LEGACY_IDS.length)).toEqual(LEGACY_IDS);
-    const keys = Object.fromEntries(
-      list.filter((a) => a.shortcut !== undefined).map((a) => [a.id, a.shortcut]),
-    );
-    expect(keys).toEqual({
-      ...DEFAULT_KEYS,
-      'workspace.quickOpen': 'mod+p',
-      'workspace.recentFiles': 'mod+e',
-      'workspace.searchContent': 'mod+alt+f',
-      'editor.format': 'mod+alt+l',
-      'editor.zoomIn': 'mod+=',
-      'editor.zoomOut': 'mod+-',
-      'project.newFile': 'mod+n',
-      'project.newFolder': 'mod+shift+n',
-      'project.rename': 'f2',
-      'project.copy': 'mod+c',
-      'project.cut': 'mod+x',
-      'project.paste': 'mod+v',
-      'project.trash': isMac() ? 'mod+backspace' : 'delete',
+  });
+});
+
+describe('기본 키의 출처는 전수 표 하나다 (R1·R7, AC-3·AC-6)', () => {
+  it.each([true, false])('두 OS 기본 키 표는 바꾸기로 한 항목만 다르다 (mac=%s)', (mac) => {
+    onOs(mac);
+    const keys = keysOf(buildActions(ctx({ active: 2, session: {} })));
+    const expected: Record<string, string> = { ...beforeKeys(mac) };
+    for (const [id, key] of Object.entries(changedKeys(mac))) {
+      if (key === undefined) delete expected[id];
+      else expected[id] = key;
+    }
+    expect(keys).toEqual(expected);
+    // 달라진 id 는 바꾸기로 한 것뿐이다
+    const before = beforeKeys(mac);
+    const differs = [...new Set([...Object.keys(before), ...Object.keys(keys)])]
+      .filter((id) => before[id] !== keys[id])
+      .sort();
+    expect(differs).toEqual(Object.keys(changedKeys(mac)).sort());
+  });
+
+  it('레지스트리의 id 집합과 전수 표의 id 집합이 같다', () => {
+    const ids = buildActions(ctx({ active: 2, session: {} })).map((a) => a.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect([...ids].sort()).toEqual(Object.keys(DEFAULT_KEYMAP).sort());
+  });
+
+  it.each([true, false])(
+    '상세 칸 이동은 두 OS 모두 기본 키가 없고 팔레트에는 있으며, 재지정한 키는 유지된다 (mac=%s, AC-3)',
+    (mac) => {
+      onOs(mac);
+      const list = buildActions(ctx({ active: 2, session: {} }));
+      const detail = list.find((a) => a.id === 'view.focusDetail');
+      expect(detail?.shortcut).toBeUndefined();
+      expect(detail?.defaultShortcut).toBeUndefined();
+      expect(detail?.enabled).toBe(true);
+      expect(detail?.title).toBe(S.actions.focusDetail);
+      // 재지정은 id 로 저장돼 있으므로 기본 키를 없애도 그대로 쓴다
+      const custom = buildActions(
+        ctx({ active: 2, session: {}, overrides: { 'view.focusDetail': 'mod+3' } }),
+      ).find((a) => a.id === 'view.focusDetail');
+      expect(custom?.shortcut).toBe('mod+3');
+      expect(custom?.customized).toBe(true);
+    },
+  );
+
+  it("출처는 표의 값이다: 키가 없으면 출처가 없고, F2 이름 바꾸기는 mGit, ⇧Esc·⌘⇧' 는 IntelliJ", () => {
+    const byId = Object.fromEntries(buildActions(ctx()).map((a) => [a.id, a]));
+    expect(byId['project.rename']?.origin).toBe('mgit');
+    expect(byId['view.dockHide']?.origin).toBe('intellij');
+    expect(byId['view.dockMaximize']?.origin).toBe('intellij');
+    expect(byId['view.focusSidebar']?.origin).toBe('intellij');
+    expect(byId['view.focusEditor']?.origin).toBe('mgit');
+    for (const id of ['view.focusDetail', 'view.graphFilter', 'branch.create', 'repo.clone']) {
+      expect(byId[id]?.origin, id).toBeUndefined();
+      expect(defaultOrigin(id), id).toBeUndefined();
+    }
+  });
+
+  it.each([true, false])(
+    '화면 훅(툴팁·메뉴)과 동작 목록이 모든 id 에서 같은 키를 낸다 (mac=%s)',
+    (mac) => {
+      onOs(mac);
+      const overrides = { 'view.refresh': 'f5', 'view.focusEditor': null, 'log.reword': 'f6' };
+      useAppStore.setState({ shortcutOverrides: overrides });
+      try {
+        const list = buildActions(ctx({ active: 2, session: {}, overrides }));
+        const { result } = renderHook(() => list.map((a) => useCommandShortcut(a.id)));
+        expect(result.current).toEqual(list.map((a) => a.shortcut));
+      } finally {
+        useAppStore.setState({ shortcutOverrides: {} });
+      }
+    },
+  );
+
+  it('동작 정의(actions.ts)에는 키 문자열을 두지 않는다', () => {
+    // jsdom 의 URL 은 node 의 파일 경로 변환이 알아보지 못하므로 문자열 경로로 잇는다
+    const here = dirname(fileURLToPath(import.meta.url));
+    const source = readFileSync(join(here, '..', 'actions.ts'), 'utf8');
+    expect(source).not.toMatch(/shortcut: ['"`]/);
+  });
+});
+
+describe('도구 창 키의 활성화 규칙 (D1·D4, AC-2)', () => {
+  /** id → 동작 */
+  const byId = (c: ActionContext) => Object.fromEntries(buildActions(c).map((a) => [a.id, a]));
+
+  /**
+   * 왼쪽 도구 창 하나 + 에디터 + 아래 도구 창(로그·상세 또는 콘솔) + 팔레트. 각 영역 안에 포커스 받을 요소를 둔다
+   */
+  function layout(left: string, dock: 'log' | 'console' = 'log'): void {
+    const area = (name: string) =>
+      `<div tabindex="-1" data-panel="${name}"><div tabindex="0" data-inner="${name}"></div></div>`;
+    document.body.innerHTML = `
+      ${area(left)}
+      ${area('editor')}
+      <section data-dock>${dock === 'log' ? area('git-log') + area('git-detail') : area('git-console')}</section>
+      <div data-command-palette><input data-inner="palette" /></div>`;
+  }
+
+  /** 그 영역 안의 요소에 포커스를 준다 */
+  function focusIn(name: string): void {
+    document.querySelector<HTMLElement>(`[data-inner="${name}"]`)?.focus();
+  }
+
+  /** 지금 포커스가 있는 곳: 안쪽 요소면 `이름>inner` */
+  function focused(): string | null {
+    const el = document.activeElement;
+    return el === document.body ? 'body' : `${el?.getAttribute('data-inner')}>inner`;
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+  it.each<[string, LeftTool, string]>([
+    ['view.focusSidebar', 'project', 'project'],
+    ['view.toolCommit', 'commit', 'commit'],
+    ['view.toolPullRequests', 'pullRequests', 'pull-requests'],
+  ])(
+    '%s: 편집기에서 누르면 열고 포커스를 옮기고, 그 안에서 누르면 닫고 편집기로, 보이지만 포커스가 없으면 포커스만 옮긴다',
+    (id, tool, panel) => {
+      vi.useFakeTimers();
+      layout(panel);
+      const session = { remoteKind: 'github' } as const;
+      // 닫혀 있을 때: 열고 그 자리로
+      const closed = ctx({ active: 2, session, leftTool: null });
+      focusIn('editor');
+      byId(closed)[id]?.run();
+      expect(closed.app.setLeftTool).toHaveBeenLastCalledWith(tool);
+      vi.runAllTimers();
+      expect(focused()).toBe(`${panel}>inner`);
+      // 그 안에서 한 번 더: 왼쪽 자리를 숨기고 편집기로
+      const open = ctx({ active: 2, session, leftTool: tool });
+      byId(open)[id]?.run();
+      expect(open.app.setLeftTool).toHaveBeenLastCalledWith(null);
+      vi.runAllTimers();
+      expect(focused()).toBe('editor>inner');
+      // 보이지만 포커스가 밖이면 숨기지 않고 포커스만 옮긴다
+      const shown = ctx({ active: 2, session, leftTool: tool });
+      byId(shown)[id]?.run();
+      expect(shown.app.setLeftTool).not.toHaveBeenCalledWith(null);
+      vi.runAllTimers();
+      expect(focused()).toBe(`${panel}>inner`);
+    },
+  );
+
+  it('⌘9: 상세 칸에서 누르면 로그로, 로그에서 누르면 아래 도구 창을 숨기고 편집기로 (D5)', () => {
+    vi.useFakeTimers();
+    layout('project');
+    const c = ctx({ active: 2, session: {}, dock: { tool: 'git', gitTab: 'log' } });
+    focusIn('git-detail');
+    byId(c)['view.focusGraph']?.run();
+    vi.runAllTimers();
+    expect(focused()).toBe('git-log>inner');
+    expect(c.app.hideDock).not.toHaveBeenCalled();
+    byId(c)['view.focusGraph']?.run();
+    expect(c.app.hideDock).toHaveBeenCalledTimes(1);
+    vi.runAllTimers();
+    expect(focused()).toBe('editor>inner');
+  });
+
+  it('⌘9: 콘솔 탭이 보일 때 누르면 로그 탭으로 바꾼다 (숨기지 않는다)', () => {
+    vi.useFakeTimers();
+    layout('project', 'console');
+    const c = ctx({ active: 2, session: {}, dock: { tool: 'git', gitTab: 'console' } });
+    focusIn('git-console');
+    byId(c)['view.focusGraph']?.run();
+    expect(c.app.toggleDock).toHaveBeenCalledWith('git', 'log');
+    expect(c.app.hideDock).not.toHaveBeenCalled();
+  });
+
+  it('⌘J: 콘솔이 숨겨져 있으면 열고 그 목록으로, 보이면 포커스만, 콘솔 안이면 숨기고 편집기로', () => {
+    vi.useFakeTimers();
+    layout('project', 'console');
+    const hidden = ctx({ active: 2, session: {}, dock: { tool: null, gitTab: 'log' } });
+    focusIn('editor');
+    byId(hidden)['view.log']?.run();
+    expect(hidden.app.toggleDock).toHaveBeenCalledWith('git', 'console');
+    vi.runAllTimers();
+    expect(focused()).toBe('git-console>inner');
+    // 보이지만 포커스가 밖: 도구 창은 그대로 두고 포커스만
+    const shown = ctx({ active: 2, session: {}, dock: { tool: 'git', gitTab: 'console' } });
+    focusIn('editor');
+    byId(shown)['view.log']?.run();
+    expect(shown.app.toggleDock).not.toHaveBeenCalled();
+    vi.runAllTimers();
+    expect(focused()).toBe('git-console>inner');
+    // 콘솔 안: 숨기고 편집기로
+    byId(shown)['view.log']?.run();
+    expect(shown.app.hideDock).toHaveBeenCalledTimes(1);
+    vi.runAllTimers();
+    expect(focused()).toBe('editor>inner');
+  });
+
+  it('⌥F12 도 같은 공통 규칙이다: 터미널 안이면 숨기고 편집기로', () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `
+      <div tabindex="-1" data-panel="editor"><div tabindex="0" data-inner="editor"></div></div>
+      <section data-dock><div data-terminal><textarea class="xterm-helper-textarea" data-inner="term"></textarea></div></section>`;
+    const c = ctx({ active: 2, session: {}, dock: { tool: 'terminal' } });
+    focusIn('term');
+    byId(c)['view.terminal']?.run();
+    expect(c.app.hideDock).toHaveBeenCalledTimes(1);
+    vi.runAllTimers();
+    expect(focused()).toBe('editor>inner');
+  });
+
+  it('팔레트에서 실행해도 팔레트를 열기 전의 자리로 판정하고, 닫은 뒤 포커스가 body 로 빠지지 않는다 (AC-2·AC-5)', () => {
+    vi.useFakeTimers();
+    layout('project');
+    const c = ctx({ active: 2, session: {}, leftTool: 'project' });
+    focusIn('project');
+    captureCommandTarget();
+    focusIn('palette');
+    byId(c)['view.focusSidebar']?.run();
+    // 팔레트 칸이 아니라 열기 전의 Project 안이었으므로 숨긴다
+    expect(c.app.setLeftTool).toHaveBeenLastCalledWith(null);
+    document.querySelector('[data-command-palette]')?.remove();
+    vi.runAllTimers();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(focused()).toBe('editor>inner');
+  });
+
+  it('도구 창 키는 꺼져 있으면 이유를 보이지 않는다 (조용한 비활성, D8)', () => {
+    const actions = byId(ctx());
+    for (const id of [
+      'view.focusSidebar',
+      'view.toolCommit',
+      'view.focusGraph',
+      'view.toolPullRequests',
+      'view.dockHide',
+    ]) {
+      expect(actions[id]?.enabled, id).toBe(false);
+      expect(actions[id]?.quietWhenDisabled, id).toBe(true);
+      expect(actions[id]?.disabledReason, id).toBeUndefined();
+    }
+    expect(actions['view.log']?.quietWhenDisabled).toBe(true);
+    // 그 밖의 꺼진 동작은 이유가 있다 (매뉴얼의 토스트 설명)
+    expect(actions['view.search']?.disabledReason).toBe(S.shortcuts.notReady);
+  });
+});
+
+describe('⇧Esc = 활성 도구 창 숨기기 (IntelliJ 엄격, D2·AC-1)', () => {
+  /** id → 동작 */
+  const byId = (c: ActionContext) => Object.fromEntries(buildActions(c).map((a) => [a.id, a]));
+
+  /** 왼쪽 도구 창 하나 + 에디터 + 아래 도구 창(로그) + 팔레트 */
+  function layout(left = 'project'): void {
+    const area = (name: string) =>
+      `<div tabindex="-1" data-panel="${name}"><div tabindex="0" data-inner="${name}"></div></div>`;
+    document.body.innerHTML = `${area(left)}${area('editor')}<section data-dock>${area('git-log')}</section>
+      <div data-command-palette><input data-inner="palette" /></div>`;
+  }
+
+  /** 그 영역 안의 요소에 포커스를 준다 */
+  function focusIn(name: string): void {
+    document.querySelector<HTMLElement>(`[data-inner="${name}"]`)?.focus();
+  }
+
+  const shownDock = { tool: 'git', gitTab: 'log' } as const;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+  it.each<[string, LeftTool]>([
+    ['project', 'project'],
+    ['commit', 'commit'],
+    ['pull-requests', 'pullRequests'],
+  ])('왼쪽 도구 창(%s) 안에서 누르면 그 창을 숨기고 포커스를 편집기로 보낸다', (panel, tool) => {
+    vi.useFakeTimers();
+    layout(panel);
+    const c = ctx({
+      active: 2,
+      session: { remoteKind: 'github' },
+      leftTool: tool,
+      dock: shownDock,
     });
+    focusIn(panel);
+    const hide = byId(c)['view.dockHide'];
+    expect(hide?.enabled).toBe(true);
+    hide?.run();
+    expect(c.app.setLeftTool).toHaveBeenCalledWith(null);
+    expect(c.app.hideDock).not.toHaveBeenCalled();
+    vi.runAllTimers();
+    expect(document.activeElement?.getAttribute('data-inner')).toBe('editor');
+  });
+
+  it('아래 도구 창 안에서 누르면 아래 창을 숨긴다 (왼쪽은 그대로)', () => {
+    vi.useFakeTimers();
+    layout();
+    const c = ctx({ active: 2, session: {}, dock: shownDock, lastToolSlot: 'left' });
+    focusIn('git-log');
+    byId(c)['view.dockHide']?.run();
+    expect(c.app.hideDock).toHaveBeenCalledTimes(1);
+    expect(c.app.setLeftTool).not.toHaveBeenCalled();
+    vi.runAllTimers();
+    expect(document.activeElement?.getAttribute('data-inner')).toBe('editor');
+  });
+
+  it.each<[string, ToolSlot | null, LeftTool | null, Partial<DockState>, 'left' | 'dock' | null]>([
+    ['마지막 활성 도구 창이 왼쪽이고 보이면 왼쪽을 숨긴다', 'left', 'project', shownDock, 'left'],
+    ['마지막 활성 도구 창이 아래이고 보이면 아래를 숨긴다', 'dock', 'project', shownDock, 'dock'],
+    ['기록이 없으면 아무것도 하지 않는다', null, 'project', shownDock, null],
+    [
+      '기록한 왼쪽 창이 숨겨져 있으면 (아래가 보여도) 아무것도 하지 않는다',
+      'left',
+      null,
+      shownDock,
+      null,
+    ],
+    [
+      '기록한 아래 창이 숨겨져 있으면 아무것도 하지 않는다',
+      'dock',
+      'project',
+      { tool: null },
+      null,
+    ],
+  ])('편집기에서: %s', (_name, last, leftTool, dock, hides) => {
+    vi.useFakeTimers();
+    layout();
+    const c = ctx({ active: 2, session: {}, leftTool, dock, lastToolSlot: last });
+    focusIn('editor');
+    const hide = byId(c)['view.dockHide'];
+    expect(hide?.enabled).toBe(hides !== null);
+    if (hide?.enabled) hide.run();
+    expect(c.app.setLeftTool).toHaveBeenCalledTimes(hides === 'left' ? 1 : 0);
+    expect(c.app.hideDock).toHaveBeenCalledTimes(hides === 'dock' ? 1 : 0);
+    // 편집기에 있던 포커스는 그대로다
+    vi.runAllTimers();
+    expect(document.activeElement?.getAttribute('data-inner')).toBe('editor');
+  });
+
+  it('포커스가 든 도구 창이 기록보다 먼저다, 활성 여부는 누르는 순간의 포커스로 정한다', () => {
+    layout();
+    const c = ctx({ active: 2, session: {}, dock: shownDock, lastToolSlot: null });
+    const hide = byId(c)['view.dockHide'];
+    focusIn('editor');
+    expect(hide?.enabled).toBe(false);
+    // 같은 동작 객체라도 포커스가 도구 창으로 가면 켜진다 (만든 순간의 값으로 굳지 않는다)
+    focusIn('project');
+    expect(hide?.enabled).toBe(true);
+    const stale = ctx({ active: 2, session: {}, dock: shownDock, lastToolSlot: 'dock' });
+    byId(stale)['view.dockHide']?.run();
+    expect(stale.app.setLeftTool).toHaveBeenCalledWith(null);
+    expect(stale.app.hideDock).not.toHaveBeenCalled();
+  });
+
+  it('팔레트에서 실행하면 팔레트를 열기 전의 도구 창을 숨긴다', () => {
+    vi.useFakeTimers();
+    layout();
+    const c = ctx({ active: 2, session: {}, dock: shownDock });
+    focusIn('git-log');
+    captureCommandTarget();
+    focusIn('palette');
+    const hide = byId(c)['view.dockHide'];
+    expect(hide?.enabled).toBe(true);
+    hide?.run();
+    expect(c.app.hideDock).toHaveBeenCalledTimes(1);
+    document.querySelector('[data-command-palette]')?.remove();
+    vi.runAllTimers();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('숨길 것이 없는 ⇧Esc 는 키만 막는다: 실행·토스트·문서 닫기가 없다 (입력란·터미널 안에서도 같다)', () => {
+    const notify = vi.spyOn(notifyHub, 'notify');
+    document.body.innerHTML = `<input data-inner="field" />
+      <section data-dock><div data-terminal><textarea class="xterm-helper-textarea"></textarea></div></section>`;
+    const c = ctx({ active: 2, session: {} });
+    const actions = buildActions(c);
+    const targets = [
+      document.body,
+      document.querySelector('input') as HTMLElement,
+      document.querySelector('.xterm-helper-textarea') as HTMLElement,
+    ];
+    for (const target of targets) {
+      const closeActiveDoc = vi.fn();
+      const closeSearch = vi.fn();
+      const e = new KeyboardEvent('keydown', { key: 'Escape', shiftKey: true, cancelable: true });
+      Object.defineProperty(e, 'target', { value: target });
+      // 터미널 안이면 포커스도 그 안이다 (포커스가 든 아래 도구 창이 숨길 대상이 된다)
+      if (target !== document.body) target.focus();
+      const inTerminal = target.closest('[data-terminal]') !== null;
+      const ctxFor = inTerminal ? ctx({ active: 2, session: {}, dock: { tool: 'terminal' } }) : c;
+      handleGlobalKey(e, {
+        actions: inTerminal ? buildActions(ctxFor) : actions,
+        openPalette: vi.fn(),
+        searchOpen: true,
+        closeSearch,
+        activeDoc: 'diff',
+        closeActiveDoc,
+      });
+      expect(e.defaultPrevented, target.tagName).toBe(true);
+      expect(closeActiveDoc).not.toHaveBeenCalled();
+      expect(closeSearch).not.toHaveBeenCalled();
+      if (inTerminal) {
+        // 터미널 안에서는 보이는 아래 도구 창(터미널)을 숨긴다
+        expect(ctxFor.app.hideDock).toHaveBeenCalledTimes(1);
+      } else {
+        expect(c.app.hideDock).not.toHaveBeenCalled();
+        expect(c.app.setLeftTool).not.toHaveBeenCalled();
+      }
+    }
+    expect(notify).not.toHaveBeenCalled();
   });
 });

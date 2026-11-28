@@ -50,7 +50,7 @@ interface FilterDropdownProps {
   onOpen?: () => void;
   /** 닫힐 때 한 번 (체크 목록은 여기서 적용한다) */
   onClosed?: () => void;
-  /** 필터 바의 첫 드롭다운인지 (⌘⇧G 가 포커스를 준다) */
+  /** 필터 바의 첫 드롭다운인지 (폴더 탭의 "포커스: 로그 필터" 가 포커스를 준다 — 기본 키 없음) */
   first?: boolean;
   /** 열 때 포커스를 줄 안쪽 요소 */
   initialFocus?: RefObject<HTMLElement | null>;

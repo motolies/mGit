@@ -581,16 +581,16 @@ describe('툴바의 Fetch·Pull·Push (WS-09)', () => {
 
   it('브랜치 트리 세로 툴바의 일괄 대상도 같은 집합이다', async () => {
     await mount();
-    const fetch = () =>
+    const newBranch = () =>
       within(screen.getByRole('toolbar', { name: S.branches.toolbar.label })).getByRole('button', {
-        name: S.branches.toolbar.fetch,
+        name: S.branches.toolbar.newBranch,
       });
-    expect(fetch().getAttribute('title')).toBe(
-      S.folder.batch.withScope(S.branches.toolbar.fetch, S.folder.batch.allRepos(3)),
+    expect(newBranch().getAttribute('title')).toBe(
+      S.folder.batch.withScope(S.branches.toolbar.newBranch, S.folder.batch.allRepos(3)),
     );
     fireEvent.click(row('auth'));
-    expect(fetch().getAttribute('title')).toBe(
-      S.folder.batch.withScope(S.branches.toolbar.fetch, S.folder.batch.selected(1)),
+    expect(newBranch().getAttribute('title')).toBe(
+      S.folder.batch.withScope(S.branches.toolbar.newBranch, S.folder.batch.selected(1)),
     );
   });
 });

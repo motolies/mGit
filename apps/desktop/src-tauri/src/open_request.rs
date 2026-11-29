@@ -7,6 +7,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
 use crate::app_events::{AppEvent, AppEvents};
+use crate::find_window::MAIN;
 
 /// 인자 중 존재하는 경로만 절대 경로로 (상대 경로는 `cwd` 기준). 플래그는 버린다
 pub fn existing_paths<'a>(args: impl Iterator<Item = &'a String>, cwd: &Path) -> Vec<String> {
@@ -42,7 +43,7 @@ pub fn request_open(app: &AppHandle, paths: Vec<String>) {
         app.state::<Arc<AppEvents>>()
             .emit(AppEvent::OpenRequested { paths });
     }
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = app.get_webview_window(MAIN) {
         let _ = w.unminimize();
         let _ = w.set_focus();
     }

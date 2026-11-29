@@ -7,6 +7,7 @@ import {
   type ShortcutOrigin,
 } from './command-keymap';
 import { commandTarget, executeCommand, resolveCommand } from './command-registry';
+import { openFind } from './features/find/find-origin';
 import { projectEditStrings } from './features/project/project-edit-strings';
 import { useSearchPanel } from './features/search/search-state';
 import {
@@ -1076,12 +1077,15 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       run: () => useSearchPanel.getState().open('recent'),
     },
     {
+      // 파일에서 찾기 (IntelliJ 의 Find in Files). 트리에서 고른 폴더·편집기에서 고른 글자로 시작한다 (`openFind`)
       id: 'workspace.searchContent',
-      title: S.workspaceSearch.title,
+      title: S.find.title,
       group: 'view',
       enabled: hasRepo || inFolder,
       input: 'allow',
-      run: () => useSearchPanel.getState().open('content'),
+      run: () => {
+        if (app.activeSessionId !== null) openFind(app.activeSessionId);
+      },
     },
     // 가상 그룹 (MR-13): 새 그룹·이 폴더로 그룹 만들기·그룹 편집. 그룹 열기는 그룹마다의 항목이다 (`groupOpenActions`)
     {

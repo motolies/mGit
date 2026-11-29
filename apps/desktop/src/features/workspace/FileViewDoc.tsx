@@ -65,7 +65,7 @@ function reloadParentDir(tree: FileTreeStore, path: string): void {
  * 감시에 맡긴다(대체 경로는 `confirmSavedStatus`). 내용만 바뀐 저장은 목록이 바뀌지 않으므로 트리 전체를 다시 읽지 않는다 —
  * 그래서 편집기의 Blame·HEAD 원문 재조회도 일어나지 않는다. `full` 이면(줄 끝 통일) 예전처럼 상태·트리 전체를 다시 읽는다
  */
-function afterSave(session: SessionId, path: string, { full = false } = {}): void {
+export function afterSave(session: SessionId, path: string, { full = false } = {}): void {
   void refreshEditedFile(session, path);
   const repoStore = getSessionStore(session);
   const repo = repoStore?.getState();

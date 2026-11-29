@@ -1254,15 +1254,17 @@ async (page) => {
     {
       name: 'replace-preview',
       scene: 'repo',
-      // 사용법 9.3 여러 파일 바꾸기: ⌘⌥F 내용 검색에서 Math.round 를 src/features/cart 경로로 좁혀 찾고 바꿀 내용
+      // 사용법 9.3 여러 파일 바꾸기: ⌘⇧F 찾기 창에서 Math.round 를 src/features/cart 경로로 좁혀 찾고 바꿀 내용
       // roundHalfEven 을 적어 바꾸기… → 여러 파일 바꾸기 미리보기 창 (파일 3개·일치 3개)
       steps: async (page, h) => {
-        await h.press('Meta+Alt+F');
-        await h.visible('input[aria-label="검색어"]');
-        await page.locator('input[aria-label="검색어"]').fill('Math.round');
-        await page.locator('input[aria-label="경로 필터"]').fill('src/features/cart');
-        await h.waitFor(() => document.body.textContent.includes('3개 결과'));
-        await page.locator('input[aria-label="바꿀 내용"]').fill('roundHalfEven');
+        await h.press('Meta+Shift+F');
+        await h.visible('[data-find-window] input[aria-label="찾을 내용"]');
+        await page.locator('[data-find-window] input[aria-label="찾을 내용"]').fill('Math.round');
+        await h.click(h.button('경로 필터', '[data-find-window]'));
+        await page.locator('[data-find-window] input[aria-label="경로 필터"]').fill('src/features/cart');
+        await h.waitFor(() => document.body.textContent.includes('일치 3개'));
+        await h.click(h.button('바꾸기', '[data-find-window]'));
+        await page.locator('[data-find-window] input[aria-label="바꿀 내용"]').fill('roundHalfEven');
         await h.click(h.button('바꾸기…'));
         await h.visible('dialog[open][aria-label="여러 파일 바꾸기"] input[type="checkbox"]');
         await h.afterPaint();

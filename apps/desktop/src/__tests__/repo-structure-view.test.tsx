@@ -618,6 +618,7 @@ function legacyMenuShape() {
     S.projectEdit.cut,
     S.projectEdit.paste,
     S.projectEdit.trash,
+    S.find.inFolder,
   ];
   const result = menuShape().filter((label) => !labels.some((prefix) => label.startsWith(prefix)));
   return result.filter(

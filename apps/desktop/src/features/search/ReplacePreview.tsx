@@ -2,8 +2,8 @@ import type {
   IpcClient,
   ReplaceFilePreview,
   ReplaceOutcome,
-  ReplacePattern,
   ReplacePreview,
+  ReplaceQuery,
   ReplaceUndoOutcome,
   SessionId,
 } from '@mgit/ipc';
@@ -30,12 +30,8 @@ import {
   undoReport,
 } from './replace';
 
-/** 바꾸기 창을 여는 요청: 찾고 바꿀 것과 내용 검색의 범위·경로 필터 */
-export interface ReplaceRequest {
-  pattern: ReplacePattern;
-  pathFilter: string;
-  scope: string;
-}
+/** 바꾸기 창을 여는 요청: 찾고 바꿀 것과 내용 검색의 범위·필터 */
+export type ReplaceRequest = Omit<ReplaceQuery, 'drafts'>;
 
 /** 줄 조각을 그린다: 지워지는 글자는 `<del>`, 들어가는 글자는 `<ins>` */
 function Segments({ parts }: { parts: readonly ReplaceSegment[] }) {
@@ -163,7 +159,7 @@ function draftPaths(session: SessionId, key: string): string[] {
 }
 
 /**
- * 여러 파일 바꾸기 (⌘⌥F 의 바꾸기): 미리보기(파일·일치 체크로 빼기) → 적용 → 결과 요약과 되돌리기. 미리보기는 코어가
+ * 여러 파일 바꾸기 (찾기 창의 바꾸기): 미리보기(파일·일치 체크로 빼기) → 적용 → 결과 요약과 되돌리기. 미리보기는 코어가
  * 검색과 같은 정규식 엔진으로 만들고, 적용은 파일마다 revision 을 다시 확인한다 — 미리본 뒤 바뀐 파일·편집기에 저장하지
  * 않은 변경이 있는 파일은 건너뛰고 사유를 보인다. 적용·되돌리기 뒤에는 열린 편집기를 곧바로 다시 읽는다 (N6)
  */
@@ -237,7 +233,11 @@ export function ReplacePreviewDialog({
     try {
       const done =
         send.length > 0
-          ? await client.workspaceReplaceApply(session, { pattern: request.pattern, files: send })
+          ? await client.workspaceReplaceApply(session, {
+              pattern: request.pattern,
+              replacement: request.replacement,
+              files: send,
+            })
           : [];
       setOutcomes([...done, ...held]);
       void fileEditors.refreshAll();
@@ -282,7 +282,7 @@ export function ReplacePreviewDialog({
         <header className={styles.header}>
           <strong>{S.workspaceSearch.replaceTitle}</strong>
           <code className={styles.pattern}>
-            {request.pattern.text} → {request.pattern.replacement}
+            {request.pattern.text} → {request.replacement}
           </code>
           <Button size="compact" onClick={onClose}>
             {S.workspaceSearch.replaceClose}

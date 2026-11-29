@@ -988,11 +988,17 @@ function beforeKeys(mac: boolean): Record<string, string> {
   };
 }
 
-/** 이번에 바꾸기로 한 기본 키 (undefined = 해제): ⌘3 해제(D3), Windows·Linux 편집기 키 Alt+2(D6) */
+/**
+ * 바꾸기로 한 기본 키 (undefined = 해제): ⌘3 해제(D3), Windows·Linux 편집기 키 Alt+2(D6), ⌘⇧F 는 fetch 가 아니라 파일에서
+ * 찾기(D10 을 뒤집음 — 자동 fetch 가 있다)
+ */
 function changedKeys(mac: boolean): Record<string, string | undefined> {
-  return mac
-    ? { 'view.focusDetail': undefined }
-    : { 'view.focusDetail': undefined, 'view.focusEditor': 'alt+2' };
+  return {
+    'view.focusDetail': undefined,
+    'sync.fetch': undefined,
+    'workspace.searchContent': 'mod+shift+f',
+    ...(mac ? {} : { 'view.focusEditor': 'alt+2' }),
+  };
 }
 
 /** 기본 키가 있는 동작만 id → 키 */

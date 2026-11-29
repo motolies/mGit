@@ -2,8 +2,8 @@ import type { ReplacePreview } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useSearchPanel } from '../features/search/search-state';
-import { WorkspaceSearch } from '../features/search/WorkspaceSearch';
+import { FindWindow } from '../features/find/FindWindow';
+import { useFindWindow } from '../features/find/find-store';
 import { installDialogStub, removeDialogStub } from './dialog-stub';
 
 const fixture = vi.hoisted(() => ({
@@ -19,6 +19,7 @@ vi.mock('../store', () => {
   const state = {
     activeSessionId: 1,
     sessions: { 1: { path: '/workspace' } },
+    shortcutOverrides: {},
     client: {
       workspaceSearch: fixture.search,
       workspaceSearchCancel: vi.fn(async () => {}),
@@ -33,6 +34,7 @@ vi.mock('../store', () => {
     useAppStore: (selector: (s: unknown) => unknown) => selector(state),
     getFolderStore: () => folder,
     useFolder: (selector: (state: unknown) => unknown) => selector(folder.getState()),
+    useSessionOf: () => [],
     getSessionStore: () => undefined,
     getWorkspaceStore: () => undefined,
   };
@@ -41,6 +43,7 @@ vi.mock('../store/editor-drafts', () => ({
   editorDrafts: () => fixture.drafts.map((path) => ({ path, text: '' })),
   editorDraftStamp: () => fixture.drafts.join('\u0001'),
 }));
+vi.mock('../features/find/FindPreview', () => ({ FindPreview: () => null }));
 vi.mock('../store/file-editor-store', () => ({
   fileEditors: {
     subscribe: () => () => {},
@@ -100,15 +103,22 @@ const preview: ReplacePreview = {
 
 beforeEach(() => {
   installDialogStub();
-  fixture.search
-    .mockReset()
-    .mockResolvedValue({ hits: [], skipped: 0, truncated: false, cancelled: false });
+  fixture.search.mockReset().mockResolvedValue({
+    hits: [],
+    matchTotal: 0,
+    fileTotal: 0,
+    skipped: 0,
+    truncated: false,
+    cancelled: false,
+    scopeIgnored: false,
+    problem: null,
+  });
   fixture.preview.mockReset().mockResolvedValue(preview);
   fixture.apply.mockReset();
   fixture.undo.mockReset();
   fixture.refreshAll.mockClear();
   fixture.drafts = ['c.ts'];
-  useSearchPanel.setState({ mode: null, focusVersion: 0 });
+  useFindWindow.setState({ open: false, focusVersion: 0, panels: {} });
 });
 afterEach(() => {
   cleanup();
@@ -116,14 +126,20 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-/** 내용 검색 창을 열고 정규식 검색어와 바꿀 내용을 넣은 뒤 바꾸기 창을 연다 */
+/** 찾기 창을 열고 바꾸기 줄을 편다 */
+function openFindWindow() {
+  render(<FindWindow />);
+  act(() => useFindWindow.getState().show(1));
+  fireEvent.click(screen.getByRole('button', { name: S.find.replace }));
+}
+
+/** 찾기 창에 정규식 검색어와 바꿀 내용을 넣은 뒤 바꾸기 창을 연다 */
 async function openReplace() {
-  render(<WorkspaceSearch />);
-  act(() => useSearchPanel.getState().open('content'));
-  fireEvent.change(screen.getByRole('combobox', { name: S.workspaceSearch.query }), {
+  openFindWindow();
+  fireEvent.change(screen.getByRole('combobox', { name: S.find.query }), {
     target: { value: 'foo_(\\d)' },
   });
-  fireEvent.click(screen.getByRole('checkbox', { name: S.workspaceSearch.regex }));
+  fireEvent.click(screen.getByRole('button', { name: S.find.regex }));
   fireEvent.change(screen.getByRole('textbox', { name: S.workspaceSearch.replaceWith }), {
     target: { value: 'bar$1' },
   });
@@ -136,9 +152,9 @@ describe('여러 파일 바꾸기', () => {
     const dialog = await openReplace();
     await within(dialog).findByText('app/a.ts');
     expect(fixture.preview).toHaveBeenCalledWith(1, expect.any(String), {
-      pattern: { text: 'foo_(\\d)', regex: true, caseSensitive: false, replacement: 'bar$1' },
-      pathFilter: '',
-      scope: '',
+      pattern: { text: 'foo_(\\d)', regex: true, caseSensitive: false, wholeWord: false },
+      filter: { scope: '', recursive: true, pathFilter: '', fileMask: '' },
+      replacement: 'bar$1',
       drafts: ['c.ts'],
     });
     // 초안으로 뺀 파일·읽지 못한 수·보이지 않는 줄 안내가 보인다
@@ -165,7 +181,8 @@ describe('여러 파일 바꾸기', () => {
     );
     await within(dialog).findByText(new RegExp(S.workspaceSearch.replaceDone(1, 2)));
     expect(fixture.apply).toHaveBeenCalledWith(1, {
-      pattern: { text: 'foo_(\\d)', regex: true, caseSensitive: false, replacement: 'bar$1' },
+      pattern: { text: 'foo_(\\d)', regex: true, caseSensitive: false, wholeWord: false },
+      replacement: 'bar$1',
       files: [{ path: 'app/a.ts', revision: 'ra', excluded: [1] }],
     });
     const skipped = within(dialog).getByRole('region', {
@@ -208,8 +225,7 @@ describe('여러 파일 바꾸기', () => {
   });
 
   it('검색어가 없으면 바꾸기 창을 열 수 없다', () => {
-    render(<WorkspaceSearch />);
-    act(() => useSearchPanel.getState().open('content'));
+    openFindWindow();
     const button = screen.getByRole('button', { name: S.workspaceSearch.replaceOpen });
     expect((button as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(button);

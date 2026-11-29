@@ -1,6 +1,7 @@
 import { PromptDialog } from '@mgit/ui';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { useRovingToolbar } from '../components/roving';
 import { captureFocusReturn, useModal } from '../components/use-modal';
@@ -262,5 +263,25 @@ describe('출발 요소 포커스 복귀', () => {
     act(() => close.focus());
     fireEvent.click(close);
     expect(document.activeElement).toBe(file);
+  });
+
+  it('다른 창의 대화상자는 그 창의 출발 요소로 포커스를 돌린다', async () => {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const doc = frame.contentDocument;
+    if (!doc) throw new Error('no document');
+    const container = doc.createElement('div');
+    doc.body.append(container);
+    const { unmount } = render(createPortal(<StrictMountFixture />, container));
+    const open = within(doc.body).getByRole('button', { name: 'open' });
+    open.focus();
+    fireEvent.click(open);
+    const close = within(doc.body).getByRole('button', { name: 'close' });
+    close.focus();
+    fireEvent.click(close);
+    await act(async () => {});
+    expect(doc.activeElement).toBe(open);
+    unmount();
+    frame.remove();
   });
 });

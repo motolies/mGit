@@ -1,7 +1,9 @@
 import { createTauriClient } from '@mgit/ipc';
-import { installDialogTabCycle, S } from '@mgit/ui';
+import { installDialogTabCycle, isMac, S } from '@mgit/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { nativePopup } from './features/find/popup/native-platform';
+import { findPopup } from './features/find/popup/popup-window';
 import { installFileEditorLifecycle } from './file-editor-lifecycle';
 import { dropBlocked, highlightProjectDrop, projectDropTarget } from './project-drop';
 import { Root } from './Root';
@@ -53,6 +55,12 @@ export async function bootstrap(): Promise<void> {
   perf?.watchStore('fileEditors.image', fileEditors.subscribeImages);
   void useAppStore.getState().bootstrap();
   await installFileEditorLifecycle(isNativeRuntime());
+  // 파일에서 찾기를 OS 창으로 연다. macOS 에서만 확인했으므로 다른 환경은 앱 안의 창으로 보인다
+  if (isNativeRuntime() && isMac())
+    void nativePopup(createTauriClient()).then(
+      (platform) => findPopup.configure(platform),
+      (cause: unknown) => console.error('find window', cause),
+    );
   // 폴더·파일 드래그앤드롭으로 열기 (REPO-01). 목 모드는 Tauri API 가 없다
   if (mockRowCount() === 0) {
     void Promise.all([import('@tauri-apps/api/webview'), import('@tauri-apps/api/window')]).then(

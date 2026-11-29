@@ -392,9 +392,9 @@ describe('Worktrees 그룹의 머리 단추와 우클릭 메뉴 (앱에서)', ()
   });
 });
 
-describe('세로 툴바 (BT-05) — 저장소 탭에서 동작하는 여섯 단추', () => {
-  it('차례: 접기·새 branch·fetch·업데이트·즐겨찾기·모두 펼치기·모두 접기. fetch 는 세션 fetch(prune), 새 branch 는 branch 만들기 흐름', async () => {
-    const { mock, id } = await mountRepo();
+describe('세로 툴바 (BT-05) — 저장소 탭에서 동작하는 단추', () => {
+  it('차례: 접기·새 branch·업데이트·즐겨찾기·모두 펼치기·모두 접기 (fetch 는 상단 툴바에만 있다). 새 branch 는 branch 만들기 흐름', async () => {
+    await mountRepo();
     expect(
       toolbar()
         .getAllByRole('button')
@@ -402,16 +402,11 @@ describe('세로 툴바 (BT-05) — 저장소 탭에서 동작하는 여섯 단�
     ).toEqual([
       S.branches.toolbar.togglePanel,
       S.branches.toolbar.newBranch,
-      S.branches.toolbar.fetch,
       S.branches.toolbar.update,
       S.branches.toolbar.favorite,
       S.branches.toolbar.expandAll,
       S.branches.toolbar.collapseAll,
     ]);
-    const fetch = vi.spyOn(mock, 'fetch');
-    fireEvent.click(toolbar().getByRole('button', { name: S.branches.toolbar.fetch }));
-    await tick();
-    expect(fetch).toHaveBeenCalledWith(id, null, true);
     fireEvent.click(toolbar().getByRole('button', { name: S.branches.toolbar.newBranch }));
     await tick();
     expect(dialog()?.querySelector('h2')?.textContent).toBe(S.dialog.createBranch);
@@ -453,15 +448,13 @@ describe('세로 툴바 (BT-05) — 저장소 탭에서 동작하는 여섯 단�
     expect(row(development).textContent).not.toContain(S.branches.incoming(12));
   });
 
-  it('진행 중 작업이 있거나 원격이 없으면 fetch 만 꺼지고, 실행 중이면 새 branch 도 꺼진다', async () => {
+  it('진행 중 작업이 있거나 원격이 없어도 새 branch 는 켜져 있고, 실행 중이면 꺼진다', async () => {
     const { store } = await mountRepo();
     const button = (name: string) => toolbar().getByRole('button', { name }) as HTMLButtonElement;
-    expect(button(S.branches.toolbar.fetch).disabled).toBe(false);
     act(() => store.setState({ op: { kind: 'merge', head: 'a'.repeat(40) } }));
-    expect(button(S.branches.toolbar.fetch).disabled).toBe(true);
     expect(button(S.branches.toolbar.newBranch).disabled).toBe(false);
     act(() => store.setState({ op: null, refs: { ...store.getState().refs, remotes: [] } }));
-    expect(button(S.branches.toolbar.fetch).disabled).toBe(true);
+    expect(button(S.branches.toolbar.newBranch).disabled).toBe(false);
     act(() => store.setState({ busy: true }));
     expect(button(S.branches.toolbar.newBranch).disabled).toBe(true);
   });

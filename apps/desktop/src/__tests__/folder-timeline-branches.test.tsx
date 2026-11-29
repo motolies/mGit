@@ -1170,26 +1170,14 @@ describe('세로 툴바 (BT-05)', () => {
     expect(branchPanel()?.hasAttribute('inert')).toBe(true);
     expect(localStorage.getItem('mgit.gitLogBranches')).toBe(JSON.stringify({ open: false }));
     expect(toolbarButton(t.togglePanel).getAttribute('aria-pressed')).toBe('false');
-    // 트리를 다루는 버튼은 꺼지고, 새 branch·fetch 는 그대로 쓸 수 있다
+    // 트리를 다루는 버튼은 꺼지고, 새 branch 는 그대로 쓸 수 있다
     expect(toolbarButton(t.expandAll).disabled).toBe(true);
     expect(toolbarButton(t.collapseAll).disabled).toBe(true);
     expect(toolbarButton(t.newBranch).disabled).toBe(false);
-    expect(toolbarButton(t.fetch).disabled).toBe(false);
 
     act(() => fireEvent.click(toolbarButton(t.togglePanel)));
     expect(branchPanel()?.hasAttribute('inert')).toBe(false);
     expect(localStorage.getItem('mgit.gitLogBranches')).toBe(JSON.stringify({ open: true }));
-  });
-
-  it('fetch 는 기존 폴더 일괄 fetch 를 부르고 결과를 알린다. 툴팁에 대상 수를 쓴다', async () => {
-    const { batch } = await setup();
-    expect(toolbarButton(t.fetch).getAttribute('title')).toBe(
-      S.folder.batch.withScope(t.fetch, S.folder.batch.allRepos(3)),
-    );
-    act(() => fireEvent.click(toolbarButton(t.fetch)));
-    await tick();
-    expect(batch).toHaveBeenCalledWith(FOLDER_ID, { kind: 'fetch', prune: true }, []);
-    expect(toasts()).toHaveLength(1);
   });
 
   it('새 branch 는 기존 폴더 일괄 branch 만들기 흐름을 열고, 확인창에 대상 저장소의 수와 이름을 쓴다', async () => {

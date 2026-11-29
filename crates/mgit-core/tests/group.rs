@@ -469,12 +469,16 @@ async fn group_paths_are_virtual_and_guarded() {
 /// 내용 검색 질의 (범위·경로 거르기·초안을 줄 수 있다)
 fn content_query(text: &str, scope: &str, path_filter: &str) -> mgit_core::WorkspaceSearchQuery {
     mgit_core::WorkspaceSearchQuery {
-        text: text.into(),
-        content: true,
-        regex: false,
-        case_sensitive: false,
-        path_filter: path_filter.into(),
-        scope: scope.into(),
+        pattern: mgit_core::SearchPattern {
+            text: text.into(),
+            ..Default::default()
+        },
+        filter: mgit_core::SearchFilter {
+            scope: scope.into(),
+            recursive: true,
+            path_filter: path_filter.into(),
+            file_mask: String::new(),
+        },
         drafts: Vec::new(),
     }
 }
@@ -550,11 +554,19 @@ async fn group_search_and_file_list_use_alias_paths() {
         search_paths(&core, gid, content_query("needle", "api/vendor", "")).await,
         vec![s("api/vendor/lib/lib.rs", "api/vendor/lib")]
     );
-    for scope in ["nope", "gone", "plain", "API"] {
-        assert!(
-            search_paths(&core, gid, content_query("needle", scope, ""))
-                .await
-                .is_empty(),
+    for scope in ["nope", "gone", "plain", "API", "web/nope"] {
+        let found = core
+            .workspace_search(
+                gid,
+                content_query("needle", scope, ""),
+                mgit_model::CancelToken::default(),
+            )
+            .await
+            .unwrap();
+        assert!(found.hits.is_empty(), "{scope}");
+        assert_eq!(
+            found.problem,
+            Some(mgit_core::SearchProblem::ScopeMissing),
             "{scope}"
         );
     }
@@ -567,15 +579,15 @@ async fn group_search_and_file_list_use_alias_paths() {
             )
             .await
     ));
-    // 경로 거르기·이름 검색은 별칭 경로로 본다
+    // 경로 거르기·마스크는 별칭 경로로 본다
     assert_eq!(
         search_paths(&core, gid, content_query("needle", "", "web/")).await,
         vec![s("web/docs/guide.md", "web")]
     );
-    let mut by_name = content_query("api/src", "", "");
-    by_name.content = false;
+    let mut masked = content_query("needle", "", "");
+    masked.filter.file_mask = "api/src/*".into();
     assert_eq!(
-        search_paths(&core, gid, by_name).await,
+        search_paths(&core, gid, masked).await,
         vec![s("api/src/main.rs", "api")]
     );
     // 초안은 별칭 경로로 덮는다
@@ -713,20 +725,24 @@ async fn group_runs_commands_and_per_repo_commit_messages() {
 /// 여러 파일 바꾸기 미리보기 질의 (글자 그대로, 대소문자 구분)
 fn replace_query(text: &str, replacement: &str, scope: &str) -> mgit_core::ReplaceQuery {
     mgit_core::ReplaceQuery {
-        pattern: replace_pattern(text, replacement),
-        path_filter: String::new(),
-        scope: scope.into(),
+        pattern: replace_pattern(text),
+        filter: mgit_core::SearchFilter {
+            scope: scope.into(),
+            recursive: true,
+            ..Default::default()
+        },
+        replacement: replacement.into(),
         drafts: Vec::new(),
     }
 }
 
-/// 찾기·바꾸기 (글자 그대로, 대소문자 구분)
-fn replace_pattern(text: &str, replacement: &str) -> mgit_core::ReplacePattern {
-    mgit_core::ReplacePattern {
+/// 찾을 것 (글자 그대로, 대소문자 구분)
+fn replace_pattern(text: &str) -> mgit_core::SearchPattern {
+    mgit_core::SearchPattern {
         text: text.into(),
         regex: false,
         case_sensitive: true,
-        replacement: replacement.into(),
+        whole_word: false,
     }
 }
 
@@ -793,7 +809,8 @@ async fn group_replace_previews_applies_and_undoes_across_members() {
         .workspace_replace_apply(
             gid,
             ReplacePlan {
-                pattern: replace_pattern("needle", "pin"),
+                pattern: replace_pattern("needle"),
+                replacement: "pin".into(),
                 files: choices,
             },
         )

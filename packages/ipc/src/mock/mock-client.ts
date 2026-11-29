@@ -2212,7 +2212,12 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
             const file = scene.fs.readEditable(at.root, at.path);
             if (file.kind !== 'text' || file.revision !== choice.revision)
               return { kind: 'skipped', path, reason: 'changed' };
-            const next = mockReplaceText(file.text, plan.pattern, new Set(choice.excluded));
+            const next = mockReplaceText(
+              file.text,
+              plan.pattern,
+              plan.replacement,
+              new Set(choice.excluded),
+            );
             if (next.replaced === 0 || next.text === file.text)
               return { kind: 'skipped', path, reason: 'unchanged' };
             const saved = saveSceneFile(scene.fs, session, path, choice.revision, next.text);

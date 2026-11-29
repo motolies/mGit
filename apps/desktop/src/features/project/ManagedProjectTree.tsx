@@ -11,10 +11,12 @@ import { registerCommand } from '../../command-registry';
 import type { MenuItem } from '../../components/ContextMenu';
 import { TextContextMenu } from '../../components/TextContextMenu';
 import { ToolButton } from '../../layout/ToolButton';
-import { useAppStore } from '../../store';
+import { getFolderStore, useAppStore } from '../../store';
 import { FocusTier, onFocusRefresh } from '../../store/focus-refresh';
 import { baseName, childPath, isWithin, parentDir } from '../../store/fs-path';
 import { dirSpace, type RootSpace } from '../../store/root-space';
+import { openFind, registerFindOrigin } from '../find/find-origin';
+import type { FindStart } from '../find/find-store';
 import { menuTargets } from '../workspace/folder-tree-menu';
 import { FileConflictDialog } from './FileConflictDialog';
 import { executeFileOperation, prepareFileOperation } from './file-operation-coordinator';
@@ -515,6 +517,13 @@ export function ManagedProjectTree({
         disabledReason: topReason,
         onSelect: () => void paste(directory(row)),
       },
+      {
+        label: S.find.inFolder,
+        commandId: 'workspace.searchContent',
+        separator: true,
+        // 메뉴가 닫히며 포커스를 돌린 뒤에 연다
+        onSelect: () => setTimeout(() => openFind(session, findStart(row, true)), 0),
+      },
     ];
     if (editable)
       group.push(
@@ -580,6 +589,25 @@ export function ManagedProjectTree({
     };
     window.addEventListener('mgit-project-import', receive);
     return () => window.removeEventListener('mgit-project-import', receive);
+  });
+
+  /**
+   * 행에서 찾기 창을 열 때의 범위: 폴더는 그 폴더, 저장소(폴더·그룹 탭)는 그 저장소, 루트는 전체. 파일은 범위를 바꾸지 않고
+   * 디렉터리 칸만 부모로 채운다 (`open` 이면 부모 폴더에서 찾는다)
+   */
+  const findStart = (row: ProjectTreeRow | undefined, open = false): FindStart => {
+    if (row?.kind !== 'entry') return { area: 'project' };
+    const path = directory(row);
+    if (row.entryKind !== 'dir')
+      return open ? { area: 'directory', directory: path } : { directory: path };
+    const absolute = space.toAbs(path);
+    const repos = getFolderStore(session)?.getState().repos ?? [];
+    return repos.some((repo) => repo.path === absolute)
+      ? { area: 'part', part: path, directory: path }
+      : { area: 'directory', directory: path };
+  };
+  useEffect(() => {
+    if (host.current) return registerFindOrigin(host.current, () => findStart(selectedRow));
   });
 
   // 팔레트·사용자 단축키도 메뉴와 같은 작업 함수를 호출한다.

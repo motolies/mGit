@@ -35,15 +35,16 @@ import {
   type GitBase,
   setGitBase,
 } from './editor/annotations';
+import { documentIndent } from './editor/document-indent';
 import { editingAssist } from './editor/editing-assist';
 import { editorContextItems } from './editor/editor-context';
 import { refreshFontMetrics } from './editor/font-metrics';
 import { formatText } from './editor/formatter';
 import { formatterParser } from './editor/formatter-language';
-import { indentUnitFor } from './editor/indentation';
 import { replaceState, restoreScroll, type ScrollPlace } from './editor/keep-scroll';
 import { panelTheme } from './editor/panel-theme';
-import { stablePhrases } from './editor/phrases';
+import { searchPhrases } from './editor/phrases';
+import { editorTheme } from './editor/theme';
 import styles from './FileEditor.module.css';
 import { canHighlight, type FileViewRepoTools } from './FileView';
 import {
@@ -52,45 +53,6 @@ import {
   type PreviewSource,
 } from './markdown/MarkdownPreview';
 import { isMarkdown, type MarkdownMode, markdownViewState } from './markdown/preview-state';
-
-/** 기존 토큰 변수를 쓰므로 테마 변경과 화면 확대를 그대로 따른다. */
-const theme = EditorView.theme({
-  '&': {
-    height: '100%',
-    color: 'var(--fg)',
-    backgroundColor: 'var(--bg)',
-    fontSize: 'var(--editor-font-size, 12px)',
-  },
-  '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.666666667', overflow: 'auto' },
-  '.cm-content': { caretColor: 'var(--fg)', padding: '4px 0' },
-  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--fg)' },
-  '.cm-gutters': {
-    backgroundColor: 'var(--bg-panel)',
-    color: 'var(--fg-muted)',
-    borderRight: '1px solid var(--panel-seam)',
-  },
-  // 선택 레이어는 본문 뒤에 있으므로 현재 줄 배경이 선택 범위를 덮지 않게 한다.
-  '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--fg) 5%, transparent)' },
-  '.cm-selectionBackground': { backgroundColor: 'var(--bg-selected-inactive)' },
-  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
-    backgroundColor: 'var(--bg-selected)',
-  },
-  '.cm-searchMatch': { backgroundColor: 'color-mix(in srgb, var(--accent) 30%, transparent)' },
-});
-
-/** 문서마다 들여쓰기 추정을 한 번만 한다. 원문 교체(generation)나 이름 변경(path) 뒤에만 다시 훑는다. */
-const indentCache = new WeakMap<EditorFile, { generation: number; path: string; unit: string }>();
-
-/** 공유 문서의 들여쓰기 단위. 입력 중에는 바꾸지 않아 Tab 의 동작이 타이핑 도중 달라지지 않는다. */
-function documentIndent(doc: EditorFile): string {
-  const cached = indentCache.get(doc);
-  if (cached && cached.generation === doc.generation && cached.path === doc.path)
-    return cached.unit;
-  const unit = indentUnitFor(doc.path, doc.state.doc.toString());
-  indentCache.set(doc, { generation: doc.generation, path: doc.path, unit });
-  return unit;
-}
 
 /** HEAD 가 가리키는 곳을 비교할 값 (branch·commit). refs 를 다시 읽어 객체가 새로 와도 같은 곳이면 같다 */
 export function headKeyOf(head: HeadState | null | undefined): string {
@@ -110,34 +72,6 @@ function savedPlace(doc: EditorFile): ScrollPlace {
   return { top: doc.scrollTop, left: doc.scrollLeft };
 }
 
-/**
- * 찾기·바꾸기 패널과 줄로 이동 패널의 CodeMirror 문구를 앱 언어로 바꾼다 (접기 문구와 같은 `EditorState.phrases` 방식).
- * 열쇠는 `@codemirror/search` 가 `state.phrase()` 로 묻는 영어 원문이고, `$` 자리에는 CodeMirror 가 수·줄 번호를 넣는다.
- * 같은 언어면 같은 객체를 돌려준다 (`stablePhrases`)
- */
-export function searchPhrases(): Record<string, string> {
-  const p = S.fileEditor.findPanel;
-  return stablePhrases(p, () => ({
-    Find: p.find,
-    Replace: p.replace,
-    next: p.next,
-    previous: p.previous,
-    all: p.all,
-    'match case': p.matchCase,
-    regexp: p.regexp,
-    'by word': p.byWord,
-    replace: p.replaceOne,
-    'replace all': p.replaceAll,
-    close: p.close,
-    'current match': p.currentMatch,
-    'on line': p.onLine,
-    'replaced $ matches': p.replacedMatches,
-    'replaced match on line $': p.replacedOnLine,
-    'Go to line': p.goToLine,
-    go: p.go,
-  }));
-}
-
 /** 위 줄에 보일 들여쓰기 이름 (`탭`·`공백 2칸`) */
 function indentLabel(unit: string): string {
   return unit.startsWith('\t') ? S.fileEditor.indentTabs : S.fileEditor.indentSpaces(unit.length);
@@ -150,7 +84,7 @@ function indentLabel(unit: string): string {
 function extensions(doc: EditorFile, autoCloseBrackets: boolean): Extension {
   const readOnly = doc.mutationLocked === true;
   return [
-    theme,
+    editorTheme,
     panelTheme,
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),
@@ -191,7 +125,9 @@ function extensions(doc: EditorFile, autoCloseBrackets: boolean): Extension {
         if (
           (event.ctrlKey || event.metaKey) &&
           !event.altKey &&
-          ['z', 'y', 's', 'f', 'h'].includes(event.key.toLowerCase())
+          ['z', 'y', 's', 'f', 'h'].includes(event.key.toLowerCase()) &&
+          // ⌘⇧F 는 파일에서 찾기다 (이 파일 안의 찾기는 ⌘F)
+          !(event.shiftKey && event.key.toLowerCase() === 'f')
         )
           event.stopPropagation();
         return false;
@@ -731,6 +667,7 @@ export function FileEditor({
         )
           return;
         const key = event.key.toLowerCase();
+        if (key === 'f' && event.shiftKey) return;
         if (['s', 'f', 'h'].includes(key)) {
           event.preventDefault();
           event.stopPropagation();

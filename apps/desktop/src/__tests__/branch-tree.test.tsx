@@ -577,7 +577,6 @@ describe('BranchToolbar (BT-05)', () => {
     const handlers = {
       onTogglePanel: vi.fn(),
       onNewBranch: vi.fn(),
-      onFetch: vi.fn(),
       onToggleFavorite: vi.fn(),
       onExpandAll: vi.fn(),
       onCollapseAll: vi.fn(),
@@ -594,7 +593,7 @@ describe('BranchToolbar (BT-05)', () => {
       .filter((b) => b.disabled)
       .map((b) => b.getAttribute('aria-label'));
 
-  it('세로 툴바에 여섯 버튼이 차례로 있고 각각 콜백을 부른다', () => {
+  it('세로 툴바에 다섯 버튼이 차례로 있고 각각 콜백을 부른다 (fetch 는 상단 툴바에만 있다)', () => {
     const handlers = setupToolbar();
     const bar = screen.getByRole('toolbar', { name: t.label });
     expect(bar.getAttribute('aria-orientation')).toBe('vertical');
@@ -602,9 +601,9 @@ describe('BranchToolbar (BT-05)', () => {
       within(bar)
         .getAllByRole('button')
         .map((b) => b.getAttribute('aria-label')),
-    ).toEqual([t.togglePanel, t.newBranch, t.fetch, t.favorite, t.expandAll, t.collapseAll]);
+    ).toEqual([t.togglePanel, t.newBranch, t.favorite, t.expandAll, t.collapseAll]);
     expect(disabled()).toEqual([]);
-    for (const name of [t.togglePanel, t.newBranch, t.fetch, t.favorite, t.expandAll]) {
+    for (const name of [t.togglePanel, t.newBranch, t.favorite, t.expandAll]) {
       fireEvent.click(button(name));
     }
     fireEvent.click(button(t.collapseAll));
@@ -625,7 +624,7 @@ describe('BranchToolbar (BT-05)', () => {
     expect(button(t.favorite).getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('패널이 접혀 있으면 트리를 다루는 버튼만 꺼진다 (펴기·새 branch·fetch 는 그대로)', () => {
+  it('패널이 접혀 있으면 트리를 다루는 버튼만 꺼진다 (펴기·새 branch 는 그대로)', () => {
     setupToolbar({ panelOpen: false, favorite: true });
     expect(disabled()).toEqual([t.favorite, t.expandAll, t.collapseAll]);
     expect(button(t.togglePanel).getAttribute('aria-pressed')).toBe('false');
@@ -637,24 +636,10 @@ describe('BranchToolbar (BT-05)', () => {
     expect(button(t.togglePanel).getAttribute('title')).toBe('도구 창이 좁습니다');
   });
 
-  it('다른 작업이 실행 중이면 새 branch·fetch 가 꺼지고, 대상을 적은 툴팁을 쓴다', () => {
-    setupToolbar({
-      busy: true,
-      newBranchTitle: '새 branch… (전체 3개)',
-      fetchTitle: 'fetch (전체 3개)',
-    });
-    expect(disabled()).toEqual([t.newBranch, t.fetch]);
-    expect(button(t.newBranch).getAttribute('title')).toBe('새 branch… (전체 3개)');
-    expect(button(t.fetch).getAttribute('title')).toBe('fetch (전체 3개)');
-  });
-
-  it('fetchDisabled 를 주면 fetch 만 따로 끄고 켠다 (저장소 탭: 진행 중 작업·원격 없음, W22)', () => {
-    setupToolbar({ fetchDisabled: true });
-    expect(disabled()).toEqual([t.fetch]);
-    cleanup();
-    // 실행 중이어도 fetchDisabled 가 false 면 fetch 는 켜져 있다 (새 branch 는 busy 를 따른다)
-    setupToolbar({ busy: true, fetchDisabled: false });
+  it('다른 작업이 실행 중이면 새 branch 가 꺼지고, 대상을 적은 툴팁을 쓴다', () => {
+    setupToolbar({ busy: true, newBranchTitle: '새 branch… (전체 3개)' });
     expect(disabled()).toEqual([t.newBranch]);
+    expect(button(t.newBranch).getAttribute('title')).toBe('새 branch… (전체 3개)');
   });
 });
 

@@ -58,7 +58,8 @@ export const DEFAULT_KEYMAP: Readonly<Record<string, KeymapEntry>> = {
   'group.fromFolder': NONE,
   'group.edit': NONE,
   // 동기화
-  'sync.fetch': mg('mod+shift+f'),
+  // 자동 fetch(기본 5분)가 있어 기본 키를 두지 않는다 — ⌘⇧F 는 IntelliJ 처럼 파일에서 찾기다
+  'sync.fetch': NONE,
   'sync.pull': ij('mod+t'),
   'sync.push': ij('mod+shift+k'),
   'sync.checkRemoteTags': NONE,
@@ -87,7 +88,7 @@ export const DEFAULT_KEYMAP: Readonly<Record<string, KeymapEntry>> = {
   'view.projectFilter': NONE,
   'workspace.quickOpen': mg('mod+p'),
   'workspace.recentFiles': ij('mod+e'),
-  'workspace.searchContent': mg('mod+alt+f'),
+  'workspace.searchContent': ij('mod+shift+f'),
   // 브랜치
   'branch.quickSwitch': mg('mod+b'),
   'branch.create': NONE,
@@ -229,4 +230,43 @@ export const TERMINAL_COMMANDS = new Set([
   'view.focusDetail',
   'view.dockHide',
   'view.dockMaximize',
+]);
+
+/**
+ * 떠 있는 찾기 창 안에서도 실행하는 명령: 찾기·빠른 열기·팔레트와 자리 이동. 그 밖의 전역 명령(탭 닫기·Git 되돌리기 등)은 창
+ * 안의 입력과 헷갈리므로 실행하지 않는다
+ */
+export const FIND_WINDOW_COMMANDS = new Set([
+  'workspace.searchContent',
+  'workspace.quickOpen',
+  'workspace.recentFiles',
+  'app.palette',
+  'app.settings',
+  'view.focusSidebar',
+  'view.focusGraph',
+  'view.toolCommit',
+  'view.toolPullRequests',
+  'view.terminal',
+  'view.log',
+  'view.focusEditor',
+  'view.focusDetail',
+  'view.dockHide',
+  'view.dockMaximize',
+  'view.refresh',
+  'repo.nextTab',
+  'repo.prevTab',
+  'editor.zoomIn',
+  'editor.zoomOut',
+  'editor.zoomReset',
+]);
+
+/** 그중 찾기 창에서 끝나는 것. 나머지는 메인에 보이므로 OS 창에서 누르면 메인을 앞으로 가져온다 */
+export const FIND_WINDOW_OWN_COMMANDS = new Set([
+  'workspace.searchContent',
+  'view.refresh',
+  'repo.nextTab',
+  'repo.prevTab',
+  'editor.zoomIn',
+  'editor.zoomOut',
+  'editor.zoomReset',
 ]);

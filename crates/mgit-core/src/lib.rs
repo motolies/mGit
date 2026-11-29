@@ -200,9 +200,10 @@ pub use mgit_model::{
 
 pub use fs_tree::{
     REPLACE_BACKUP_REASON, REPLACE_FILE_LIMIT, REPLACE_PREVIEW_LINES, ReplaceChoice,
-    ReplaceExcluded, ReplaceFilePreview, ReplaceLine, ReplaceMatch, ReplaceOutcome, ReplacePattern,
-    ReplacePlan, ReplacePreview, ReplaceQuery, ReplaceSkipReason, ReplaceUndo, ReplaceUndoOutcome,
+    ReplaceExcluded, ReplaceFilePreview, ReplaceLine, ReplaceMatch, ReplaceOutcome, ReplacePlan,
+    ReplacePreview, ReplaceQuery, ReplaceSkipReason, ReplaceUndo, ReplaceUndoOutcome,
 };
 pub use fs_tree::{
-    SearchDraft, WorkspaceFileList, WorkspaceSearchHit, WorkspaceSearchQuery, WorkspaceSearchResult,
+    SearchDraft, SearchFilter, SearchPattern, SearchProblem, TextSpan, WorkspaceFileList,
+    WorkspaceSearchHit, WorkspaceSearchQuery, WorkspaceSearchResult,
 };

@@ -2,6 +2,8 @@ import { createNullClient } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FindWindow } from '../features/find/FindWindow';
+import { useFindWindow } from '../features/find/find-store';
 import { fileListCache } from '../features/search/file-list';
 import { type SearchMode, useSearchPanel } from '../features/search/search-state';
 import { WorkspaceSearch } from '../features/search/WorkspaceSearch';
@@ -37,6 +39,7 @@ vi.mock('../store', () => {
   const state = {
     activeSessionId: 1,
     sessions: { 1: { path: 'mgit-group:g1' } },
+    shortcutOverrides: {},
     client: {
       workspaceSearch: fixture.search,
       workspaceSearchCancel: fixture.cancel,
@@ -55,6 +58,7 @@ vi.mock('../store', () => {
     useAppStore: (selector: (state: unknown) => unknown) => selector(state),
     getFolderStore: () => folder,
     useFolder: (selector: (state: unknown) => unknown) => selector(folder.getState()),
+    useSessionOf: () => [],
     getSessionStore: () => undefined,
     getWorkspaceStore: () => ({ getState: () => ({ openDoc: fixture.doc }) }),
   };
@@ -63,6 +67,7 @@ vi.mock('../store/editor-drafts', () => ({
   editorDrafts: fixture.drafts,
   editorDraftStamp: () => '',
 }));
+vi.mock('../features/find/FindPreview', () => ({ FindPreview: () => null }));
 vi.mock('../store/file-editor-store', () => ({
   fileEditors: {
     subscribe: () => () => {},
@@ -95,10 +100,26 @@ beforeEach(() => {
     createFolderStore({ session: 1, path: KEY, repos: [], group: GROUP }, createNullClient()),
   );
   fixture.search.mockReset().mockResolvedValue({
-    hits: [{ path: 'web/b.ts', repo: 'web', line: 2, column: 3, text: 'a needle' }],
+    hits: [
+      {
+        path: 'web/b.ts',
+        repo: 'web',
+        line: 2,
+        column: 3,
+        text: 'a needle',
+        textStart: 0,
+        cutEnd: false,
+        matches: [{ start: 2, end: 8 }],
+        matchCount: 1,
+      },
+    ],
+    matchTotal: 1,
+    fileTotal: 1,
     skipped: 0,
     truncated: false,
     cancelled: false,
+    scopeIgnored: false,
+    problem: null,
   });
   fixture.files.mockReset().mockResolvedValue({
     files: ['api/src/a.ts', 'web/b.ts'],
@@ -112,6 +133,7 @@ beforeEach(() => {
   fileListCache.clear();
   writePref(recentFilesKey(KEY), []);
   useSearchPanel.setState({ mode: null, focusVersion: 0 });
+  useFindWindow.setState({ open: false, focusVersion: 0, panels: {} });
 });
 afterEach(() => {
   cleanup();
@@ -131,23 +153,29 @@ function show(mode: SearchMode) {
   act(() => useSearchPanel.getState().open(mode));
 }
 
+/** 찾기 창을 열고 검색칸을 준다 */
+async function openFindWindow() {
+  render(<FindWindow />);
+  act(() => useFindWindow.getState().show(1));
+  return screen.findByRole('combobox', { name: S.find.query });
+}
+
 describe('그룹 탭의 검색·빠른 열기', () => {
-  it('내용 검색은 초안을 그룹 공간 경로로 보내고, 결과를 열면 별칭 경로·멤버 루트 저장소로 연다', async () => {
-    show('content');
-    fireEvent.change(input(), { target: { value: 'needle' } });
-    await waitFor(() => expect(fixture.search).toHaveBeenCalled());
+  it('파일에서 찾기는 초안을 그룹 공간 경로로 보내고, 결과를 열면 별칭 경로·멤버 루트 저장소로 연다', async () => {
+    const input = await openFindWindow();
+    fireEvent.change(input, { target: { value: 'needle' } });
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(0));
     const space = fixture.drafts.mock.calls.at(-1)?.[0] as RootSpace | undefined;
     expect(space?.key).toBe(KEY);
     expect(fixture.search.mock.calls.at(-1)?.[2]).toMatchObject({
-      text: 'needle',
+      pattern: { text: 'needle' },
       drafts: [{ path: 'web/b.ts', text: 'draft' }],
     });
-    await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(0));
-    fireEvent.keyDown(input(), { key: 'Enter' });
-    await waitFor(() =>
-      expect(fixture.open).toHaveBeenCalledWith(expect.anything(), 1, 'web/b.ts'),
-    );
-    await waitFor(() => expect(fixture.doc).toHaveBeenCalled());
+    await waitFor(() => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(fixture.doc).toHaveBeenCalled();
+    });
+    expect(fixture.open).toHaveBeenCalledWith(expect.anything(), 1, 'web/b.ts');
     expect(fixture.doc.mock.calls[0]?.[0]).toMatchObject({
       path: 'web/b.ts',
       repoPath: '/x/team/web',
@@ -156,13 +184,14 @@ describe('그룹 탭의 검색·빠른 열기', () => {
   });
 
   it('저장소 범위 선택지는 멤버 별칭이고, 고르면 그 별칭이 범위로 간다', async () => {
-    show('content');
-    const select = screen.getByLabelText(S.workspaceSearch.repoScope) as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toEqual(['', 'api', 'web']);
-    fireEvent.change(select, { target: { value: 'api' } });
-    fireEvent.change(input(), { target: { value: 'needle' } });
+    const input = await openFindWindow();
+    fireEvent.click(screen.getByRole('button', { name: S.find.repo }));
+    const select = screen.getByRole('combobox', { name: S.find.repo }) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(['api', 'web']);
+    fireEvent.change(select, { target: { value: 'web' } });
+    fireEvent.change(input, { target: { value: 'needle' } });
     await waitFor(() => expect(fixture.search).toHaveBeenCalled());
-    expect(fixture.search.mock.calls.at(-1)?.[2]).toMatchObject({ scope: 'api' });
+    expect(fixture.search.mock.calls.at(-1)?.[2]).toMatchObject({ filter: { scope: 'web' } });
   });
 
   it('빠른 열기는 별칭 경로 목록에서 고르고, 고른 파일의 저장소는 가장 긴 저장소 경로(멤버)다', async () => {
@@ -204,8 +233,9 @@ describe('그룹 탭의 검색·빠른 열기', () => {
       truncated: false,
       cancelled: false,
     });
-    show('content');
-    fireEvent.change(input(), { target: { value: 'needle' } });
+    const input = await openFindWindow();
+    fireEvent.change(input, { target: { value: 'needle' } });
+    fireEvent.click(screen.getByRole('button', { name: S.find.replace }));
     fireEvent.change(screen.getByRole('textbox', { name: S.workspaceSearch.replaceWith }), {
       target: { value: 'pin' },
     });
@@ -217,7 +247,10 @@ describe('그룹 탭의 검색·빠른 열기', () => {
     expect(fixture.replacePreview).toHaveBeenCalledWith(
       1,
       expect.any(String),
-      expect.objectContaining({ scope: '', drafts: ['web/b.ts'] }),
+      expect.objectContaining({
+        filter: expect.objectContaining({ scope: '' }),
+        drafts: ['web/b.ts'],
+      }),
     );
     expect(within(dialog).getByText('web/b.ts')).toBeTruthy();
   });

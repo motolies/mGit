@@ -25,6 +25,7 @@ import {
   type TagsDocRequestInput,
   toolSlotOf,
 } from './actions';
+import { setAppKeyHandler } from './app-windows';
 import { captureCommandTarget } from './command-registry';
 import { ActionErrorBar } from './components/ActionErrorBar';
 import { CommandContext, type CommandSource } from './components/command-context';
@@ -39,6 +40,7 @@ import {
   RenameConflictDialog,
   ReviewDialog,
 } from './features/conflict/AssistDialogs';
+import { FindWindow } from './features/find/FindWindow';
 import { useBatchReport } from './features/folder/batch-report';
 import { useFolderBatchFlows } from './features/folder/FolderBatchBar';
 import { GroupDialog } from './features/group/GroupDialog';
@@ -397,7 +399,11 @@ function useGlobalShortcuts(actions: Action[]): void {
         },
       });
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    const offOther = setAppKeyHandler(onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      offOther();
+    };
   }, [actions, setPaletteOpen, setSearchOpen, searchOpen, activeDoc, docId, closeFocusedDoc]);
 }
 
@@ -581,6 +587,7 @@ const AppDialogs = memo(function AppDialogs({
       <RemoteReposDialog />
       <GroupDialog />
       <WorkspaceSearch />
+      <FindWindow />
       <Toasts />
     </>
   );

@@ -33,13 +33,14 @@ function tabStops(dialog: HTMLElement): HTMLElement[] {
 }
 
 /** 지금 포커스를 가둔 대화상자들: 포커스가 안에 있으면 그것 하나, 문서(body)로 빠졌으면 나중에 그려진 것부터 */
-function openDialogs(active: Element | null): HTMLElement[] {
+function openDialogs(doc: Document): HTMLElement[] {
+  const active = doc.activeElement;
   const own = active?.closest<HTMLElement>('dialog[open]');
   if (own) {
     return [own];
   }
-  return active === null || active === document.body
-    ? [...document.querySelectorAll<HTMLElement>('dialog[open]')].reverse()
+  return active === null || active === doc.body
+    ? [...doc.querySelectorAll<HTMLElement>('dialog[open]')].reverse()
     : [];
 }
 
@@ -52,15 +53,16 @@ export function cycleDialogTab(e: KeyboardEvent): void {
   if (e.key !== 'Tab' || e.defaultPrevented || isImeKey(e) || e.metaKey || e.ctrlKey || e.altKey) {
     return;
   }
-  const active = document.activeElement;
-  for (const dialog of openDialogs(active)) {
+  const doc = (e.target as Node | null)?.ownerDocument ?? document;
+  const active = doc.activeElement;
+  for (const dialog of openDialogs(doc)) {
     const stops = tabStops(dialog);
     const first = stops[0];
     const last = stops[stops.length - 1];
     if (!first || !last) {
       continue;
     }
-    const outside = active === null || active === document.body;
+    const outside = active === null || active === doc.body;
     const leaves = e.shiftKey
       ? outside || active === dialog || active === first
       : outside || active === last;
@@ -70,15 +72,15 @@ export function cycleDialogTab(e: KeyboardEvent): void {
     const target = e.shiftKey ? last : first;
     target.focus();
     // 다른 모달 뒤에 깔린 창은 포커스를 받지 못한다 — 다음 후보로 넘어간다
-    if (document.activeElement === target) {
+    if (doc.activeElement === target) {
       e.preventDefault();
       return;
     }
   }
 }
 
-/** 문서 전체의 대화상자에 건다 (앱 수명 동안 한 번). 푸는 함수를 돌려준다 */
-export function installDialogTabCycle(): () => void {
-  document.addEventListener('keydown', cycleDialogTab);
-  return () => document.removeEventListener('keydown', cycleDialogTab);
+/** 문서 전체의 대화상자에 건다 (메인은 앱 수명 동안, 다른 창은 열린 동안). 푸는 함수를 돌려준다 */
+export function installDialogTabCycle(doc: Document = document): () => void {
+  doc.addEventListener('keydown', cycleDialogTab);
+  return () => doc.removeEventListener('keydown', cycleDialogTab);
 }

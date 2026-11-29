@@ -146,6 +146,8 @@ export class FileEditorStore {
   private files = new Map<string, EditorFile>();
   private aliases = new Map<string, EditorFile>();
   private opening = new Map<string, Promise<EditorOpenResult>>();
+  /** 탭이 아닌 화면이 잡은 문서와 그 수 (`hold`) */
+  private holds = new Map<EditorFile, number>();
   /** 세션 안 경로마다 사용자가 고른 인코딩 (R2). 탭을 닫았다 다시 열어도 세션이 끝날 때까지 남는다 */
   private encodings = new Map<string, FsEncoding>();
   private changed = new Signal();
@@ -310,7 +312,8 @@ export class FileEditorStore {
     const source = { client, session, path, ...hooks };
     const existing = this.aliases.get(key);
     if (existing) {
-      existing.sources.set(key, source);
+      // 훅 없이 다시 열어도(검색 결과 열기 등) 탭이 건 훅을 지키고, 주면 그것으로 바꾼다
+      existing.sources.set(key, { ...existing.sources.get(key), ...source });
       return existing;
     }
     const pending = this.opening.get(key);
@@ -699,6 +702,24 @@ export class FileEditorStore {
       doc.imageEpoch += 1;
     }
     this.emit(...docs);
+  }
+
+  /** 탭이 아닌 화면(찾기 창 미리보기)이 문서를 잡는다. 잡은 동안 탭이 닫혀도 별칭을 놓지 않는다. 놓는 함수를 준다 */
+  hold(doc: EditorFile): () => void {
+    this.holds.set(doc, (this.holds.get(doc) ?? 0) + 1);
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      const left = (this.holds.get(doc) ?? 1) - 1;
+      if (left > 0) this.holds.set(doc, left);
+      else this.holds.delete(doc);
+    };
+  }
+
+  /** 탭이 아닌 화면이 잡고 있는 문서인지 */
+  isHeld(doc: EditorFile): boolean {
+    return this.holds.has(doc);
   }
 
   /** 닫힌 탭의 별칭을 해제하고 다른 화면에서도 쓰지 않는 깨끗한 문서를 제거한다. */

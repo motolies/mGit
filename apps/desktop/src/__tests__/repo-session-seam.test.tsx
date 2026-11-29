@@ -209,11 +209,10 @@ describe('범위 세션 이음새: 폴더 탭은 허용 목록만 켠다 (W13 �
     expect(footer().textContent).not.toContain(S.status.opening);
     expect(footer().textContent).not.toContain(S.status.noChanges);
 
-    // 저장소 탭 전용 단축키: undo·redo·fetch·push·stash·검색·Esc(세션 diff 닫기). 동기화 키(⌘⇧F·⌘⇧K)는 폴더 탭에서
+    // 저장소 탭 전용 단축키: undo·redo·push·stash·검색·Esc(세션 diff 닫기). 동기화 키(⌘⇧K)는 폴더 탭에서
     // 툴바와 같은 일괄 흐름이라 숨은 세션에 대고 돌지 않는다 — ⌘⇧K 는 폴더의 push 체크 목록을 연다 (닫고 이어 간다)
     press('z', MOD);
     press('z', { ...MOD, shiftKey: true });
-    press('f', { ...MOD, shiftKey: true });
     press('k', { ...MOD, shiftKey: true });
     await tick();
     const pushDialog = dialog() as HTMLDialogElement;
@@ -576,7 +575,6 @@ describe('W14 로 넓힌 허용 목록: 폴더 탭의 작업 트리 diff 탭', (
     expect(toolbar().queryByRole('button', { name: S.remote.pushMenu })).toBeNull();
     press('z', MOD);
     press('z', { ...MOD, shiftKey: true });
-    press('f', { ...MOD, shiftKey: true });
     press('k', { ...MOD, shiftKey: true });
     await tick();
     // 폴더 탭의 ⌘⇧K 는 폴더의 push 체크 목록이다 (숨은 세션의 push 가 아니다). 닫고 이어 간다

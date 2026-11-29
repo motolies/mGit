@@ -16,7 +16,8 @@
 //!    끝이 링크면 링크를 따라가지 않도록 부모를 정규화한다
 //! 4. 열기 (FS-06, `read_target`·`list_target`) — 읽기는 링크를 따라가지 않고 막히지 않게 열고
 //!    (unix: `O_NOFOLLOW|O_NONBLOCK|O_NOCTTY`), 연 핸들의 메타데이터가 2단계에서 본 파일과 같은지
-//!    (장치·inode) 대조한다. 나열은 항목 메타데이터까지 다 읽은 뒤 경로가 아직 같은 디렉터리인지 다시 본다
+//!    (장치·inode) 대조한다. 나열은 항목 메타데이터까지 다 읽은 뒤 경로가 아직 같은 디렉터리인지 다시 본다.
+//!    여러 파일을 이어서 읽는 내용 검색은 확인한 디렉터리를 열어 두고 그 핸들 기준으로 연다 (`batch_read`)
 //!
 //! 남는 한계: 검사가 경로 기준이라 "확인한 뒤 바꿔치기"를 완전히 닫지는 못한다. 중간 디렉터리가 링크로
 //! 한 번 바뀌거나 바뀐 채 남는 경우는 4단계의 대조가 막지만, 루트 안에 쓸 수 있는 로컬 프로세스가
@@ -43,6 +44,9 @@ use crate::core::Core;
 use crate::error::CoreError;
 use crate::events::SessionId;
 
+mod batch_read;
+mod matching;
+pub use matching::{SearchFilter, SearchPattern, TextSpan};
 mod search;
 pub use search::*;
 mod replace;
@@ -79,6 +83,11 @@ const DOT_GIT_REASON: Reason = (
 );
 /// 루트 밖 거부 사유
 const OUTSIDE_REASON: Reason = ("루트 밖입니다", "Outside the root");
+/// 경로 중간의 링크 거부 사유
+const MIDDLE_LINK_REASON: Reason = (
+    "경로 중간에 심볼릭 링크가 있습니다",
+    "Symbolic link in the middle of the path",
+);
 /// 확인과 열기 사이에 경로가 바뀐 경우의 사유
 const CHANGED_REASON: Reason = (
     "확인하는 사이 경로가 바뀌었습니다",
@@ -336,13 +345,7 @@ fn resolve(root: &Path, rel: &[String], request: &str) -> Result<Resolved, CoreE
         };
         if i + 1 < rel.len() {
             if meta.file_type().is_symlink() {
-                return Err(rejected(
-                    request,
-                    (
-                        "경로 중간에 심볼릭 링크가 있습니다",
-                        "Symbolic link in the middle of the path",
-                    ),
-                ));
+                return Err(rejected(request, MIDDLE_LINK_REASON));
             }
             if !meta.is_dir() {
                 return Ok(Resolved::Missing);
@@ -551,21 +554,25 @@ fn read_target_bytes(target: &Target, request: &str) -> Result<RawFile, CoreErro
     if !same_file(&target.meta, &opened) {
         return Err(rejected(request, CHANGED_REASON));
     }
-    if opened.len() > FS_READ_MAX_BYTES {
-        return Ok(RawFile::Other(FsFile::TooLarge {
-            size: opened.len(),
+    let stat_size = opened.len();
+    Ok(match read_limited(&file, stat_size)? {
+        Ok(bytes) => RawFile::Bytes { bytes, stat_size },
+        Err(large) => RawFile::Other(large),
+    })
+}
+
+/// 연 파일을 상한+1 바이트까지 읽는다 (그사이 커졌을 수 있다). 메타데이터의 크기가 이미 상한을 넘으면 읽지 않고 "너무 큼"
+fn read_limited(file: &File, size: u64) -> io::Result<Result<Vec<u8>, FsFile>> {
+    if size > FS_READ_MAX_BYTES {
+        return Ok(Err(FsFile::TooLarge {
+            size,
             limit: FS_READ_MAX_BYTES,
         }));
     }
-    let capacity = usize::try_from(opened.len()).unwrap_or(0).saturating_add(1);
+    let capacity = usize::try_from(size).unwrap_or(0).saturating_add(1);
     let mut bytes = Vec::with_capacity(capacity);
-    (&file)
-        .take(FS_READ_MAX_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    Ok(RawFile::Bytes {
-        bytes,
-        stat_size: opened.len(),
-    })
+    file.take(FS_READ_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    Ok(Ok(bytes))
 }
 
 /// 읽은 바이트가 상한을 넘었으면 "너무 큼" 결과 (크기는 읽은 양과 메타데이터 중 큰 값). 아니면 None
@@ -678,6 +685,7 @@ fn rejected_with(request: &str, reason: &str) -> CoreError {
 // unix 전용 테스트만 쓰는 import·도우미는 다른 OS 빌드에서 쓰이지 않는다
 #[cfg_attr(not(unix), allow(unused_imports, unused_variables, dead_code))]
 mod tests {
+    use super::batch_read::BatchReader;
     use super::*;
     use crate::conflict::BINARY_PROBE;
     use proptest::prelude::*;
@@ -973,9 +981,13 @@ mod tests {
                         prop_assert_eq!(&t.path.canonicalize().unwrap(), &t.path);
                     }
                 }
-                if let Ok(FsFile::Text { text, .. }) = read_file_at(&fx.root, &request) {
+                let one = read_file_at(&fx.root, &request);
+                if let Ok(FsFile::Text { text, .. }) = &one {
                     prop_assert!(text.starts_with("MARK:"), "{text}");
                 }
+                // 이어서 읽기(내용 검색)도 같은 답을 낸다
+                let batch = BatchReader::default().read(&fx.root, &request);
+                prop_assert_eq!(one.ok(), batch.ok(), "{:?}", request);
                 if let Ok(FsListing::Listed { entries, .. }) = list_dir_at(&fx.root, &request, 100)
                 {
                     for e in entries {

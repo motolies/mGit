@@ -135,9 +135,10 @@ export function registerWorkspace(id: SessionId, store: WorkspaceStore): void {
         now.docs.some((item) => item.id === id) ||
         (now.split?.docs.some((item) => item.id === id) ?? false);
       for (const doc of [...before.docs, ...(before.split?.docs ?? [])]) {
-        if (doc.kind === 'file' && !open(doc.id)) {
-          fileEditors.release(id, doc.path);
-        }
+        if (doc.kind !== 'file' || open(doc.id)) continue;
+        // 찾기 창 미리보기가 잡은 문서는 그쪽이 놓을 때 놓는다
+        const shared = fileEditors.get(id, doc.path);
+        if (!shared || !fileEditors.isHeld(shared)) fileEditors.release(id, doc.path);
       }
     }),
   );

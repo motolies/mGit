@@ -40,6 +40,7 @@ mod error;
 mod events;
 #[cfg(test)]
 mod export;
+mod find_window;
 mod font_face_file;
 mod messages;
 mod native_files;
@@ -315,6 +316,10 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands_fs_operations::fs_clipboard_write,
             commands_fs_operations::fs_clipboard_read,
             commands_fs_operations::fs_recovery_warnings,
+            find_window::find_window_show,
+            find_window::find_window_close,
+            find_window::find_window_restack,
+            find_window::main_window_focus,
             commands_search::workspace_search,
             commands_search::workspace_search_cancel,
             commands_search::workspace_files,
@@ -412,7 +417,15 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             request_open(app, existing_paths(argv.iter().skip(1), Path::new(&cwd)));
         }))
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        // 보이는지는 되살리지 않는다: 찾기 창은 그린 뒤에 보이고, 메인 창은 늘 보인다
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        & !tauri_plugin_window_state::StateFlags::VISIBLE,
+                )
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -447,9 +460,19 @@ pub fn run() {
             app.manage(app_state);
             app.manage(pty::PtyState::default());
             install_quit_guard(app.handle())?;
+            find_window::create_main(app.handle())?;
             Ok(())
         })
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Focused(_)) {
+                find_window::restack(window.app_handle());
+            }
+            if window.label() != find_window::MAIN {
+                return;
+            }
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                find_window::close(window.app_handle());
+            }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
                 && let Some(files) =
                     window.try_state::<commands_fs_operations::FileOperationsState>()
@@ -463,7 +486,7 @@ pub fn run() {
         .run(|app, event| match event {
             // 메뉴 종료·Cmd+Q도 프런트의 초안 저장 보호를 거친다. 보호가 끝나 창을 파괴하면 종료를 허용한다.
             tauri::RunEvent::ExitRequested { api, .. } => {
-                if let Some(window) = app.get_webview_window("main") {
+                if let Some(window) = app.get_webview_window(find_window::MAIN) {
                     api.prevent_exit();
                     let _ = window.emit("mgit-close-requested", ());
                 }
@@ -507,7 +530,7 @@ fn install_quit_guard(app: &tauri::AppHandle) -> tauri::Result<()> {
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| {
         if event.id().as_ref() == "mgit-guarded-quit" {
-            if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_webview_window(find_window::MAIN) {
                 let _ = window.emit("mgit-close-requested", ());
             } else {
                 app.exit(0);

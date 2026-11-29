@@ -1,6 +1,12 @@
 import { isImeKey, matchShortcut } from '@mgit/ui';
 import type { Action } from './actions';
-import { defaultShortcut, TERMINAL_COMMANDS } from './command-keymap';
+import { isHtmlElement, raiseMain } from './app-windows';
+import {
+  defaultShortcut,
+  FIND_WINDOW_COMMANDS,
+  FIND_WINDOW_OWN_COMMANDS,
+  TERMINAL_COMMANDS,
+} from './command-keymap';
 import { captureCommandTarget, resolveCommand } from './command-registry';
 import { notifyHub } from './store/notify';
 
@@ -45,9 +51,19 @@ export interface GlobalKeyContext {
   returnHome?(): boolean;
 }
 
+/** 떠 있는 찾기 창 (비모달이라 모달로 보지 않는다) */
+const FIND_WINDOW = '[data-find-window]';
+
+/** 다른 창에 모달이 떠 있어 메인을 쓸 수 없음을 나타내는 막 */
+const OTHER_MODAL = '[data-find-modal]';
+
 /** 키 입력을 먼저 받아야 할 대화상자·메뉴가 떠 있는지 */
 export function isModalOpen(root: ParentNode = document): boolean {
-  return root.querySelector('dialog[open], [role="dialog"], [role="menu"]') !== null;
+  return (
+    root.querySelector(
+      `dialog[open], [role="dialog"]:not(${FIND_WINDOW}), [role="menu"], ${OTHER_MODAL}`,
+    ) !== null
+  );
 }
 
 /**
@@ -71,14 +87,18 @@ function isBoundEscape(e: KeyboardEvent, actions: readonly Action[]): boolean {
  * (`quietWhenDisabled` — 도구 창 키·⇧Esc)은 키만 막고 아무것도 하지 않는다 (D8)
  */
 export function handleGlobalKey(e: KeyboardEvent, ctx: GlobalKeyContext): void {
-  if (isImeKey(e) || e.defaultPrevented || isModalOpen()) {
-    return;
-  }
   const target = e.target as HTMLElement | null;
+  // 찾기 창(OS 창)의 키면 그 문서의 대화상자·메뉴도 본다
+  const other = target?.ownerDocument && target.ownerDocument !== document;
+  if (isImeKey(e) || e.defaultPrevented || isModalOpen()) return;
+  if (other && isModalOpen(target.ownerDocument)) return;
   // 입력란 안에서는 글자 단축키를 가로채지 않는다 (수정키 조합만)
   const typing = target?.closest?.('input, textarea, [contenteditable="true"], .cm-content');
   const terminal = target?.closest?.('[data-terminal], .xterm');
   if (terminal && !terminalPassKey(e, ctx.actions)) return;
+  // 찾기 창 안의 Esc 는 그 창 몫이다 (창이 먼저 처리하지만, 처리하지 않은 것도 뒤의 문서를 닫지 않게)
+  const inFind = target?.closest?.(FIND_WINDOW) != null;
+  if (inFind && e.key === 'Escape') return;
   if (e.key === 'Escape' && !isBoundEscape(e, ctx.actions)) {
     // 홈 화면은 입력란(최근 목록 검색)에서도 Esc 로 돌아간다 — 홈을 닫는 것이 그 화면 Esc 의 뜻이다
     if (ctx.returnHome?.()) {
@@ -128,6 +148,11 @@ export function handleGlobalKey(e: KeyboardEvent, ctx: GlobalKeyContext): void {
       (e.shiftKey && ['v', 'z', 'y'].includes(textKey)))
   )
     return;
+  if (inFind && !FIND_WINDOW_COMMANDS.has(action.id)) {
+    // 실행하지 않되 웹뷰의 기본 동작(새로 고침·인쇄 등)도 막는다
+    e.preventDefault();
+    return;
+  }
   if (typing && action.input !== 'allow') {
     if (
       action.input === 'deny' ||
@@ -138,6 +163,8 @@ export function handleGlobalKey(e: KeyboardEvent, ctx: GlobalKeyContext): void {
   }
   e.preventDefault();
   if (action.id === 'app.palette') captureCommandTarget();
+  // 메인에 보이는 명령이면 메인을 앞으로 가져온다
+  if (other && !FIND_WINDOW_OWN_COMMANDS.has(action.id)) raiseMain();
   const handler =
     action.scope && action.scope !== 'global' ? resolveCommand(action.id, target) : undefined;
   const enabled = handler ? handler.enabled() : action.enabled;
@@ -156,7 +183,7 @@ export function matchingAction(e: KeyboardEvent, actions: readonly Action[]): Ac
         matchShortcut(e, a.shortcut) &&
         (!a.scope ||
           a.scope === 'global' ||
-          resolveCommand(a.id, e.target instanceof HTMLElement ? e.target : undefined)),
+          resolveCommand(a.id, isHtmlElement(e.target) ? e.target : undefined)),
     )
     .sort(
       (a, b) =>

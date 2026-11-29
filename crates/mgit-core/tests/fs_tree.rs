@@ -962,12 +962,14 @@ async fn workspace_search_and_files_stay_under_the_session_root() {
     /// 글자 그대로의 내용 검색 질의
     fn content_query(text: &str) -> mgit_core::WorkspaceSearchQuery {
         mgit_core::WorkspaceSearchQuery {
-            text: text.into(),
-            content: true,
-            regex: false,
-            case_sensitive: false,
-            path_filter: String::new(),
-            scope: String::new(),
+            pattern: mgit_core::SearchPattern {
+                text: text.into(),
+                ..Default::default()
+            },
+            filter: mgit_core::SearchFilter {
+                recursive: true,
+                ..Default::default()
+            },
             drafts: Vec::new(),
         }
     }

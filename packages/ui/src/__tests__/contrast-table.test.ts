@@ -75,7 +75,8 @@ const CONTRAST_PAIRS: readonly Pair[] = [
     fg: '--accent-fg',
     bg: '--accent-fill',
     kind: 'text',
-    where: '강조 단추 글자 (Commit·Continue·확인 — hover 는 채움을 어둡게 해 대비가 오른다)',
+    where:
+      '강조 단추 글자 (Commit·Continue·확인 — hover 는 채움을 어둡게 해 대비가 오른다), 찾기 결과의 일치 강조',
   },
   // 아이콘 (3:1): ref 아이콘(로그·브랜치 트리·상세)·충돌 ⚠·띠의 눌린 도구 창 아이콘·체크 표시
   ...['--ref-head', '--ref-local', '--ref-remote', '--ref-tag'].flatMap((t) =>
@@ -97,7 +98,12 @@ const CONTRAST_PAIRS: readonly Pair[] = [
   // 저장소 탭의 새 영역 (W20~W26 → W27 에서 확인)
   // 선택 행의 보조 글자: 브랜치 트리(저장소 소스)의 개수·차이·꼬리 글자·배지, Stash 목록의 branch 글자, PR 목록의 번호·
   // 작성자·배지는 선택 배경 위에서 흐린 글자 대신 본문 글자색을 쓴다 (`.row[aria-selected="true"] …`)
-  ...on('--fg', SELECTED, 'text', '선택 행의 보조 글자 (브랜치 트리·Stash 목록·PR 목록)'),
+  ...on(
+    '--fg',
+    SELECTED,
+    'text',
+    '선택 행의 보조 글자 (브랜치 트리·Stash 목록·PR 목록·찾기 결과의 경로)',
+  ),
   // 선택 행의 아이콘: 브랜치 트리의 그룹·워크트리 아이콘은 선택 행에서도 흐린 색 그대로다 (ref 아이콘은 위 짝)
   ...on(
     '--fg-muted',

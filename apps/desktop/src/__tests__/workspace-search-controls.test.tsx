@@ -54,19 +54,6 @@ vi.mock('../store/file-editor-store', () => ({
     reveal: vi.fn(),
   },
 }));
-const hit = (index: number) => ({
-  path: `file-${index}.ts`,
-  repo: '',
-  line: index + 1,
-  column: 1,
-  text: `result ${index}`,
-});
-const result = (length: number) => ({
-  hits: Array.from({ length }, (_, i) => hit(i)),
-  skipped: 0,
-  truncated: false,
-  cancelled: false,
-});
 /** 빠른 열기 파일 목록 응답 */
 const fileList = (files: string[]) => ({
   files,
@@ -95,7 +82,7 @@ beforeEach(() => {
     get: () => 340,
   });
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: scroll });
-  fixture.search.mockReset().mockResolvedValue(result(3));
+  fixture.search.mockReset();
   fixture.files.mockReset().mockResolvedValue(fileList(['file-0.ts', 'file-1.ts', 'file-2.ts']));
   fixture.open.mockReset().mockResolvedValue({ kind: 'binary' });
   fixture.epoch = 0;
@@ -244,8 +231,10 @@ describe('검색 결과 키보드와 포커스', () => {
   });
 
   it('긴 결과는 가상화하고 PageDown 선택을 스크롤하며 Home·End는 입력칸에 남긴다', async () => {
-    fixture.search.mockResolvedValue(result(2000));
-    show('content');
+    fixture.files.mockResolvedValue(
+      fileList(Array.from({ length: 2000 }, (_, i) => `file-${i}.ts`)),
+    );
+    show();
     await waitFor(() => expect(input().getAttribute('aria-activedescendant')).toBeTruthy());
     expect(screen.getAllByRole('option').length).toBeLessThan(50);
     expect(screen.getAllByRole('option').every((el) => el.tabIndex === -1)).toBe(true);
@@ -253,19 +242,18 @@ describe('검색 결과 키보드와 포커스', () => {
     const active = input().getAttribute('aria-activedescendant');
     expect(document.getElementById(active ?? '')?.getAttribute('aria-posinset')).toBe('51');
     expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ top: expect.any(Number) }));
-    expect(scroll.mock.calls.some(([options]) => options.top > 1000)).toBe(true);
     expect(fireEvent.keyDown(input(), { key: 'Home' })).toBe(true);
     expect(fireEvent.keyDown(input(), { key: 'End' })).toBe(true);
     expect(input().getAttribute('aria-activedescendant')).toBe(active);
   });
 
-  it('같은 검색 명령은 입력칸으로 돌아가고 Esc는 원래 영역으로 복귀한다', async () => {
-    show('content');
+  it('같은 명령은 입력칸으로 돌아가고 닫으면 원래 영역으로 복귀한다', async () => {
+    show();
     const origin = screen.getByText('origin');
     origin.focus();
-    act(() => useSearchPanel.getState().open('content'));
+    act(() => useSearchPanel.getState().open('files'));
     expect(document.activeElement).toBe(input());
-    fireEvent.keyDown(input(), { key: 'Escape' });
+    act(() => useSearchPanel.getState().close());
     await waitFor(() => expect(document.activeElement).toBe(origin));
     expect(screen.queryByRole('listbox')).toBeNull();
   });

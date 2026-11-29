@@ -623,6 +623,14 @@ export const commands = {
 	fsClipboardRead: () => __TAURI_INVOKE<FsClipboard | null>("fs_clipboard_read"),
 	/**  자동으로 복구하지 못한 이전 작업의 경로를 한 번 전달한다. */
 	fsRecoveryWarnings: () => __TAURI_INVOKE<string[]>("fs_recovery_warnings"),
+	/**  찾기 창을 보이고 앞으로 가져온다 */
+	findWindowShow: () => __TAURI_INVOKE<void>("find_window_show"),
+	/**  찾기 창을 닫는다. 사라지면 `mgit-find-window-closed` 로 알린다. 창이 없으면 false */
+	findWindowClose: () => __TAURI_INVOKE<boolean>("find_window_close"),
+	/**  메인이 보이는지가 바뀌었다 (찾기 창을 쓰는 중에 메인을 최소화하면 포커스는 바뀌지 않는다) */
+	findWindowRestack: () => __TAURI_INVOKE<void>("find_window_restack"),
+	/**  메인 창을 앞으로 가져온다 (찾기 창에서 연 파일·명령을 메인에서 이어 쓰게) */
+	mainWindowFocus: () => __TAURI_INVOKE<void>("main_window_focus"),
 	/**  코어 검색 종료 후 토큰을 정리한다. */
 	workspaceSearch: (session: number, request: string, query: WorkspaceSearchQuery) => __TAURI_INVOKE<WorkspaceSearchResult_Serialize>("workspace_search", { session, request, query }),
 	/**  요청 식별자로 진행 중 검색·파일 목록 읽기를 취소한다. */
@@ -3189,18 +3197,10 @@ export type ReplaceOutcome =
 /**  바꿨다. `backup` 은 원문을 담은 폐기 백업, `revision` 은 바꾼 뒤 파일의 것 (되돌리기의 비교 기준) */
 { kind: "applied"; path: string; replaced: number; backup: number; revision: string } | { kind: "skipped"; path: string; reason: ReplaceSkipReason } | { kind: "failed"; path: string; message: string };
 
-/**  찾을 것과 바꿀 것. 미리보기와 적용이 같은 값을 보낸다 */
-export type ReplacePattern = {
-	text: string,
-	regex: boolean,
-	caseSensitive: boolean,
-	/**  정규식이면 `$1`·`${name}` 을 묶음으로 펼친다 (일치 전체는 `$0`, 글자 `$` 는 `$$`). 아니면 글자 그대로 */
-	replacement: string,
-};
-
-/**  적용 요청. `pattern` 은 미리보기와 같아야 순번이 같은 일치를 가리킨다 (revision 이 같으면 원문도 같다) */
+/**  적용 요청. `pattern`·`replacement` 는 미리보기와 같아야 순번이 같은 일치를 가리킨다 (revision 이 같으면 원문도 같다) */
 export type ReplacePlan = {
-	pattern: ReplacePattern,
+	pattern: SearchPattern,
+	replacement: string,
 	files: ReplaceChoice[],
 };
 
@@ -3229,11 +3229,12 @@ export type ReplacePreview_Serialize = {
 	cancelled: boolean,
 };
 
-/**  미리보기 요청: 찾고 바꿀 것과 내용 검색의 범위·경로 필터 */
+/**  미리보기 요청: 찾고 바꿀 것과 내용 검색의 범위·필터 */
 export type ReplaceQuery = {
-	pattern: ReplacePattern,
-	pathFilter: string,
-	scope: string,
+	pattern: SearchPattern,
+	filter: SearchFilter,
+	/**  정규식이면 `$1`·`${name}` 을 묶음으로 펼친다 (일치 전체는 `$0`, 글자 `$` 는 `$$`). 아니면 글자 그대로 */
+	replacement: string,
 	/**
 	 *  편집기에 저장하지 않은 초안이 있는 파일 (공간 경로 — 루트 기준, 그룹은 `별칭/…`). 디스크 원문에 일치가 있으면
 	 *  바꾸지 않고 사유를 남긴다
@@ -3252,7 +3253,9 @@ export type ReplaceSkipReason =
 /**  미리보기 뒤에 파일이 바뀌었다 (revision 불일치·지워짐) */
 "changed" | 
 /**  고른 일치가 없거나 바꿔도 원문과 같다 */
-"unchanged";
+"unchanged" | 
+/**  git 이 무시하는 범위를 골랐고 그 안의 추적하지 않는 파일이다 (빌드 산출물 등 — 검색에는 나온다) */
+"ignored";
 
 /**  되돌릴 파일 하나: 적용 결과의 백업과 바꾼 뒤 revision */
 export type ReplaceUndo = {
@@ -3645,6 +3648,37 @@ export type SearchDraft = {
 	path: string,
 	text: string,
 };
+
+/**  찾을 파일의 범위. 경로는 모두 공간 경로(루트 기준, 그룹은 `별칭/…`)다 */
+export type SearchFilter = {
+	/**  디렉터리나 파일 하나. 비면 세션 전체 */
+	scope: string,
+	/**  범위 아래의 하위 디렉터리도 찾는다 */
+	recursive: boolean,
+	/**  경로에 이 글자가 든 파일만 (대소문자 무시). 비면 모두 */
+	pathFilter: string,
+	/**  파일 마스크: 쉼표로 나눈 glob (`*.ts,!*.test.ts`, `*.{ts,tsx}`, 대소문자 무시). 비면 모두 */
+	fileMask: string,
+};
+
+/**  찾을 것. 미리보기와 적용이 같은 값을 보내야 순번이 같은 일치를 가리킨다 */
+export type SearchPattern = {
+	text: string,
+	/**  끄면 글자 그대로 찾는다 */
+	regex: boolean,
+	caseSensitive: boolean,
+	/**  일치의 양 끝이 단어 경계여야 한다. 한글·한자도 단어 글자라 조사가 붙은 낱말은 맞지 않는다 */
+	wholeWord: boolean,
+};
+
+/**  찾지 못한 까닭 — 쓰는 중에 흔히 만나는 것이라 오류가 아니라 결과로 알린다 */
+export type SearchProblem = 
+/**  검색어(정규식)가 잘못됐다 */
+{ kind: "pattern"; message: string } | 
+/**  파일 마스크가 잘못됐다 */
+{ kind: "mask"; message: string } | 
+/**  범위의 디렉터리·파일이 없다 (링크 너머·사라진 그룹 멤버 포함) */
+{ kind: "scopeMissing" };
 
 /**  검색 결과 */
 export type SearchResult = {
@@ -4203,6 +4237,12 @@ export type TextFilterDto_Serialize = {
 	matchCase: boolean,
 };
 
+/**  줄 글자 안의 위치 (UTF-16 단위, 끝 제외) */
+export type TextSpan = {
+	start: number,
+	end: number,
+};
+
 /**  타임라인 정보. 브랜치 목록은 `folder_branches` 가 따로 준다 (PF-03) */
 export type TimelineInfoDto = TimelineInfoDto_Serialize | TimelineInfoDto_Deserialize;
 
@@ -4362,31 +4402,53 @@ export type WorkspaceFileList = {
 	cancelled: boolean,
 };
 
+/**  일치가 있는 줄 하나 */
 export type WorkspaceSearchHit = WorkspaceSearchHit_Serialize | WorkspaceSearchHit_Deserialize;
 
+/**  일치가 있는 줄 하나 */
 export type WorkspaceSearchHit_Deserialize = {
 	path: string,
 	repo?: string | null,
+	/**  1부터 */
 	line: number,
+	/**  첫 일치의 열 (1부터, UTF-16) */
 	column: number,
+	/**  보일 글자. 긴 줄은 첫 일치 둘레만 (`LINE_WINDOW` 글자) */
 	text: string,
+	/**  `text` 가 줄에서 시작하는 위치 (UTF-16, 0 이면 줄 처음부터) */
+	textStart: number,
+	/**  긴 줄이라 뒤를 잘랐다 */
+	cutEnd: boolean,
+	/**  `text` 안에 온전히 보이는 일치 (앞에서 `HIT_SPANS` 개까지) */
+	matches: TextSpan[],
+	/**  이 줄의 일치 수 (보이지 않는 것 포함) */
+	matchCount: number,
 };
 
+/**  일치가 있는 줄 하나 */
 export type WorkspaceSearchHit_Serialize = {
 	path: string,
 	repo: string | null,
+	/**  1부터 */
 	line: number,
+	/**  첫 일치의 열 (1부터, UTF-16) */
 	column: number,
+	/**  보일 글자. 긴 줄은 첫 일치 둘레만 (`LINE_WINDOW` 글자) */
 	text: string,
+	/**  `text` 가 줄에서 시작하는 위치 (UTF-16, 0 이면 줄 처음부터) */
+	textStart: number,
+	/**  긴 줄이라 뒤를 잘랐다 */
+	cutEnd: boolean,
+	/**  `text` 안에 온전히 보이는 일치 (앞에서 `HIT_SPANS` 개까지) */
+	matches: TextSpan[],
+	/**  이 줄의 일치 수 (보이지 않는 것 포함) */
+	matchCount: number,
 };
 
+/**  내용 검색 요청 */
 export type WorkspaceSearchQuery = {
-	text: string,
-	content: boolean,
-	regex: boolean,
-	caseSensitive: boolean,
-	pathFilter: string,
-	scope: string,
+	pattern: SearchPattern,
+	filter: SearchFilter,
 	drafts: SearchDraft[],
 };
 
@@ -4394,16 +4456,30 @@ export type WorkspaceSearchResult = WorkspaceSearchResult_Serialize | WorkspaceS
 
 export type WorkspaceSearchResult_Deserialize = {
 	hits: WorkspaceSearchHit_Deserialize[],
+	/**  일치 수 (한 줄에 여럿이면 모두. 상한에 걸리면 그때까지) */
+	matchTotal: number,
+	/**  일치가 있는 파일 수 */
+	fileTotal: number,
 	skipped: number,
 	truncated: boolean,
 	cancelled: boolean,
+	/**  범위가 git 이 무시하는 곳이라 그 규칙을 풀고 찾았다 */
+	scopeIgnored: boolean,
+	problem?: SearchProblem | null,
 };
 
 export type WorkspaceSearchResult_Serialize = {
 	hits: WorkspaceSearchHit_Serialize[],
+	/**  일치 수 (한 줄에 여럿이면 모두. 상한에 걸리면 그때까지) */
+	matchTotal: number,
+	/**  일치가 있는 파일 수 */
+	fileTotal: number,
 	skipped: number,
 	truncated: boolean,
 	cancelled: boolean,
+	/**  범위가 git 이 무시하는 곳이라 그 규칙을 풀고 찾았다 */
+	scopeIgnored: boolean,
+	problem: SearchProblem | null,
 };
 
 /**  워크트리 항목 */

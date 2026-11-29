@@ -51,6 +51,13 @@ describe('isModalOpen', () => {
     document.body.innerHTML = '<div role="menu"></div>';
     expect(isModalOpen()).toBe(true);
   });
+
+  it('떠 있는 찾기 창은 비모달이라 모달로 보지 않는다. 그 위에 뜬 대화상자는 모달이다', () => {
+    document.body.innerHTML = '<div role="dialog" data-find-window></div>';
+    expect(isModalOpen()).toBe(false);
+    document.body.innerHTML += '<div role="dialog"></div>';
+    expect(isModalOpen()).toBe(true);
+  });
 });
 
 describe('Esc 가 보는 활성 문서', () => {

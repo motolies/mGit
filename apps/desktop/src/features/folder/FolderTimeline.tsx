@@ -673,9 +673,7 @@ export function FolderTimeline() {
           onTogglePanel={() => side.setOpen(!side.open)}
           busy={flows.running}
           newBranchTitle={S.folder.batch.withScope(S.branches.toolbar.newBranch, target.scope)}
-          fetchTitle={S.folder.batch.withScope(S.branches.toolbar.fetch, target.scope)}
           onNewBranch={() => void flows.createBranch()}
-          onFetch={() => void flows.fetch()}
           onUpdate={() => {
             if (updatePick) {
               void flows.updateBranch(updatePick.name, updatePaths);

@@ -160,3 +160,64 @@ describe('공통 명령 라우팅', () => {
     }
   });
 });
+
+describe('떠 있는 찾기 창 안의 키', () => {
+  /** 찾기 창 안의 입력칸 */
+  function field() {
+    document.body.innerHTML = '<div role="dialog" data-find-window><input></div>';
+    return document.querySelector('input') as HTMLInputElement;
+  }
+
+  it('찾기·팔레트·자리 이동만 실행하고, 탭 닫기·Git 되돌리기 같은 전역 명령은 실행하지 않되 기본 동작은 막는다', () => {
+    const target = field();
+    const find = action('workspace.searchContent', 'mod+shift+f', { input: 'allow' });
+    const project = action('view.focusSidebar', 'mod+1', { input: 'allow' });
+    const close = action('repo.close', 'mod+w', { input: 'allow' });
+    const print = action('sync.pull', 'mod+t');
+    const actions = [find, project, close, print];
+    const press = (key: string, init: KeyboardEventInit = {}) => {
+      const e = event(key, { ctrlKey: true, ...init }, target);
+      dispatch(e, actions);
+      return e.defaultPrevented;
+    };
+    expect(press('f', { shiftKey: true })).toBe(true);
+    expect(press('1')).toBe(true);
+    expect(press('w')).toBe(true);
+    expect(press('t')).toBe(true);
+    expect(find.run).toHaveBeenCalledTimes(1);
+    expect(project.run).toHaveBeenCalledTimes(1);
+    expect(close.run).not.toHaveBeenCalled();
+    expect(print.run).not.toHaveBeenCalled();
+  });
+
+  it('글자 편집 키(실행 취소·복사)는 입력기에 남긴다', () => {
+    const target = field();
+    const undo = action('edit.undo', 'mod+z', { input: 'allow' });
+    const e = event('z', { ctrlKey: true }, target);
+    dispatch(e, [undo]);
+    expect(undo.run).not.toHaveBeenCalled();
+    expect(e.defaultPrevented).toBe(false);
+  });
+
+  it('창 안의 Esc 는 뒤의 문서를 닫지 않고, 창이 떠 있어도 편집기에서는 전역 키가 돈다', () => {
+    const target = field();
+    const closeActiveDoc = vi.fn();
+    const ctx = {
+      actions: [] as Action[],
+      searchOpen: false,
+      activeDoc: 'preview' as const,
+      openPalette: vi.fn(),
+      closeSearch: vi.fn(),
+      closeActiveDoc,
+    };
+    document.body.insertAdjacentHTML('beforeend', '<button type="button">outside</button>');
+    target.remove();
+    const inside = document.querySelector('[data-find-window]') as HTMLElement;
+    handleGlobalKey(event('Escape', {}, inside), ctx);
+    expect(closeActiveDoc).not.toHaveBeenCalled();
+    const close = action('repo.close', 'mod+w');
+    const outside = document.querySelector('button') as HTMLElement;
+    dispatch(event('w', { ctrlKey: true }, outside), [close]);
+    expect(close.run).toHaveBeenCalledTimes(1);
+  });
+});

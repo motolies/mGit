@@ -258,7 +258,7 @@ export interface SearchFields {
   hash: boolean;
 }
 
-// 워크스페이스 검색과 여러 파일 바꾸기 (⌘⌥F 의 바꾸기: Replace*)
+// 파일에서 찾기(내용 검색)와 여러 파일 바꾸기 (같은 조건 SearchPattern·SearchFilter 를 쓴다)
 export type {
   ReplaceChoice,
   ReplaceExcluded,
@@ -266,7 +266,6 @@ export type {
   ReplaceLine,
   ReplaceMatch,
   ReplaceOutcome,
-  ReplacePattern,
   ReplacePlan,
   ReplacePreview_Serialize as ReplacePreview,
   ReplaceQuery,
@@ -274,8 +273,12 @@ export type {
   ReplaceUndo,
   ReplaceUndoOutcome,
   SearchDraft,
+  SearchFilter,
+  SearchPattern,
+  SearchProblem,
+  TextSpan,
   WorkspaceFileList,
-  WorkspaceSearchHit,
+  WorkspaceSearchHit_Serialize as WorkspaceSearchHit,
   WorkspaceSearchQuery,
-  WorkspaceSearchResult,
+  WorkspaceSearchResult_Serialize as WorkspaceSearchResult,
 } from './bindings';

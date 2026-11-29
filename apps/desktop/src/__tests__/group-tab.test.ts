@@ -10,6 +10,7 @@ import {
 import { S } from '@mgit/ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ActionContext, buildActions, groupOpenActions } from '../actions';
+import { useFindWindow } from '../features/find/find-store';
 import { filesStamp } from '../features/search/file-list';
 import { useSearchPanel } from '../features/search/search-state';
 import { createAppStore } from '../store/app-store';
@@ -426,6 +427,7 @@ describe('그룹 탭의 동작', () => {
   }
   afterEach(() => {
     useSearchPanel.getState().close(false);
+    useFindWindow.getState().close(false);
     notifyHub.setHandler(null);
   });
 
@@ -438,7 +440,7 @@ describe('그룹 탭의 동작', () => {
     byId['workspace.recentFiles']?.run();
     expect(useSearchPanel.getState().mode).toBe('recent');
     byId['workspace.searchContent']?.run();
-    expect(useSearchPanel.getState().mode).toBe('content');
+    expect(useFindWindow.getState().open).toBe(true);
     expect(notices).toEqual([]);
   });
 

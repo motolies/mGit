@@ -776,7 +776,18 @@ export interface IpcClient {
     options?: DiffOptions | null,
   ): Promise<DiffDocument>;
 
-  /** 여러 저장소 내용 검색 (⌘⌥F). 요청 식별자로 진행 중 검색을 취소할 수 있다 (`workspaceSearchCancel`) */
+  /** 파일에서 찾기의 OS 창을 보이고 앞으로 가져온다 */
+  findWindowShow(): Promise<void>;
+  /** 파일에서 찾기의 OS 창을 닫는다. 창이 없었으면 false */
+  findWindowClose(): Promise<boolean>;
+  /** 메인이 보이는지가 바뀌었음을 알린다 (찾기 창을 메인과 함께 감추고 되돌린다) */
+  findWindowRestack(): Promise<void>;
+  /** 메인 창을 앞으로 가져온다 */
+  mainWindowFocus(): Promise<void>;
+  /**
+   * 파일에서 찾기 (내용 검색). 잘못된 검색어·마스크와 없는 범위는 오류가 아니라 결과의 `problem` 이다. 요청 식별자로 진행 중
+   * 검색을 취소할 수 있다 (`workspaceSearchCancel`)
+   */
   workspaceSearch(
     session: SessionId,
     request: string,
@@ -792,7 +803,8 @@ export interface IpcClient {
   workspaceFiles(session: SessionId, request: string): Promise<WorkspaceFileList>;
   /**
    * 여러 파일 바꾸기 미리보기: 내용 검색과 같은 후보·같은 정규식 엔진으로 파일마다 바뀌는 줄을 모은다. 저장하지 않은
-   * 초안이 있는 파일·줄 끝이 섞인 파일·저장소 밖 파일은 사유와 함께 뺀다. 취소는 `workspaceSearchCancel`
+   * 초안이 있는 파일·줄 끝이 섞인 파일·저장소 밖 파일·무시되는 범위의 추적하지 않는 파일은 사유와 함께 뺀다. 취소는
+   * `workspaceSearchCancel`
    */
   workspaceReplacePreview(
     session: SessionId,
@@ -1433,6 +1445,10 @@ export function createTauriClient(): IpcClient {
     fsRecoveryWarnings: () => call(() => commands.fsRecoveryWarnings()),
     workspaceSearch: (session, request, query) =>
       call(() => commands.workspaceSearch(session, request, query)),
+    findWindowShow: () => commands.findWindowShow(),
+    findWindowClose: () => commands.findWindowClose(),
+    findWindowRestack: () => commands.findWindowRestack(),
+    mainWindowFocus: () => commands.mainWindowFocus(),
     workspaceSearchCancel: (session, request) => commands.workspaceSearchCancel(session, request),
     workspaceFiles: (session, request) => call(() => commands.workspaceFiles(session, request)),
     workspaceReplacePreview: (session, request, query) =>

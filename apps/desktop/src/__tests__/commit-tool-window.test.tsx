@@ -9,6 +9,7 @@ import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { App } from '../App';
+import { useFindWindow } from '../features/find/find-store';
 import { revealLabel } from '../features/project/file-actions-menu';
 import { getFolderStore, getWorkspaceStore, useAppStore } from '../store';
 import { DEFAULT_DOCK, type LeftTool } from '../store/app-store';
@@ -645,28 +646,30 @@ describe('커밋 영역 (W14)', () => {
     expect(toast?.message).toContain(b.resultPublished(2, 1, 0, 1));
   });
 
-  it('폴더 탭의 ⌘⇧F·⌘T·⌘⇧K 는 툴바와 같은 일괄 흐름이다: fetch·pull 은 바로, push 는 체크 목록', async () => {
+  it('폴더 탭의 ⌘T·⌘⇧K 는 툴바와 같은 일괄 흐름이다: pull 은 바로, push 는 체크 목록. ⌘⇧F 는 fetch 하지 않고 찾기 창을 연다', async () => {
     const { mock, id } = await mountFolder('project');
     const batch = vi.spyOn(mock, 'folderBatch');
     press('f', { ...MOD, shiftKey: true });
     await tick();
-    expect(batch).toHaveBeenLastCalledWith(id, { kind: 'fetch', prune: true }, []);
+    expect(batch).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: S.find.title })).toBeTruthy();
+    act(() => useFindWindow.getState().close(false));
     press('t', MOD);
     await tick();
     expect(batch).toHaveBeenLastCalledWith(id, { kind: 'pull' }, []);
-    expect(batch).toHaveBeenCalledTimes(2);
+    expect(batch).toHaveBeenCalledTimes(1);
     press('k', { ...MOD, shiftKey: true });
     await tick();
     const dialog = document.querySelector<HTMLDialogElement>('dialog[open]') as HTMLDialogElement;
     expect(dialog.querySelector('h2')?.textContent).toBe(S.folder.batch.pushTitle);
-    expect(batch).toHaveBeenCalledTimes(2);
+    expect(batch).toHaveBeenCalledTimes(1);
     act(() => fireEvent.click(within(dialog).getByRole('button', { name: S.confirm.cancel })));
     await tick();
     // 일괄 작업 중이면 단축키가 꺼진다 (툴바 단추와 같이)
     act(() => getFolderStore(id)?.setState({ batchRunning: true }));
-    press('f', { ...MOD, shiftKey: true });
+    press('t', MOD);
     await tick();
-    expect(batch).toHaveBeenCalledTimes(2);
+    expect(batch).toHaveBeenCalledTimes(1);
   });
 
   it('폴더 탭의 ⌘B·브랜치 만들기(팔레트)는 일괄 줄과 같은 입력 창이고, ⌘⇧E·⌘⇧T 는 폴더 루트를 연다', async () => {

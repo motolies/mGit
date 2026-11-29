@@ -17,11 +17,11 @@ use mgit_l10n::{pick, tr};
 use mgit_model::{CancelToken, GitError};
 use serde::{Deserialize, Serialize};
 
+use super::batch_read::BatchReader;
 use super::edit::{SaveContent, Written, read_editable_at};
-use super::search::{SearchRoot, build_matcher, check_scope, walk_roots};
-use super::{
-    FsEditableFile, FsEncoding, FsFile, FsSaveResult, FsSpace, parse, read_file_at, run_blocking,
-};
+use super::matching::{PathTest, SearchFilter, SearchPattern, lines, utf16_len, window};
+use super::search::{SearchRoot, check_scope, walk_roots};
+use super::{FsEditableFile, FsEncoding, FsFile, FsSaveResult, FsSpace, parse, run_blocking};
 use crate::{Core, CoreError, SessionId};
 
 /// 미리보기에 담는 파일 수 상한. 넘으면 나머지 파일은 싣지 않고(적용 대상도 아니다) `truncated` 로 알린다
@@ -30,29 +30,15 @@ pub const REPLACE_FILE_LIMIT: usize = 500;
 pub const REPLACE_PREVIEW_LINES: usize = 10;
 /// 여러 파일 바꾸기가 남기는 폐기 백업의 이유
 pub const REPLACE_BACKUP_REASON: &str = "replace";
-/// 미리보기 줄의 최대 글자 수. 긴 줄은 첫 일치 앞 `LINE_LEAD` 글자부터 자른다
-const LINE_WINDOW: usize = 300;
-/// 긴 줄을 자를 때 첫 일치 앞에 남기는 글자 수
-const LINE_LEAD: usize = 40;
 
-/// 찾을 것과 바꿀 것. 미리보기와 적용이 같은 값을 보낸다
-#[derive(Clone, Debug, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ReplacePattern {
-    pub text: String,
-    pub regex: bool,
-    pub case_sensitive: bool,
-    /// 정규식이면 `$1`·`${name}` 을 묶음으로 펼친다 (일치 전체는 `$0`, 글자 `$` 는 `$$`). 아니면 글자 그대로
-    pub replacement: String,
-}
-
-/// 미리보기 요청: 찾고 바꿀 것과 내용 검색의 범위·경로 필터
+/// 미리보기 요청: 찾고 바꿀 것과 내용 검색의 범위·필터
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceQuery {
-    pub pattern: ReplacePattern,
-    pub path_filter: String,
-    pub scope: String,
+    pub pattern: SearchPattern,
+    pub filter: SearchFilter,
+    /// 정규식이면 `$1`·`${name}` 을 묶음으로 펼친다 (일치 전체는 `$0`, 글자 `$` 는 `$$`). 아니면 글자 그대로
+    pub replacement: String,
     /// 편집기에 저장하지 않은 초안이 있는 파일 (공간 경로 — 루트 기준, 그룹은 `별칭/…`). 디스크 원문에 일치가 있으면
     /// 바꾸지 않고 사유를 남긴다
     pub drafts: Vec<String>,
@@ -117,6 +103,8 @@ pub enum ReplaceSkipReason {
     Changed,
     /// 고른 일치가 없거나 바꿔도 원문과 같다
     Unchanged,
+    /// git 이 무시하는 범위를 골랐고 그 안의 추적하지 않는 파일이다 (빌드 산출물 등 — 검색에는 나온다)
+    Ignored,
 }
 
 /// 일치가 있지만 미리보기에서 뺀 파일
@@ -149,11 +137,12 @@ pub struct ReplaceChoice {
     pub excluded: Vec<u32>,
 }
 
-/// 적용 요청. `pattern` 은 미리보기와 같아야 순번이 같은 일치를 가리킨다 (revision 이 같으면 원문도 같다)
+/// 적용 요청. `pattern`·`replacement` 는 미리보기와 같아야 순번이 같은 일치를 가리킨다 (revision 이 같으면 원문도 같다)
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplacePlan {
-    pub pattern: ReplacePattern,
+    pub pattern: SearchPattern,
+    pub replacement: String,
     pub files: Vec<ReplaceChoice>,
 }
 
@@ -230,16 +219,16 @@ struct Replacer {
 
 impl Replacer {
     /// 검색과 같은 규칙으로 정규식을 만든다. 찾을 내용이 비었으면 거부한다
-    fn new(pattern: &ReplacePattern) -> Result<Self, CoreError> {
+    fn new(pattern: &SearchPattern, replacement: &str) -> Result<Self, CoreError> {
         if pattern.text.is_empty() {
             return Err(CoreError::Invalid(
                 pick("찾을 내용을 입력하세요", "Enter the text to find").into(),
             ));
         }
         Ok(Self {
-            regex: build_matcher(&pattern.text, pattern.regex, pattern.case_sensitive)?,
+            regex: pattern.build()?,
             expand: pattern.regex,
-            replacement: pattern.replacement.clone(),
+            replacement: replacement.to_owned(),
         })
     }
 
@@ -329,39 +318,6 @@ impl Replacer {
     }
 }
 
-/// 원문을 (줄 끝을 뺀 본문, 줄 끝) 으로 나눈다. 첫 줄 앞 BOM 은 본문에서 뺀다 (적용이 따로 붙인다)
-fn lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
-    text.strip_prefix('\u{feff}')
-        .unwrap_or(text)
-        .split_inclusive('\n')
-        .map(|line| match line.strip_suffix('\n') {
-            Some(rest) => match rest.strip_suffix('\r') {
-                Some(body) => (body, "\r\n"),
-                None => (rest, "\n"),
-            },
-            None => (line, ""),
-        })
-}
-
-/// UTF-16 단위 길이 (편집기·검색 결과의 열과 같은 단위)
-fn utf16_len(text: &str) -> u32 {
-    text.encode_utf16().count() as u32
-}
-
-/// 줄에서 보일 바이트 범위: 짧으면 줄 전체, 길면 첫 일치 앞 `LINE_LEAD` 글자부터 `LINE_WINDOW` 글자
-fn window(body: &str, first: usize) -> (usize, usize) {
-    if body.chars().count() <= LINE_WINDOW {
-        return (0, body.len());
-    }
-    let skip = body[..first].chars().count().saturating_sub(LINE_LEAD);
-    let from = body.char_indices().nth(skip).map_or(body.len(), |(i, _)| i);
-    let to = body[from..]
-        .char_indices()
-        .nth(LINE_WINDOW)
-        .map_or(body.len(), |(i, _)| from + i);
-    (from, to)
-}
-
 /// 바뀌는 줄 하나의 미리보기. 보이는 범위 안에 온전히 든 일치만 위치를 싣고 나머지는 `hidden` 으로 센다
 fn preview_line(n: usize, body: &str, hits: &[Hit], first_index: u32) -> ReplaceLine {
     let (from, to) = window(body, hits.first().map_or(0, |h| h.start));
@@ -397,13 +353,15 @@ fn preview(
     query: ReplaceQuery,
     cancel: CancelToken,
 ) -> Result<ReplacePreview, CoreError> {
-    check_scope(&query.scope)?;
-    let replacer = Replacer::new(&query.pattern)?;
+    check_scope(&query.filter.scope)?;
+    let replacer = Replacer::new(&query.pattern, &query.replacement)?;
+    let paths = PathTest::new(&query.filter)?;
     let drafts: HashSet<String> = query.drafts.into_iter().collect();
     let mut out = ReplacePreview::default();
-    let walked = walk_roots(roots, &query.scope, &query.path_filter, &cancel, |c| {
+    let mut reader = BatchReader::default();
+    let walked = walk_roots(&roots, &paths, &cancel, |c| {
         // 찾기는 가벼운 읽기로 하고, 일치가 있는 파일만 편집 조회(revision·줄 끝 판정)를 한다
-        match read_file_at(c.root, c.path) {
+        match reader.read(c.root, c.path) {
             Ok(FsFile::Text { text, .. }) if replacer.has_match(&text) => {}
             Ok(FsFile::Text { .. }) => return true,
             _ => {
@@ -412,11 +370,15 @@ fn preview(
             }
         }
         let excluded = |reason| ReplaceExcluded {
-            path: c.shown.to_owned(),
+            path: c.shown.to_string(),
             reason,
         };
         let repo = c.repo();
-        if drafts.contains(c.shown) {
+        if c.ignored {
+            out.excluded.push(excluded(ReplaceSkipReason::Ignored));
+            return true;
+        }
+        if drafts.contains(c.shown.as_ref()) {
             out.excluded.push(excluded(ReplaceSkipReason::Draft));
             return true;
         }
@@ -429,7 +391,7 @@ fn preview(
         match read_editable_at(c.root, c.path, Some(FsEncoding::Utf8)) {
             Ok(FsEditableFile::Text { text, revision, .. }) => {
                 out.files
-                    .extend(replacer.preview_file(c.shown, repo, revision, &text));
+                    .extend(replacer.preview_file(&c.shown, repo, revision, &text));
             }
             Ok(FsEditableFile::MixedLineEndings { .. }) => {
                 out.excluded
@@ -476,7 +438,8 @@ impl Core {
         query: ReplaceQuery,
         cancel: CancelToken,
     ) -> Result<ReplacePreview, CoreError> {
-        let roots = self.search_roots(session, &query.scope, &cancel).await?;
+        check_scope(&query.filter.scope)?;
+        let roots = self.search_roots(session, &query.filter, &cancel).await?;
         run_blocking(move || preview(roots, query, cancel)).await
     }
 
@@ -487,7 +450,7 @@ impl Core {
         session: SessionId,
         plan: ReplacePlan,
     ) -> Result<Vec<ReplaceOutcome>, CoreError> {
-        let replacer = Replacer::new(&plan.pattern)?;
+        let replacer = Replacer::new(&plan.pattern, &plan.replacement)?;
         let space = self.fs_space(session)?;
         let mut repos = HashMap::new();
         let mut written = Vec::new();
@@ -716,6 +679,8 @@ impl Core {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use super::super::matching::{LINE_LEAD, LINE_WINDOW};
+    use super::super::search::{SearchArea, scan};
     use super::*;
 
     /// 시험용 순회 루트 하나 (`prefix` 가 비면 디렉터리 공간, 아니면 그룹 멤버 별칭)
@@ -723,25 +688,32 @@ mod tests {
         SearchRoot {
             prefix: prefix.into(),
             root: root.to_path_buf(),
+            area: SearchArea::whole(root),
             repos: vec![],
             tracked: vec![],
+            scanned: scan(root, &SearchArea::whole(root), &CancelToken::new()),
+        }
+    }
+
+    /// 시험용 찾을 것 (대소문자 구분)
+    fn pattern(text: &str, regex: bool) -> SearchPattern {
+        SearchPattern {
+            text: text.into(),
+            regex,
+            case_sensitive: true,
+            whole_word: false,
         }
     }
 
     /// 시험용 찾기·바꾸기
-    fn pattern(text: &str, regex: bool, replacement: &str) -> ReplacePattern {
-        ReplacePattern {
-            text: text.into(),
-            regex,
-            case_sensitive: true,
-            replacement: replacement.into(),
-        }
+    fn replacer(text: &str, regex: bool, replacement: &str) -> Result<Replacer, CoreError> {
+        Replacer::new(&pattern(text, regex), replacement)
     }
 
     /// 정규식 묶음을 펼쳐 바꾸고, 미리보기의 일치 순번으로 뺀 일치는 그대로 둔다. BOM·CRLF·마지막 줄 끝 없음은 그대로다
     #[test]
     fn expands_captures_and_keeps_bom_and_line_endings() {
-        let r = Replacer::new(&pattern(r"foo\((\d+)\)", true, "bar[$1]")).unwrap();
+        let r = replacer(r"foo\((\d+)\)", true, "bar[$1]").unwrap();
         let text = "\u{feff}foo(1)\r\nx foo(22) foo(3)\r\nend";
         let (all, n) = r.apply(text, &HashSet::new());
         assert_eq!(all, "\u{feff}bar[1]\r\nx bar[22] bar[3]\r\nend");
@@ -773,7 +745,7 @@ mod tests {
                 },
             ]
         );
-        let anchored = Replacer::new(&pattern("^foo", true, "X")).unwrap();
+        let anchored = replacer("^foo", true, "X").unwrap();
         assert_eq!(
             anchored.apply(text, &HashSet::new()).0,
             "\u{feff}X(1)\r\nx foo(22) foo(3)\r\nend"
@@ -783,18 +755,18 @@ mod tests {
     /// 글자 그대로 모드는 `$1` 을 펼치지 않고 정규식 기호를 이스케이프한다. 대소문자 무시도 검색과 같다
     #[test]
     fn literal_mode_inserts_replacement_verbatim() {
-        let mut p = pattern("a.b", false, "$1$$");
+        let mut p = pattern("a.b", false);
         p.case_sensitive = false;
-        let r = Replacer::new(&p).unwrap();
+        let r = Replacer::new(&p, "$1$$").unwrap();
         assert_eq!(r.apply("A.B axb\n", &HashSet::new()).0, "$1$$ axb\n");
-        assert!(Replacer::new(&pattern("", false, "x")).is_err());
-        assert!(Replacer::new(&pattern("(", true, "x")).is_err());
+        assert!(replacer("", false, "x").is_err());
+        assert!(replacer("(", true, "x").is_err());
     }
 
     /// 한글·이모지 줄의 위치는 UTF-16 단위이고, 긴 줄은 첫 일치 앞에서 잘라 범위 밖 일치를 `hidden` 으로 센다
     #[test]
     fn preview_positions_are_utf16_and_long_lines_are_windowed() {
-        let r = Replacer::new(&pattern("x", false, "y")).unwrap();
+        let r = replacer("x", false, "y").unwrap();
         let file = r.preview_file("a", None, "r".into(), "한😀x\n").unwrap();
         assert_eq!(file.lines[0].matches[0].start, 3);
         let long = format!("{}x{}x", "a".repeat(500), "b".repeat(400));
@@ -810,7 +782,7 @@ mod tests {
     /// 파일마다 바뀌는 줄은 `REPLACE_PREVIEW_LINES` 까지만 싣고 나머지는 줄 수만 센다 (일치 수는 전체)
     #[test]
     fn preview_caps_lines_per_file() {
-        let r = Replacer::new(&pattern("k", false, "v")).unwrap();
+        let r = replacer("k", false, "v").unwrap();
         let text = "k\n".repeat(REPLACE_PREVIEW_LINES + 5);
         let file = r.preview_file("a", None, "r".into(), &text).unwrap();
         assert_eq!(file.lines.len(), REPLACE_PREVIEW_LINES);
@@ -837,9 +809,9 @@ mod tests {
         std::fs::write(root.join("repo/big.txt"), big).unwrap();
         std::fs::write(root.join("loose.txt"), "needle\n").unwrap();
         let query = ReplaceQuery {
-            pattern: pattern("needle", false, "pin"),
-            path_filter: String::new(),
-            scope: String::new(),
+            pattern: pattern("needle", false),
+            filter: SearchFilter::default(),
+            replacement: "pin".into(),
             drafts: vec!["repo/draft.txt".into()],
         };
         let found = preview(vec![only(root, "")], query, CancelToken::new()).unwrap();
@@ -863,8 +835,8 @@ mod tests {
         assert_eq!(found.unreadable, 2);
     }
 
-    /// 그룹 멤버 루트(별칭 접두)를 차례로 훑으면 결과·제외 경로와 저장소가 `별칭/…` 이고, 초안·경로 필터도 그 경로로 본다.
-    /// 범위가 별칭이면 그 멤버만 훑는다
+    /// 그룹 멤버 루트(별칭 접두)를 차례로 훑으면 결과·제외 경로와 저장소가 `별칭/…` 이고, 초안·경로 필터·마스크도 그
+    /// 경로로 본다
     #[test]
     fn preview_walks_member_roots_with_alias_paths() {
         let a = tempfile::tempdir().unwrap();
@@ -875,10 +847,14 @@ mod tests {
         }
         std::fs::write(b.path().join("draft.txt"), "needle\n").unwrap();
         let roots = || vec![only(a.path(), "api"), only(b.path(), "web")];
-        let query = |scope: &str, path_filter: &str| ReplaceQuery {
-            pattern: pattern("needle", false, "pin"),
-            path_filter: path_filter.into(),
-            scope: scope.into(),
+        let query = |path_filter: &str, file_mask: &str| ReplaceQuery {
+            pattern: pattern("needle", false),
+            filter: SearchFilter {
+                path_filter: path_filter.into(),
+                file_mask: file_mask.into(),
+                ..SearchFilter::default()
+            },
+            replacement: "pin".into(),
             drafts: vec!["web/draft.txt".into()],
         };
         let found = preview(roots(), query("", ""), CancelToken::new()).unwrap();
@@ -899,10 +875,10 @@ mod tests {
                 reason: ReplaceSkipReason::Draft
             }]
         );
-        let scoped = preview(roots(), query("web", ""), CancelToken::new()).unwrap();
-        let paths: Vec<_> = scoped.files.iter().map(|f| f.path.as_str()).collect();
+        let masked = preview(roots(), query("", "web/x.*"), CancelToken::new()).unwrap();
+        let paths: Vec<_> = masked.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["web/x.txt"]);
-        let filtered = preview(roots(), query("", "API/"), CancelToken::new()).unwrap();
+        let filtered = preview(roots(), query("API/", ""), CancelToken::new()).unwrap();
         let paths: Vec<_> = filtered.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["api/x.txt"]);
     }

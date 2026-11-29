@@ -6,7 +6,7 @@ import type { GraphViewProps } from '@mgit/graph-view';
 import { createMockClient, GraphRangeCache, type SessionId } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { App } from '../App';
 import { getFolderStore, getWorkspaceStore, useAppStore } from '../store';
 import { createRepoWorkspace, DEFAULT_DOCK, sessionRevealHooks } from '../store/app-store';
@@ -142,6 +142,12 @@ async function repoSession(mock: ReturnType<typeof createMockClient>, path: stri
   return { id, mock, store };
 }
 
+/** Fetch 에 ⌘⇧F 를 지정한다. 기본 키는 파일에서 찾기지만 사용자가 지정한 키가 먼저다 */
+function assignFetchKey() {
+  act(() => useAppStore.setState({ shortcutOverrides: { 'sync.fetch': 'mod+shift+f' } }));
+  onTestFinished(() => useAppStore.setState({ shortcutOverrides: {} }));
+}
+
 /** 저장소 탭(들)을 열고 앱 전체를 그린다. 첫 탭이 활성이다 */
 async function mountRepos(paths: string[]) {
   const mock = createMockClient({ rows: ROWS, scene: 'repo', progressIntervalMs: 0 });
@@ -267,6 +273,7 @@ describe('저장소 탭', () => {
     if (!repo) throw new Error('세션 없음');
     const fetch = vi.fn(async () => {});
     act(() => repo.store.setState({ fetch, busy: true }));
+    assignFetchKey();
     await settle();
     fireEvent.keyDown(document.body, { key: 'f', shiftKey: true, ...MOD });
     expect(fetch).not.toHaveBeenCalled();
@@ -305,6 +312,7 @@ describe('저장소 탭', () => {
     if (!repo) throw new Error('세션 없음');
     const fetch = vi.fn(async () => {});
     act(() => repo.store.setState({ fetch, busy: true }));
+    assignFetchKey();
     await settle();
     fireEvent.keyDown(document.body, { key: 'f', shiftKey: true, ...MOD });
     expect(fetch).not.toHaveBeenCalled();
@@ -328,6 +336,7 @@ describe('저장소 탭', () => {
       second.store.setState({ fetch: fetchSecond });
       useAppStore.getState().setActiveSession(second.id);
     });
+    assignFetchKey();
     fireEvent.keyDown(document.body, { key: 'f', shiftKey: true, ...MOD });
     expect(fetchSecond).toHaveBeenCalledTimes(1);
     expect(fetchFirst).not.toHaveBeenCalled();

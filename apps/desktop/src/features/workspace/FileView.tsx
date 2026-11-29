@@ -224,6 +224,17 @@ function stateMessage(file: Exclude<FsFile, { kind: 'text' }>): { text: string; 
   }
 }
 
+/** 텍스트로 보이지 못하는 파일의 안내 */
+export function FileMessage({ file }: { file: Exclude<FsFile, { kind: 'text' }> }) {
+  const message = stateMessage(file);
+  return (
+    <div className={styles.message} data-state={file.kind}>
+      <Icon name={message.icon} />
+      <span>{message.text}</span>
+    </div>
+  );
+}
+
 /** 결과의 크기 (바이트). 크기를 모르는 결과는 null */
 function sizeOf(file: FsFile): number | null {
   return 'size' in file ? file.size : null;
@@ -303,13 +314,7 @@ export function FileView({
         />
       );
   } else if (file && file.kind !== 'text') {
-    const message = stateMessage(file);
-    body = (
-      <div className={styles.message} data-state={file.kind}>
-        <Icon name={message.icon} />
-        <span>{message.text}</span>
-      </div>
-    );
+    body = <FileMessage file={file} />;
   }
 
   return (

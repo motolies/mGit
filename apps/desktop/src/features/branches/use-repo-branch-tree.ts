@@ -267,11 +267,9 @@ export function useRepoBranchTree(side: GitLogSide): RepoBranchTreeParts {
       panelOpen: !side.collapsed,
       panelLocked: side.tooNarrow ? t.sideTooNarrow : undefined,
       onTogglePanel: () => side.setOpen(!side.open),
-      // 새 branch 는 팔레트의 "브랜치 만들기…" 와 같은 조건(다른 작업 실행 중이 아님), fetch 는 툴바의 Fetch 와 같은 조건
+      // 새 branch 는 팔레트의 "브랜치 만들기…" 와 같은 조건(다른 작업 실행 중이 아님)
       busy: s.busy,
-      fetchDisabled: s.busy || s.op !== null || !s.hasRemotes,
       onNewBranch: () => void createBranchFlow(dialogs, s.createBranch),
-      onFetch: () => void s.fetch(null, true),
       onUpdate: () => {
         if (updateLabel && !updateOff) {
           void s.updateBranch(updateLabel.shortName);

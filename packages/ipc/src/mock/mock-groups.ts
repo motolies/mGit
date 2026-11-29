@@ -16,7 +16,14 @@ import type {
 } from '../types';
 import type { MockFs } from './mock-fs';
 import { pick } from './mock-l10n';
-import { mockReplacePreview, mockWorkspaceFiles, mockWorkspaceSearch } from './mock-search';
+import {
+  countSearchHits,
+  emptySearchResult,
+  mockPathTest,
+  mockReplacePreview,
+  mockWorkspaceFiles,
+  mockWorkspaceSearch,
+} from './mock-search';
 import type { MockFolderData } from './mock-workspace';
 
 /** 그룹 세션 키의 접두 (코어 `GROUP_KEY_PREFIX`) */
@@ -395,29 +402,39 @@ export function mockGroupSearch(
   members: readonly GroupMemberInfo[],
   q: WorkspaceSearchQuery,
 ): WorkspaceSearchResult {
-  const out: WorkspaceSearchResult = { hits: [], skipped: 0, cancelled: false, truncated: false };
-  const filter = q.pathFilter.toLowerCase();
+  const out = emptySearchResult();
+  const accepts = mockPathTest(q.filter);
+  if (!accepts) return emptySearchResult({ kind: 'mask', message: 'unclosed character class' });
+  let searched = false;
   for (const m of members) {
-    const scope = m.state === 'present' ? memberScope(m.alias, q.scope) : null;
+    const scope = m.state === 'present' ? memberScope(m.alias, q.filter.scope) : null;
     if (scope === null) continue;
     const drafts = q.drafts.flatMap((d) =>
       d.path.startsWith(`${m.alias}/`)
         ? [{ path: d.path.slice(m.alias.length + 1), text: d.text }]
         : [],
     );
-    const part = mockWorkspaceSearch(fs, m.path, { ...q, scope, drafts, pathFilter: '' });
+    const filter = { ...q.filter, scope, pathFilter: '', fileMask: '' };
+    const part = mockWorkspaceSearch(fs, m.path, { ...q, filter, drafts });
+    if (part.problem) {
+      if (part.problem.kind === 'scopeMissing') continue;
+      return part;
+    }
+    searched = true;
     out.skipped += part.skipped;
     for (const hit of part.hits) {
       const path = `${m.alias}/${hit.path}`;
-      if (!path.toLowerCase().includes(filter)) continue;
+      if (!accepts(path)) continue;
       out.hits.push({ ...hit, path, repo: m.alias });
       if (out.hits.length >= 2000) {
         out.truncated = true;
-        return out;
+        return countSearchHits(out);
       }
     }
   }
-  return out;
+  return searched || q.filter.scope === ''
+    ? countSearchHits(out)
+    : emptySearchResult({ kind: 'scopeMissing' });
 }
 
 /**
@@ -436,26 +453,26 @@ export function mockGroupReplacePreview(
     truncated: false,
     cancelled: false,
   };
-  const filter = q.pathFilter.toLowerCase();
+  const accepts = mockPathTest(q.filter);
+  if (!accepts) throw { kind: 'internal', message: 'unclosed character class' };
   for (const m of members) {
-    const scope = m.state === 'present' ? memberScope(m.alias, q.scope) : null;
+    const scope = m.state === 'present' ? memberScope(m.alias, q.filter.scope) : null;
     if (scope === null) continue;
     const drafts = q.drafts.flatMap((d) =>
       d.startsWith(`${m.alias}/`) ? [d.slice(m.alias.length + 1)] : [],
     );
     // 멤버 루트가 곧 저장소다 (그 아래 파일은 모두 저장소 안)
-    const part = mockReplacePreview(fs, m.path, { ...q, scope, drafts, pathFilter: '' }, () => '');
+    const filter = { ...q.filter, scope, pathFilter: '', fileMask: '' };
+    const part = mockReplacePreview(fs, m.path, { ...q, filter, drafts }, () => '');
     const shown = (path: string) => `${m.alias}/${path}`;
     out.unreadable += part.unreadable;
     out.files.push(
       ...part.files
         .map((f) => ({ ...f, path: shown(f.path), repo: m.alias }))
-        .filter((f) => f.path.toLowerCase().includes(filter)),
+        .filter((f) => accepts(f.path)),
     );
     out.excluded.push(
-      ...part.excluded
-        .map((e) => ({ ...e, path: shown(e.path) }))
-        .filter((e) => e.path.toLowerCase().includes(filter)),
+      ...part.excluded.map((e) => ({ ...e, path: shown(e.path) })).filter((e) => accepts(e.path)),
     );
   }
   return out;

@@ -895,7 +895,7 @@ Phase 1(MVP, 모든 P0) 구현 중 명세와 달라졌거나 명세가 비워 �
 | 탭 닫기 / 다음 탭 / 이전 탭 | ⌘W / ⌘⇧] / ⌘⇧[ | Ctrl+W / Ctrl+Shift+] / Ctrl+Shift+[ |
 | 탭 닫기의 에디터 분기 | ⌘W (에디터 공간에 포커스가 있으면 활성 에디터 탭만 닫는다. 닫을 탭이 없으면 아무것도 하지 않는다) | Ctrl+W |
 | 새로고침 | ⌘R | Ctrl+R |
-| Fetch / Pull / Push | ⌘⇧F / ⌘T / ⌘⇧K | Ctrl+Shift+F / Ctrl+T / Ctrl+Shift+K |
+| Fetch / Pull / Push | 기본 키 없음 / ⌘T / ⌘⇧K | 기본 키 없음 / Ctrl+T / Ctrl+Shift+K |
 | commit 검색: 저장소 탭 = 찾기 줄, 폴더 탭 = 로그 필터 텍스트 칸 | ⌘F | Ctrl+F |
 | 포커스: 로그 필터 (저장소 탭 = 텍스트 칸, 폴더 탭 = 첫 드롭다운) | 기본 키 없음 (팔레트·사용자 재지정) | 〃 |
 | branch 전환 / branch 만들기 | ⌘B / 기본 키 없음 | Ctrl+B / 기본 키 없음 |
@@ -910,7 +910,7 @@ Phase 1(MVP, 모든 P0) 구현 중 명세와 달라졌거나 명세가 비워 �
 | 포커스: Git 로그 상세 | 기본 키 없음 (팔레트·사용자 재지정) | 〃 |
 | 아래 도구 창 최대화/복원 | ⌘⇧' | Ctrl+Shift+' |
 | 활성 도구 창 숨기기 | ⇧Esc | Shift+Esc |
-| 파일 빠른 열기 / 최근 파일 / 워크스페이스 검색 | ⌘P / ⌘E / ⌘⌥F | Ctrl+P / Ctrl+E / Ctrl+Alt+F |
+| 파일 빠른 열기 / 최근 파일 / 파일에서 찾기 | ⌘P / ⌘E / ⌘⇧F | Ctrl+P / Ctrl+E / Ctrl+Shift+F |
 | 그래프 열 설정 | 기본 키 없음 (팔레트 "그래프 열 설정…") | 〃 |
 | Undo / Redo (ref) | ⌘Z / ⌘⇧Z | Ctrl+Z / Ctrl+Shift+Z |
 | commit (입력란에서) | ⌘↩ | Ctrl+Enter |

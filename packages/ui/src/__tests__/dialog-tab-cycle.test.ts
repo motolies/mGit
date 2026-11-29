@@ -52,6 +52,27 @@ describe('대화상자의 Tab 순환', () => {
     expect(document.activeElement).toBe(at('ok'));
   });
 
+  it('다른 창의 문서에도 걸 수 있고 그 문서의 대화상자만 본다', () => {
+    show(PUSH);
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const doc = frame.contentDocument;
+    if (!doc) throw new Error('no document');
+    const off = installDialogTabCycle(doc);
+    doc.body.innerHTML = '<dialog open><button id="a">a</button><button id="b">b</button></dialog>';
+    const [a, b] = [...doc.querySelectorAll('button')];
+    b?.focus();
+    const e = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    b?.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(true);
+    expect(doc.activeElement).toBe(a);
+    off();
+    b?.focus();
+    const after = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    b?.dispatchEvent(after);
+    expect(after.defaultPrevented).toBe(false);
+  });
+
   it('가운데의 Tab 은 브라우저에 맡긴다', () => {
     show(PUSH);
     at('remote').focus();

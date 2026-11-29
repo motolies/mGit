@@ -63,3 +63,12 @@ unwrap_used = "warn"
 
 [profile.release]
 debug = "line-tables-only" # 벤치 프로파일링용
+
+# 개발 빌드에서도 파일에서 찾기가 쓸 만하게, 찾기에 쓰는 크레이트만 최적화한다 (우리 코드의 디버깅에는 영향이 없다)
+[profile.dev.package]
+aho-corasick.opt-level = 3
+globset.opt-level = 3
+ignore.opt-level = 3
+memchr.opt-level = 3
+regex.opt-level = 3
+regex-automata.opt-level = 3

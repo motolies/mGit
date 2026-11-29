@@ -3,8 +3,9 @@
 mod common;
 use common::{collector, core, wait_finished};
 use mgit_core::{
-    CoreEvent, ReplaceChoice, ReplaceOutcome, ReplacePattern, ReplacePlan, ReplacePreview,
-    ReplaceQuery, ReplaceSkipReason, ReplaceUndo, ReplaceUndoOutcome,
+    CoreEvent, ReplaceChoice, ReplaceOutcome, ReplacePlan, ReplacePreview, ReplaceQuery,
+    ReplaceSkipReason, ReplaceUndo, ReplaceUndoOutcome, SearchFilter, SearchPattern,
+    WorkspaceSearchQuery,
 };
 use mgit_testkit::TestRepo;
 
@@ -34,7 +35,7 @@ async fn batch_refreshes_the_session_once() {
     let preview = core
         .workspace_replace_preview(
             session,
-            query(pattern("alpha", false, "gamma")),
+            query(pattern("alpha", false), "gamma"),
             Default::default(),
         )
         .await
@@ -49,7 +50,8 @@ async fn batch_refreshes_the_session_once() {
         .workspace_replace_apply(
             session,
             ReplacePlan {
-                pattern: pattern("alpha", false, "gamma"),
+                pattern: pattern("alpha", false),
+                replacement: "gamma".into(),
                 files,
             },
         )
@@ -69,22 +71,25 @@ async fn batch_refreshes_the_session_once() {
     assert_eq!(status_events(&mut rx), 1);
 }
 
-/// 시험용 찾기·바꾸기 (대소문자 구분)
-fn pattern(text: &str, regex: bool, replacement: &str) -> ReplacePattern {
-    ReplacePattern {
+/// 시험용 찾을 것 (대소문자 구분)
+fn pattern(text: &str, regex: bool) -> SearchPattern {
+    SearchPattern {
         text: text.into(),
         regex,
         case_sensitive: true,
-        replacement: replacement.into(),
+        whole_word: false,
     }
 }
 
 /// 범위·필터 없는 미리보기 요청
-fn query(pattern: ReplacePattern) -> ReplaceQuery {
+fn query(pattern: SearchPattern, replacement: &str) -> ReplaceQuery {
     ReplaceQuery {
         pattern,
-        path_filter: String::new(),
-        scope: String::new(),
+        filter: SearchFilter {
+            recursive: true,
+            ..SearchFilter::default()
+        },
+        replacement: replacement.into(),
         drafts: vec![],
     }
 }
@@ -146,7 +151,7 @@ async fn folder_replace_backs_up_and_undo_restores_exact_bytes() {
     let preview = core
         .workspace_replace_preview(
             folder,
-            query(pattern(r"foo_(\d)", true, "bar$1")),
+            query(pattern(r"foo_(\d)", true), "bar$1"),
             Default::default(),
         )
         .await
@@ -173,7 +178,8 @@ async fn folder_replace_backs_up_and_undo_restores_exact_bytes() {
         .workspace_replace_apply(
             folder,
             ReplacePlan {
-                pattern: pattern(r"foo_(\d)", true, "bar$1"),
+                pattern: pattern(r"foo_(\d)", true),
+                replacement: "bar$1".into(),
                 files: vec![
                     choice(&preview, "app/a.txt", &[1]),
                     choice(&preview, "app/src/b.txt", &[]),
@@ -258,7 +264,7 @@ async fn changed_files_are_skipped_on_apply_and_undo() {
     let preview = core
         .workspace_replace_preview(
             session,
-            query(pattern("old", false, "new")),
+            query(pattern("old", false), "new"),
             Default::default(),
         )
         .await
@@ -270,7 +276,8 @@ async fn changed_files_are_skipped_on_apply_and_undo() {
         .workspace_replace_apply(
             session,
             ReplacePlan {
-                pattern: pattern("old", false, "new"),
+                pattern: pattern("old", false),
+                replacement: "new".into(),
                 files: vec![
                     choice(&preview, "a.txt", &[]),
                     choice(&preview, "b.txt", &[]),
@@ -304,13 +311,14 @@ async fn changed_files_are_skipped_on_apply_and_undo() {
         .workspace_replace_apply(
             session,
             ReplacePlan {
-                pattern: pattern("old", false, "new"),
+                pattern: pattern("old", false),
+                replacement: "new".into(),
                 files: vec![ReplaceChoice {
                     path: "a.txt".into(),
                     revision: core
                         .workspace_replace_preview(
                             session,
-                            query(pattern("old", false, "new")),
+                            query(pattern("old", false), "new"),
                             Default::default(),
                         )
                         .await
@@ -359,4 +367,147 @@ async fn changed_files_are_skipped_on_apply_and_undo() {
         std::fs::read_to_string(repo.path().join("b.txt")).unwrap(),
         "edited after replace\n"
     );
+}
+
+/// 내용 검색과 바꾸기 미리보기는 같은 조건에서 같은 파일·같은 일치 수를 낸다 (단어 단위·마스크·하위 끔·경로 필터·범위).
+/// 무시되는 범위에서는 추적하지 않는 파일을 검색만 하고 바꾸기는 사유와 함께 뺀다
+#[tokio::test]
+async fn search_and_replace_agree() {
+    let mut repo = TestRepo::init();
+    repo.write_file("src/a.ts", "foo foo foobar\nFoo\n");
+    repo.write_file("src/a.test.ts", "foo\n");
+    repo.write_file("src/deep/b.ts", "x foo\r\nfoo_1 foo\r\n");
+    repo.write_file("docs/c.md", "foo\n");
+    repo.write_file(".gitignore", "out/\n");
+    repo.commit("initial");
+    repo.write_file("out/kept.ts", "foo\n");
+    repo.git_ok(["add", "-f", "out/kept.ts"]);
+    repo.write_file("out/made.ts", "foo foo\n");
+    let core = core().await;
+    let (tx, _rx) = collector();
+    let opened = core.open_repo(repo.path(), tx).await.unwrap();
+    let session = opened.session;
+    let filter = |scope: &str, recursive: bool, path_filter: &str, file_mask: &str| SearchFilter {
+        scope: scope.into(),
+        recursive,
+        path_filter: path_filter.into(),
+        file_mask: file_mask.into(),
+    };
+    let find = |text: &str, regex: bool, whole_word: bool| SearchPattern {
+        text: text.into(),
+        regex,
+        case_sensitive: !regex,
+        whole_word,
+    };
+    let cases = [
+        (find("foo", false, false), filter("", true, "", "")),
+        (find("foo", false, true), filter("", true, "", "")),
+        (
+            find("foo", false, true),
+            filter("src", true, "", "*.ts,!*.test.ts"),
+        ),
+        (find("foo", false, true), filter("src", false, "", "")),
+        (find("fo+", true, true), filter("src/deep", true, "", "")),
+        (find("foo", false, false), filter("", true, "DOCS/", "")),
+        (find("foo", false, false), filter("src/a.ts", true, "", "")),
+        (find("^", true, false), filter("docs", true, "", "")),
+    ];
+    for (pattern, filter) in cases {
+        let label = format!("{pattern:?} {filter:?}");
+        let found = core
+            .workspace_search(
+                session,
+                WorkspaceSearchQuery {
+                    pattern: pattern.clone(),
+                    filter: filter.clone(),
+                    drafts: vec![],
+                },
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        let preview = core
+            .workspace_replace_preview(
+                session,
+                ReplaceQuery {
+                    pattern,
+                    filter,
+                    replacement: "bar".into(),
+                    drafts: vec![],
+                },
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        let mut searched: Vec<_> = found.hits.iter().map(|h| h.path.clone()).collect();
+        searched.sort();
+        searched.dedup();
+        let mut replaced: Vec<_> = preview.files.iter().map(|f| f.path.clone()).collect();
+        replaced.sort();
+        assert!(!searched.is_empty(), "{label}");
+        assert_eq!(searched, replaced, "{label}");
+        assert_eq!(found.file_total as usize, replaced.len(), "{label}");
+        let matches: u32 = preview.files.iter().map(|f| f.matches).sum();
+        assert_eq!(found.match_total, matches, "{label}");
+        assert!(!found.scope_ignored && found.problem.is_none(), "{label}");
+    }
+
+    let ignored = filter("out", true, "", "");
+    let found = core
+        .workspace_search(
+            session,
+            WorkspaceSearchQuery {
+                pattern: find("foo", false, false),
+                filter: ignored.clone(),
+                drafts: vec![],
+            },
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    let mut paths: Vec<_> = found.hits.iter().map(|h| h.path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["out/kept.ts", "out/made.ts"]);
+    assert!(found.scope_ignored);
+    let preview = core
+        .workspace_replace_preview(
+            session,
+            ReplaceQuery {
+                pattern: find("foo", false, false),
+                filter: ignored,
+                replacement: "bar".into(),
+                drafts: vec![],
+            },
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    let files: Vec<_> = preview.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(files, ["out/kept.ts"]);
+    assert_eq!(preview.excluded.len(), 1);
+    assert_eq!(preview.excluded[0].path, "out/made.ts");
+    assert_eq!(preview.excluded[0].reason, ReplaceSkipReason::Ignored);
+
+    // 없는 범위는 결과 없음과 다르게 알리고, 빈 검색어는 훑지 않는다
+    let missing = core
+        .workspace_search(
+            session,
+            WorkspaceSearchQuery {
+                pattern: find("foo", false, false),
+                filter: filter("nope", true, "", ""),
+                drafts: vec![],
+            },
+            Default::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        missing.problem,
+        Some(mgit_core::SearchProblem::ScopeMissing)
+    );
+    let empty = core
+        .workspace_search(session, WorkspaceSearchQuery::default(), Default::default())
+        .await
+        .unwrap();
+    assert!(empty.hits.is_empty() && empty.problem.is_none());
 }

@@ -269,6 +269,26 @@ describe('편집 보조', () => {
   });
 });
 
+describe('파일에서 찾기(⌘⇧F)', () => {
+  it('편집기 안의 ⌘⇧F 는 전역 동작으로 가고, ⌘F 와 ⌘⇧Z·⌘⇧S 는 편집기에 남는다', async () => {
+    const { content } = await openEditor('a.txt', 'foo\n');
+    const find = listenGlobal('mod+shift+f');
+    fireEvent.keyDown(content, { key: 'F', shiftKey: true, ...mod });
+    expect(find.run).toHaveBeenCalledTimes(1);
+    find.dispose();
+    for (const [shortcut, init] of [
+      ['mod+f', { key: 'f' }],
+      ['mod+shift+z', { key: 'Z', shiftKey: true }],
+      ['mod+shift+s', { key: 'S', shiftKey: true }],
+    ] as const) {
+      const global = listenGlobal(shortcut);
+      fireEvent.keyDown(content, { ...init, ...mod });
+      expect(global.run, shortcut).not.toHaveBeenCalled();
+      global.dispose();
+    }
+  });
+});
+
 describe('찾기·바꾸기 패널 문구', () => {
   const p = S.fileEditor.findPanel;
 

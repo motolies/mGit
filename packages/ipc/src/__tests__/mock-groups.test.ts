@@ -90,16 +90,18 @@ describe('목 가상 그룹 (MR-13 M1)', () => {
     const firstFile = listed.files[0] ?? '';
     expect((await client.fsReadFile(opened.session, firstFile)).kind).not.toBe('missing');
     const found = await client.workspaceSearch(opened.session, 'search-group', {
-      text: '',
-      content: false,
-      regex: false,
-      caseSensitive: false,
-      pathFilter: '',
-      scope: first,
+      pattern: { text: 'e', regex: false, caseSensitive: false, wholeWord: false },
+      filter: { scope: first, recursive: true, pathFilter: '', fileMask: '' },
       drafts: [],
     });
     expect(found.hits.length).toBeGreaterThan(0);
     expect(found.hits.every((h) => h.path.startsWith(`${first}/`) && h.repo === first)).toBe(true);
+    const missing = await client.workspaceSearch(opened.session, 'search-missing', {
+      pattern: { text: 'e', regex: false, caseSensitive: false, wholeWord: false },
+      filter: { scope: 'nope', recursive: true, pathFilter: '', fileMask: '' },
+      drafts: [],
+    });
+    expect(missing.problem).toEqual({ kind: 'scopeMissing' });
   });
 
   it('열린 그룹을 고치면 그 자리에서 반영하고(목록 → 모습 이벤트, 새 별칭 경로) 지우기는 닫은 뒤에만 된다', async () => {
@@ -147,11 +149,13 @@ describe('목 가상 그룹 (MR-13 M1)', () => {
       }
     }
     const word = before.match(/[a-z]{3,}/)?.[0] ?? '';
-    const pattern = { text: word, regex: false, caseSensitive: true, replacement: 'ZZ' };
+    const pattern = { text: word, regex: false, caseSensitive: true, wholeWord: false };
+    const replacement = 'ZZ';
+    const filter = { scope: '', recursive: true, pathFilter: path, fileMask: '' };
     const preview = await client.workspaceReplacePreview(session, 'replace-group', {
       pattern,
-      pathFilter: path,
-      scope: '',
+      filter,
+      replacement,
       drafts: [],
     });
     const file = preview.files.find((f) => f.path === path);
@@ -161,6 +165,7 @@ describe('목 가상 그룹 (MR-13 M1)', () => {
     const choice = { path, revision: file.revision, excluded: [] };
     const [applied, top] = await client.workspaceReplaceApply(session, {
       pattern,
+      replacement,
       files: [choice, { path: '', revision: 'r', excluded: [] }],
     });
     if (applied?.kind !== 'applied') throw new Error(`적용돼야 한다: ${applied?.kind}`);
@@ -176,8 +181,8 @@ describe('목 가상 그룹 (MR-13 M1)', () => {
     // 초안은 별칭 경로로 받는다
     const drafted = await client.workspaceReplacePreview(session, 'draft-group', {
       pattern,
-      pathFilter: path,
-      scope: first,
+      filter: { ...filter, scope: first },
+      replacement,
       drafts: [path],
     });
     expect(drafted.excluded).toContainEqual({ path, reason: 'draft' });

@@ -29,7 +29,20 @@ const EMPTY_TIMELINE = {
 export function createNullClient(): IpcClient {
   return {
     comparisonCommits: async () => [[], false],
-    workspaceSearch: async () => ({ hits: [], skipped: 0, truncated: false, cancelled: false }),
+    workspaceSearch: async () => ({
+      hits: [],
+      matchTotal: 0,
+      fileTotal: 0,
+      skipped: 0,
+      truncated: false,
+      cancelled: false,
+      scopeIgnored: false,
+      problem: null,
+    }),
+    findWindowShow: async () => {},
+    findWindowClose: async () => false,
+    findWindowRestack: async () => {},
+    mainWindowFocus: async () => {},
     workspaceSearchCancel: async () => {},
     workspaceFiles: async () => ({
       files: [],

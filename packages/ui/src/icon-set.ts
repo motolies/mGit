@@ -42,8 +42,7 @@ export const ICON_GLYPHS = {
   starEmpty: 'star-empty',
   search: 'search',
   add: 'add',
-  fetch: 'git-fetch',
-  // 선택한 branch 업데이트 (BR-09, 세로 툴바의 fetch 옆)
+  // 선택한 branch 업데이트 (BR-09, 브랜치 칸 세로 툴바)
   update: 'repo-pull',
   // 사라진 워크트리 정리 (저장소 탭 Worktrees 그룹의 머리 단추, W22)
   prune: 'trash',
@@ -56,6 +55,10 @@ export const ICON_GLYPHS = {
   // 필터 바
   regex: 'regex',
   caseSensitive: 'case-sensitive',
+  // 파일에서 찾기: 단어 단위, 경로 필터, 하위 디렉터리 포함
+  wholeWord: 'whole-word',
+  filter: 'filter',
+  recursive: 'list-tree',
   refresh: 'refresh',
   author: 'person',
   date: 'calendar',

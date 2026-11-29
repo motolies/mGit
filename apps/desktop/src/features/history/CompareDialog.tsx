@@ -1,5 +1,5 @@
 import { Button, S } from '@mgit/ui';
-import { ActionErrorBar } from '../../components/ActionErrorBar';
+import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { useModal } from '../../components/use-modal';
 import { useSession } from '../../store';
 import { changeLetter } from '../detail/change-letter';
@@ -12,6 +12,7 @@ export function CompareDialog() {
     c: st.compare,
     close: st.closeCompare,
     select: st.compareSelectFile,
+    diffTool: st.diffTool,
     openDifftool: st.openDifftool,
     mode: st.diffMode,
     setMode: st.setDiffMode,
@@ -33,7 +34,7 @@ export function CompareDialog() {
             {S.diff.compareLabel(c.a, c.b, c.threeDot)}
           </span>
           <span className={styles.spacer} />
-          {path ? (
+          {path && s.diffTool !== null ? (
             <Button
               onClick={() =>
                 void s.openDifftool({
@@ -50,7 +51,7 @@ export function CompareDialog() {
           ) : null}
           <Button onClick={s.close}>{S.history.close}</Button>
         </header>
-        <ActionErrorBar />
+        <DialogErrorBar />
         {c.loading ? (
           <div className={styles.empty}>{S.history.loading}</div>
         ) : (

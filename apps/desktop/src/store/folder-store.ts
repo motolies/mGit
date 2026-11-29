@@ -390,6 +390,11 @@ export interface TimelineState {
 /** 멀티 저장소 폴더 탭 상태 (MR-01~04) */
 export interface FolderState {
   id: number;
+  /**
+   * 저장소 경로 → 설정된 외부 diff 도구 이름 (`diff.tool`, 없으면 null). 화면이 물은 저장소만 있다(`loadDiffTool`). 저장소
+   * 세션을 만들지 않는 커밋 상세·커밋 diff 가 외부 비교를 보일지 정한다
+   */
+  diffTools: Readonly<Record<string, string | null>>;
   /** 세션 키. 폴더 탭은 폴더의 절대 경로, 그룹 탭은 `mgit-group:<id>` 다 (경로 변환은 `space` 로 한다) */
   path: string;
   /**
@@ -614,6 +619,8 @@ export interface FolderState {
   showContaining(selection: TimelineSelection | null): void;
   /** 지금 보이는 커밋의 포함 branch 를 바로 다시 읽는다 (시간 초과·오류 뒤 "다시 시도") */
   retryContaining(): void;
+  /** 그 저장소의 외부 diff 도구 이름을 읽는다 (읽었거나 읽는 중이면 그대로). 사용자가 새로고침하면 읽어 둔 것을 다시 읽는다 */
+  loadDiffTool(repoPath: string): void;
   /**
    * 폴더 저장소의 커밋 파일 diff 를 읽는다 (커밋 diff 탭의 로더, CD-05: 저장소 세션을 만들지 않는다).
    * 변경이 없어도 양쪽 원문과 확정된 비교 기준을 반환한다.
@@ -1155,6 +1162,16 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       describeError,
     });
 
+    // 외부 diff 도구 이름을 물은 저장소들 (읽는 중인 것 포함)
+    const diffToolAsked = new Set<string>();
+    /** 저장소의 외부 diff 도구 이름을 읽어 둔다. 실패하면 없는 것으로 본다 */
+    const readDiffTool = async (repoPath: string) => {
+      const name = await client.folderDiffToolName(id, repoPath).catch(() => null);
+      if (!disposed && get().diffTools[repoPath] !== name) {
+        set({ diffTools: { ...get().diffTools, [repoPath]: name } });
+      }
+    };
+
     /** 작성자 후보를 낡은 것으로 본다 (범위·ref 변경, 재스캔). 읽는 중이던 응답은 버리고 다음에 열 때 다시 읽는다 */
     const invalidateAuthors = () => {
       authorsSeq += 1;
@@ -1283,6 +1300,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       changesLoading: false,
       changesError: null,
       indexWrites: {},
+      diffTools: {},
       settings: null,
       timeline: {
         opened: false,
@@ -1441,6 +1459,9 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       },
 
       refresh() {
+        for (const repoPath of diffToolAsked) {
+          void readDiffTool(repoPath);
+        }
         return refreshAll(true);
       },
 
@@ -2007,6 +2028,13 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
 
       retryContaining() {
         containing.retry();
+      },
+
+      loadDiffTool(repoPath) {
+        if (!diffToolAsked.has(repoPath)) {
+          diffToolAsked.add(repoPath);
+          void readDiffTool(repoPath);
+        }
       },
 
       readCommitFileDiff(repoPath, oid, path, oldPath, full, options) {

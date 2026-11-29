@@ -11,6 +11,7 @@ import { CommitDetailPane, DetailFilesMessage } from '../detail/CommitDetailPane
 import { CommitDetailView } from '../detail/CommitDetailView';
 import type { ContainingLine } from '../detail/ContainingBranches';
 import { changedFileMenu } from '../detail/changed-file-menu';
+import { useHasDiffTool } from '../diff/use-diff-tool';
 import { useRepoSessionActions } from '../workspace/repo-session-actions';
 import { useCurrentFile } from '../workspace/use-current-file';
 export interface FolderCommitPaneProps {
@@ -45,6 +46,7 @@ export function FolderCommitPane({ onNavigate }: FolderCommitPaneProps) {
 
   const selected = f?.selected ?? null;
   const state = f?.detail ?? null;
+  const hasDiffTool = useHasDiffTool(selected?.repoPath ?? null);
   // 지금 선택의 상세만 보인다 (선택이 바뀐 직후 옛 상세를 그리지 않는다)
   const current = state && sameSelection(state.of, selected) ? state : null;
   const detail = current?.state === 'ready' ? current.detail : null;
@@ -116,8 +118,10 @@ export function FolderCommitPane({ onNavigate }: FolderCommitPaneProps) {
           ? {
               blame: () => repoActions.blame(repoPath, file.path, d.oid),
               history: () => repoActions.history(repoPath, file.path),
-              difftool: () =>
-                repoActions.difftool(repoPath, { kind: 'commit', oid: d.oid, path: file.path }),
+              difftool: hasDiffTool
+                ? () =>
+                    repoActions.difftool(repoPath, { kind: 'commit', oid: d.oid, path: file.path })
+                : undefined,
             }
           : {}),
       });

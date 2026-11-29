@@ -1,5 +1,5 @@
 import { Button, formatDateTime, S, shortHash } from '@mgit/ui';
-import { ActionErrorBar } from '../../components/ActionErrorBar';
+import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { useModal } from '../../components/use-modal';
 import { useSession } from '../../store';
 import { useCurrentFile } from '../workspace/use-current-file';
@@ -59,7 +59,7 @@ export function FileHistoryDialog() {
           </Button>
           <Button onClick={s.close}>{S.history.close}</Button>
         </header>
-        <ActionErrorBar />
+        <DialogErrorBar />
         {h.loading ? (
           <div className={styles.empty}>{S.history.loading}</div>
         ) : h.entries.length === 0 ? (

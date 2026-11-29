@@ -20,6 +20,7 @@ export function CommitDetail() {
     repoName: st.name,
     openBlame: st.openBlame,
     openFileHistory: st.openFileHistory,
+    diffTool: st.diffTool,
     openDifftool: st.openDifftool,
     detail: st.detail,
     loading: st.detailLoading,
@@ -85,8 +86,10 @@ export function CommitDetail() {
                 editCurrent: () => editCurrent(s.repoPath, file.path, s.repoName),
                 blame: () => void s.openBlame(file.path, d.oid),
                 history: () => void s.openFileHistory(file.path),
-                difftool: () =>
-                  void s.openDifftool({ kind: 'commit', oid: d.oid, path: file.path }),
+                difftool:
+                  s.diffTool === null
+                    ? undefined
+                    : () => void s.openDifftool({ kind: 'commit', oid: d.oid, path: file.path }),
               })
             }
           />

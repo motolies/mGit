@@ -4,7 +4,7 @@ import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { type ReactElement, useEffect, useRef, useState } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ActionErrorBar } from '../components/ActionErrorBar';
+import { ActionErrorBar, DialogErrorBar } from '../components/ActionErrorBar';
 import { ContextMenuArea } from '../components/ContextMenu';
 import { raw, useDialogs } from '../components/use-dialogs';
 import { CredentialDialog } from '../features/app/AppDialogs';
@@ -31,6 +31,7 @@ import { createPrFlow, prHeadBranch } from '../features/hosting/pr-flows';
 import { MergePreviewDialog } from '../features/preview/MergePreviewDialog';
 import { RebasePreviewDialog } from '../features/preview/RebasePreviewDialog';
 import { planError, RebasePlanDialog } from '../features/rebase/RebasePlanDialog';
+import { RemotesDialog } from '../features/remote/RemotesDialog';
 import { FileBackupsDialog } from '../features/safety/FileBackupsDialog';
 import { TerminalPanel } from '../features/terminal/TerminalPanel';
 import { BottomDock } from '../layout/BottomDock';
@@ -759,15 +760,16 @@ describe('rebase 플랜', () => {
 
   it('실패 사유를 대화상자 안에 보여 주고 머지 평탄화를 경고한다', async () => {
     plan({
-      actionError: '실패 사유',
       rebasePlan: {
         onto: 'main',
         hasMerges: true,
         commits: [{ oid: 'a'.repeat(40), subject: 'subject', authorName: 'x' }],
       },
     });
-    render(<RebasePlanDialog />);
+    const view = render(<RebasePlanDialog />);
     await tick();
+    h.session = { ...h.session, actionError: '실패 사유' };
+    view.rerender(<RebasePlanDialog />);
     expect(screen.getByText('실패 사유')).toBeTruthy();
     expect(screen.getByText(S.rebase.mergesFlattened)).toBeTruthy();
   });
@@ -894,6 +896,42 @@ describe('ActionErrorBar', () => {
   });
 });
 
+describe('DialogErrorBar', () => {
+  /** 쓰기 오류를 바꾸고 다시 그린다 */
+  function show(view: ReturnType<typeof render>, actionError: string | null) {
+    h.session = { ...h.session, actionError };
+    view.rerender(<DialogErrorBar />);
+  }
+
+  it('열기 전에 난 오류는 보이지 않고 상단 줄에는 남는다', () => {
+    const clearActionError = vi.fn();
+    h.session = { actionError: '다른 화면의 오류', clearActionError };
+    const view = render(<DialogErrorBar />);
+    expect(view.container.firstChild).toBeNull();
+    expect(clearActionError).not.toHaveBeenCalled();
+    render(<ActionErrorBar />);
+    expect(screen.getByRole('alert').textContent).toBe('다른 화면의 오류');
+  });
+
+  it('연 뒤에 난 오류는 보이고 닫을 수 있다', () => {
+    const clearActionError = vi.fn();
+    h.session = { actionError: '다른 화면의 오류', clearActionError };
+    const view = render(<DialogErrorBar />);
+    show(view, '원격 추가 실패');
+    fireEvent.click(screen.getByText('원격 추가 실패'));
+    expect(clearActionError).toHaveBeenCalled();
+  });
+
+  it('비워진 뒤 같은 문구로 다시 실패해도 보인다', () => {
+    h.session = { actionError: '같은 사유', clearActionError: vi.fn() };
+    const view = render(<DialogErrorBar />);
+    show(view, null);
+    expect(view.container.firstChild).toBeNull();
+    show(view, '같은 사유');
+    expect(screen.getByRole('alert').textContent).toBe('같은 사유');
+  });
+});
+
 describe('저장된 자격 증명 지우기', () => {
   it('대상을 입력해 지우고, 물어본 대상을 제안한다', async () => {
     const credentialForget = vi.fn(async () => true);
@@ -972,6 +1010,12 @@ describe('모달 안의 쓰기 오류', () => {
       { rebasePreview: { onto: 'x', loading: false, steps: [], error: null } },
       () => <RebasePreviewDialog />,
     ],
+    ['폐기 백업', { fileBackups: [], busy: false }, () => <FileBackupsDialog />],
+    [
+      '원격 관리',
+      { refs: { remotes: [] }, busy: false },
+      () => <RemotesDialog onClose={() => {}} />,
+    ],
     [
       '해결 리뷰',
       {
@@ -989,18 +1033,24 @@ describe('모달 안의 쓰기 오류', () => {
     ],
   ];
 
-  it.each(opened)('%s 안에 보인다', async (_name, state, view) => {
-    h.session = { ...state, actionError: '실패 사유', clearActionError: vi.fn() };
-    render(view());
+  it.each(opened)('%s: 열기 전 오류는 숨기고 연 뒤의 오류만 보인다', async (_name, state, view) => {
+    h.session = { ...state, actionError: '이전 오류', clearActionError: vi.fn() };
+    const { rerender } = render(view());
     await tick();
+    expect(document.querySelector('dialog')?.textContent).not.toContain('이전 오류');
+    h.session = { ...h.session, actionError: '실패 사유' };
+    rerender(view());
     expect(document.querySelector('dialog')?.textContent).toContain('실패 사유');
   });
 
   it('작성자 프로필 적용 실패도 대화상자 안에 보인다', async () => {
     act(() => useAppStore.setState({ appDialog: 'profiles', profiles: [] }));
-    h.session = { actionError: '실패 사유', clearActionError: vi.fn() };
-    render(<ProfilesDialog />);
+    h.session = { actionError: '이전 오류', clearActionError: vi.fn() };
+    const { rerender } = render(<ProfilesDialog />);
     await tick();
+    expect(document.querySelector('dialog')?.textContent).not.toContain('이전 오류');
+    h.session = { ...h.session, actionError: '실패 사유' };
+    rerender(<ProfilesDialog />);
     expect(document.querySelector('dialog')?.textContent).toContain('실패 사유');
     act(() => useAppStore.setState({ appDialog: null }));
   });
@@ -1203,11 +1253,27 @@ describe('hunk·줄 되돌리기 확인', () => {
       closeFile: vi.fn(),
       loadFullDiff: vi.fn(),
       setDiffOptions: vi.fn(),
+      diffTool: null as string | null,
       openDifftool: vi.fn(),
       loadSubmoduleLog: vi.fn(),
     };
     return { discardHunk };
   }
+
+  it('외부 비교 단추는 diff.tool 이 설정된 저장소에서만 보인다', async () => {
+    diffSession();
+    const { rerender } = render(<DiffPane />);
+    await tick();
+    expect(screen.queryByText(S.history.difftool)).toBeNull();
+    h.session = { ...h.session, diffTool: 'meld' };
+    rerender(<DiffPane />);
+    fireEvent.click(screen.getByText(S.history.difftool));
+    expect(h.session.openDifftool).toHaveBeenCalledWith({
+      kind: 'workTree',
+      path: 'a.txt',
+      staged: false,
+    });
+  });
 
   it('hunk 되돌리기는 대화상자를 거친다', async () => {
     const { discardHunk } = diffSession();

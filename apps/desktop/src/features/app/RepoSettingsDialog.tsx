@@ -1,6 +1,6 @@
 import { Button, S } from '@mgit/ui';
 import { useEffect, useState } from 'react';
-import { ActionErrorBar, LastErrorBar } from '../../components/ActionErrorBar';
+import { DialogErrorBar, DialogLastErrorBar } from '../../components/ActionErrorBar';
 import { useModal } from '../../components/use-modal';
 import { externalKey, useAppStore, useSession } from '../../store';
 import styles from './RepoSettingsDialog.module.css';
@@ -86,8 +86,8 @@ export function RepoSettingsDialog() {
           <span className={styles.spacer} />
           <Button onClick={s.close}>{t.close}</Button>
         </header>
-        <ActionErrorBar />
-        <LastErrorBar />
+        <DialogErrorBar />
+        <DialogLastErrorBar />
 
         <section className={styles.section}>
           <h3 className={styles.heading}>{t.user}</h3>

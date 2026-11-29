@@ -1,7 +1,7 @@
 import type { ConflictRule, RuleAction } from '@mgit/ipc';
 import { Button, S } from '@mgit/ui';
 import { useEffect, useRef, useState } from 'react';
-import { ActionErrorBar } from '../../components/ActionErrorBar';
+import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { useModal } from '../../components/use-modal';
 import { useSession } from '../../store';
 import h from '../history/history.module.css';
@@ -30,7 +30,7 @@ export function RenameConflictDialog() {
           <span className={h.spacer} />
           <Button onClick={s.close}>{S.preview.close}</Button>
         </header>
-        <ActionErrorBar />
+        <DialogErrorBar />
         <div className={styles.note}>{t.renameMessage}</div>
         {s.groups.length === 0 ? (
           <div className={h.empty}>{t.renameNone}</div>
@@ -116,7 +116,7 @@ export function ConflictRulesDialog() {
           </Button>
           <Button onClick={s.close}>{S.preview.close}</Button>
         </header>
-        <ActionErrorBar />
+        <DialogErrorBar />
         <div className={styles.note}>{t.rulesHint}</div>
         <table className={styles.rules}>
           <thead>
@@ -201,7 +201,7 @@ export function ReviewDialog() {
           <span className={h.spacer} />
           <Button onClick={s.close}>{S.preview.close}</Button>
         </header>
-        <ActionErrorBar />
+        <DialogErrorBar />
         {r.error ? <div className={h.error}>{r.error}</div> : null}
         {r.note ? <div className={styles.note}>{r.note}</div> : null}
         {r.loading ? (

@@ -1,8 +1,14 @@
 import type { SessionId } from '@mgit/ipc';
 import type { SessionMeta } from './app-store';
+import { isTabAncestor, NO_PINNED, tabRoot } from './tab-order';
 
-/** 상단 탭 닫기 범위: 이 탭(과 하위 탭) · 하위 탭만 · 이 탭 제외 · 모두 */
-export type SessionCloseMode = 'this' | 'children' | 'others' | 'all';
+type Sessions = Readonly<Record<SessionId, SessionMeta>>;
+
+/**
+ * 탭 닫기 범위: 이 탭과 하위 탭 · 하위 탭만 · 하위 탭 줄의 다른 탭 · 이 세트 말고 모두 · 모두. `this` 말고는 여러 탭을
+ * 한꺼번에 닫는 것이라 고정한 탭을 남긴다
+ */
+export type SessionCloseMode = 'this' | 'children' | 'siblings' | 'others' | 'all';
 
 export interface SessionClosePlan {
   target: SessionId;
@@ -16,40 +22,65 @@ export interface SessionClosePlan {
   signature: string;
 }
 
-/** `id` 가 `ancestor` 의 하위 탭(자식·손자…)인지. 열린 탭의 부모 사슬만 따르며 순환이면 멈춘다 */
-function isDescendant(
-  sessions: Readonly<Record<SessionId, SessionMeta>>,
+/**
+ * 여러 탭을 한꺼번에 닫을 때 고정 때문에 남기는 탭인지: 고정한 탭, 그 조상(부모를 닫으면 하위 탭도 닫히므로), 고정한 탭의
+ * 하위 탭. 조상의 고정은 `scope` 아래에서만 본다 — 그 세트를 직접 지정한 닫기는 세트의 고정이 막지 않는다
+ */
+function keptByPin(
   id: SessionId,
-  ancestor: SessionId,
+  order: readonly SessionId[],
+  sessions: Sessions,
+  pinned: ReadonlySet<SessionId>,
+  scope: SessionId | null,
 ): boolean {
-  const seen = new Set<SessionId>([id]);
-  let parent = sessions[id]?.parent;
-  while (parent !== null && parent !== undefined && !seen.has(parent)) {
-    if (parent === ancestor) return true;
-    seen.add(parent);
-    parent = sessions[parent]?.parent;
-  }
-  return false;
+  return (
+    pinned.has(id) ||
+    order.some(
+      (other) =>
+        pinned.has(other) &&
+        sessions[other] !== undefined &&
+        (isTabAncestor(id, other, sessions) ||
+          (isTabAncestor(other, id, sessions) &&
+            (scope === null || isTabAncestor(scope, other, sessions)))),
+    )
+  );
 }
 
-/** 상단 탭 범위만 계산하며 child를 남기면 그 부모도 보존한다. 하위 탭만 닫기는 대상 탭을 남기고 그 아래를 모두 닫는다 */
+/**
+ * 닫을 탭들 (순서대로). `this` 는 하위 탭을 모두 포함하고 고정해도 닫는다. `others` 는 그 탭의 세트 전체를 남긴다.
+ * `siblings` 는 하위 탭 줄에서 그 탭과 그 조상·하위를 뺀 나머지다. `this` 말고는 고정한 탭을 남긴다 (`keptByPin`)
+ */
 export function sessionCloseTargets(
   order: readonly SessionId[],
-  sessions: Readonly<Record<SessionId, SessionMeta>>,
+  sessions: Sessions,
   target: SessionId,
   mode: SessionCloseMode,
+  pinned: ReadonlySet<SessionId> = NO_PINNED,
 ): SessionId[] {
   if (!sessions[target]) return [];
-  if (mode === 'all') return order.filter((id) => sessions[id]);
-  if (mode === 'this')
-    return order.filter((id) => id === target || sessions[id]?.parent === target);
-  if (mode === 'children')
-    return order.filter((id) => sessions[id] && isDescendant(sessions, id, target));
-  const keep = new Set<SessionId>([target]);
-  let parent = sessions[target]?.parent;
-  while (parent !== null && parent !== undefined && !keep.has(parent)) {
-    keep.add(parent);
-    parent = sessions[parent]?.parent ?? null;
-  }
-  return order.filter((id) => sessions[id] && !keep.has(id));
+  const root = tabRoot(target, sessions);
+  const open = order.filter((id) => sessions[id]);
+  const inRange = (id: SessionId): boolean => {
+    switch (mode) {
+      case 'this':
+        return id === target || isTabAncestor(target, id, sessions);
+      case 'children':
+        return isTabAncestor(target, id, sessions);
+      case 'siblings':
+        return (
+          isTabAncestor(root, id, sessions) &&
+          id !== target &&
+          !isTabAncestor(id, target, sessions) &&
+          !isTabAncestor(target, id, sessions)
+        );
+      case 'others':
+        return tabRoot(id, sessions) !== root;
+      case 'all':
+        return true;
+    }
+  };
+  const scope = mode === 'children' ? target : mode === 'siblings' ? root : null;
+  return open.filter(
+    (id) => inRange(id) && (mode === 'this' || !keptByPin(id, open, sessions, pinned, scope)),
+  );
 }

@@ -387,6 +387,13 @@ impl Core {
 }
 
 impl Core {
+    /// 설정된 외부 diff 도구 이름 (`diff.tool`). 화면은 이것이 있을 때만 외부 비교 동작을 보인다
+    pub async fn diff_tool_name(&self, session: SessionId) -> Result<Option<String>, CoreError> {
+        let inner = self.inner_arc();
+        let s = inner.get(session)?;
+        Ok(config_get(inner.runner(), &s.info.work_tree, "diff.tool").await)
+    }
+
     /// 외부 diff 도구 (DIFF-07): `git difftool -y`. `diff.tool` 이 없으면 안내 오류.
     /// 도구가 닫힐 때까지 기다린다 (호출자는 결과를 기다리지 않아도 된다)
     pub async fn open_difftool(
@@ -396,10 +403,7 @@ impl Core {
     ) -> Result<(), CoreError> {
         let inner = self.inner_arc();
         let s = inner.get(session)?;
-        if config_get(inner.runner(), &s.info.work_tree, "diff.tool")
-            .await
-            .is_none()
-        {
+        if self.diff_tool_name(session).await?.is_none() {
             return Err(CoreError::Invalid(pick("외부 비교 도구가 설정되지 않았습니다. `git config --global diff.tool <이름>`으로 지정하세요.", "diff.tool is not set. Set it with `git config --global diff.tool <name>`").into()));
         }
         let mut args: Vec<String> = vec!["difftool".into(), "-y".into()];

@@ -199,12 +199,14 @@ afterEach(() => {
 });
 
 describe('저장소 탭의 작업 진행 띠 (WS-18)', () => {
-  it('진행 중인 작업이 있으면 툴바 바로 아래 띠에 한 줄: 라벨·충돌 수·안내·충돌 해결·Continue(꺼짐과 사유)·Abort. 그래프 위 배너는 없다', async () => {
+  it('진행 중인 작업이 있으면 탭 줄 바로 아래 띠에 한 줄: 라벨·충돌 수·안내·충돌 해결·Continue(꺼짐과 사유)·Abort. 그래프 위 배너는 없다', async () => {
     await mountRepo('conflict');
     const region = band() as HTMLElement;
     expect(region).not.toBeNull();
-    // 툴바(첫 header) 바로 다음 형제
-    expect(region.previousElementSibling).toBe(document.querySelector('header'));
+    // 툴바(첫 header) → 탭 줄 → 띠
+    const tabs = region.previousElementSibling;
+    expect(tabs?.querySelector('[data-tab-row="top"]')).not.toBeNull();
+    expect(tabs?.previousElementSibling).toBe(document.querySelector('header'));
     const rows = bandRows();
     expect(rows).toHaveLength(1);
     const row = within(rows[0] as HTMLElement);

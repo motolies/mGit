@@ -268,6 +268,7 @@ export function createNullClient(): IpcClient {
     compareFileDiffDocument: async () => mockDiffDocument(null),
     rangeFiles: async () => ({ base: '', files: [] }),
     searchAdvanced: async () => ({ rows: [], total: 0, truncated: false }),
+    diffToolName: async () => null,
     openDifftool: async () => {},
     signingInfo: async () => ({
       format: 'openpgp',
@@ -353,6 +354,7 @@ export function createNullClient(): IpcClient {
     }),
     folderTimelineFindRow: async () => null,
     folderCommitDetail: noSession,
+    folderDiffToolName: async () => null,
     folderCommitContainingRefs: noSession,
     folderCommitFileDiff: async () => null,
     folderCommitFileDiffDocument: async () => mockDiffDocument(null),

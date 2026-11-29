@@ -607,6 +607,8 @@ export interface IpcClient {
   ): Promise<DiffDocument>;
   rangeFiles(session: SessionId, newer: string, older: string): Promise<RangeFiles>;
   searchAdvanced(session: SessionId, query: AdvancedSearch, limit: number): Promise<SearchResult>;
+  /** 설정된 외부 diff 도구 이름 (`diff.tool`). 없으면 null */
+  diffToolName(session: SessionId): Promise<string | null>;
   openDifftool(session: SessionId, target: DifftoolTarget): Promise<void>;
 
   // 설정·서명·비밀 스캔·알림 (A4)
@@ -733,6 +735,8 @@ export interface IpcClient {
    * 없으면 `row`·`children` 만 빈다
    */
   folderCommitDetail(session: SessionId, repo: string, oid: string): Promise<CommitDetail>;
+  /** 폴더 저장소에 설정된 외부 diff 도구 이름. 저장소 세션을 만들지 않으며 목록 밖 경로는 거부한다 */
+  folderDiffToolName(session: SessionId, repo: string): Promise<string | null>;
   /**
    * 폴더 저장소의 커밋을 포함하는 브랜치 (`commitContainingRefs` 와 같은 결과·시간 상한, CD-03·CD-05).
    * 저장소 세션을 만들지 않는다. 워크트리 경로는 원 저장소로 읽고(HEAD 도 원 저장소의 것), 목록 밖 경로는 거부한다
@@ -1319,6 +1323,7 @@ export function createTauriClient(): IpcClient {
     rangeFiles: (session, newer, older) => call(() => commands.rangeFiles(session, newer, older)),
     searchAdvanced: (session, query, limit) =>
       call(() => commands.searchAdvanced(session, query, limit)),
+    diffToolName: (session) => call(() => commands.diffToolName(session)),
     openDifftool: (session, target) => voidCall(() => commands.openDifftool(session, target)),
     signingInfo: (session) => call(() => commands.signingInfo(session)),
     commitSignature: (session, oid) => call(() => commands.commitSignature(session, oid)),
@@ -1390,6 +1395,7 @@ export function createTauriClient(): IpcClient {
       call(() => commands.folderTimelineFindRow(session, repo, oid)),
     folderCommitDetail: (session, repo, oid) =>
       call(() => commands.folderCommitDetail(session, repo, oid)),
+    folderDiffToolName: (session, repo) => call(() => commands.folderDiffToolName(session, repo)),
     folderCommitContainingRefs: (session, repo, oid) =>
       call(() => commands.folderCommitContainingRefs(session, repo, oid)),
     folderCommitFileDiff: (session, repo, oid, path, oldPath, full, options) =>

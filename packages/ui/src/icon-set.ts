@@ -82,6 +82,8 @@ export const ICON_GLYPHS = {
   warning: 'warning',
   error: 'error',
   lock: 'lock',
+  // 고정한 상단 탭
+  pinned: 'pinned',
 } as const;
 
 export type IconName = keyof typeof ICON_GLYPHS;

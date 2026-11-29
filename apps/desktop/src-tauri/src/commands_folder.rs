@@ -1050,6 +1050,22 @@ pub async fn folder_commit_detail(
         .into())
 }
 
+/// 폴더 저장소에 설정된 외부 diff 도구 이름 (`diff_tool_name` 과 같은 값). 저장소 세션을 만들지 않으며 목록에 없는
+/// 경로는 거부한다
+#[tauri::command]
+#[specta::specta]
+pub async fn folder_diff_tool_name(
+    state: State<'_, AppState>,
+    session: u32,
+    repo: String,
+) -> Result<Option<String>, IpcError> {
+    Ok(state
+        .core()?
+        .core
+        .folder_diff_tool_name(SessionId(session), Path::new(&repo))
+        .await?)
+}
+
 /// 폴더 저장소의 커밋을 포함하는 브랜치 (`commit_containing_refs` 와 같은 결과·시간 상한). 저장소 세션을
 /// 만들지 않는다. 워크트리 경로는 원 저장소로 읽고(HEAD 도 원 저장소의 것), 목록에 없는 경로는 거부한다
 #[tauri::command]

@@ -15,6 +15,7 @@ import { commitDiffDoc, rangeDiffDoc } from '../../store/workspace-store';
 import { useRepoSessionActions } from '../workspace/repo-session-actions';
 import { useCurrentFile } from '../workspace/use-current-file';
 import { DiffPaneView } from './DiffPaneView';
+import { useHasDiffTool } from './use-diff-tool';
 
 interface LoadedDiff {
   document: DiffDocument | null;
@@ -31,6 +32,7 @@ export function HistoricalDiffDoc({ doc }: { doc: CommitDiffTarget | RangeDiffTa
   const repoSession = tab?.kind === 'repo' ? tab.id : null;
   const client = useAppStore((state) => state.client);
   const repoActions = useRepoSessionActions();
+  const hasDiffTool = useHasDiffTool(doc.repoPath);
   const ws = useWorkspace((state) => ({
     mode: state.diffMode,
     options: state.diffOptions,
@@ -138,13 +140,15 @@ export function HistoricalDiffDoc({ doc }: { doc: CommitDiffTarget | RangeDiffTa
       onLoadFull={() => setFullTarget(targetKey)}
       onEditCurrent={() => editCurrent(repoPath, path, doc.repoName)}
       onDifftool={
-        repoSession !== null
-          ? () => {
-              void getSessionStore(repoSession)?.getState().openDifftool(difftool);
-            }
-          : repoActions
-            ? () => repoActions.difftool(repoPath, difftool)
-            : undefined
+        !hasDiffTool
+          ? undefined
+          : repoSession !== null
+            ? () => {
+                void getSessionStore(repoSession)?.getState().openDifftool(difftool);
+              }
+            : repoActions
+              ? () => repoActions.difftool(repoPath, difftool)
+              : undefined
       }
     />
   );

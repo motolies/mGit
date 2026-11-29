@@ -12,7 +12,7 @@ import { createSessionStore, DEFAULT_LAYOUT_PREFS } from '../store/session-store
 const A = 'a'.repeat(40);
 const SESSION = 31;
 
-/** 생성 때 읽기(13개 — W23 이 스태시 목록을 더했다)가 부르는 IPC 메서드 */
+/** 생성 때 읽기(14개 — W23 이 스태시 목록을 더했다)가 부르는 IPC 메서드 */
 const STARTUP_METHODS = [
   'undoState',
   'backups',
@@ -26,6 +26,7 @@ const STARTUP_METHODS = [
   'conflictRadar',
   'isolatedInfo',
   'mergeToolName',
+  'diffToolName',
   'verifyCommand',
   'worktreeInitCommand',
   // 스태시 목록: 저장소 탭 Commit 도구 창의 Stash 탭 (W23 — 옛 사이드바는 마운트될 때 읽었다)
@@ -34,9 +35,9 @@ const STARTUP_METHODS = [
 
 /**
  * 가벼운 프로필에서도 생성 때 도는 읽기 (`STARTUP_LOADS` 의 `light: true`): 폴더 탭의 충돌 편집기 탭(W15)이 머리줄에
- * 쓰는 머지 도구 이름
+ * 쓰는 머지 도구 이름, 작업 트리 diff 탭(W14)이 쓰는 외부 diff 도구 이름
  */
-const LIGHT_STARTUP_METHODS: readonly string[] = ['mergeToolName'];
+const LIGHT_STARTUP_METHODS: readonly string[] = ['mergeToolName', 'diffToolName'];
 
 /** 그래프 API (코어가 가벼운 세션에서 `graphUnavailable` 로 거부하는 것) */
 const GRAPH_METHODS = [

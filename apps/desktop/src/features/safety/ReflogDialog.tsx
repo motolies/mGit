@@ -1,6 +1,6 @@
 import { formatDateTime, isImeKey, S, shortHash } from '@mgit/ui';
 import { useEffect, useRef, useState } from 'react';
-import { ActionErrorBar } from '../../components/ActionErrorBar';
+import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { str, useDialogs } from '../../components/use-dialogs';
 import { useSession } from '../../store';
 import { branchNameField } from '../branch/branch-name';
@@ -78,7 +78,7 @@ export function ReflogDialog() {
             }}
           />
         </div>
-        <ActionErrorBar />
+        <DialogErrorBar />
         {s.entries.length === 0 ? (
           <div className={styles.empty}>{S.safety.reflogEmpty}</div>
         ) : (

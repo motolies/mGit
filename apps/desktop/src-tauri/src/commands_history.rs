@@ -566,6 +566,20 @@ pub enum DifftoolTargetDto {
     },
 }
 
+/// 설정된 외부 diff 도구 이름 (`diff.tool`)
+#[tauri::command]
+#[specta::specta]
+pub async fn diff_tool_name(
+    state: State<'_, AppState>,
+    session: u32,
+) -> Result<Option<String>, IpcError> {
+    Ok(state
+        .core()?
+        .core
+        .diff_tool_name(SessionId(session))
+        .await?)
+}
+
 /// 외부 diff 도구 열기 (DIFF-07)
 #[tauri::command]
 #[specta::specta]

@@ -1628,6 +1628,17 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
           countMockCall('blame');
           return mockBlame(entryOf(session).source.graph, path, textOf(session, path));
         },
+        // 외부 diff 도구 이름: 폴더 장면은 설정된 것처럼 답한다 (단추·메뉴가 보이는 모습을 확인한다)
+        async diffToolName(session) {
+          countMockCall('diffToolName');
+          return folderRepoOf(session) ? 'meld' : null;
+        },
+        async folderDiffToolName(session, repo) {
+          countMockCall('folderDiffToolName');
+          return folderOf(session).data.folderSummaries.some((r) => r.path === repo)
+            ? 'meld'
+            : null;
+        },
         // 외부 diff 도구: 목은 띄울 도구가 없다. 부른 수만 센다 (응답은 널 클라이언트 그대로)
         openDifftool(session, target) {
           countMockCall('openDifftool');

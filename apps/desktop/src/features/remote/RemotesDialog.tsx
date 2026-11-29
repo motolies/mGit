@@ -1,6 +1,6 @@
 import { Button, S } from '@mgit/ui';
 import { useEffect, useRef } from 'react';
-import { ActionErrorBar } from '../../components/ActionErrorBar';
+import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { str, useDialogs } from '../../components/use-dialogs';
 import { useSession } from '../../store';
 import styles from './RemotesDialog.module.css';
@@ -95,7 +95,7 @@ export function RemotesDialog({ onClose }: { onClose: () => void }) {
             {S.remote.add}
           </Button>
         </div>
-        <ActionErrorBar />
+        <DialogErrorBar />
         {s.remotes.length === 0 ? (
           <div className={styles.empty}>{S.remote.empty}</div>
         ) : (

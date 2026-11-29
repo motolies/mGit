@@ -1,7 +1,7 @@
 import type { PlanCommit, RebaseAction, RebaseStep } from '@mgit/ipc';
 import { Button, S, shortHash } from '@mgit/ui';
 import { useEffect, useRef, useState } from 'react';
-import { ActionErrorBar } from '../../components/ActionErrorBar';
+import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { useSession } from '../../store';
 import styles from './RebasePlanDialog.module.css';
 
@@ -256,7 +256,7 @@ export function RebasePlanDialog() {
           ) : null}
         </div>
         {error ? <div className={styles.error}>{error}</div> : null}
-        <ActionErrorBar />
+        <DialogErrorBar />
         <div className={styles.actions}>
           <Button onClick={s.close}>{S.confirm.cancel}</Button>
           <Button

@@ -1,6 +1,6 @@
 import type { BackupRecord } from '@mgit/ipc';
 import { Button, formatDateTime, S } from '@mgit/ui';
-import { ActionErrorBar } from '../../components/ActionErrorBar';
+import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { str, useDialogs } from '../../components/use-dialogs';
 import { useModal } from '../../components/use-modal';
 import { useSession } from '../../store';
@@ -132,7 +132,7 @@ export function FileBackupsDialog() {
           </Button>
           <Button onClick={s.close}>{S.history.close}</Button>
         </header>
-        <ActionErrorBar />
+        <DialogErrorBar />
         <div className={h.muted}>
           {S.safety.fileBackupsHint} {S.safety.fileBackupsKeep(BACKUP_KEEP_DAYS)}
         </div>

@@ -49,7 +49,10 @@ function ctx(
     lastToolSlot: partial.lastToolSlot ?? null,
     setLeftTool: vi.fn(),
     openRepository: vi.fn(async () => {}),
-    requestCloseSession: vi.fn(async () => {}),
+    tabPinned: new Set<number>(),
+    closeTabByKey: vi.fn(async () => {}),
+    setTabPinned: vi.fn(),
+    moveTabBy: vi.fn(() => true),
     setActiveSession: vi.fn(),
     refreshActive: vi.fn(async () => {}),
     toggleDock: vi.fn(),
@@ -746,11 +749,11 @@ describe('영역 포커스 동작 (5.7절)', () => {
     focusPanel('editor');
     close?.run();
     expect(closeEditorDoc).toHaveBeenCalledTimes(1);
-    expect(c.app.requestCloseSession).not.toHaveBeenCalled();
+    expect(c.app.closeTabByKey).not.toHaveBeenCalled();
     focusPanel('git-log');
     close?.run();
     expect(closeEditorDoc).toHaveBeenCalledTimes(1);
-    expect(c.app.requestCloseSession).toHaveBeenCalledWith(2);
+    expect(c.app.closeTabByKey).toHaveBeenCalledWith(2);
   });
 
   it('저장소 탭의 새 영역 동작도 사용자 재지정을 따른다 (WS-20)', () => {

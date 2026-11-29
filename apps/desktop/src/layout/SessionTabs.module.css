@@ -1,0 +1,199 @@
+/* 상단 탭 줄(폴더·저장소)과 하위 탭 줄. 상자 없이 줄 배경 위에 놓고 얇은 선으로 나눈다 */
+.tabs {
+  flex: 0 0 auto;
+  background: var(--bg-panel);
+}
+
+/* 줄 하나: 탭 목록과 넘칠 때의 목록 단추 */
+.row {
+  display: flex;
+  border-block-end: 1px solid var(--border);
+}
+
+.list {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  /* 스크롤바가 줄 높이를 먹지 않게 숨긴다 (목록 단추·휠·방향키로 넘긴다) */
+  scrollbar-width: none;
+}
+
+.list::-webkit-scrollbar {
+  display: none;
+}
+
+.row[data-tab-row="top"] .list {
+  height: var(--toolwindow-header-h);
+}
+
+.row[data-tab-row="child"] .list {
+  height: var(--control-h);
+}
+
+/* 이름이 정확히 가운데 오고 닫기 단추가 나타나도 밀리지 않게 양쪽에 같은 칸을 둔다 */
+.tab {
+  display: grid;
+  grid-template-columns: var(--tab-slot) minmax(0, 1fr) var(--tab-slot);
+  align-items: center;
+  box-sizing: border-box;
+  --icon-size: 16px;
+  --tab-slot: calc(var(--icon-size) + var(--space-4));
+  border-inline-end: 1px solid var(--border);
+  border-block-end: 2px solid transparent;
+  color: var(--fg-muted);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.row[data-tab-row="top"] .tab {
+  flex: 1 1 0;
+  min-width: 120px;
+}
+
+.row[data-tab-row="child"] .tab {
+  flex: 0 1 auto;
+  min-width: 88px;
+  max-width: 220px;
+}
+
+.tab:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+/* 고른 탭. 줄 배경과의 명도 차가 작으므로 굵기와 글자색을 함께 쓴다 */
+.tab[data-active="true"] {
+  background: var(--bg-selected-inactive);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+/* 지금 보는 탭 하나 (하위 줄이 보이면 하위 탭). 강제 색 모드에서도 보이게 테두리로 그린다 */
+.tab[data-viewed="true"] {
+  border-block-end-color: var(--accent-text);
+}
+
+.tab[data-dragging="true"] {
+  opacity: 0.5;
+}
+
+/* 이름 단추는 칸 전체를 덮어 어디를 눌러도 탭이 바뀐다 */
+.label {
+  all: unset;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  align-self: stretch;
+  min-width: 0;
+  padding-inline: var(--tab-slot);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.label:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+}
+
+.name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.list[data-dragging="true"],
+.list[data-dragging="true"] .label {
+  cursor: grabbing;
+}
+
+/* 하위 줄은 폭이 이름만큼이라 핀이 없으면 왼쪽 칸을 비워 두지 않는다 (이름이 덜 잘린다) */
+.row[data-tab-row="child"] .tab[data-pinned="false"] .label {
+  justify-content: flex-start;
+  padding-inline-start: var(--space-5);
+}
+
+/* 첫 칸(루트)은 닫기 단추도 없다 */
+.row[data-tab-row="child"] .tab[data-tab-cell="root"] .label {
+  justify-content: center;
+  padding-inline: var(--space-5);
+}
+
+.row[data-tab-row="child"] .tab[data-tab-cell="root"] {
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+/* 이름이 겹칠 때의 상위 경로, 하위 탭 개수, └ */
+.hint {
+  flex: 0 10 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 400;
+}
+
+.count,
+.mark {
+  flex: 0 0 auto;
+  font-weight: 400;
+}
+
+.pin {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.close {
+  grid-column: 3;
+  grid-row: 1;
+  opacity: 0;
+}
+
+.tab:hover .close,
+.tab:focus-within .close,
+.tab[data-active="true"] .close {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .close {
+    opacity: 1;
+  }
+}
+
+/* 끌어 놓일 자리 */
+.dropLine {
+  position: absolute;
+  inset-block: 0;
+  margin-inline-start: -1px;
+  border-inline-start: 2px solid var(--accent-text);
+  pointer-events: none;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+  .tab {
+    border-block-end-color: Canvas;
+  }
+
+  .tab[data-viewed="true"] {
+    border-block-end-color: Highlight;
+  }
+
+  .dropLine {
+    border-inline-start-color: Highlight;
+  }
+}

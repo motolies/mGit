@@ -5,11 +5,12 @@ import {
   type RepoOpened,
   type SessionEvent,
 } from '@mgit/ipc';
+import { S } from '@mgit/ui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAppStore } from '../store/app-store';
 import { readPref, removePref, writePref } from '../store/prefs';
 import { clearSessionRegistry, getFolderStore } from '../store/session-registry';
-import { PREF_TAB_PARENTS } from '../store/tab-order';
+import { PREF_TAB_PARENTS, PREF_TAB_PINNED } from '../store/tab-order';
 
 const HEAD = 'a'.repeat(40);
 
@@ -98,6 +99,7 @@ function setup(opts?: Parameters<typeof client>[0]) {
 afterEach(() => {
   clearSessionRegistry();
   removePref(PREF_TAB_PARENTS);
+  removePref(PREF_TAB_PINNED);
 });
 
 describe('AppStore (S5)', () => {
@@ -205,5 +207,111 @@ describe('저장소 탭 세트 (순서·재시작 유지)', () => {
     await store.getState().bootstrap();
     expect(pathsOf(store)).toEqual(['/f', '/f/b']);
     expect(metaOf(store, '/f/b')?.parent).toBeNull();
+  });
+});
+
+describe('상단 탭 고정과 이동 (저장·복원)', () => {
+  /** 열린 탭의 경로를 순서대로 */
+  const pathsOf = (store: ReturnType<typeof setup>['store']) =>
+    store.getState().sessionOrder.map((id) => store.getState().sessions[id]?.path);
+  /** 경로로 탭 id 를 찾는다 */
+  const idOf = (store: ReturnType<typeof setup>['store'], path: string) =>
+    Object.values(store.getState().sessions).find((m) => m.path === path)?.id ?? -1;
+  /** 고정한 탭의 경로 */
+  const pinnedOf = (store: ReturnType<typeof setup>['store']) =>
+    [...store.getState().tabPinned].map((id) => store.getState().sessions[id]?.path);
+
+  /** 폴더 /f 와 하위 /f/a·/f/b, 독립 /r 을 연다 */
+  async function opened() {
+    const result = setup({ folders: ['/f'] });
+    const { store } = result;
+    await store.getState().openRepositoryAt('/f');
+    const folder = store.getState().activeSessionId;
+    await store.getState().openRepositoryAt('/f/a', folder);
+    await store.getState().openRepositoryAt('/f/b', folder);
+    await store.getState().openRepositoryAt('/r');
+    return result;
+  }
+
+  it('고정하면 앞으로 모이고 순서와 고정이 저장되며, 닫으면 고정이 사라진다', async () => {
+    const { store, client: c } = await opened();
+    const before = store.getState().sessions;
+    store.getState().setTabPinned(idOf(store, '/r'), true);
+    expect(pathsOf(store)).toEqual(['/r', '/f', '/f/a', '/f/b']);
+    expect(c.openTabsSet).toHaveBeenLastCalledWith(['/r', '/f', '/f/a', '/f/b']);
+    expect(readPref(PREF_TAB_PINNED, [])).toEqual(['/r']);
+    // 탭 정보 객체는 바뀌지 않는다 (닫기 확인이 참조로 비교한다)
+    expect(store.getState().sessions).toBe(before);
+
+    store.getState().setTabPinned(idOf(store, '/r'), false);
+    expect(readPref(PREF_TAB_PINNED, [])).toEqual([]);
+    store.getState().setTabPinned(idOf(store, '/r'), true);
+    await store.getState().closeSession(idOf(store, '/r'));
+    expect(store.getState().tabPinned.size).toBe(0);
+    expect(readPref(PREF_TAB_PINNED, [])).toEqual([]);
+  });
+
+  it('옮기면 순서가 저장되고, 옮길 수 없으면 저장하지 않는다', async () => {
+    const { store, client: c } = await opened();
+    expect(store.getState().moveTabBy(idOf(store, '/f/b'), -1)).toBe(true);
+    expect(c.openTabsSet).toHaveBeenLastCalledWith(['/f', '/f/b', '/f/a', '/r']);
+    expect(store.getState().moveTabBefore(idOf(store, '/r'), idOf(store, '/f'))).toBe(true);
+    expect(pathsOf(store)).toEqual(['/r', '/f', '/f/b', '/f/a']);
+    const calls = vi.mocked(c.openTabsSet).mock.calls.length;
+    expect(store.getState().moveTabBy(idOf(store, '/r'), -1)).toBe(false);
+    expect(store.getState().moveTabBefore(idOf(store, '/f/a'), idOf(store, '/r'))).toBe(false);
+    expect(vi.mocked(c.openTabsSet).mock.calls.length).toBe(calls);
+  });
+
+  it('콜드 스타트에서 순서·부모·고정이 이어지고, 열지 못한 경로와 시작 인자에는 고정이 붙지 않는다', async () => {
+    writePref(PREF_TAB_PARENTS, { '/f/a': '/f', '/f/b': '/f' });
+    writePref(PREF_TAB_PINNED, ['/gone', '/r', '/f/b', '/later']);
+    const { store } = setup({
+      folders: ['/f'],
+      fail: ['/gone'],
+      tabs: ['/gone', '/r', '/f', '/f/b', '/f/a'],
+      startup: ['/later'],
+    });
+    await store.getState().bootstrap();
+    expect(pathsOf(store)).toEqual(['/r', '/f', '/f/b', '/f/a', '/later']);
+    expect(pinnedOf(store)).toEqual(['/r', '/f/b']);
+    expect(readPref(PREF_TAB_PINNED, [])).toEqual(['/r', '/f/b']);
+  });
+
+  it('상단 탭을 누르면 그 세트에서 마지막으로 본 탭이 열리고, 닫혔으면 루트다', async () => {
+    const { store } = await opened();
+    store.getState().setActiveSession(idOf(store, '/f/a'));
+    store.getState().setActiveSession(idOf(store, '/r'));
+    store.getState().activateTabSet(idOf(store, '/f'));
+    expect(store.getState().activeSessionId).toBe(idOf(store, '/f/a'));
+    store.getState().setActiveSession(idOf(store, '/r'));
+    await store.getState().closeSession(idOf(store, '/f/a'));
+    store.getState().activateTabSet(idOf(store, '/f'));
+    expect(store.getState().activeSessionId).toBe(idOf(store, '/f'));
+  });
+
+  it('보던 하위 탭을 닫으면 같은 세트에 머물고, 상단 탭을 닫으면 이웃 세트에서 마지막으로 본 탭으로 간다', async () => {
+    const { store } = await opened();
+    store.getState().setActiveSession(idOf(store, '/f/a'));
+    await store.getState().requestCloseSession(idOf(store, '/f/a'));
+    expect(store.getState().activeSessionId).toBe(idOf(store, '/f/b'));
+    store.getState().setActiveSession(idOf(store, '/r'));
+    await store.getState().requestCloseSession(idOf(store, '/r'));
+    expect(store.getState().activeSessionId).toBe(idOf(store, '/f/b'));
+    await store.getState().requestCloseSession(idOf(store, '/f/b'));
+    expect(store.getState().activeSessionId).toBe(idOf(store, '/f'));
+  });
+
+  it('고정한 탭은 단축키로 닫지 않고 알리며, 이 탭 닫기로는 닫힌다', async () => {
+    const { store } = await opened();
+    const id = idOf(store, '/r');
+    store.getState().setTabPinned(id, true);
+    await store.getState().closeTabByKey(id);
+    expect(pathsOf(store)).toContain('/r');
+    expect(store.getState().toasts.at(-1)?.title).toBe(S.toolbar.pinnedCloseTitle);
+    await store.getState().requestCloseSession(id);
+    expect(pathsOf(store)).not.toContain('/r');
+    await store.getState().closeTabByKey(idOf(store, '/f/a'));
+    expect(pathsOf(store)).not.toContain('/f/a');
   });
 });

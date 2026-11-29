@@ -69,6 +69,7 @@ function Section({
     openPath: st.selectedFile?.path ?? null,
     openBlame: st.openBlame,
     openFileHistory: st.openFileHistory,
+    diffTool: st.diffTool,
     openDifftool: st.openDifftool,
     openStaged: st.selectedFile?.staged ?? false,
     openFile: st.openFile,
@@ -263,10 +264,14 @@ function Section({
                   onSelect: () => void s.openBlame(path, null),
                 },
                 { label: S.menu.fileHistory, onSelect: () => void s.openFileHistory(path) },
-                {
-                  label: S.menu.difftool,
-                  onSelect: () => void s.openDifftool({ kind: 'workTree', path, staged }),
-                },
+                ...(s.diffTool === null
+                  ? []
+                  : [
+                      {
+                        label: S.menu.difftool,
+                        onSelect: () => void s.openDifftool({ kind: 'workTree', path, staged }),
+                      },
+                    ]),
               ]),
           ...(area === 'unstaged'
             ? [ignoreMenuItem(path, (patterns) => void s.ignoreAdd(patterns))]

@@ -200,7 +200,29 @@ export const ko = {
 
     openRepo: '저장소 열기',
     opening: '여는 중…',
-    closeRepo: '저장소 닫기',
+    // 상단 탭의 고정·이동. 에디터의 "미리보기 탭 고정"·홈의 "즐겨찾기"와 다른 것이다
+    pinTab: '탭 고정',
+    unpinTab: '탭 고정 해제',
+    pinnedState: '고정됨',
+    moveTabLeft: '왼쪽으로 옮기기',
+    moveTabRight: '오른쪽으로 옮기기',
+    // 하위 탭 줄의 다른 탭을 모두 닫고 이 탭은 남긴다
+    closeSiblingTabs: '다른 하위 탭 닫기',
+    // 고정한 탭이 있을 때의 "모두 닫기"
+    closeAllUnpinned: '고정한 탭 빼고 모두 닫기',
+    childTabsLabel: (name: string) => `${name}의 하위 탭`,
+    childCount: (n: number) => `하위 탭 ${n}개`,
+    // 하위 탭 줄의 첫 칸 (그 세트를 연 탭). 접근성 이름은 "이름 종류" 다
+    rootTab: { folder: '폴더', group: '그룹', repo: '저장소' },
+    rootTabName: (name: string, kind: string) => `${name} ${kind}`,
+    tabMoved: (name: string, at: number, total: number) =>
+      `${name} 탭을 ${total}개 중 ${at}번째로 옮겼습니다.`,
+    tabMoveEdge: '더 옮길 수 없습니다.',
+    tabMoveCanceled: '옮기기를 취소했습니다.',
+    tabPinned: (name: string) => `${name} 탭을 고정했습니다.`,
+    tabUnpinned: (name: string) => `${name} 탭의 고정을 해제했습니다.`,
+    pinnedCloseTitle: '고정한 탭은 단축키로 닫지 않습니다.',
+    pinnedCloseMessage: "고정을 해제하거나 탭 메뉴에서 '이 탭 닫기'를 고르세요.",
     // 저장소·폴더 탭을 담은 탐색 영역의 접근성 이름
     tabsLabel: '열린 탭',
     // 폴더·저장소 탭에서 연 하위 탭의 소속 (툴팁·화면 읽기 프로그램 설명)
@@ -857,6 +879,8 @@ export const ko = {
     title: (name: string) => `${name} 폴더 탭을 닫을까요?`,
     message: '닫으면 아래 것이 함께 사라집니다.',
     childTab: (name: string) => `하위 저장소 탭: ${name}`,
+    // 닫기 확인에서 고정한 탭의 이름
+    pinnedName: (name: string) => `${name} (고정)`,
     childTabDrafts: (name: string, n: number) =>
       `하위 저장소 탭: ${name} (저장하지 않은 충돌 편집 ${n}개)`,
     draft: (repo: string, paths: string) => `${repo}: 저장하지 않은 충돌 편집 — ${paths}`,
@@ -2202,6 +2226,9 @@ export const ko = {
     closeTab: '탭 닫기',
     nextTab: '다음 탭',
     prevTab: '이전 탭',
+    togglePinTab: '상단 탭 고정/해제',
+    moveTabLeft: '상단 탭 왼쪽으로 옮기기',
+    moveTabRight: '상단 탭 오른쪽으로 옮기기',
     refresh: '새로고침',
     fetch: '원격 정보 가져오기 (모든 원격)',
     pull: '원격 변경 가져오기',

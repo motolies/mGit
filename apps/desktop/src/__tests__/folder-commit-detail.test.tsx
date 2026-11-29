@@ -208,6 +208,7 @@ function folderClient(overrides: Partial<IpcClient> = {}) {
     ]),
     blame: vi.fn<IpcClient['blame']>(async () => []),
     openDifftool: vi.fn<IpcClient['openDifftool']>(async () => {}),
+    folderDiffToolName: vi.fn<IpcClient['folderDiffToolName']>(async () => 'meld'),
     folderCommitDetail: vi.fn<IpcClient['folderCommitDetail']>(async (_s, _repo, oid) =>
       detailOf(oid),
     ),
@@ -933,6 +934,33 @@ describe('폴더 탭: 변경 파일 트리 → 커밋 diff 탭 (CD-01·04·05, E
         oid: OID,
         path: 'src/a/one.ts',
       });
+    } finally {
+      restore();
+    }
+  });
+
+  it('외부 diff 도구가 설정되지 않은 저장소는 메뉴와 버튼에 외부 비교가 없다. 새로고침하면 설정을 다시 읽는다', async () => {
+    const { store, spies, restore } = await setup();
+    spies.folderDiffToolName.mockResolvedValue(null);
+    try {
+      act(() => view().onSelectRow?.(row(OID, 1)));
+      await tick();
+      fireEvent.click(fileRow('two.ts'));
+      await tick();
+      const button = () =>
+        within(editorArea() as HTMLElement).queryByRole('button', { name: S.history.difftool });
+      expect(button()).toBeNull();
+      fireEvent.contextMenu(fileRow('two.ts'));
+      await tick();
+      expect(screen.queryByRole('menuitem', { name: S.menu.difftool })).toBeNull();
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      await tick();
+
+      spies.folderDiffToolName.mockResolvedValue('meld');
+      await act(() => store.getState().refresh());
+      await tick();
+      expect(button()).not.toBeNull();
+      expect(spies.folderOpenRepoSession).not.toHaveBeenCalled();
     } finally {
       restore();
     }

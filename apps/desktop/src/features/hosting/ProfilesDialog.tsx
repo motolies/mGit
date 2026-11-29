@@ -1,7 +1,7 @@
 import type { Profile } from '@mgit/ipc';
 import { Button, S } from '@mgit/ui';
 import { useEffect, useState } from 'react';
-import { ActionErrorBar } from '../../components/ActionErrorBar';
+import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { useModal } from '../../components/use-modal';
 import { getSessionStore, useAppStore } from '../../store';
 import styles from './hosting.module.css';
@@ -82,7 +82,7 @@ export function ProfilesDialog() {
           <Button onClick={close}>{t.close}</Button>
         </header>
         {lastError ? <div className={styles.error}>{lastError}</div> : null}
-        <ActionErrorBar />
+        <DialogErrorBar />
         {list.length === 0 ? (
           <div className={styles.hint}>{t.noProfiles}</div>
         ) : (

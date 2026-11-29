@@ -730,12 +730,15 @@
     });
 
   /**
-   * 툴바 탭 막대에서 경로가 `path` 인 탭이 활성인지. W29 의 틀은 탭 감싸개의 CSS 모듈 클래스 이름에 `tabActive` 가 들고,
-   * 지금 틀(`[role="tablist"]` 의 단추, 2026-11-27 확인)은 `aria-selected`
+   * 탭 줄에서 경로가 `path` 인 탭이 지금 보는 탭인지. W29 의 틀은 탭 감싸개의 CSS 모듈 클래스 이름에 `tabActive` 가 들고,
+   * 그 다음 틀(`[role="tablist"]` 의 단추, 2026-11-27 확인)은 `aria-selected`, 두 줄 탭(2026-11-29)은 감싸개의 `data-viewed`
+   * — 하위 탭을 보는 동안 상단 탭도 `aria-selected` 다
    */
   const tabActive = (path) => {
     const tab = sessionTab(path);
     if (!tab) return false;
+    const cell = tab.closest('[data-viewed]');
+    if (cell) return cell.getAttribute('data-viewed') === 'true';
     if (tab.hasAttribute('aria-selected')) return tab.getAttribute('aria-selected') === 'true';
     return (tab.parentElement?.className ?? '').includes('tabActive');
   };
@@ -794,14 +797,15 @@
     q('[data-panel="git-log"] [data-testid="graph-scroller"] [data-oid]');
   /**
    * 툴바 탭 막대에서 경로가 `path` 인 탭. W29 의 틀은 `nav[aria-label="repositories"]` 의 `title` 이 경로, 지금 틀은
-   * `[role="tablist"]` 단추의 `title` 이 "폴더: <경로>"·"Git 저장소: <경로>" 꼴이다 (2026-11-27 확인)
+   * `[role="tablist"]` 단추의 `title` 첫 줄이 "폴더: <경로>"·"Git 저장소: <경로>" 꼴이다 (2026-11-27 확인). 두 줄 탭은 상단 탭을
+   * 누르면 그 세트에서 마지막으로 본 탭이 열리므로, 하위 탭 줄에 있으면 그쪽을 먼저 찾는다 (2026-11-29)
    */
   function sessionTab(path) {
+    const titled = (b) => (b.getAttribute('title') ?? '').split('\n')[0].endsWith(`: ${path}`);
     return (
       q(`nav[aria-label="repositories"] button[title="${path}"]`) ??
-      qa('[role="tablist"] button[title]').find((b) =>
-        (b.getAttribute('title') ?? '').endsWith(`: ${path}`),
-      ) ??
+      qa('[data-tab-row="child"] [role="tab"]').find(titled) ??
+      qa('[role="tablist"] button[title]').find(titled) ??
       null
     );
   }
@@ -834,7 +838,7 @@
       );
       if (i < n - 1) {
         const tab = sessionTab(path)?.parentElement;
-        click(need('button[aria-label="저장소 닫기"]', tab));
+        click(need('[data-tab-action] button', tab));
         await waitFor(() => !sessionTab(path) && folderTabReady(), 60_000);
         await pause(300);
       }

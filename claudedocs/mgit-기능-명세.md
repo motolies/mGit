@@ -709,7 +709,7 @@ flowchart TD
 
 ```
 +------------------------------------------------------------------------------------------+
-| 툴바: 탭 | Undo·Redo | Fetch·Pull·Push | 새로고침 | Git 콘솔 | 테마                    |
+| 툴바: Undo·Redo | Fetch·Pull·Push | 새로고침 | Git 콘솔 | 테마                         |
 +------------------------------------------------------------------------------------------+
 | 작업 진행 띠 (진행 중 merge·rebase 등이 있을 때만)                                        |
 +----+-----------------------+-------------------------------------------------------------+
@@ -727,8 +727,9 @@ flowchart TD
 
 | 영역 | 위치 | 내용 |
 |---|---|---|
-| 툴바 | 맨 위 | 저장소 열기·닫기, 폴더·저장소 탭, 새로고침, Git 콘솔(⌘J), 테마. 저장소 탭은 Undo·Redo, Fetch·Pull·Push(현재 branch 의 ahead·behind), 진행 중 명령·취소, 원격 관리. 폴더 탭의 Fetch·Pull·Push 는 Project 트리에서 고른 저장소(없으면 전부)에 일괄로 돌고 툴팁에 대상 수, Push 는 늘 저장소 체크 목록 확인창 |
-| 작업 진행 띠 | 툴바 아래 | 진행 중인 merge·rebase·cherry-pick·revert 와 충돌 수, 충돌 해결·Continue·Skip·Abort. 폴더 탭은 진행 중 작업이 있는 저장소마다 한 줄(3줄까지, 창 높이 700px 이하면 2줄, 넘치면 띠 안 스크롤), 저장소 탭은 그 저장소 한 줄 + 격리 병합 줄(반영·버리기). 없으면 그리지 않는다. diff·충돌 탭을 보는 중에도 보인다 |
+| 툴바 | 맨 위 | 저장소 열기, 새로고침, Git 콘솔(⌘J), 테마. 저장소 탭은 Undo·Redo, Fetch·Pull·Push(현재 branch 의 ahead·behind), 진행 중 명령·취소, 원격 관리. 폴더 탭의 Fetch·Pull·Push 는 Project 트리에서 고른 저장소(없으면 전부)에 일괄로 돌고 툴팁에 대상 수, Push 는 늘 저장소 체크 목록 확인창 |
+| 탭 줄 | 툴바 아래 | 상단 탭(폴더·그룹·저장소, 폭 균등)과, 지금 보는 상단 탭에 하위 탭이 있을 때만 그 아래 하위 탭 줄(첫 칸은 루트). 끌기·⌥⇧←→·메뉴로 옮기고(상단은 세트째, 하위는 같은 부모 안), 고정하면 앞으로 모여 일괄 닫기와 ⌘W·Delete 에서 남는다 |
+| 작업 진행 띠 | 탭 줄 아래 | 진행 중인 merge·rebase·cherry-pick·revert 와 충돌 수, 충돌 해결·Continue·Skip·Abort. 폴더 탭은 진행 중 작업이 있는 저장소마다 한 줄(3줄까지, 창 높이 700px 이하면 2줄, 넘치면 띠 안 스크롤), 저장소 탭은 그 저장소 한 줄 + 격리 병합 줄(반영·버리기). 없으면 그리지 않는다. diff·충돌 탭을 보는 중에도 보인다 |
 | 왼쪽 띠 | 왼쪽 끝, 36px | 위 = Project, Commit, Pull Requests(GitLab 이면 Merge Requests — 원격 프로젝트가 있는 저장소 탭에서만), 아래 = Git, 터미널. 누르면 그 도구 창을 열고 닫는다. 탭이 없으면(시작 화면) 그리지 않는다 |
 | 왼쪽 도구 창 | 위 왼쪽, 기본 20%·최소 200px | 한 번에 하나: **Project**(파일 트리 — 펼칠 때 그 디렉터리만 읽음, 파일 클릭 = 미리보기 탭, 더블클릭·Enter = 고정 탭, 수정·추가·untracked 색과 충돌 ⚠), **Commit**(변경과 커밋), **Pull Requests**(PR 목록·만들기·checkout) |
 | 에디터 공간 | 위 가운데, 최소 320×120 | 탭 막대 + 문서 하나. 문서 = 개요(폴더 탭), 파일 보기(읽기 전용 텍스트), 커밋 파일 diff(읽기 전용), 작업 트리 diff(hunk·줄 stage·되돌리기), 커밋·범위 파일 diff(저장소 탭), 충돌 3-way 편집기(늘 고정 탭). 미리보기 탭 1개(기울임, 단일 클릭이 내용 교체) + 고정 탭. 탭이 없으면 단축키 안내 |
@@ -883,7 +884,7 @@ Phase 1(MVP, 모든 P0) 구현 중 명세와 달라졌거나 명세가 비워 �
 | 커맨드 팔레트·단축키 (UX-02·03) | 동작 레지스트리 하나(`apps/desktop/src/actions.ts`)를 팔레트(cmdk)·단축키·메뉴가 공유. 기본 키는 `apps/desktop/src/command-keymap.ts` 의 전수 표 하나에만 둔다(7.1). 단축키 표기는 `mod+shift+a` 꼴(`mod` = ⌘/Ctrl) | 중복 정의 방지 |
 | 외부 앱 (UX-07) | 탐색기는 opener 플러그인 `reveal_item_in_dir`, 에디터·터미널은 프리셋(VS Code·IntelliJ·Terminal·iTerm·Windows Terminal·직접 입력)을 셸 없이 spawn. 폴백 `code` → `idea` → OS 기본 | 명령 주입 방지 |
 | 멀티 저장소 폴더 판별 (REPO-01) | 저장소가 아니면서 하위 저장소가 있으면 `MultiRepoFolder` 오류 → 프런트가 폴더 탭으로 폴백. 저장소 안 비최상위 폴더에 하위 저장소가 있어도 폴더로 본다 | 3.2 흐름 |
-| 탭 복원 | 열린 탭 경로를 `open_tabs` 에 저장, 시작 시 순서대로 다시 연다 (폴더 → 하위 저장소) | 콜드 스타트 |
+| 탭 복원 | 열린 탭 경로를 `open_tabs` 에 저장, 시작 시 순서대로 다시 연다 (폴더 → 하위 저장소). 하위 탭의 부모(`mgit.tabs.parents`)와 고정(`mgit.tabs.pinned`)은 설정에 경로로 둔다 | 콜드 스타트 |
 
 ### 7.1 기본 단축키 (UX-03)
 
@@ -921,7 +922,8 @@ Phase 1(MVP, 모든 P0) 구현 중 명세와 달라졌거나 명세가 비워 �
 | 영역 명령 — 편집기: 코드 정리·확대·축소 | ⌘⌥L·⌘=·⌘- | Ctrl+Alt+L·Ctrl+=·Ctrl+- |
 | 충돌 편집기: 다음/이전 충돌, 저장 | F8 / ⇧F8, ⌘S | F8 / Shift+F8, Ctrl+S |
 | 닫기 (찾기 줄 → 작업 트리·커밋·범위 diff 탭, 충돌 탭 → 미리보기 탭 순으로 하나) | 맨 Esc | 맨 Esc |
-| 에디터·저장소·터미널 탭 막대에서 그 탭 닫기 | Delete·Backspace | Delete·Backspace |
+| 에디터·저장소·터미널 탭 막대에서 그 탭 닫기(고정한 상단 탭은 알림) | Delete·Backspace | Delete·Backspace |
+| 상단·하위 탭 줄에서 탭 옮기기 | ⌥⇧← · ⌥⇧→ | Alt+Shift+← · → |
 
 - **기본값의 출처는 한 곳이다 (R1)**: `apps/desktop/src/command-keymap.ts` 의 전수 표 `DEFAULT_KEYMAP` 이 동작 레지스트리(`buildActions`)의 모든 id 를 `id → { key: 'mod+…' | { mac, other } | null, origin }` 로 담는다. 동작 정의(`actions.ts`)와 화면(툴팁·커밋 안내·필터 바 찾기 단추)에는 키 문자열을 두지 않고, 실행·툴팁·설정 화면이 같은 표와 사용자 재지정을 읽는다. 출처(`origin`)는 IntelliJ 기본 키맵을 따른 키(`intellij`)와 mGit 이 정한 키(`mgit`)를 가르고, 키가 없는 동작에는 없다 — F2 이름 바꾸기는 IntelliJ 가 ⇧F6 이라 `mgit` 이다.
 - **번호 키는 도구 창에만 (R2)**: macOS ⌘N, Windows·Linux Alt+N 이고 번호는 IntelliJ 를 따른다 (1 Project, 9 Git, 0 Commit, ⌥F12 Terminal). 예외는 ⌘2(Alt+2) 편집기 하나다.

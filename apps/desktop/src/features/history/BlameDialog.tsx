@@ -1,5 +1,5 @@
 import { Button, formatDateTime, S, shortHash } from '@mgit/ui';
-import { ActionErrorBar } from '../../components/ActionErrorBar';
+import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { useModal } from '../../components/use-modal';
 import { useSession } from '../../store';
 import { useFolderDialogTarget } from './folder-target';
@@ -57,7 +57,7 @@ export function BlameDialog() {
           </label>
           <Button onClick={s.close}>{S.history.close}</Button>
         </header>
-        <ActionErrorBar />
+        <DialogErrorBar />
         {b.error ? <div className={styles.error}>{b.error}</div> : null}
         {b.loading ? (
           <div className={styles.empty}>{S.history.loading}</div>

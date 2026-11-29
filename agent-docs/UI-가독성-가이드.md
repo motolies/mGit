@@ -85,6 +85,8 @@
 
 [설정 폼](../apps/desktop/src/features/app/AppDialogs.tsx)은 높이가 제한된 flex 구조에서 제목·탭·검색·하단 액션을 유지하고 본문 목록만 스크롤되게 합니다. 축소되는 중간 컨테이너에 `min-height: 0`을 지정하고, footer에는 `flex-shrink: 0`을 적용합니다. `overflow: hidden`만 추가해 내용이나 버튼을 숨기는 것으로 해결하지 않습니다. 숨겨진 탭 패널이 `display: flex` 규칙 때문에 다시 나타나지 않도록 `[hidden]`도 확인합니다.
 
+상단 탭 줄은 툴바 아래 30px(`--toolwindow-header-h`)이고 하위 탭이 있으면 28px(`--control-h`) 줄이 더해집니다. 지금 보는 탭은 배경·굵기와 아래 2px `--accent-text` 테두리를 함께 씁니다. 다크의 `--bg-selected-inactive` 위에서 `--accent` 는 2.24:1 이라 쓰지 않습니다.
+
 최소 지원 창은 960×600입니다. [상단 툴바](../apps/desktop/src/layout/Toolbar.module.css)는 1100px 이하에서 간격·글자를 조정하고 필요한 경우 가로 스크롤을 허용합니다. 스크롤은 컨트롤이 사라지지 않게 하는 수단이며, 문서 탭과 테마 선택까지 접근 가능한지 확인합니다.
 
 ## 5. 완료 체크리스트

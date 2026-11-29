@@ -24,6 +24,7 @@ function client() {
     })),
     mergeToolName: vi.fn(async () => 'meld'),
     openMergetool: vi.fn(async () => {}),
+    diffToolName: vi.fn(async () => 'meld'),
     conflictRules: vi.fn(async () => rules),
     conflictRulesSet: vi.fn(async (_s, next: { glob: string; action: { kind: 'ours' } }[]) => {
       rules = next;
@@ -99,6 +100,36 @@ describe('SessionStore (D2 충돌 해결 보조)', () => {
     expect(store.getState().mergeTool).toBe('meld');
     await store.getState().openMergetool('f');
     expect(c.openMergetool).toHaveBeenCalledWith(1, 'f');
+  });
+
+  it('외부 diff 도구 이름을 읽고, 읽지 못하면 없는 것으로 본다', async () => {
+    const { store, client: c } = setup();
+    await store.getState().loadDiffTool();
+    expect(store.getState().diffTool).toBe('meld');
+    c.diffToolName = vi.fn(async () => Promise.reject(new Error('x')));
+    await store.getState().loadDiffTool();
+    expect(store.getState().diffTool).toBeNull();
+    expect(store.getState().actionError).toBeNull();
+  });
+
+  it('reflog 는 자기가 남긴 오류만 비우고 다시 읽는다', async () => {
+    const { store, client: c } = setup();
+    c.reflog = vi.fn(async () => Promise.reject(new Error('없는 ref')));
+    const seen: (string | null)[] = [];
+    store.subscribe((now, before) => {
+      if (now.actionError !== before.actionError) seen.push(now.actionError);
+    });
+    await store.getState().loadReflog('nope');
+    const failure = store.getState().actionError;
+    expect(failure).toContain('없는 ref');
+    // 같은 사유로 다시 실패해도 한 번 비웠다가 나타난다 (대화상자를 다시 열었을 때 보이게)
+    await store.getState().loadReflog('nope');
+    expect(seen).toEqual([failure, null, failure]);
+    // 다른 동작이 남긴 오류는 읽기를 시작해도 그대로다
+    c.reflog = vi.fn(async () => []);
+    store.setState({ actionError: '다른 오류' });
+    await store.getState().loadReflog('HEAD');
+    expect(store.getState().actionError).toBe('다른 오류');
   });
 
   it('규칙을 저장하고 적용 결과를 알린다', async () => {

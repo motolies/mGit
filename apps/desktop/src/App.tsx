@@ -72,6 +72,7 @@ import { RepoOpBand } from './features/workspace/RepoOpBand';
 import { RepoWorkspace } from './features/workspace/RepoWorkspace';
 import { editorKeyDoc, handleGlobalKey } from './global-keys';
 import { BottomDock } from './layout/BottomDock';
+import { SessionTabs } from './layout/SessionTabs';
 import { StatusBar } from './layout/StatusBar';
 import { Toolbar } from './layout/Toolbar';
 import { ToolStripe } from './layout/ToolStripe';
@@ -114,7 +115,10 @@ function pickApp(s: AppStore): ActionApp {
     cloneRepository: s.cloneRepository,
     initRepository: s.initRepository,
     openRepository: showHomeAction,
-    requestCloseSession: s.requestCloseSession,
+    tabPinned: s.tabPinned,
+    closeTabByKey: s.closeTabByKey,
+    setTabPinned: s.setTabPinned,
+    moveTabBy: s.moveTabBy,
     setActiveSession: s.setActiveSession,
     refreshActive: s.refreshActive,
     toggleDock: s.toggleDock,
@@ -517,7 +521,7 @@ export const AppBody = memo(function AppBody({ commands }: { commands: CommandSo
 });
 
 /**
- * 툴바·작업 진행 띠·오류 줄 (G2). 각자 필요한 상태를 구독하므로 앱 루트가 다시 그려질 때 함께 다시 그리지 않는다
+ * 툴바·탭 줄·작업 진행 띠·오류 줄 (G2). 각자 필요한 상태를 구독하므로 앱 루트가 다시 그려질 때 함께 다시 그리지 않는다
  */
 const AppChrome = memo(function AppChrome({
   isFolderTab,
@@ -529,6 +533,7 @@ const AppChrome = memo(function AppChrome({
   return (
     <>
       <Toolbar />
+      <SessionTabs />
       {isFolderTab ? <FolderOpBand /> : null}
       {isRepoTab ? <RepoOpBand /> : null}
       <ActionErrorBar />
@@ -603,7 +608,7 @@ function ActiveRepositoryPalette({ children }: { children: ReactNode }) {
 }
 
 /**
- * 앱 셸: 툴바 / 작업 진행 띠(폴더 탭 = 저장소마다 한 줄, 저장소 탭 = 그 탭의 작업·격리 병합 — W21) / 본문 / 상태 바 +
+ * 앱 셸: 툴바 / 탭 줄(상단 탭, 하위 탭) / 작업 진행 띠(폴더 탭 = 저장소마다 한 줄, 저장소 탭 = 그 탭의 작업·격리 병합 — W21) / 본문 / 상태 바 +
  * 전역 대화상자·팔레트. 세션 대화상자는 둘로 가른다 (W13):
  * blame·파일 히스토리는 범위 세션이 있으면(폴더 탭의 숨은 세션 포함) 마운트하고, 나머지는 저장소 탭일 때만 마운트한다.
  * 힌트는 저장소 탭이면 그 탭의 세션 것(`HintDialogs`), 폴더 탭이면 장부 세션들 중 폴더 탭에서 켠 종류(`FolderHints`, W15).

@@ -412,6 +412,33 @@ async fn folder_diff_matches_session_diff_for_every_change_kind_and_option() {
     let _ = std::fs::remove_dir_all(&fx.root);
 }
 
+/// 외부 diff 도구 이름은 저장소마다 읽고 (`diff.tool`), 저장소 세션과 같은 값이며 세션을 만들지 않는다 (DIFF-07)
+#[tokio::test]
+async fn folder_diff_tool_name_reads_each_repository() {
+    let fx = fixture("difftool");
+    let core = core().await;
+    let (fid, _rx) = open_only(&core, &fx.root).await;
+    let git = |repo: &Path, args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    };
+    git(&fx.a, &["config", "diff.tool", "meld"]);
+    // 빈 값은 설정하지 않은 것과 같다 (이 컴퓨터의 전역 설정과 상관없이 없는 쪽을 시험한다)
+    git(&fx.b, &["config", "diff.tool", ""]);
+
+    let name = async |repo: &Path| core.folder_diff_tool_name(fid, repo).await.unwrap();
+    assert_eq!(name(&fx.a).await.as_deref(), Some("meld"));
+    assert_eq!(name(&fx.wt).await.as_deref(), Some("meld"));
+    assert_eq!(name(&fx.b).await, None);
+    assert!(core.sessions().is_empty());
+    let _ = std::fs::remove_dir_all(&fx.root);
+}
+
 /// 이 폴더의 저장소가 아닌 경로는 git 을 돌리기 전에 거부한다 (FS-11)
 #[tokio::test]
 async fn folder_inspect_rejects_strangers_before_running_git() {
@@ -461,6 +488,13 @@ async fn folder_inspect_rejects_strangers_before_running_git() {
                 Err(CoreError::Invalid(_))
             ),
             "행 찾기: {name}"
+        );
+        assert!(
+            matches!(
+                core.folder_diff_tool_name(fid, &stranger).await,
+                Err(CoreError::Invalid(_))
+            ),
+            "외부 diff 도구: {name}"
         );
     }
     assert_eq!(command_count(&core), before, "거부한 요청에 git 이 돌았다");

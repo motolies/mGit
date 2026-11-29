@@ -20,6 +20,7 @@ export function RangeDetail() {
     repoName: st.name,
     range: st.range,
     clear: st.clearRange,
+    diffTool: st.diffTool,
     openDifftool: st.openDifftool,
   }));
   const r = s.range;
@@ -65,14 +66,17 @@ export function RangeDetail() {
               changedFileMenu(file, s.repoPath, {
                 showDiff: () => open(file, 'pinned'),
                 editCurrent: () => editCurrent(s.repoPath, file.path, s.repoName),
-                difftool: () =>
-                  void s.openDifftool({
-                    kind: 'range',
-                    a: r.base,
-                    b: r.newer,
-                    threeDot: false,
-                    path: file.path,
-                  }),
+                difftool:
+                  s.diffTool === null
+                    ? undefined
+                    : () =>
+                        void s.openDifftool({
+                          kind: 'range',
+                          a: r.base,
+                          b: r.newer,
+                          threeDot: false,
+                          path: file.path,
+                        }),
               })
             }
           />

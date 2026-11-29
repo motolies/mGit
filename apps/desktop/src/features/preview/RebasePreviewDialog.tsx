@@ -1,5 +1,5 @@
 import { Button, S, shortHash } from '@mgit/ui';
-import { ActionErrorBar } from '../../components/ActionErrorBar';
+import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { useModal } from '../../components/use-modal';
 import { useSession } from '../../store';
 import h from '../history/history.module.css';
@@ -37,7 +37,7 @@ export function RebasePreviewDialog() {
           </Button>
           <Button onClick={s.close}>{t.close}</Button>
         </header>
-        <ActionErrorBar />
+        <DialogErrorBar />
         {p.error ? <div className={h.error}>{p.error}</div> : null}
         {p.loading ? (
           <div className={h.empty}>{t.loading}</div>

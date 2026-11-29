@@ -454,6 +454,8 @@ export const commands = {
 	rangeFiles: (session: number, newer: string, older: string) => __TAURI_INVOKE<RangeFiles_Serialize>("range_files", { session, newer, older }),
 	/**  고급 검색 (GRAPH-07) */
 	searchAdvanced: (session: number, query: AdvancedSearchDto_Deserialize, limit: number) => __TAURI_INVOKE<SearchResult>("search_advanced", { session, query, limit }),
+	/**  설정된 외부 diff 도구 이름 (`diff.tool`) */
+	diffToolName: (session: number) => __TAURI_INVOKE<string | null>("diff_tool_name", { session }),
 	/**  외부 diff 도구 열기 (DIFF-07) */
 	openDifftool: (session: number, target: DifftoolTargetDto) => __TAURI_INVOKE<null>("open_difftool", { session, target }),
 	/**  서명 설정 (CHG-08) */
@@ -584,6 +586,11 @@ export const commands = {
 	 *  타임라인에 그 저장소가 없으면 셋 다 비고, 지금 질의에 그 커밋이 없으면 행·자식만 빈다
 	 */
 	folderCommitDetail: (session: number, repo: string, oid: string) => __TAURI_INVOKE<CommitDetail_Serialize>("folder_commit_detail", { session, repo, oid }),
+	/**
+	 *  폴더 저장소에 설정된 외부 diff 도구 이름 (`diff_tool_name` 과 같은 값). 저장소 세션을 만들지 않으며 목록에 없는
+	 *  경로는 거부한다
+	 */
+	folderDiffToolName: (session: number, repo: string) => __TAURI_INVOKE<string | null>("folder_diff_tool_name", { session, repo }),
 	/**
 	 *  폴더 저장소의 커밋을 포함하는 브랜치 (`commit_containing_refs` 와 같은 결과·시간 상한). 저장소 세션을
 	 *  만들지 않는다. 워크트리 경로는 원 저장소로 읽고(HEAD 도 원 저장소의 것), 목록에 없는 경로는 거부한다

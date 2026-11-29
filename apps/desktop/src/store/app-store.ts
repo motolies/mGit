@@ -113,7 +113,20 @@ import {
   type SessionState,
   type SessionStoreOptions,
 } from './session-store';
-import { groupTabOrder, PREF_TAB_PARENTS, tabParentPaths } from './tab-order';
+import {
+  groupTabOrder,
+  isTabAncestor,
+  moveTab,
+  NO_PINNED,
+  PREF_TAB_PARENTS,
+  PREF_TAB_PINNED,
+  pinnedTabPaths,
+  stepTab,
+  tabAfterClose,
+  tabParentPaths,
+  tabRoot,
+  tabSubtree,
+} from './tab-order';
 import {
   applyTheme,
   loadThemePreference,
@@ -372,6 +385,11 @@ export interface AppStoreDeps {
 export interface AppStore {
   sessions: Record<SessionId, SessionMeta>;
   sessionOrder: SessionId[];
+  /**
+   * 고정한 상단 탭들. 탭 정보(`SessionMeta`)와 따로 둔다 — 닫기 확인이 탭 정보를 참조로 비교하므로 고정을 바꿔도 닫을 대상이
+   * 달라지지 않게. 에디터 탭의 `pinned`(미리보기가 아님)·홈의 즐겨찾기와 다른 것이다
+   */
+  tabPinned: ReadonlySet<SessionId>;
   activeSessionId: SessionId | null;
   homeVisible: boolean;
   homeReturnSessionId: SessionId | null;
@@ -589,6 +607,16 @@ export interface AppStore {
    */
   requestCloseSession(id: SessionId): Promise<void>;
   requestCloseTabs(id: SessionId, mode: SessionCloseMode): Promise<void>;
+  /** 단축키(⌘W·Delete)로 탭을 닫는다. 고정한 탭은 닫지 않고 알린다 */
+  closeTabByKey(id: SessionId): Promise<void>;
+  /** 탭을 고정하거나 푼다. 고정하면 고정 구역의 끝, 풀면 일반 구역의 처음으로 간다 */
+  setTabPinned(id: SessionId, pinned: boolean): void;
+  /** 탭(과 하위 탭)을 함께 자리를 바꾸는 탭 `before` 앞(null = 끝)으로 옮긴다. 옮겼으면 true (`moveTab`) */
+  moveTabBefore(id: SessionId, before: SessionId | null): boolean;
+  /** 탭을 한 칸 옮긴다 (-1 = 왼쪽, 1 = 오른쪽). 끝이거나 고정 구역의 경계면 false */
+  moveTabBy(id: SessionId, delta: -1 | 1): boolean;
+  /** 상단 탭을 눌렀을 때: 그 세트에서 마지막으로 본 탭을 연다 */
+  activateTabSet(root: SessionId): void;
   confirmCloseSession(): Promise<void>;
   cancelCloseSession(): void;
   setActiveSession(id: SessionId): void;
@@ -958,7 +986,32 @@ export function createAppStore(deps: AppStoreDeps) {
       });
       deps.client.openTabsSet(paths).catch(() => {});
       writePref(PREF_TAB_PARENTS, tabParentPaths(sessionOrder, sessions));
+      writePref(PREF_TAB_PINNED, pinnedTabPaths(sessionOrder, sessions, get().tabPinned));
     };
+
+    /** 탭 순서를 바꾸고 저장한다. 바뀌지 않았으면 false */
+    const reorderTabs = (order: readonly SessionId[]): boolean => {
+      if (order === get().sessionOrder) return false;
+      set({ sessionOrder: [...order] });
+      persistTabs();
+      return true;
+    };
+
+    // 세트 루트 → 그 세트에서 마지막으로 본 탭 (메모리에만 둔다). 활성 탭을 바꾸는 곳이 여럿이라 구독으로 적는다
+    const lastInSet = new Map<SessionId, SessionId>();
+    api.subscribe((now, before) => {
+      const id = now.activeSessionId;
+      if (id !== null && id !== before.activeSessionId && now.sessions[id])
+        lastInSet.set(tabRoot(id, now.sessions), id);
+    });
+    /** 그 세트에서 마지막으로 본 탭. 닫혔거나 다른 세트로 갈렸으면 루트 */
+    const lastTabIn = (root: SessionId): SessionId => {
+      const last = lastInSet.get(root);
+      const { sessions } = get();
+      return last !== undefined && sessions[last] && tabRoot(last, sessions) === root ? last : root;
+    };
+    // 앱을 켤 때 다시 여는 탭 중 고정이던 경로들 (탭을 더할 때 고정을 되살린다)
+    let restoringPinned: ReadonlySet<string> = new Set();
 
     let navigationVersion = 0;
     let directoryPicking = false;
@@ -1010,14 +1063,19 @@ export function createAppStore(deps: AppStoreDeps) {
       if (get().sessions[id]?.path === root && getWorkspaceStore(id) === ws) watchTabsOf(id, root);
     };
 
-    /** 탭을 등록하고 활성화한다. 하위 탭은 끝이 아니라 부모 세트의 끝에 붙는다 (세트가 갈라지지 않게) */
+    /** 탭을 등록하고 활성화한다. 하위 탭은 끝이 아니라 부모 아래의 끝에 붙는다 (세트가 갈라지지 않게) */
     const addTab = (meta: SessionMeta, activate = true) => {
       const sessions = { ...get().sessions, [meta.id]: meta };
+      const tabPinned = restoringPinned.has(meta.path)
+        ? new Set([...get().tabPinned, meta.id])
+        : get().tabPinned;
       set({
         sessions,
+        tabPinned,
         sessionOrder: groupTabOrder(
           [...get().sessionOrder.filter((s) => s !== meta.id), meta.id],
           sessions,
+          tabPinned,
         ),
         activeSessionId: activate ? meta.id : get().activeSessionId,
         ...(activate ? { homeVisible: false, homeReturnSessionId: null } : {}),
@@ -1611,10 +1669,29 @@ export function createAppStore(deps: AppStoreDeps) {
       );
     };
 
+    /** 닫기 확인에 적을 탭 이름. 고정한 탭이면 함께 적는다 */
+    const closingName = (id: SessionId): string => {
+      const name = get().sessions[id]?.name ?? '';
+      return get().tabPinned.has(id) ? S.folderClose.pinnedName(name) : name;
+    };
+
     /** 요청 당시 집합에 현재 위험과 부모·자식 보호를 다시 적용한다. */
     const inspectClosePlan = (base: SessionClosePlan): SessionClosePlan => {
       const state = get();
-      const requested = base.requested.filter((id) => state.sessions[id] === base.identities[id]);
+      // 확인하는 사이 고정한 탭은 여러 탭 닫기에서 빠진다 ('이 탭 닫기'는 고정해도 닫는다)
+      const unpinned = new Set(
+        sessionCloseTargets(
+          state.sessionOrder,
+          state.sessions,
+          base.target,
+          base.mode,
+          state.tabPinned,
+        ),
+      );
+      const requested = base.requested.filter(
+        (id) =>
+          state.sessions[id] === base.identities[id] && (base.mode === 'this' || unpinned.has(id)),
+      );
       const wanted = new Set(requested);
       const protectedIds = new Set<SessionId>();
       for (const id of state.sessionOrder) {
@@ -1632,14 +1709,14 @@ export function createAppStore(deps: AppStoreDeps) {
             )
           )
             protectedIds.add(id);
-          // 확인 이후 새로 열린 child는 닫지 않으며 부모의 연쇄 닫기도 막는다.
-          if (
-            state.sessionOrder.some(
-              (child) => state.sessions[child]?.parent === id && !wanted.has(child),
-            )
-          )
-            protectedIds.add(id);
         }
+        // 확인 이후 새로 열린 하위 탭은 닫지 않으며 그 부모도 남긴다 (부모가 저장소여도 — 하위 탭이 떨어져 나오지 않게)
+        if (
+          state.sessionOrder.some(
+            (child) => state.sessions[child]?.parent === id && !wanted.has(child),
+          )
+        )
+          protectedIds.add(id);
       }
       for (const id of [...protectedIds]) {
         let parent = state.sessions[id]?.parent;
@@ -1671,8 +1748,8 @@ export function createAppStore(deps: AppStoreDeps) {
           if (base.mode === 'this')
             risks.push(
               ...targets
-                .filter((child) => state.sessions[child]?.parent === id)
-                .map((child) => S.folderClose.childTab(state.sessions[child]?.name ?? '')),
+                .filter((child) => isTabAncestor(id, child, state.sessions))
+                .map((child) => S.folderClose.childTab(closingName(child))),
             );
         }
       }
@@ -1706,9 +1783,9 @@ export function createAppStore(deps: AppStoreDeps) {
       ) {
         const risks = folderCloseRisks({
           children: plan.targets
-            .filter((id) => get().sessions[id]?.parent === meta.id)
+            .filter((id) => isTabAncestor(meta.id, id, get().sessions))
             .map((id) => ({
-              name: get().sessions[id]?.name ?? '',
+              name: closingName(id),
               drafts: Object.keys(getSessionStore(id)?.getState().conflictDrafts ?? {}),
             })),
           held: Object.entries(get().repoSessions[meta.id] ?? {})
@@ -1770,20 +1847,28 @@ export function createAppStore(deps: AppStoreDeps) {
         const activeBefore = get().activeSessionId;
         for (const id of closing) approvedCloseIds.add(id);
         // 모두 동기적으로 제거를 시작해 첫 탭의 IPC 대기 중 새 탭이 연쇄로 닫히지 않는다.
+        // 하위 탭부터 닫는다 (보던 탭이 닫히면 같은 세트 안에서 다음 탭을 고르다가 세트가 다 닫히면 이웃 세트로 간다)
+        const before = get().sessions;
+        const depth = (id: SessionId) =>
+          closing.filter((other) => isTabAncestor(other, id, before)).length;
         const pending = [...closing]
-          .sort(
-            (a, b) =>
-              Number(get().sessions[a]?.kind === 'folder') -
-              Number(get().sessions[b]?.kind === 'folder'),
-          )
+          .sort((a, b) => depth(b) - depth(a))
           .map((id) => get().closeSession(id));
         approvedCloseIds.clear();
-        if (!get().homeVisible && plan.mode === 'others' && get().sessions[plan.target])
-          set({ activeSessionId: plan.target });
-        // 하위 탭만 닫을 때 보던 탭이 닫혔으면 남은 부모 탭으로 간다 (세트 밖의 탭을 보고 있었다면 그대로 둔다)
+        const after = get().sessions;
+        const activeNow = get().activeSessionId;
+        // 다른 세트를 모두 닫으면 남은 세트로 간다. 그 세트의 탭을 보고 있었다면 그대로 둔다
         if (
           !get().homeVisible &&
-          plan.mode === 'children' &&
+          plan.mode === 'others' &&
+          after[plan.target] &&
+          (activeNow === null || tabRoot(activeNow, after) !== tabRoot(plan.target, after))
+        )
+          set({ activeSessionId: plan.target });
+        // 하위 탭만·다른 하위 탭을 닫을 때 보던 탭이 닫혔으면 남은 그 탭으로 간다 (다른 탭을 보고 있었다면 그대로 둔다)
+        if (
+          !get().homeVisible &&
+          (plan.mode === 'children' || plan.mode === 'siblings') &&
           activeBefore !== null &&
           closing.includes(activeBefore) &&
           get().sessions[plan.target]
@@ -1808,6 +1893,7 @@ export function createAppStore(deps: AppStoreDeps) {
     return {
       sessions: {},
       sessionOrder: [],
+      tabPinned: NO_PINNED,
       activeSessionId: null,
       homeVisible: false,
       homeReturnSessionId: null,
@@ -2160,10 +2246,16 @@ export function createAppStore(deps: AppStoreDeps) {
         // 않고 뒤에서 연다 (시작을 늦추지 않게)
         const savedTabs = new Map(restored.map((root) => [root, readSavedEditorTabs(root)]));
         restoringRoots = new Set(restored);
+        // 고정도 탭을 열 때마다 지금 열린 탭으로 덮이므로 열기 전에 읽어 둔다
+        const pinnedPaths = readPref<unknown>(PREF_TAB_PINNED, []);
+        restoringPinned = new Set(
+          Array.isArray(pinnedPaths) ? pinnedPaths.filter((p) => typeof p === 'string') : [],
+        );
         try {
           await get().openPaths(restored, parentOf);
         } finally {
           restoringRoots = new Set();
+          restoringPinned = new Set();
         }
         const reopened = get().sessionOrder.flatMap((id) => {
           const meta = get().sessions[id];
@@ -2524,12 +2616,12 @@ export function createAppStore(deps: AppStoreDeps) {
         if (!meta) {
           return;
         }
-        const closingIds = [id, ...sessionOrder.filter((child) => sessions[child]?.parent === id)];
+        const closingIds = tabSubtree(sessionOrder, sessions, id);
         const approved = approvedCloseIds.has(id);
         if (!approved && !(await guardFileEditorClose(closingIds.map((session) => ({ session })))))
           return;
-        // 폴더 탭을 닫으면 거기서 연 하위 저장소 탭도 닫는다
-        if (meta.kind === 'folder' && !approved) {
+        // 탭을 닫으면 거기서 연 하위 탭도 닫는다 (하위 탭은 자기 하위를 먼저 닫으므로 직계만 부르면 된다)
+        if (!approved) {
           for (const child of sessionOrder) {
             if (sessions[child]?.parent === id) {
               await get().closeSession(child);
@@ -2539,10 +2631,14 @@ export function createAppStore(deps: AppStoreDeps) {
         const current = get();
         const rest = { ...current.sessions };
         delete rest[id];
-        // 중간 부모가 닫혀 세트에서 떨어진 하위 탭이 남은 세트를 가르지 않게 다시 묶는다
+        const tabPinned = current.tabPinned.has(id)
+          ? new Set([...current.tabPinned].filter((s) => s !== id))
+          : current.tabPinned;
+        // 부모가 닫혀 세트에서 떨어진 하위 탭이 남은 세트를 가르지 않게 다시 묶는다
         const order = groupTabOrder(
           current.sessionOrder.filter((s) => s !== id),
           rest,
+          tabPinned,
         );
         // 장부 (W13): 폴더 탭이면 그 폴더의 장부를 비운다(코어의 폴더 닫기가 잡음을 거둔다). 저장소 탭이면 그 세션을
         // 가리키던 폴더 장부 항목을 지운다 — 탭이 닫으면 세션이 닫히므로, 다음에 필요하면 새로 연다
@@ -2550,10 +2646,11 @@ export function createAppStore(deps: AppStoreDeps) {
         const held = Object.values(ledger ?? {}).map((e) => e.session);
         set({
           sessions: rest,
+          tabPinned,
           sessionOrder: order,
           activeSessionId:
             activeSessionId === id || current.activeSessionId === id
-              ? (order[order.length - 1] ?? null)
+              ? tabAfterClose(current.sessionOrder, current.sessions, id, lastTabIn)
               : current.activeSessionId,
           repoSessions:
             meta.kind === 'folder' ? otherLedgers : withoutSession(current.repoSessions, id),
@@ -2586,10 +2683,52 @@ export function createAppStore(deps: AppStoreDeps) {
         return get().requestCloseTabs(id, 'this');
       },
 
+      async closeTabByKey(id) {
+        if (get().tabPinned.has(id)) {
+          get().notice({
+            kind: 'info',
+            title: S.toolbar.pinnedCloseTitle,
+            message: S.toolbar.pinnedCloseMessage,
+          });
+          return;
+        }
+        await get().requestCloseSession(id);
+      },
+
+      setTabPinned(id, pinned) {
+        const { sessions, sessionOrder, tabPinned } = get();
+        if (!sessions[id] || tabPinned.has(id) === pinned) return;
+        const next = new Set(tabPinned);
+        if (pinned) next.add(id);
+        else next.delete(id);
+        set({ tabPinned: next, sessionOrder: groupTabOrder(sessionOrder, sessions, next) });
+        persistTabs();
+      },
+
+      moveTabBefore(id, before) {
+        const { sessions, sessionOrder, tabPinned } = get();
+        return reorderTabs(moveTab(sessionOrder, sessions, tabPinned, id, before));
+      },
+
+      moveTabBy(id, delta) {
+        const { sessions, sessionOrder, tabPinned } = get();
+        return reorderTabs(stepTab(sessionOrder, sessions, tabPinned, id, delta));
+      },
+
+      activateTabSet(root) {
+        get().setActiveSession(lastTabIn(root));
+      },
+
       async requestCloseTabs(id, mode) {
         const state = get();
         if (state.closeTabsRunning) return;
-        const requested = sessionCloseTargets(state.sessionOrder, state.sessions, id, mode);
+        const requested = sessionCloseTargets(
+          state.sessionOrder,
+          state.sessions,
+          id,
+          mode,
+          state.tabPinned,
+        );
         if (!requested.length) return;
         set({ closeTabsRunning: true });
         const plan = inspectClosePlan({
@@ -2775,6 +2914,10 @@ export function createAppStore(deps: AppStoreDeps) {
         markExplicitRefresh(id);
         // 저장소 탭은 상태와 함께 Project 도구 창의 펼친 파일 트리도 다시 읽는다 (W21). 트리를 아직 열지 않았으면 읽지 않는다
         const session = getSessionStore(id)?.getState();
+        // 외부 diff 도구 설정은 앱 밖에서 바뀌므로 사용자가 새로고침할 때 다시 읽는다 (폴더 탭은 연 저장소 세션들도)
+        const held = Object.values(get().repoSessions[id] ?? {});
+        for (const state of [session, ...held.map((e) => getSessionStore(e.session)?.getState())])
+          void state?.loadDiffTool();
         await Promise.all([session?.refresh(), session?.reloadFiles()]);
         // 폴더 탭은 요약과 함께 펼친 파일 트리도 다시 읽는다 (창 포커스 재조회와 겹치면 트리가 끝난 뒤 한 번 더 돈다)
         const folder = getFolderStore(id)?.getState();

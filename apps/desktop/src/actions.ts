@@ -62,7 +62,10 @@ export type ActionApp = Pick<
   | 'cloneRepository'
   | 'initRepository'
   | 'openRepository'
-  | 'requestCloseSession'
+  | 'tabPinned'
+  | 'closeTabByKey'
+  | 'setTabPinned'
+  | 'moveTabBy'
   | 'setActiveSession'
   | 'refreshActive'
   | 'toggleDock'
@@ -621,7 +624,8 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
     },
     {
       // 결정 7번: 에디터에 포커스가 있으면 에디터 탭을 닫고(닫을 탭이 없으면 아무것도 하지 않는다 — 마지막 에디터 탭을
-      // 닫은 뒤 한 번 더 눌러 폴더 탭이 닫히지 않게), 아니면 탭(폴더·저장소)을 닫는다. 초안·하위 탭 확인은 각 닫기의 몫이다
+      // 닫은 뒤 한 번 더 눌러 폴더 탭이 닫히지 않게), 아니면 탭(폴더·저장소)을 닫는다. 고정한 탭은 닫지 않고 알린다. 초안·하위
+      // 탭 확인은 각 닫기의 몫이다
       id: 'repo.close',
       title: S.actions.closeTab,
       group: 'repo',
@@ -638,7 +642,7 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
           return;
         }
         if (activeId !== null) {
-          void app.requestCloseSession(activeId);
+          void app.closeTabByKey(activeId);
         }
       },
     },
@@ -1130,6 +1134,34 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       run: () => {
         showLeftTool(app, 'project');
         setTimeout(focusProjectFilter, 0);
+      },
+    },
+    // 상단 탭의 고정·이동 (지금 보는 탭). 탭 줄에서는 우클릭 메뉴·끌기·⌥⇧←→ 로도 한다
+    {
+      id: 'repo.togglePin',
+      title: S.actions.togglePinTab,
+      group: 'repo',
+      enabled: activeId !== null,
+      run: () => {
+        if (activeId !== null) app.setTabPinned(activeId, !app.tabPinned.has(activeId));
+      },
+    },
+    {
+      id: 'repo.moveTabLeft',
+      title: S.actions.moveTabLeft,
+      group: 'repo',
+      enabled: activeId !== null && order.length > 1,
+      run: () => {
+        if (activeId !== null) app.moveTabBy(activeId, -1);
+      },
+    },
+    {
+      id: 'repo.moveTabRight',
+      title: S.actions.moveTabRight,
+      group: 'repo',
+      enabled: activeId !== null && order.length > 1,
+      run: () => {
+        if (activeId !== null) app.moveTabBy(activeId, 1);
       },
     },
   ];

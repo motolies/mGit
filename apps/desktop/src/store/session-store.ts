@@ -571,6 +571,8 @@ export interface SessionState {
   /// D2 충돌 해결 보조
   origins: { path: string; loading: boolean; data: ConflictOrigins | null } | null;
   mergeTool: string | null;
+  /** 설정된 외부 diff 도구 이름 (`diff.tool`). 없거나 아직 읽지 못했으면 null 이고, 그동안 외부 비교 동작을 보이지 않는다 */
+  diffTool: string | null;
   rerere: RerereStatus;
   kept: KeptResolution[];
   renameConflicts: RenameConflict[];
@@ -707,6 +709,8 @@ export interface SessionState {
   selectRange(row: GraphRow): Promise<void>;
   clearRange(): void;
   openRangeFile(path: string): Promise<void>;
+  /** 외부 diff 도구 이름을 다시 읽는다 (시작할 때, 사용자가 새로고침할 때) */
+  loadDiffTool(): Promise<void>;
   openDifftool(target: DifftoolTarget): Promise<void>;
 
   // 서명·비밀 스캔·설정·최적화 (A4)
@@ -1163,7 +1167,8 @@ export interface SessionStoreOptions {
 /**
  * 세션 스토어를 만들 때 도는 읽기 (W13 의 프로필 옵션). `light` 가 참인 것만 가벼운 세션에서 돌고, 나머지는
  * 승격할 때 돈다. 전체 프로필은 이 순서대로 모두 돈다. 폴더 탭에 기능을 더하는 슬라이스가 그 기능이 읽는 것만 참으로
- * 바꾼다 — 지금 참인 것은 폴더 탭의 충돌 편집기 탭(W15)이 머리줄에 쓰는 머지 도구 이름뿐이다
+ * 바꾼다 — 지금 참인 것은 폴더 탭의 충돌 편집기 탭(W15)이 머리줄에 쓰는 머지 도구 이름과, 작업 트리 diff 탭이 쓰는 외부
+ * diff 도구 이름이다
  */
 const STARTUP_LOADS: readonly { load: (st: SessionState) => Promise<void>; light: boolean }[] = [
   // undo/redo 목록: 툴바·⌘Z 는 저장소 탭에만 있다
@@ -1188,6 +1193,8 @@ const STARTUP_LOADS: readonly { load: (st: SessionState) => Promise<void>; light
   { load: (st) => st.loadIsolated(), light: false },
   // 머지 도구 이름: 충돌 화면. 폴더 탭의 충돌 편집기 탭도 같은 머리줄을 쓴다 (W15)
   { load: (st) => st.loadMergeTool(), light: true },
+  // 외부 diff 도구 이름: diff·변경·상세 화면이 있을 때만 외부 비교를 보인다. 폴더 탭의 작업 트리 diff 도 쓴다
+  { load: (st) => st.loadDiffTool(), light: true },
   // 검증·워크트리 초기화 명령: 커밋·워크트리 만들기 (W14)
   { load: (st) => st.loadCommands(), light: false },
   // 스태시 목록(출처 경로 포함): 저장소 탭 Commit 도구 창의 Stash 탭 (W23 — 옛 사이드바는 마운트될 때 읽었다). 그 뒤로는
@@ -1389,6 +1396,8 @@ export function createSessionStore(
 
     let rewordSeq = 0;
     let diffSeq = 0;
+    // reflog 목록 읽기가 남긴 오류 (다시 읽을 때 이것만 비운다)
+    let reflogError: string | null = null;
     let compareSeq = 0;
     let compareFull = false;
     let diffFull = false;
@@ -1841,6 +1850,7 @@ export function createSessionStore(
       conflictLabels: null,
       origins: null,
       mergeTool: null,
+      diffTool: null,
       rerere: { enabled: false, autoupdate: false, resolvedPaths: [] },
       kept: [],
       renameConflicts: [],
@@ -2846,8 +2856,13 @@ export function createSessionStore(
         await loadDiff(target, false);
       },
 
+      async loadDiffTool() {
+        set({ diffTool: await client.diffToolName(id).catch(() => null) });
+      },
+
       async openDifftool(target) {
         // 도구가 닫힐 때까지 걸리므로 busy 로 묶지 않는다
+        set({ actionError: null });
         try {
           await client.openDifftool(id, target);
         } catch (e) {
@@ -4339,13 +4354,19 @@ export function createSessionStore(
       },
 
       async loadReflog(reference) {
+        // 지난번에 이 목록이 남긴 오류만 비운다: 다시 열어 같은 사유로 실패해도 대화상자에 보이고, 다른 오류는 건드리지 않는다
+        if (reflogError !== null && get().actionError === reflogError) {
+          set({ actionError: null });
+        }
+        reflogError = null;
         set({ reflogRef: reference });
         try {
           set({
             reflog: await client.reflog(id, reference.trim() === '' ? null : reference.trim(), 500),
           });
         } catch (e) {
-          set({ reflog: [], actionError: describeError(e) });
+          reflogError = describeError(e);
+          set({ reflog: [], actionError: reflogError });
         }
       },
 

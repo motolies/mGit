@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+use mgit_git::cmd::config_get;
 use mgit_model::{DiffOptions, FileDiff, Oid};
 
 use crate::core::Core;
@@ -54,6 +55,19 @@ impl Core {
         let primary = folder.group_of(repo)?;
         self.commit_file_diff_at(&primary.found.path, oid, path, old_path, full, opts)
             .await
+    }
+
+    /// 폴더 저장소에 설정된 외부 diff 도구 이름 (`diff_tool_name` 과 같은 값). 저장소 세션을 만들지 않는다.
+    /// 이 폴더의 저장소가 아닌 경로는 git 을 돌리기 전에 거부한다
+    pub async fn folder_diff_tool_name(
+        &self,
+        session: SessionId,
+        repo: &Path,
+    ) -> Result<Option<String>, CoreError> {
+        let inner = self.inner_arc();
+        let folder = inner.folders_get(session)?;
+        folder.group_of(repo)?;
+        Ok(config_get(inner.runner(), repo, "diff.tool").await)
     }
 
     /// 폴더 저장소의 커밋을 포함하는 브랜치와 HEAD 포함 여부 (CD-03). 결과·오류·시간 상한은 저장소 세션의

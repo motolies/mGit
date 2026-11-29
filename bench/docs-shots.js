@@ -60,7 +60,7 @@ async (page) => {
   const STRIPE = '[role="toolbar"][aria-label="도구 창"]';
   /** 툴바 왼쪽 끝의 앱 이름 (표식 ① 자리) */
   const BRAND = { css: 'header span', text: 'mGit' };
-  /** 툴바의 열린 탭 하나 (이름과 닫기 단추를 묶은 칸) */
+  /** 상단 탭 줄의 탭 하나 (전체 폭을 나눠 갖는 칸) */
   const TAB = '[role="tablist"][aria-label="열린 탭"] [data-session-tab]';
   /** 툴바 아래 작업 진행 띠 */
   const OP_BAND = '[aria-label="진행 중인 작업"]';
@@ -83,11 +83,11 @@ async (page) => {
       scene: 'folder',
       clip: null,
       // 사용법 3.1 의 범례와 번호가 같다. 글자를 가리지 않게 각 영역 머리줄의 빈자리에 둔다
-      // (① 은 툴바의 앱 이름 위, ② 는 탭의 닫기 단추 오른쪽, ⑤ 는 머리줄에 단추가 차 있어 트리 오른쪽 아래 끝,
+      // (① 은 툴바의 앱 이름 위, ② 는 상단 탭 왼쪽 빈자리, ⑤ 는 머리줄에 단추가 차 있어 트리 오른쪽 아래 끝,
       // ⑦ 은 Git 도구 창 탭들의 오른쪽)
       markers: [
         { n: 1, target: BRAND, at: 'c' },
-        { n: 2, target: TAB, at: 'r', dx: 4 },
+        { n: 2, target: TAB, at: 'l', dx: 40 },
         { n: 3, target: OP_BAND, at: 'c' },
         { n: 4, target: STRIPE, at: 'c' },
         { n: 5, target: '[data-panel="project"]', at: 'br' },
@@ -109,7 +109,7 @@ async (page) => {
       },
       markers: [
         { n: 1, target: BRAND, at: 'c' },
-        { n: 2, target: TAB, at: 'r', dx: 4 },
+        { n: 2, target: TAB, at: 'l', dx: 40 },
         { n: 3, target: STRIPE, at: 'c' },
         { n: 4, target: '[data-panel="project"]', at: 'br' },
         { n: 5, target: '[data-panel="editor"]', at: 'tl', dx: 8, dy: 8 },

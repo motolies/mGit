@@ -33,6 +33,7 @@ function pickDiff(st: SessionState) {
     discardHunk: st.discardHunk,
     options: st.diffOptions,
     setOptions: st.setDiffOptions,
+    diffTool: st.diffTool,
     openDifftool: st.openDifftool,
     submoduleLog: st.submoduleLog,
     loadSubmoduleLog: st.loadSubmoduleLog,
@@ -43,7 +44,7 @@ type DiffSlice = ReturnType<typeof pickDiff>;
 
 /**
  * diff 화면의 몸통 (세션 컨테이너 공용): 받은 세션 상태로 `DiffPaneView` 에 값과 동작을 넘긴다. 작업 트리 diff 면
- * stage·되돌리기(확인창 포함), 서브모듈 포인터 diff 면 그 사이의 commit 목록, 언제나 외부 도구. `repoName` 이 있으면
+ * stage·되돌리기(확인창 포함), 서브모듈 포인터 diff 면 그 사이의 commit 목록, `diff.tool` 이 있으면 외부 도구. `repoName` 이 있으면
  * 폴더 탭의 문서다 — 되돌리기 확인창 제목에 저장소 이름을 함께 쓰고, "← 그래프로" 대신 탭 닫기를 쓴다 (ED-03)
  */
 function DiffPaneBody({ s, repoName }: { s: DiffSlice; repoName?: string }) {
@@ -177,7 +178,7 @@ function DiffPaneBody({ s, repoName }: { s: DiffSlice; repoName?: string }) {
         onOptionsChange={s.setOptions}
         onLoadFull={() => void s.loadFull()}
         onBack={repoName === undefined ? s.closeFile : undefined}
-        onDifftool={difftool}
+        onDifftool={s.diffTool === null ? undefined : difftool}
         onEditCurrent={() => editCurrent(s.repoPath, path, s.repoName)}
         submoduleLog={submoduleLog}
         actions={

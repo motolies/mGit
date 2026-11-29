@@ -661,7 +661,9 @@ export const ko = {
     image: '이미지',
     imageFailed: '이미지를 불러오지 못했습니다.',
     imagePath: '루트 밖이거나 지원하지 않는 이미지 경로입니다.',
-    localLink: '다른 로컬 문서로 이동하는 링크는 지원하지 않습니다.',
+    localLink: '루트 밖이거나 지원하지 않는 링크입니다.',
+    // 분할 보기의 편집기 우클릭 메뉴: 미리보기를 커서 줄로 한 번 스크롤한다
+    syncPreview: '미리보기를 현재 줄로 동기화',
     imageErrors: {
       missing: '파일이 없습니다.',
       denied: '읽기 권한이 없습니다.',

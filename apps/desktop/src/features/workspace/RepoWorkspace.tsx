@@ -378,7 +378,14 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
   const renderDoc = (doc: EditorDoc) => {
     switch (doc.kind) {
       case 'file':
-        return <FileViewDoc key={doc.id} doc={doc} repoTools={fileTools(doc)} />;
+        return (
+          <FileViewDoc
+            key={doc.id}
+            doc={doc}
+            repoTools={fileTools(doc)}
+            onOpenPath={(path) => openDocument(path, 'pinned')}
+          />
+        );
       case 'worktreeDiff':
       case 'historyDiff':
         return (

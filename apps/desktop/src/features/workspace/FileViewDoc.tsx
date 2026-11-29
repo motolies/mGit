@@ -87,9 +87,12 @@ function afterSave(session: SessionId, path: string, { full = false } = {}): voi
 export function FileViewDoc({
   doc,
   repoTools = null,
+  onOpenPath,
 }: {
   doc: FileViewTarget & { id: string };
   repoTools?: FileViewRepoTools | null;
+  /** Markdown 미리보기의 로컬 파일 링크를 연다 (탭의 루트 기준 경로) */
+  onOpenPath?: (path: string) => void;
 }) {
   const tab = useActiveTab();
   const session = tab?.id;
@@ -198,6 +201,7 @@ export function FileViewDoc({
         source={{ client, session, path: doc.path }}
         refreshEpoch={explicitRefresh}
         onEncoding={chooseEncoding}
+        onOpenPath={onOpenPath}
       />
     );
   if (current?.kind === 'mixedLineEndings') {

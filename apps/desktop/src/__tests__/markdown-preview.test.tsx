@@ -2,8 +2,11 @@ import { createNullClient } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MarkdownPreview } from '../features/workspace/markdown/MarkdownPreview';
-import { localImagePath, markdownViewState } from '../features/workspace/markdown/preview-state';
+import {
+  MarkdownPreview,
+  type PreviewControls,
+} from '../features/workspace/markdown/MarkdownPreview';
+import { localFilePath, markdownViewState } from '../features/workspace/markdown/preview-state';
 
 vi.mock('../features/workspace/markdown/MermaidBlock', () => ({
   MermaidBlock: ({ source }: { source: string }) => <div data-testid="mermaid">{source}</div>,
@@ -33,10 +36,10 @@ function fixture(text: string, path = 'docs/readme.md') {
 
 describe('Markdown paths and view state', () => {
   it('resolves Unicode, spaces and parent paths only inside the selected root', () => {
-    expect(localImagePath('docs/guide/readme.md', '../이미지%20폴더/a.png')).toBe(
+    expect(localFilePath('docs/guide/readme.md', '../이미지%20폴더/a.png')).toBe(
       'docs/이미지 폴더/a.png',
     );
-    expect(localImagePath('docs/readme.md', '../a.svg')).toBe('a.svg');
+    expect(localFilePath('docs/readme.md', '../a.svg')).toBe('a.svg');
     for (const path of [
       '../../a.png',
       '/a.png',
@@ -48,7 +51,7 @@ describe('Markdown paths and view state', () => {
       'data:image/png,a',
       'https://a.test/a',
     ])
-      expect(localImagePath('docs/readme.md', path)).toBeNull();
+      expect(localFilePath('docs/readme.md', path)).toBeNull();
   });
   it('retains per-file view settings for the app lifetime', () => {
     const state = markdownViewState('preview-state-test');
@@ -143,7 +146,7 @@ describe('Markdown preview', () => {
     expect(screen.getByText(`remote: ${S.markdown.imageFailed}`)).toBeTruthy();
     expect(client.fsReadImage).not.toHaveBeenCalled();
   });
-  it('opens HTTP links via IPC, keeps anchors local and disables other local document links', () => {
+  it('opens HTTP links via IPC, keeps anchors local and disables document links without an opener', () => {
     const { client, container } = fixture(
       '# 한국어 Title\n\n[web](https://example.test) [local](other.md) [here](#한국어-title) [bad](javascript:alert(1))',
     );
@@ -158,6 +161,105 @@ describe('Markdown preview', () => {
     fireEvent.click(screen.getByRole('link', { name: 'here' }));
     expect(scroll).toHaveBeenCalled();
     expect(client.openUrl).toHaveBeenCalledTimes(1);
+  });
+  it('루트 안 로컬 파일 링크는 문서 기준 경로로 열고, 공백 경로도 같으며 앱 화면을 이동시키지 않는다', () => {
+    const { props, rerender, client } = fixture('');
+    const onOpenPath = vi.fn();
+    rerender(
+      <MarkdownPreview
+        {...props}
+        onOpenPath={onOpenPath}
+        text={
+          '- [공백](./종무식 프로그램 퀴즈쇼.md)\n- [표준](../a%20b.md#조각)\n- [폴더](sub/c.txt)'
+        }
+      />,
+    );
+    const spaced = screen.getByRole('link', { name: '공백' });
+    expect(spaced.title).toBe('docs/종무식 프로그램 퀴즈쇼.md');
+    // 기본 동작을 막아야 웹뷰가 그 주소로 이동하지 않는다
+    expect(fireEvent.click(spaced)).toBe(false);
+    fireEvent.click(screen.getByRole('link', { name: '표준' }));
+    fireEvent.click(screen.getByRole('link', { name: '폴더' }));
+    expect(onOpenPath.mock.calls).toEqual([
+      ['docs/종무식 프로그램 퀴즈쇼.md'],
+      ['a b.md'],
+      ['docs/sub/c.txt'],
+    ]);
+    expect(client.openUrl).not.toHaveBeenCalled();
+  });
+  it('루트 밖·절대 경로·.git·스킴 링크는 열지 않는다', () => {
+    const { props, rerender } = fixture('');
+    rerender(
+      <MarkdownPreview
+        {...props}
+        onOpenPath={vi.fn()}
+        text={
+          '[a](../../x.md) [b](/x.md) [c](../.git/config) [d](javascript:alert(1)) [e](file:///x.md) [f](../../a b.md)'
+        }
+      />,
+    );
+    expect(screen.queryAllByRole('link').filter((link) => link.hasAttribute('href'))).toEqual([]);
+    expect(screen.getByText('a').title).toBe(S.markdown.localLink);
+  });
+  it('열기 함수가 렌더마다 새로 와도 본문을 다시 마운트하지 않고 마지막 함수를 부른다', () => {
+    const { props, rerender } = fixture('');
+    const text = '[문서](a.md)\n\n```mermaid\nflowchart LR\nA --> B\n```';
+    const first = vi.fn();
+    const second = vi.fn();
+    rerender(<MarkdownPreview {...props} text={text} onOpenPath={first} />);
+    const mermaid = screen.getByTestId('mermaid');
+    const link = screen.getByRole('link', { name: '문서' });
+    rerender(<MarkdownPreview {...props} text={text} onOpenPath={second} />);
+    expect(screen.getByTestId('mermaid')).toBe(mermaid);
+    expect(screen.getByRole('link', { name: '문서' })).toBe(link);
+    fireEvent.click(link);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledWith('docs/a.md');
+  });
+  it('제목·문단·목록·표·코드에 원문 줄 범위를 적는다', () => {
+    const { container } = fixture(
+      '# 제목\n\n문단\n둘째 줄\n\n- 항목\n\n| A |\n| - |\n| 1 |\n\n```text\n코드\n```',
+    );
+    const range = (selector: string) => {
+      const element = container.querySelector<HTMLElement>(selector);
+      return [element?.dataset.line, element?.dataset.endLine];
+    };
+    expect(range('h1')).toEqual(['1', '1']);
+    expect(range('p')).toEqual(['3', '4']);
+    expect(range('li')).toEqual(['6', '6']);
+    expect(range('tbody tr')).toEqual(['10', '10']);
+    expect(range('pre')).toEqual(['12', '14']);
+  });
+  it('revealLine 은 그 줄을 세로 가운데로 옮기고 저장된 자리 복원보다 앞선다', () => {
+    const controls = { current: null as PreviewControls | null };
+    const { props, rerender, container } = fixture('');
+    const viewState = { ...props.viewState, scrollTop: 300 };
+    rerender(
+      <MarkdownPreview
+        {...props}
+        viewState={viewState}
+        controls={controls}
+        text={'# 첫 줄\n\n둘째 문단'}
+      />,
+    );
+    const region = screen.getByRole('region', { name: S.markdown.preview });
+    // jsdom 에는 배치가 없어 크기를 정해 준다: 본문 1000px, 보이는 높이 200px, 문단은 본문의 600px 자리
+    Object.defineProperty(region, 'scrollHeight', { value: 1000 });
+    Object.defineProperty(region, 'clientHeight', { value: 200 });
+    const rect = (top: number, height: number) => () => ({ top, height }) as DOMRect;
+    (region.firstElementChild as HTMLElement).getBoundingClientRect = rect(0, 1000);
+    for (const [selector, top] of [
+      ['h1', 0],
+      ['p', 600],
+    ] as const) {
+      const element = container.querySelector(selector);
+      if (!element) throw new Error(`missing ${selector}`);
+      element.getBoundingClientRect = rect(top, 40);
+    }
+    act(() => controls.current?.revealLine(3));
+    fireEvent.scroll(region);
+    expect(region.scrollTop).toBe(500);
+    expect(viewState.scrollTop).toBe(500);
   });
   it('keeps the saved scroll position through asynchronous layout until the user scrolls', () => {
     const { props, rerender } = fixture('# Position');

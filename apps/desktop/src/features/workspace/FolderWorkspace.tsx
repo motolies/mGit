@@ -49,7 +49,11 @@ import { WorktreeDiffDoc } from './WorktreeDiffDoc';
  * 파일 보기는 저장소 안 파일이면 히스토리·Blame 진입(`repoTools`)을 받는다 (ED-04). 작업 트리 diff 탭·충돌 편집기 탭은
  * 저장소마다 하나이고 같은 저장소의 다른 파일이면 같은 화면의 내용이 바뀐다 (ED-05·06)
  */
-function renderDoc(doc: EditorDoc, repoTools: (doc: EditorDoc) => FileViewRepoTools | null) {
+function renderDoc(
+  doc: EditorDoc,
+  repoTools: (doc: EditorDoc) => FileViewRepoTools | null,
+  onOpenPath: (path: string) => void,
+) {
   switch (doc.kind) {
     case 'comparison':
       return <ComparisonDoc key={doc.id} doc={doc} />;
@@ -59,7 +63,9 @@ function renderDoc(doc: EditorDoc, repoTools: (doc: EditorDoc) => FileViewRepoTo
     case 'rangeDiff':
       return <FolderCommitDiff key={doc.id} doc={doc} />;
     case 'file':
-      return <FileViewDoc key={doc.id} doc={doc} repoTools={repoTools(doc)} />;
+      return (
+        <FileViewDoc key={doc.id} doc={doc} repoTools={repoTools(doc)} onOpenPath={onOpenPath} />
+      );
     case 'worktreeDiff':
       return <WorktreeDiffDoc key={doc.id} doc={doc} />;
     case 'conflict':
@@ -476,7 +482,7 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
             titleOf={docTitle}
             detailOf={docDetail}
             tooltipOf={docTooltip}
-            renderDoc={(doc) => renderDoc(doc, fileTools)}
+            renderDoc={(doc) => renderDoc(doc, fileTools, (path) => openDocument(path, 'pinned'))}
             tabMenu={editorFileMenu}
             empty={
               <EditorEmptyState

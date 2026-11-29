@@ -585,7 +585,9 @@ export const enWorkspace: Pick<
     image: 'Image',
     imageFailed: 'Image could not be loaded',
     imagePath: 'Image path is outside the root or unsupported',
-    localLink: 'Links to other local documents are not supported',
+    localLink: 'Link is outside the root or unsupported',
+    // 분할 보기의 편집기 우클릭 메뉴: 미리보기를 커서 줄로 한 번 스크롤한다
+    syncPreview: 'Sync preview to current line',
     imageErrors: {
       missing: 'File not found',
       denied: 'Access denied',

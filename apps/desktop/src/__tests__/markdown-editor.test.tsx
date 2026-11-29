@@ -1,8 +1,10 @@
 import { undo } from '@codemirror/commands';
+import { EditorView } from '@codemirror/view';
 import { createNullClient, type FsEditableFile, type FsSaveResult } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { editorContextItems } from '../features/workspace/editor/editor-context';
 import { FileEditor } from '../features/workspace/FileEditor';
 import { type EditorFile, fileEditors } from '../store/file-editor-store';
 
@@ -75,6 +77,103 @@ function edit(doc: EditorFile, text: string) {
     ),
   );
 }
+
+/** 편집기 우클릭 메뉴의 동기화 항목 (없으면 undefined) */
+function syncItem(container: HTMLElement) {
+  const editor = container.querySelector<HTMLElement>('.cm-editor');
+  const view = editor ? EditorView.findFromDOM(editor) : null;
+  if (!view) throw new Error('missing editor');
+  const item = editorContextItems
+    .get(view)?.()
+    .find((entry) => entry.label === S.markdown.syncPreview);
+  return { view, item };
+}
+
+describe('미리보기 동기화', () => {
+  it('분할 보기에만 항목이 있고, 큰 문서에서는 꺼진다', async () => {
+    const { container, doc } = await fixture();
+    expect(syncItem(container).item).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.preview }));
+    expect(syncItem(container).item).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    expect(syncItem(container).item?.disabled).toBe(false);
+    edit(doc, `# 큰 문서\n${'x'.repeat(128 * 1024)}`);
+    expect(syncItem(container).item?.disabled).toBe(true);
+  });
+  it('커서 줄로 옮기기 전에 아직 그리지 않은 초안을 반영하고 편집기에 포커스를 돌려준다', async () => {
+    const { container, doc } = await fixture();
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    const text = '# 처음\n\n본문\n\n## 새 제목';
+    edit(doc, text);
+    expect(screen.queryByRole('heading', { name: '새 제목' })).toBeNull();
+    const region = screen.getByRole('region', { name: S.markdown.preview });
+    Object.defineProperty(region, 'scrollHeight', { value: 1000 });
+    Object.defineProperty(region, 'clientHeight', { value: 200 });
+    const rects = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const heading = this.tagName === 'H2';
+        return {
+          top: heading ? 700 : 0,
+          left: 0,
+          width: 900,
+          height: heading ? 40 : this === region.firstElementChild ? 1000 : 10,
+        } as DOMRect;
+      });
+    const { view, item } = syncItem(container);
+    act(() => item?.onSelect?.());
+    rects.mockRestore();
+    expect(screen.getByRole('heading', { name: '새 제목' })).toBeTruthy();
+    expect(region.scrollTop).toBe(600);
+    expect(view.contentDOM.contains(document.activeElement)).toBe(true);
+  });
+  it('분할 보기에서 우클릭한 줄이 현재 줄이 되고, 선택 안·조합 중·편집 보기에서는 커서를 옮기지 않는다', async () => {
+    const { container, doc } = await fixture();
+    edit(doc, '첫 줄\n둘째 줄\n셋째 줄');
+    const { view } = syncItem(container);
+    const third = doc.state.doc.line(3).from;
+    vi.spyOn(view, 'posAtCoords').mockReturnValue(third);
+    const cursor = () => view.state.doc.lineAt(view.state.selection.main.head).number;
+    const place = (anchor: number, head = anchor) =>
+      act(() => view.dispatch({ selection: { anchor, head } }));
+    place(0);
+    fireEvent.contextMenu(view.contentDOM);
+    expect(cursor()).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    fireEvent.contextMenu(view.contentDOM);
+    expect(cursor()).toBe(3);
+    // 선택 안을 누르면 복사할 선택을 지킨다
+    place(third + 2, 0);
+    fireEvent.contextMenu(view.contentDOM);
+    expect(view.state.selection.main.empty).toBe(false);
+    place(0);
+    act(() => fileEditors.composition(doc, true));
+    fireEvent.contextMenu(view.contentDOM);
+    expect(cursor()).toBe(1);
+    act(() => fileEditors.composition(doc, false));
+  });
+  it('다시 마운트하면 동기화한 줄이 아니라 마지막으로 보던 자리로 돌아온다', async () => {
+    const { container, props, unmount } = await fixture();
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    act(() => syncItem(container).item?.onSelect?.());
+    const region = screen.getByRole('region', { name: S.markdown.preview });
+    fireEvent.wheel(region);
+    region.scrollTop = 80;
+    fireEvent.scroll(region);
+    unmount();
+    render(<FileEditor {...props} />);
+    expect(screen.getByRole('region', { name: S.markdown.preview }).scrollTop).toBe(80);
+  });
+  it('미리보기의 로컬 링크는 받은 열기 함수로 연다', async () => {
+    const { doc, props, rerender } = await fixture();
+    const onOpenPath = vi.fn();
+    rerender(<FileEditor {...props} onOpenPath={onOpenPath} />);
+    edit(doc, '[문서](./다른 문서.md)');
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    fireEvent.click(screen.getByRole('link', { name: '문서' }));
+    expect(onOpenPath).toHaveBeenCalledWith('다른 문서.md');
+  });
+});
 
 describe('Markdown editor lifecycle', () => {
   it('starts in edit, shows unsaved drafts immediately, preserves state, cursor, Undo and tab settings', async () => {

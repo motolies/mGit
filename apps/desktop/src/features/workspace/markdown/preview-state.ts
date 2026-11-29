@@ -22,8 +22,8 @@ export function isMarkdown(path: string): boolean {
   return isMarkdownPath(path);
 }
 
-/** 문서 디렉터리를 기준으로 정규화하되 루트 탈출·절대 경로·Git 내부 경로는 거부한다. */
-export function localImagePath(documentPath: string, source: string): string | null {
+/** 그림·링크 주소를 문서 디렉터리를 기준으로 정규화하되 루트 탈출·절대 경로·Git 내부 경로는 거부한다. */
+export function localFilePath(documentPath: string, source: string): string | null {
   let decoded: string;
   try {
     decoded = decodeURIComponent(source.split(/[?#]/, 1)[0] ?? '');

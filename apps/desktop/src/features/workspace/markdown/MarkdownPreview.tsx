@@ -5,8 +5,10 @@ import {
   Children,
   isValidElement,
   type ReactNode,
+  type Ref,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -17,14 +19,26 @@ import ReactMarkdown, { type Components, defaultUrlTransform } from 'react-markd
 import remarkGfm from 'remark-gfm';
 import { FocusTier, onFocusRefresh } from '../../../store/focus-refresh';
 import { canHighlight, countLines } from '../FileView';
+import { remarkLocalLinks } from './local-links';
 import styles from './MarkdownPreview.module.css';
 import { MermaidBlock } from './MermaidBlock';
-import { localImagePath, type MarkdownViewState } from './preview-state';
+import { localFilePath, type MarkdownViewState } from './preview-state';
+import {
+  type LineAttributes,
+  lineAttributes,
+  previewLineTop,
+  rehypeSourceLines,
+} from './source-lines';
 
 export interface PreviewSource {
   client: IpcClient;
   session: SessionId;
   path: string;
+}
+/** 편집기가 미리보기에 시키는 일회성 동작 */
+export interface PreviewControls {
+  /** 원문 줄(1부터)이 세로 가운데에 오게 한 번 스크롤한다 */
+  revealLine(line: number): void;
 }
 type ImageCache = Map<string, Promise<FsImage>>;
 
@@ -100,7 +114,15 @@ async function checkImages(watch: ImageWatch, source: PreviewSource): Promise<vo
 }
 
 /** 코드 블록도 소스 편집기와 동일한 파서·토큰을 사용한다. */
-function CodeBlock({ source, language }: { source: string; language: string }) {
+function CodeBlock({
+  source,
+  language,
+  lines,
+}: {
+  source: string;
+  language: string;
+  lines: LineAttributes;
+}) {
   const [result, setResult] = useState<{
     source: string;
     language: string;
@@ -119,7 +141,7 @@ function CodeBlock({ source, language }: { source: string; language: string }) {
   }, [source, language]);
   const spans = result?.source === source && result.language === language ? result.spans : null;
   return (
-    <pre>
+    <pre {...lines}>
       <code>
         {spans
           ? spans.map((line, index) => (
@@ -158,7 +180,7 @@ function PreviewImage({
   watch: ImageWatch;
 }) {
   const remote = /^https?:\/\//i.test(src);
-  const path = remote ? null : localImagePath(source.path, src);
+  const path = remote ? null : localFilePath(source.path, src);
   const [result, setResult] = useState<FsImage | null>(null);
   const [failed, setFailed] = useState(false);
   const subscribe = useCallback(
@@ -275,6 +297,8 @@ export function MarkdownPreview({
   refreshKey,
   checkKey = 0,
   zoomPercent = 100,
+  onOpenPath,
+  controls,
 }: {
   text: string;
   source: PreviewSource;
@@ -282,6 +306,9 @@ export function MarkdownPreview({
   refreshKey: string;
   checkKey?: number;
   zoomPercent?: number;
+  /** 로컬 파일 링크를 누르면 루트 기준 경로로 부른다. 주지 않으면 로컬 링크는 글자로만 보인다 */
+  onOpenPath?: (path: string) => void;
+  controls?: Ref<PreviewControls>;
 }) {
   const host = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -321,19 +348,55 @@ export function MarkdownPreview({
     if (content.current) observer.observe(content.current);
     return () => observer.disconnect();
   }, [viewState]);
+  // 일회성 호출이다 — 상태로 받으면 다시 마운트될 때 예전 줄로 튄다. 위치는 본문 높이에 대한 비율로 계산해 확대(CSS zoom)한
+  // 본문의 좌표와 스크롤 좌표의 차이를 받지 않는다
+  useImperativeHandle(
+    controls,
+    () => ({
+      revealLine(line) {
+        const section = host.current;
+        const body = content.current;
+        if (!section || !body) return;
+        const base = body.getBoundingClientRect();
+        const marks = [...body.querySelectorAll<HTMLElement>('[data-line]')].map((element) => {
+          const rect = element.getBoundingClientRect();
+          return {
+            start: Number(element.dataset.line),
+            end: Number(element.dataset.endLine),
+            top: rect.top - base.top,
+            height: rect.height,
+          };
+        });
+        const top = previewLineTop(marks, line);
+        if (top === null || base.height === 0) return;
+        const style = getComputedStyle(section);
+        const before = Number.parseFloat(style.paddingTop) || 0;
+        const after = Number.parseFloat(style.paddingBottom) || 0;
+        const height = section.scrollHeight - before - after;
+        restoreTarget.current = null;
+        section.scrollTop = before + (top / base.height) * height - section.clientHeight / 2;
+      },
+    }),
+    [],
+  );
+  // 열기 함수는 렌더마다 새로 올 수 있다. 본문 구성의 재료로 두면 그때마다 코드·그림·Mermaid 가 다시 마운트된다
+  const openPath = useRef(onOpenPath);
+  openPath.current = onOpenPath;
+  const opens = onOpenPath !== undefined;
   // 코드·이미지 컴포넌트를 초안 갱신마다 다시 마운트하지 않아 늦은 결과와 스크롤을 보존한다.
   const baseComponents = useMemo<Components>(
     () => ({
-      pre({ children }) {
+      pre({ node, children }) {
+        const lines = lineAttributes(node?.position);
         const child = Children.toArray(children)[0];
         if (!isValidElement<{ className?: string; children?: ReactNode }>(child))
-          return <pre>{children}</pre>;
+          return <pre {...lines}>{children}</pre>;
         const language = /language-([^\s]+)/.exec(child.props.className ?? '')?.[1] ?? '';
         const body = plainText(child.props.children).replace(/\n$/, '');
         return language.toLowerCase() === 'mermaid' ? (
-          <MermaidBlock source={body} theme={theme} />
+          <MermaidBlock source={body} theme={theme} lines={lines} />
         ) : (
-          <CodeBlock source={body} language={language} />
+          <CodeBlock source={body} language={language} lines={lines} />
         );
       },
       img({ src, alt, title }) {
@@ -351,7 +414,23 @@ export function MarkdownPreview({
       a({ href, children }) {
         const anchor = href?.startsWith('#');
         const external = /^https?:\/\//i.test(href ?? '');
-        if (!anchor && !external) return <span title={S.markdown.localLink}>{children}</span>;
+        if (!anchor && !external) {
+          const path = opens ? localFilePath(stableSource.path, href ?? '') : null;
+          if (path === null) return <span title={S.markdown.localLink}>{children}</span>;
+          return (
+            <a
+              href={href}
+              title={path}
+              draggable={false}
+              onClick={(event) => {
+                event.preventDefault();
+                openPath.current?.(path);
+              }}
+            >
+              {children}
+            </a>
+          );
+        }
         return (
           <a
             href={href}
@@ -378,14 +457,14 @@ export function MarkdownPreview({
         );
       },
     }),
-    [stableSource, watch, theme, refreshKey, focusEpoch],
+    [stableSource, watch, theme, refreshKey, focusEpoch, opens],
   );
   // 배율만 바뀔 때 Markdown 파싱과 Mermaid 컴포넌트 구성을 반복하지 않는다.
   const rendered = useMemo(() => {
     const headings = new Map<string, number>();
     const components = { ...baseComponents };
     for (const tag of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const) {
-      components[tag] = ({ children }) => {
+      components[tag] = ({ node, children }) => {
         const slug = plainText(children)
           .toLowerCase()
           .replace(/[^\p{L}\p{N}\s_-]/gu, '')
@@ -393,7 +472,11 @@ export function MarkdownPreview({
         const count = headings.get(slug) ?? 0;
         headings.set(slug, count + 1);
         const Tag = tag;
-        return <Tag id={`${slug}${count ? `-${count}` : ''}`}>{children}</Tag>;
+        return (
+          <Tag id={`${slug}${count ? `-${count}` : ''}`} {...lineAttributes(node?.position)}>
+            {children}
+          </Tag>
+        );
       };
     }
     return (
@@ -401,7 +484,8 @@ export function MarkdownPreview({
         {canHighlight(countLines(text), text.length) ? (
           <ReactMarkdown
             skipHtml
-            remarkPlugins={[remarkGfm]}
+            remarkPlugins={[remarkGfm, remarkLocalLinks]}
+            rehypePlugins={[rehypeSourceLines]}
             components={components}
             urlTransform={(url, key) => (key === 'src' ? url : defaultUrlTransform(url))}
           >

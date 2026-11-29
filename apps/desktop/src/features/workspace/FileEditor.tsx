@@ -18,6 +18,7 @@ import { codeHighlighter, loadLanguage } from '@mgit/diff-view';
 import type { FsEncoding, HeadState, SessionId } from '@mgit/ipc';
 import { Button, ConfirmDialog, S, ToolGroup } from '@mgit/ui';
 import { type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { registerCommand } from '../../command-registry';
 import { EditorZoomControls, useEditorZoom } from '../../components/EditorZoom';
 import { useRovingToolbar } from '../../components/roving';
@@ -45,7 +46,11 @@ import { panelTheme } from './editor/panel-theme';
 import { stablePhrases } from './editor/phrases';
 import styles from './FileEditor.module.css';
 import { canHighlight, type FileViewRepoTools } from './FileView';
-import { MarkdownPreview, type PreviewSource } from './markdown/MarkdownPreview';
+import {
+  MarkdownPreview,
+  type PreviewControls,
+  type PreviewSource,
+} from './markdown/MarkdownPreview';
 import { isMarkdown, type MarkdownMode, markdownViewState } from './markdown/preview-state';
 
 /** 기존 토큰 변수를 쓰므로 테마 변경과 화면 확대를 그대로 따른다. */
@@ -191,6 +196,17 @@ function extensions(doc: EditorFile, autoCloseBrackets: boolean): Extension {
           event.stopPropagation();
         return false;
       },
+      // 분할 보기의 미리보기 동기화는 커서 줄을 쓴다. 우클릭은 커서를 옮기지 않으므로 누른 줄을 현재 줄로 삼는다. 선택 안을
+      // 누르면 복사할 선택을, 조합 중이면 조합을 지킨다. 공용 메뉴는 이 뒤에 선택을 읽는다
+      contextmenu: (event, view) => {
+        if (doc.composing || markdownViewState(doc.fileKey).mode !== 'split') return false;
+        const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+        const inside = (range: { from: number; to: number; empty: boolean }) =>
+          !range.empty && pos !== null && pos >= range.from && pos <= range.to;
+        if (pos !== null && !view.state.selection.ranges.some(inside))
+          view.dispatch({ selection: { anchor: pos }, userEvent: 'select.pointer' });
+        return false;
+      },
       scroll: (_event, view) => {
         if (view.scrollDOM.clientHeight > 0) {
           doc.scrollTop = view.scrollDOM.scrollTop;
@@ -223,6 +239,7 @@ export function FileEditor({
   source,
   refreshEpoch = 0,
   onEncoding,
+  onOpenPath,
 }: {
   doc: EditorFile;
   repoPath?: string | null;
@@ -231,6 +248,8 @@ export function FileEditor({
   repoTools?: FileViewRepoTools | null;
   /** 머리줄 인코딩 단추에서 고른 인코딩으로 다시 연다 (R2). 주지 않으면 인코딩은 글자로만 보인다 */
   onEncoding?: (encoding: FsEncoding | null) => void;
+  /** 미리보기의 로컬 파일 링크를 연다 (탭의 루트 기준 경로) */
+  onOpenPath?: (path: string) => void;
 }) {
   const editTools = useRovingToolbar<HTMLDivElement>('horizontal');
   const viewTools = useRovingToolbar<HTMLDivElement>('horizontal');
@@ -345,6 +364,16 @@ export function FileEditor({
     const view = viewRef.current;
     if (view)
       editorContextItems.set(view, () => [
+        ...(previewVisible && mode === 'split'
+          ? [
+              {
+                label: S.markdown.syncPreview,
+                disabled: !highlighting,
+                separator: true,
+                onSelect: syncPreview,
+              },
+            ]
+          : []),
         {
           label: S.fileEditor.format,
           disabled: !canFormat || formatting,
@@ -513,6 +542,7 @@ export function FileEditor({
   const [ratio, setRatio] = useState(viewState.ratio);
   const [horizontal, setHorizontal] = useState(false);
   const body = useRef<HTMLDivElement>(null);
+  const previewControls = useRef<PreviewControls>(null);
   const [previewText, setPreviewText] = useState(() => doc.state.doc.toString());
   const previewVisible = markdown && mode !== 'edit' && !!source;
   const switchMode = (next: MarkdownMode) => {
@@ -524,6 +554,16 @@ export function FileEditor({
     viewState.mode = next;
     if (!doc.composing) setPreviewText(doc.state.doc.toString());
     setMode(next);
+  };
+  /** 미리보기를 커서 줄로 한 번 옮긴다. 아직 그리지 않은 초안이 있으면 먼저 그려 줄이 어긋나지 않게 한다 (조합 중은 제외) */
+  const syncPreview = () => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (!doc.composing) flushSync(() => setPreviewText(doc.state.doc.toString()));
+    previewControls.current?.revealLine(
+      view.state.doc.lineAt(view.state.selection.main.head).number,
+    );
+    view.focus();
   };
   const find = () => {
     switchMode('edit');
@@ -882,6 +922,8 @@ export function FileEditor({
               source={source}
               viewState={viewState}
               refreshKey={String(refreshEpoch)}
+              onOpenPath={onOpenPath}
+              controls={previewControls}
             />
           </div>
         ) : null}

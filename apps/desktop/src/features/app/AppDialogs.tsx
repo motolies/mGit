@@ -15,6 +15,7 @@ import {
 } from '../../store/code-font';
 import { getEditorPreferences, setEditorPreferences } from '../../store/editor-preferences';
 import type { LanguagePreference } from '../../store/language';
+import { CliToolField } from './CliToolField';
 import {
   draftActions,
   hasNewShortcutConflicts,
@@ -450,6 +451,7 @@ function SettingsForm({
               )}
             </label>
           ))}
+          <CliToolField />
         </div>
         <div
           role="tabpanel"

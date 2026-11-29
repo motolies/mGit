@@ -67,6 +67,7 @@ function fixture() {
     'bench/mgit-bench/Cargo.toml',
     'LICENSE',
     'THIRD-PARTY-NOTICES.md',
+    'packaging/macos/mgit',
   ];
   for (const name of fs.readdirSync(path.join(ROOT, 'crates')))
     files.push(`crates/${name}/Cargo.toml`);
@@ -86,7 +87,6 @@ function fixture() {
   }
   for (const [file, text] of versionUpdates(root, '1.2.3'))
     fs.writeFileSync(path.join(root, file), text);
-  fs.mkdirSync(path.join(root, 'packaging'));
   fs.writeFileSync(path.join(root, 'packaging/signing-identity.json'), JSON.stringify(PIN));
   fs.writeFileSync(path.join(root, '.gitignore'), '/target/\n/release/\n/signing/\n');
   git(root, 'init', '-q');
@@ -125,11 +125,11 @@ function runner(root, overrides = {}) {
       // 실제 번들처럼 설정의 resources 맵을 따라 복사한다
       const conf = path.join(root, 'apps/desktop/src-tauri/tauri.conf.json');
       const { resources } = JSON.parse(fs.readFileSync(conf, 'utf8')).bundle;
-      for (const [source, name] of Object.entries(resources))
-        fs.copyFileSync(
-          path.resolve(path.dirname(conf), source),
-          path.join(app, 'Contents/Resources', name),
-        );
+      for (const [source, name] of Object.entries(resources)) {
+        const dest = path.join(app, 'Contents/Resources', name);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.copyFileSync(path.resolve(path.dirname(conf), source), dest);
+      }
       overrides.bundle?.(app);
       fs.symlinkSync('Resources/data', path.join(app, 'Contents/data'));
       fs.mkdirSync(path.join(bundle, 'dmg'));
@@ -147,6 +147,7 @@ function runner(root, overrides = {}) {
         CFBundleIdentifier: 'io.github.motolies.mgit',
         LSMinimumSystemVersion: '15.0',
         CFBundleExecutable: 'mgit-desktop',
+        'CFBundleDocumentTypes.0.LSItemContentTypes.0': overrides.documentType ?? 'public.folder',
       }[args[1]];
     if (program === '/usr/bin/lipo') return overrides.arch ?? 'arm64';
     if (program === '/usr/bin/codesign') {
@@ -363,6 +364,7 @@ for (const [name, overrides, expected] of [
   ['wrong certificate', { certificate: Buffer.from('other cert') }, /certificate/],
   ['wrong app version', { version: '9.9.9' }, /CFBundleShortVersionString/],
   ['wrong architecture', { arch: 'x86_64' }, /arm64/],
+  ['missing folder type', { documentType: 'public.data' }, /openable type/],
   ['wrong DMG app', { dmgBinary: 'wrong binary' }, /different application/],
   ['wrong Applications link', { applications: '/Other' }, /Applications link/],
 ])
@@ -397,6 +399,25 @@ test('packaging requires the license and notices inside both the app and the DMG
     assert.throws(
       () => main(['macos'], context(root, overrides)),
       new RegExp(`Bundled ${name.replace('.', '\\.')} is missing or differs`),
+    );
+    assert.equal(fs.existsSync(path.join(root, 'release/v1.2.3')), false);
+  }
+});
+
+// 실행 비트가 빠지거나 내용이 다른 명령은 설치해도 쓸 수 없다.
+test('packaging requires the executable mgit command inside both the app and the DMG', () => {
+  const command = (app) => path.join(app, 'Contents/Resources/bin/mgit');
+  for (const overrides of [
+    { bundle: (app) => fs.unlinkSync(command(app)) },
+    { bundle: (app) => fs.chmodSync(command(app), 0o644) },
+    { bundle: (app) => fs.appendFileSync(command(app), '# changed\n') },
+    { dmg: (app) => fs.chmodSync(command(app), 0o644) },
+  ]) {
+    const root = fixture();
+    main(['tag'], context(root));
+    assert.throws(
+      () => main(['macos'], context(root, overrides)),
+      /Bundled mgit command is missing, not executable, or differs/,
     );
     assert.equal(fs.existsSync(path.join(root, 'release/v1.2.3')), false);
   }

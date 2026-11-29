@@ -38,7 +38,8 @@
     ],
     "resources": {
       "../../../LICENSE": "LICENSE",
-      "../../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
+      "../../../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
+      "../../../packaging/macos/mgit": "bin/mgit"
     },
     "macOS": {
       "signingIdentity": "-",

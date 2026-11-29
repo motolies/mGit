@@ -1,5 +1,6 @@
 import {
   type BatchResult,
+  type CliTool,
   type CloneBatchRequest,
   type CloneRequest,
   type DeviceCodes,
@@ -511,6 +512,12 @@ export interface AppStore {
   openUrl(url: string): Promise<void>;
   /** 외부 앱으로 연다. 성공 여부를 돌려주고, 같은 대상을 여는 중이면 다시 부르지 않고 false */
   openExternal(kind: ExternalKind, path: string): Promise<boolean>;
+  /** 터미널 명령 `mgit` 의 설치 상태. 아직 읽지 않았으면 null */
+  cliTool: CliTool | null;
+  /** 터미널 명령의 상태를 다시 읽는다. 읽지 못하면 설치할 수 없는 것으로 본다 */
+  loadCliTool(): Promise<void>;
+  /** 터미널 명령을 설치하고 결과를 `cliTool` 에 둔다. 실패하면 거부한다 */
+  installCliTool(): Promise<CliTool>;
   externalAppsGet(): Promise<ExternalApps>;
   /** 저장 실패는 lastError에 기록하고 호출자에게 거부로 전달한다. */
   externalAppsSet(apps: ExternalApps): Promise<void>;
@@ -1939,6 +1946,7 @@ export function createAppStore(deps: AppStoreDeps) {
       paletteOpen: false,
       settingsOpen: false,
       settingsPage: 'general',
+      cliTool: null,
       toasts: [],
       shortcutOverrides: readPref<Record<string, string | null>>(PREF_SHORTCUTS, {}),
       shortcutsOpen: false,
@@ -2158,6 +2166,20 @@ export function createAppStore(deps: AppStoreDeps) {
         }
       },
 
+      async loadCliTool() {
+        const next = await deps.client
+          .cliToolGet()
+          .catch((): CliTool => ({ state: 'unavailable', path: null, command: null }));
+        // 직접 실행할 명령은 설치해 봐야 나온다. 아직 실행하지 않았으면(`missing`) 보이던 명령을 그대로 둔다
+        if (next.state !== 'missing' || get().cliTool?.state !== 'manual') set({ cliTool: next });
+      },
+
+      async installCliTool() {
+        const cliTool = await deps.client.cliToolInstall();
+        set({ cliTool });
+        return cliTool;
+      },
+
       async externalAppsGet() {
         try {
           return await deps.client.externalAppsGet();
@@ -2274,10 +2296,12 @@ export function createAppStore(deps: AppStoreDeps) {
         if (get().dock.tool === 'terminal' && get().terminals.length === 0) {
           get().openTerminal();
         }
+        // 열기 요청은 온 차례대로 하나씩 연다. 겹쳐 열면 나중 요청의 탭이 활성으로 남는다는 보장이 없다
+        let opening = Promise.resolve();
         deps.client
           .subscribeAppEvents((event) => {
             if (event.type === 'openRequested') {
-              void get().openPaths(event.paths);
+              opening = opening.then(() => get().openPaths(event.paths)).catch(() => {});
             } else if (event.type === 'credentialRequested') {
               enqueueCredential({
                 reqId: event.reqId,

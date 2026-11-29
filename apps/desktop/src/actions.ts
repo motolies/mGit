@@ -16,6 +16,7 @@ import {
   type TabKind,
   type ToolSlot,
 } from './store/app-store';
+import { describeError } from './store/errors';
 import { baseName } from './store/fs-path';
 import type { SessionState } from './store/session-store';
 import { type TagsDocRequest, tagsDoc, type WorkspaceState } from './store/workspace-store';
@@ -77,6 +78,8 @@ export type ActionApp = Pick<
   | 'setShortcutsOpen'
   | 'openExternal'
   | 'setSettingsOpen'
+  | 'installCliTool'
+  | 'notice'
   | 'setTheme'
   | 'setGroupDialog'
 >;
@@ -1164,7 +1167,35 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
         if (activeId !== null) app.moveTabBy(activeId, 1);
       },
     },
+    // 터미널 명령 `mgit` 설치 (설정 창의 같은 단추). 바로 끝나지 않으면 설정 창에서 이어 간다. 기본 키는 없다
+    {
+      id: 'app.installCli',
+      title: S.actions.installCli,
+      group: 'app',
+      enabled: true,
+      run: () => void installCli(app),
+    },
   ];
+}
+
+/** 터미널 명령을 설치하고 알린다. 막는 파일이나 직접 실행할 명령이 있으면 그것을 보이는 설정 창을 연다 */
+async function installCli(app: ActionContext['app']): Promise<void> {
+  try {
+    const tool = await app.installCliTool();
+    if (tool.state === 'installed') {
+      app.notice({
+        kind: 'success',
+        title: S.cliTool.installed(tool.path ?? ''),
+        message: S.cliTool.usage,
+      });
+    } else if (tool.state === 'unavailable') {
+      app.notice({ kind: 'info', title: S.cliTool.unavailable });
+    } else {
+      app.setSettingsOpen(true);
+    }
+  } catch (error) {
+    app.notice({ kind: 'error', title: S.cliTool.failed, message: describeError(error) });
+  }
 }
 
 /**

@@ -215,6 +215,8 @@ export function createNullClient(): IpcClient {
     }),
     externalAppsSet: async () => {},
     openExternal: async () => {},
+    cliToolGet: async () => ({ state: 'unavailable', path: null, command: null }),
+    cliToolInstall: async () => ({ state: 'unavailable', path: null, command: null }),
     autoFetchGet: async () => 5,
     autoFetchSet: async () => {},
     codeFontsList: async () => [],

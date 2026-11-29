@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { CliTool } from '@mgit/ipc';
 import { formatShortcut, isMac, matchShortcut, S } from '@mgit/ui';
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -1437,5 +1438,60 @@ describe('⇧Esc = 활성 도구 창 숨기기 (IntelliJ 엄격, D2·AC-1)', () 
       }
     }
     expect(notify).not.toHaveBeenCalled();
+  });
+});
+
+describe('터미널 명령 설치 (app.installCli)', () => {
+  /** 설치 결과를 정해 실행하고, 알림과 설정 창 열기를 돌려준다 */
+  async function run(install: () => Promise<CliTool>) {
+    const c = ctx();
+    const notice = vi.fn();
+    Object.assign(c.app, { installCliTool: vi.fn(install), notice });
+    const action = buildActions(c).find((a) => a.id === 'app.installCli');
+    expect(action?.enabled).toBe(true);
+    expect(action?.shortcut).toBeUndefined();
+    action?.run();
+    await Promise.resolve();
+    await Promise.resolve();
+    return { notice, setSettingsOpen: c.app.setSettingsOpen };
+  }
+  const tool = (state: CliTool['state'], path: string | null = null): CliTool => ({
+    state,
+    path,
+    command: null,
+  });
+
+  it('설치되면 위치를 알린다', async () => {
+    const { notice, setSettingsOpen } = await run(async () => tool('installed', '/x/mgit'));
+    expect(notice).toHaveBeenCalledWith({
+      kind: 'success',
+      title: S.cliTool.installed('/x/mgit'),
+      message: S.cliTool.usage,
+    });
+    expect(setSettingsOpen).not.toHaveBeenCalled();
+  });
+
+  it('막는 파일이 있거나 직접 실행해야 하면 설정 창을 연다', async () => {
+    for (const state of ['conflict', 'manual'] as const) {
+      const { notice, setSettingsOpen } = await run(async () => tool(state));
+      expect(setSettingsOpen).toHaveBeenCalledWith(true);
+      expect(notice).not.toHaveBeenCalled();
+    }
+  });
+
+  it('설치할 수 없는 실행과 실패를 알린다', async () => {
+    const unavailable = await run(async () => tool('unavailable'));
+    expect(unavailable.notice).toHaveBeenCalledWith({
+      kind: 'info',
+      title: S.cliTool.unavailable,
+    });
+    const failed = await run(async () => {
+      throw { kind: 'internal', message: 'disk full' };
+    });
+    expect(failed.notice).toHaveBeenCalledWith({
+      kind: 'error',
+      title: S.cliTool.failed,
+      message: 'disk full',
+    });
   });
 });

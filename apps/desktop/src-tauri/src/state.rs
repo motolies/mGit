@@ -120,12 +120,16 @@ impl AppState {
         .expect("테스트 환경 생성 실패");
         let data_dir = profile.root.clone().expect("테스트 경로 없음");
         std::fs::create_dir_all(&data_dir).expect("테스트 경로 생성 실패");
-        Self::build_profile(Some(data_dir), &profile).await
+        Self::build_profile(Some(data_dir), &profile, Arc::default()).await
     }
 
-    /// 결정된 환경의 저장소·vault만 사용해 네이티브 의존성을 조립한다.
-    pub async fn build_profile(data_dir: Option<PathBuf>, profile: &RuntimeProfile) -> Self {
-        let app_events = Arc::new(AppEvents::default());
+    /// 결정된 환경의 저장소·vault만 사용해 네이티브 의존성을 조립한다. 앱 이벤트 허브는 이보다 먼저 만들어진 것을
+    /// 함께 쓴다 (조립 중에 온 열기 요청을 잃지 않는다)
+    pub async fn build_profile(
+        data_dir: Option<PathBuf>,
+        profile: &RuntimeProfile,
+        app_events: Arc<AppEvents>,
+    ) -> Self {
         let credentials = Arc::new(CredentialHub::default());
         let login_path = login_shell_path().await;
         let core = build_core(data_dir, login_path.clone(), profile).await;

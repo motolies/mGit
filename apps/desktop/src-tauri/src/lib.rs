@@ -9,6 +9,7 @@ mod commands_app;
 mod commands_assist;
 mod commands_branch_delete;
 mod commands_changes;
+mod commands_cli;
 mod commands_conflict;
 mod commands_folder;
 mod commands_fonts;
@@ -43,14 +44,19 @@ mod font_face_file;
 mod messages;
 mod native_files;
 mod native_fonts;
+mod open_request;
 mod pty;
 mod runtime_profile;
 mod state;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use tauri::{Emitter, Manager};
 use tauri_specta::{Builder, collect_commands};
+
+use crate::app_events::AppEvents;
+use crate::open_request::{existing_paths, request_open};
 
 /// specta 빌더. 커맨드 목록의 단일 출처이며 run() 과 바인딩 export 테스트가 공유한다
 pub fn specta_builder() -> Builder<tauri::Wry> {
@@ -192,6 +198,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands_assist::rerere_forget,
             commands_app::credential_reply,
             commands_app::credential_forget,
+            commands_cli::cli_tool_get,
+            commands_cli::cli_tool_install,
             commands_app::external_apps_get,
             commands_app::external_apps_set,
             commands_app::auto_fetch_get,
@@ -397,18 +405,12 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(profile)
+        // 열기 요청은 `setup` 보다 먼저 올 수 있다 (앱을 새로 켠 macOS 열기 이벤트, 시작 중의 두 번째 실행). 허브를
+        // 빌더에 두어 그 요청도 받아 둔다
+        .manage(Arc::new(AppEvents::default()))
         // single-instance 는 반드시 첫 플러그인. 두 번째 실행의 인자를 열기 요청으로 바꾼다 (REPO-01)
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
-            let paths = existing_paths(argv.iter().skip(1), Path::new(&cwd));
-            if let Some(state) = app.try_state::<state::AppState>() {
-                state
-                    .app_events
-                    .emit(app_events::AppEvent::OpenRequested { paths });
-            }
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
+            request_open(app, existing_paths(argv.iter().skip(1), Path::new(&cwd)));
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
@@ -432,8 +434,10 @@ pub fn run() {
                 &profile,
                 file_data_dir.clone(),
             ));
-            let app_state =
-                tauri::async_runtime::block_on(state::AppState::build_profile(data_dir, &profile));
+            let app_events = Arc::clone(&app.state::<Arc<AppEvents>>());
+            let app_state = tauri::async_runtime::block_on(state::AppState::build_profile(
+                data_dir, &profile, app_events,
+            ));
             app.manage(commands_fs_operations::FileOperationsState::new(
                 file_data_dir,
             ));
@@ -456,14 +460,20 @@ pub fn run() {
         .invoke_handler(builder.invoke_handler())
         .build(context)
         .expect("mGit 실행 실패")
-        .run(|app, event| {
+        .run(|app, event| match event {
             // 메뉴 종료·Cmd+Q도 프런트의 초안 저장 보호를 거친다. 보호가 끝나 창을 파괴하면 종료를 허용한다.
-            if let tauri::RunEvent::ExitRequested { api, .. } = event
-                && let Some(window) = app.get_webview_window("main")
-            {
-                api.prevent_exit();
-                let _ = window.emit("mgit-close-requested", ());
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                if let Some(window) = app.get_webview_window("main") {
+                    api.prevent_exit();
+                    let _ = window.emit("mgit-close-requested", ());
+                }
             }
+            // 터미널의 `mgit` 명령(`open -a`)·Dock 에 놓기. 앱이 꺼져 있었으면 `setup` 보다 먼저 온다 (REPO-01)
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Opened { urls } => {
+                request_open(app, open_request::file_url_paths(&urls));
+            }
+            _ => {}
         });
 }
 
@@ -505,22 +515,6 @@ fn install_quit_guard(app: &tauri::AppHandle) -> tauri::Result<()> {
         }
     });
     Ok(())
-}
-
-/// 인자 중 존재하는 경로만 절대 경로로 (상대 경로는 `cwd` 기준). 플래그는 버린다
-fn existing_paths<'a>(args: impl Iterator<Item = &'a String>, cwd: &Path) -> Vec<String> {
-    args.filter(|a| !a.starts_with('-'))
-        .map(|a| {
-            let p = Path::new(a);
-            if p.is_absolute() {
-                p.to_path_buf()
-            } else {
-                cwd.join(p)
-            }
-        })
-        .filter(|p| p.exists())
-        .map(|p| p.display().to_string())
-        .collect()
 }
 
 #[cfg(test)]

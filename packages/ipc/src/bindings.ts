@@ -341,6 +341,10 @@ export const commands = {
 	credentialReply: (reqId: number, secret: string | null, remember: boolean) => __TAURI_INVOKE<null>("credential_reply", { reqId, secret, remember }),
 	/**  대상의 저장된 비밀을 지운다 (잘못 저장했을 때) */
 	credentialForget: (target: string) => __TAURI_INVOKE<null>("credential_forget", { target }),
+	/**  터미널 명령의 설치 상태 */
+	cliToolGet: () => __TAURI_INVOKE<CliTool_Serialize>("cli_tool_get"),
+	/**  터미널 명령을 설치한다. 이미 설치됐거나 다른 프로그램이 있으면 아무것도 바꾸지 않고 상태만 돌려준다 */
+	cliToolInstall: () => __TAURI_INVOKE<CliTool_Serialize>("cli_tool_install"),
 	/**  외부 앱 설정 읽기 */
 	externalAppsGet: () => __TAURI_INVOKE<ExternalApps>("external_apps_get"),
 	/**  외부 앱 설정 저장 */
@@ -769,7 +773,7 @@ export type AdvancedSearchDto_Serialize = {
 
 /**  앱 이벤트 (TS 쪽 `type` 태그와 1:1) */
 export type AppEvent = 
-/**  두 번째 실행 인자·드롭 등으로 경로 열기가 요청됐다 */
+/**  두 번째 실행 인자·macOS 열기 이벤트로 경로 열기가 요청됐다 */
 { type: "openRequested"; paths: string[] } | 
 /**  git·ssh 가 자격 증명을 묻는다 (AU-01). 프런트는 `credential_reply` 로 답한다 */
 { type: "credentialRequested"; reqId: number; 
@@ -1130,6 +1134,36 @@ export type CheckoutTargetDto_Deserialize = { kind: "branch"; name: string } |
 export type CheckoutTargetDto_Serialize = { kind: "branch"; name: string } | 
 /**  `local` 은 만들 로컬 브랜치 이름. 없으면 원격 브랜치 이름을 쓴다 */
 { kind: "remoteBranch"; remote: string; name: string; local: string | null } | { kind: "commit"; oid: string } | { kind: "newBranch"; name: string; start: string | null };
+
+/**  터미널 명령의 상태. `path` 는 설치한 링크나 막는 파일, `command` 는 직접 실행할 명령이다 */
+export type CliTool = CliTool_Serialize | CliTool_Deserialize;
+
+/**  터미널 명령의 설치 상태 */
+export type CliToolState = 
+/**  설치할 수 없는 실행 (개발 실행, 번들 밖, 디스크 이미지·임시 위치에서 켠 앱) */
+"unavailable" | 
+/**  설치하지 않았거나 다른 위치의 mGit 을 가리킨다 */
+"missing" | 
+/**  PATH 의 `mgit` 이 이 앱을 가리킨다 */
+"installed" | 
+/**  PATH 에 다른 프로그램의 `mgit` 이 있다. 건드리지 않는다 */
+"conflict" | 
+/**  쓸 수 있는 폴더가 없어 사용자가 직접 명령을 실행해야 한다 */
+"manual";
+
+/**  터미널 명령의 상태. `path` 는 설치한 링크나 막는 파일, `command` 는 직접 실행할 명령이다 */
+export type CliTool_Deserialize = {
+	state: CliToolState,
+	path?: string | null,
+	command?: string | null,
+};
+
+/**  터미널 명령의 상태. `path` 는 설치한 링크나 막는 파일, `command` 는 직접 실행할 명령이다 */
+export type CliTool_Serialize = {
+	state: CliToolState,
+	path: string | null,
+	command: string | null,
+};
 
 /**  여러 저장소 clone 요청. 서브모듈·경량 복제 옵션은 모든 대상에 같게 건다 */
 export type CloneBatchRequest = CloneBatchRequest_Serialize | CloneBatchRequest_Deserialize;

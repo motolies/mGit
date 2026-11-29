@@ -14,7 +14,7 @@ use tauri::ipc::Channel;
     rename_all_fields = "camelCase"
 )]
 pub enum AppEvent {
-    /// 두 번째 실행 인자·드롭 등으로 경로 열기가 요청됐다
+    /// 두 번째 실행 인자·macOS 열기 이벤트로 경로 열기가 요청됐다
     OpenRequested { paths: Vec<String> },
     /// git·ssh 가 자격 증명을 묻는다 (AU-01). 프런트는 `credential_reply` 로 답한다
     CredentialRequested {
@@ -57,5 +57,44 @@ impl AppEvents {
             }
             None => inner.buffer.push(event),
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use std::sync::Arc;
+
+    use tauri::ipc::InvokeResponseBody;
+
+    use super::*;
+
+    /// 구독 전에 온 요청(앱이 뜨는 중의 `mgit`)도 온 차례대로 전달되고, 구독 뒤의 요청이 이어진다
+    #[test]
+    fn requests_before_subscribe_are_delivered_in_order() {
+        let open = |p: &str| AppEvent::OpenRequested {
+            paths: vec![p.to_string()],
+        };
+        let hub = AppEvents::default();
+        hub.emit(open("/a"));
+        hub.emit(open("/b"));
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let sink = Arc::clone(&seen);
+        hub.subscribe(Channel::new(move |body| {
+            if let InvokeResponseBody::Json(json) = body {
+                sink.lock().unwrap().push(json);
+            }
+            Ok(())
+        }));
+        hub.emit(open("/c"));
+        let paths: Vec<serde_json::Value> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|json| {
+                serde_json::from_str::<serde_json::Value>(json).unwrap()["paths"][0].clone()
+            })
+            .collect();
+        assert_eq!(paths, ["/a", "/b", "/c"]);
     }
 }

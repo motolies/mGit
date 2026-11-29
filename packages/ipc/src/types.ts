@@ -29,6 +29,8 @@ export type {
   BranchUpdateDto as BranchUpdate,
   ChangedFile,
   CheckoutTargetDto as CheckoutTarget,
+  CliTool_Serialize as CliTool,
+  CliToolState,
   CloneBatchRequest,
   CloneRequest,
   CloneTargetDto as CloneTarget,

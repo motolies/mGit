@@ -2258,6 +2258,8 @@ export const ko = {
     // macOS 의 같은 동작 (`isMac()` 으로 고른다)
     revealFinder: 'Finder에서 보기',
     settings: '설정…',
+    // mgit 명령을 PATH 의 폴더에 설치한다
+    installCli: '터미널용 mgit 명령 설치…',
     themeLight: '테마: 라이트',
     themeDark: '테마: 다크',
     themeSystem: '테마: 시스템',
@@ -2304,6 +2306,20 @@ export const ko = {
     forgotten: (t: string) => `저장된 자격 증명을 삭제했습니다: ${t}`,
   },
   // 설정 대화상자 (⌘,): 화면 언어(다국어 L3)와 외부 앱(UX-07). 언어 이름은 화면 언어와 상관없이 원어로 쓴다
+  // 터미널용 mgit 명령의 설치 (설정 창의 줄과 커맨드 팔레트). 외부 앱의 "터미널 명령" 칸과 헷갈리지 않게 이름에 mgit 을 앞세운다
+  cliTool: {
+    label: '터미널용 mgit 명령',
+    usage: '터미널에서 mgit . 을 실행하면 지금 폴더가 열립니다.',
+    installed: (path: string) => `설치됨: ${path}`,
+    conflict: (path: string) => `다른 프로그램의 mgit 이 있어 설치하지 않았습니다: ${path}`,
+    manual:
+      '관리자 권한 없이 쓸 수 있는 폴더가 없습니다. 터미널에서 이 명령을 실행하면 설치됩니다.',
+    unavailable:
+      '이 위치에서 켠 앱은 mgit 명령을 설치할 수 없습니다. 응용 프로그램 폴더의 mGit 에서 설치하세요.',
+    failed: 'mgit 명령을 설치하지 못했습니다',
+    install: '설치',
+    copyCommand: '명령 복사',
+  },
   settings: {
     general: '일반',
     title: '설정',

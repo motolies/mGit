@@ -1,4 +1,5 @@
 import {
+  type AppEvent,
   createNullClient,
   emptyRepoState,
   type IpcClient,
@@ -130,6 +131,48 @@ describe('AppStore (S5)', () => {
     const paths = store.getState().sessionOrder.map((id) => store.getState().sessions[id]?.path);
     expect(paths).toEqual(['/r1', '/r2', '/r3']);
     expect(c.subscribeAppEvents).toBeDefined();
+  });
+
+  it('앱이 뜨는 중에 온 열기 요청은 저장된 탭을 되살린 뒤 열려 활성 탭이 된다', async () => {
+    const { store, client: c } = setup({ tabs: ['/r1', '/r2'] });
+    // 구독 전에 쌓인 요청은 구독하자마자 온다 (`mgit /r3` 으로 앱을 켬)
+    c.subscribeAppEvents = async (onEvent) => onEvent({ type: 'openRequested', paths: ['/r3'] });
+    await store.getState().bootstrap();
+    await vi.waitFor(() => expect(store.getState().sessionOrder).toHaveLength(3));
+    const { sessions, sessionOrder, activeSessionId } = store.getState();
+    expect(sessionOrder.map((id) => sessions[id]?.path)).toEqual(['/r1', '/r2', '/r3']);
+    expect(sessions[activeSessionId ?? -1]?.path).toBe('/r3');
+  });
+
+  it('이어서 온 열기 요청은 차례로 열려 마지막 요청의 탭이 활성이 된다', async () => {
+    const { store, client: c } = setup();
+    let emit: (event: AppEvent) => void = () => {};
+    c.subscribeAppEvents = async (onEvent) => {
+      emit = onEvent;
+    };
+    const open = c.openRepo;
+    // 먼저 온 /a 가 늦게 열리고 /bad 는 열지 못한다 (`mgit a; mgit bad; mgit b`)
+    let releaseA: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    c.openRepo = vi.fn(async (path, onEvent) => {
+      if (path === '/a') await gate;
+      if (path === '/bad') throw new Error('cannot open');
+      return open(path, onEvent);
+    });
+    await store.getState().bootstrap();
+    emit({ type: 'openRequested', paths: ['/a'] });
+    emit({ type: 'openRequested', paths: ['/bad'] });
+    emit({ type: 'openRequested', paths: ['/b'] });
+    releaseA();
+    const active = () => store.getState().sessions[store.getState().activeSessionId ?? -1]?.path;
+    await vi.waitFor(() => expect(store.getState().sessionOrder).toHaveLength(2));
+    expect(active()).toBe('/b');
+    expect(store.getState().sessionOrder.map((id) => store.getState().sessions[id]?.path)).toEqual([
+      '/a',
+      '/b',
+    ]);
   });
 
   it('clone 은 진행 이벤트를 cloneOp 로 보여 주고 끝나면 연다', async () => {

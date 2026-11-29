@@ -16,6 +16,7 @@ import type {
   BranchUpdate,
   ChangedFile,
   CheckoutTarget,
+  CliTool,
   CloneBatchRequest,
   CloneRequest,
   CodeFontStyle,
@@ -488,6 +489,12 @@ export interface IpcClient {
   externalAppsGet(): Promise<ExternalApps>;
   externalAppsSet(apps: ExternalApps): Promise<void>;
   openExternal(kind: ExternalKind, path: string): Promise<void>;
+
+  // 터미널 명령 `mgit` (REPO-01)
+  /** 설치 상태. 쓸 수 있는 폴더가 없는지는 설치해 봐야 알므로 `manual` 은 오지 않는다 */
+  cliToolGet(): Promise<CliTool>;
+  /** PATH 의 폴더에 링크를 둔다. 다른 프로그램의 `mgit` 은 건드리지 않는다(`conflict`) */
+  cliToolInstall(): Promise<CliTool>;
 
   // 자동 fetch 간격 (RM-02, 앱 전체 값 하나 — 저장소 탭·폴더 탭 공용)
   /** 자동 fetch 간격 (분, 0 = 끔). 저장된 값이 없으면 5 */
@@ -1263,6 +1270,8 @@ export function createTauriClient(): IpcClient {
     externalAppsGet: () => call(() => commands.externalAppsGet()),
     externalAppsSet: (apps) => voidCall(() => commands.externalAppsSet(apps)),
     openExternal: (kind, path) => voidCall(() => commands.openExternal(kind, path)),
+    cliToolGet: () => call(() => commands.cliToolGet()),
+    cliToolInstall: () => call(() => commands.cliToolInstall()),
     autoFetchGet: () => call(() => commands.autoFetchGet()),
     autoFetchSet: (minutes) => voidCall(() => commands.autoFetchSet(minutes)),
     codeFontsList: () => call(() => commands.codeFontsList()),

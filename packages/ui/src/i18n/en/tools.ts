@@ -8,6 +8,7 @@ export const enTools: Pick<
   | 'palette'
   | 'actions'
   | 'credential'
+  | 'cliTool'
   | 'settings'
   | 'external'
   | 'safety'
@@ -93,6 +94,7 @@ export const enTools: Pick<
     reveal: 'Reveal in file manager',
     revealFinder: 'Reveal in Finder',
     settings: 'Settings…',
+    installCli: 'Install mgit command for terminal…',
     themeLight: 'Theme: Light',
     themeDark: 'Theme: Dark',
     themeSystem: 'Theme: System',
@@ -136,6 +138,19 @@ export const enTools: Pick<
     forgotten: (t: string) => `Removed saved credentials: ${t}`,
   },
   // 언어 이름은 화면 언어와 상관없이 원어로 쓴다 (ko 사전과 같은 값)
+  cliTool: {
+    label: 'mgit command for terminal',
+    usage: 'Run mgit . in a terminal to open the current folder.',
+    installed: (path: string) => `Installed: ${path}`,
+    conflict: (path: string) => `Not installed because another program provides mgit: ${path}`,
+    manual:
+      'No folder is writable without administrator rights. Run this command in a terminal to install.',
+    unavailable:
+      'The mgit command cannot be installed from this location. Install it from mGit in the Applications folder.',
+    failed: 'Could not install the mgit command',
+    install: 'Install',
+    copyCommand: 'Copy command',
+  },
   settings: {
     general: 'General',
     title: 'Settings',

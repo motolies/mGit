@@ -281,7 +281,18 @@ function verifyNotices(app, root) {
   }
 }
 
-/** 최종 앱의 버전·아키텍처·고지·서명과 내장 leaf 인증서를 검증한다. */
+/** 터미널 명령 `mgit` 이 저장소 원본 그대로, 실행 가능한 채로 앱에 들어 있는지 확인한다. */
+function verifyLauncher(app, root) {
+  const bundled = path.join(app, 'Contents/Resources/bin/mgit');
+  if (
+    !fs.existsSync(bundled) ||
+    sha256(bundled) !== sha256(path.join(root, 'packaging/macos/mgit')) ||
+    (fs.statSync(bundled).mode & 0o111) !== 0o111
+  )
+    throw new Error('Bundled mgit command is missing, not executable, or differs.');
+}
+
+/** 최종 앱의 버전·아키텍처·고지·터미널 명령·서명과 내장 leaf 인증서를 검증한다. */
 export function verifyApp(run, app, expected, scratch) {
   const plist = path.join(app, 'Contents/Info.plist');
   const get = (key) => run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist]);
@@ -292,12 +303,16 @@ export function verifyApp(run, app, expected, scratch) {
     throw new Error('Unexpected bundle identifier.');
   if (get('LSMinimumSystemVersion') !== '15.0')
     throw new Error('Unexpected minimum macOS version.');
+  // `mgit` 명령은 폴더 열기 이벤트로 앱을 연다
+  if (get('CFBundleDocumentTypes.0.LSItemContentTypes.0') !== 'public.folder')
+    throw new Error('The app does not declare folders as an openable type.');
   const executable = get('CFBundleExecutable');
   if (executable !== 'mgit-desktop') throw new Error('Unexpected bundle executable.');
   const binary = path.join(app, 'Contents/MacOS', executable);
   if (run('/usr/bin/lipo', ['-archs', binary]).trim() !== 'arm64')
     throw new Error('Release must contain only arm64.');
   verifyNotices(app, expected.root);
+  verifyLauncher(app, expected.root);
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
   const prefix = path.join(fs.mkdtempSync(path.join(scratch, 'certificate-')), 'leaf-');
   run('/usr/bin/codesign', ['--display', `--extract-certificates=${prefix}`, app]);

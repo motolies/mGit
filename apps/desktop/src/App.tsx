@@ -130,6 +130,8 @@ function pickApp(s: AppStore): ActionApp {
     setShortcutsOpen: s.setShortcutsOpen,
     openExternal: s.openExternal,
     setSettingsOpen: s.setSettingsOpen,
+    installCliTool: s.installCliTool,
+    notice: s.notice,
     setTheme: s.setTheme,
     setGroupDialog: s.setGroupDialog,
   };

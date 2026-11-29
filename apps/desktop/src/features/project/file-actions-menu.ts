@@ -35,7 +35,7 @@ export interface IgnoreTarget {
 export interface FileActions {
   /** Finder(파일 탐색기)에서 보기 — 절대 경로 */
   reveal(abs: string): void;
-  /** 터미널에서 열기 — 절대 경로 (파일이면 셸이 부모 폴더로 연다) */
+  /** 터미널에서 열기 — 절대 경로 (파일이면 코어가 그 파일이 든 폴더로 바꾼다) */
   terminal(abs: string): void;
   /** 확인창을 띄워 되돌린다 */
   rollback(groups: readonly RollbackGroup[]): void;

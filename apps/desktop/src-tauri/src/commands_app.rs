@@ -1,6 +1,6 @@
 //! 앱 수준 커맨드 (S7): 자격 증명 응답, 외부 앱 열기, 외부 앱 설정, 자동 fetch 간격 (RM-02), 화면 언어 (다국어 L3)
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -13,14 +13,13 @@ use tokio::process::Command;
 use crate::error::IpcError;
 use crate::state::AppState;
 
-/// 외부 앱 종류
+/// 외부 앱 종류. 터미널은 설정에 따라 앱 안에서 열리므로 여기 없다 (`open_in_terminal`)
 #[derive(Debug, Clone, Copy, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ExternalKind {
     /// 파일 탐색기에서 보기 (Finder / 탐색기)
     Reveal,
     Editor,
-    Terminal,
 }
 
 /// 외부 앱 설정 (UX-07). `custom` 은 공백으로 나눈 명령 + 경로
@@ -30,7 +29,7 @@ pub struct ExternalApps {
     /// `vscode` | `idea` | `custom` | `` (자동)
     pub editor: String,
     pub editor_custom: String,
-    /// `terminal` | `iterm` | `wt` | `custom` | `` (자동)
+    /// `terminal` | `iterm` | `wt` | `custom` | `` (자동: macOS 는 mGit 터미널, 그 밖은 OS 기본 터미널)
     pub terminal: String,
     pub terminal_custom: String,
 }
@@ -201,34 +200,71 @@ pub async fn open_external(
     kind: ExternalKind,
     path: String,
 ) -> Result<(), IpcError> {
-    let p = Path::new(&path);
-    if !p.exists() {
-        return Err(IpcError::Internal {
-            message: tr!("경로가 없습니다: {path}", "Path does not exist: {path}"),
-        });
+    let p = existing_path(&path)?;
+    match kind {
+        ExternalKind::Reveal => {
+            app.opener()
+                .reveal_item_in_dir(p)
+                .map_err(|e| IpcError::Internal {
+                    message: e.to_string(),
+                })
+        }
+        ExternalKind::Editor => {
+            let apps = external_apps_get(state.clone()).await?;
+            launch(&state, &editor_commands(&apps, &path)).await
+        }
     }
-    if matches!(kind, ExternalKind::Reveal) {
-        return app
-            .opener()
-            .reveal_item_in_dir(p)
-            .map_err(|e| IpcError::Internal {
-                message: e.to_string(),
-            });
-    }
+}
+
+/// 터미널에서 열기 (UX-07·08). 설정이 mGit 터미널이면 아무것도 띄우지 않고 열 폴더를 돌려준다 (프런트가 그 폴더로 터미널
+/// 탭을 연다). 외부 터미널이면 띄우고 null 이다. 파일이면 그 파일이 든 폴더를 연다. 경로를 여기서 확인하는 이유: PTY 는
+/// 폴더가 아닌 시작 위치를 오류 없이 홈으로 바꾼다
+#[tauri::command]
+#[specta::specta]
+pub async fn open_in_terminal(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Option<String>, IpcError> {
+    let dir = terminal_dir(existing_path(&path)?)
+        .to_string_lossy()
+        .into_owned();
     let apps = external_apps_get(state.clone()).await?;
-    let dir = if p.is_dir() {
-        p.to_path_buf()
+    if uses_builtin_terminal(std::env::consts::OS, &apps) {
+        return Ok(Some(dir));
+    }
+    launch(&state, &terminal_commands(&apps, &dir)).await?;
+    Ok(None)
+}
+
+/// 있는 경로인지 확인한다
+fn existing_path(path: &str) -> Result<&Path, IpcError> {
+    let p = Path::new(path);
+    if p.exists() {
+        Ok(p)
     } else {
-        p.parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| p.to_path_buf())
-    };
-    let candidates = match kind {
-        ExternalKind::Editor => editor_commands(&apps, &path),
-        ExternalKind::Terminal => terminal_commands(&apps, &dir.to_string_lossy()),
-        ExternalKind::Reveal => Vec::new(),
-    };
-    launch_first(&candidates, state.login_path().as_deref(), LAUNCH_WAIT)
+        Err(IpcError::Internal {
+            message: tr!("경로가 없습니다: {path}", "Path does not exist: {path}"),
+        })
+    }
+}
+
+/// 터미널을 열 폴더: 폴더(폴더를 가리키는 링크 포함)면 자신, 아니면 부모 폴더
+fn terminal_dir(path: &Path) -> PathBuf {
+    if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        path.parent().unwrap_or(path).to_path_buf()
+    }
+}
+
+/// 터미널을 앱 안에서 여는지: macOS 에서 터미널 앱을 따로 고르지 않았을 때 (자동). 다른 OS 의 자동은 OS 기본 터미널이다
+fn uses_builtin_terminal(os: &str, apps: &ExternalApps) -> bool {
+    os == "macos" && apps.terminal.is_empty()
+}
+
+/// 로그인 셸의 PATH 로 후보 명령을 띄운다
+async fn launch(state: &State<'_, AppState>, candidates: &[Vec<String>]) -> Result<(), IpcError> {
+    launch_first(candidates, state.login_path().as_deref(), LAUNCH_WAIT)
         .await
         .map_err(|message| IpcError::Internal { message })
 }
@@ -325,7 +361,7 @@ fn editor_fallback(os: &str, path: &str) -> Vec<String> {
     }
 }
 
-/// 터미널 후보 명령
+/// 외부 터미널 후보 명령
 fn terminal_commands(apps: &ExternalApps, dir: &str) -> Vec<Vec<String>> {
     let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
     let mut out = Vec::new();
@@ -396,6 +432,51 @@ mod tests {
             editor_fallback_dir("macos", "/r/Evil.app"),
             argv(&["open", "-R", "/r/Evil.app"])
         );
+    }
+
+    /// 터미널 앱을 고르지 않은 macOS 만 앱 안에서 연다. 고른 앱과 다른 OS 는 외부 터미널 그대로다
+    #[test]
+    fn builtin_terminal_only_for_automatic_on_macos() {
+        let apps = |terminal: &str| ExternalApps {
+            terminal: terminal.into(),
+            ..ExternalApps::default()
+        };
+        assert!(uses_builtin_terminal("macos", &apps("")));
+        for chosen in ["terminal", "iterm", "custom", "wt"] {
+            assert!(!uses_builtin_terminal("macos", &apps(chosen)), "{chosen}");
+        }
+        assert!(!uses_builtin_terminal("windows", &apps("")));
+        assert!(!uses_builtin_terminal("linux", &apps("")));
+    }
+
+    /// 파일은 그 파일이 든 폴더, 폴더와 폴더를 가리키는 링크는 자신에서 연다
+    #[test]
+    fn terminal_opens_in_the_folder_of_a_file() {
+        let root = std::env::temp_dir().join(format!("mgit-terminal-dir-{}", std::process::id()));
+        let sub = root.join("sub dir");
+        std::fs::create_dir_all(&sub).unwrap();
+        let file = sub.join("a.txt");
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(terminal_dir(&sub), sub);
+        assert_eq!(terminal_dir(&file), sub);
+        #[cfg(unix)]
+        {
+            let link = root.join("link");
+            std::os::unix::fs::symlink(&sub, &link).unwrap();
+            assert_eq!(terminal_dir(&link), link);
+            let file_link = root.join("file-link");
+            std::os::unix::fs::symlink(&file, &file_link).unwrap();
+            assert_eq!(terminal_dir(&file_link), root);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 없는 경로는 열지 않고 알린다 (PTY 는 없는 시작 위치를 조용히 홈으로 바꾼다)
+    #[test]
+    fn missing_path_is_rejected() {
+        let missing = std::env::temp_dir().join(format!("mgit-missing-{}", std::process::id()));
+        assert!(existing_path(&missing.to_string_lossy()).is_err());
+        assert!(existing_path(&std::env::temp_dir().to_string_lossy()).is_ok());
     }
 
     /// Windows 터미널 후보에 셸이 다시 해석하는 경로가 없어야 한다 (`&` 가 든 폴더 이름)

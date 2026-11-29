@@ -78,6 +78,7 @@ export type ActionApp = Pick<
   | 'setAppDialog'
   | 'setShortcutsOpen'
   | 'openExternal'
+  | 'openInTerminal'
   | 'setSettingsOpen'
   | 'installCliTool'
   | 'notice'
@@ -890,7 +891,7 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       title: S.actions.openTerminal,
       group: 'external',
       enabled: openPath !== null,
-      run: () => openPath && void app.openExternal('terminal', openPath),
+      run: () => openPath && void app.openInTerminal(openPath),
     },
     {
       // 폴더 탭은 폴더 루트를 Finder 에서 보인다 (편집기·터미널에서 열기와 같다, 기본 키 없음)

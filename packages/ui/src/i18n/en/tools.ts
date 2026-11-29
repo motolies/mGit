@@ -180,6 +180,7 @@ export const enTools: Pick<
     idea: 'IntelliJ IDEA',
     custom: 'Custom',
     customEditor: 'Editor command (path is appended)',
+    builtinTerminal: 'mGit terminal',
     terminalApp: 'Terminal.app',
     iterm: 'iTerm',
     wt: 'Windows Terminal',

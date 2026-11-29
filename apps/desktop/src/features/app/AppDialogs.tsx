@@ -280,8 +280,11 @@ function SettingsForm({
       type: 'select',
       initial: apps.terminal,
       options: [
-        // 자동은 OS 기본 터미널이다 (commands_app.rs `terminal_fallbacks`)
-        { value: '', label: S.external.autoTerminal(mac ? S.external.terminalApp : S.external.wt) },
+        // 자동은 macOS 에서 앱 안의 터미널, 그 밖에서 OS 기본 터미널이다 (commands_app.rs `uses_builtin_terminal`)
+        {
+          value: '',
+          label: S.external.autoTerminal(mac ? S.external.builtinTerminal : S.external.wt),
+        },
         ...(mac
           ? [
               { value: 'terminal', label: S.external.terminalApp },

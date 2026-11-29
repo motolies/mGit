@@ -131,6 +131,7 @@ function pickApp(s: AppStore): ActionApp {
     setAppDialog: s.setAppDialog,
     setShortcutsOpen: s.setShortcutsOpen,
     openExternal: s.openExternal,
+    openInTerminal: s.openInTerminal,
     setSettingsOpen: s.setSettingsOpen,
     installCliTool: s.installCliTool,
     notice: s.notice,

@@ -18,7 +18,7 @@ export interface FileActionRunner {
 
 /**
  * 파일 메뉴 동작 (`FileActions`)과 그 확인창 (프로젝트 트리 두 탭·폴더 탭 Commit 도구 창 공용). `element` 를 트리에 둔다.
- * - Finder·터미널: 앱 스토어 `openExternal` (중복 실행 방지·실패 사유 표시)
+ * - Finder·터미널: 앱 스토어 `openExternal`·`openInTerminal` (중복 실행 방지·실패 사유 표시)
  * - 변경 되돌리기: 되돌릴 파일 목록을 보인 위험 확인창 → 저장소마다 차례로 실행 → `after`
  * - ignore: 실행 → `after` (untracked 표시가 바뀐다)
  */
@@ -28,10 +28,11 @@ export function useFileActions(run: FileActionRunner): {
 } {
   const dialogs = useDialogs();
   const openExternal = useAppStore((s) => s.openExternal);
+  const openInTerminal = useAppStore((s) => s.openInTerminal);
   const m = S.project.menu;
   const actions: FileActions = {
     reveal: (abs) => void openExternal('reveal', abs),
-    terminal: (abs) => void openExternal('terminal', abs),
+    terminal: (abs) => void openInTerminal(abs),
     rollback: (groups) =>
       void (async () => {
         const items = rollbackItems(groups, run.repoName);

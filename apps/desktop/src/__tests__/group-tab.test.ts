@@ -401,6 +401,7 @@ describe('그룹 탭의 동작', () => {
       dock: { tool: null, maximized: false, gitTab: 'console' },
       setGroupDialog: vi.fn(),
       openExternal: vi.fn(async () => {}),
+      openInTerminal: vi.fn(async () => true),
     } as unknown as ActionContext['app'];
     return {
       app,

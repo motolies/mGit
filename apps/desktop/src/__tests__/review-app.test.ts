@@ -169,3 +169,56 @@ describe('외부 앱 열기', () => {
     expect(store.getState().lastError).toBeNull();
   });
 });
+
+describe('터미널에서 열기', () => {
+  // 터미널 도구 창이 열린 채 저장되면 다음 스토어가 시작하면서 셸을 하나 띄운다
+  afterEach(() => localStorage.clear());
+
+  it('폴더를 받으면 그 폴더로 새 터미널 탭을 열고 터미널 도구 창을 보인다. 다시 열면 탭이 하나 더 생긴다', async () => {
+    const openInTerminal = vi.fn(async () => '/r/sub');
+    const { store } = await setup({ openInTerminal });
+    expect(store.getState().dock.tool).not.toBe('terminal');
+    expect(await store.getState().openInTerminal('/r/sub/a.txt')).toBe(true);
+    expect(openInTerminal).toHaveBeenCalledWith('/r/sub/a.txt');
+    expect(store.getState().terminals).toMatchObject([{ cwd: '/r/sub', initialInput: null }]);
+    expect(store.getState().dock.tool).toBe('terminal');
+    await store.getState().openInTerminal('/r/sub/a.txt');
+    expect(store.getState().terminals.map((t) => t.cwd)).toEqual(['/r/sub', '/r/sub']);
+    expect(store.getState().activeTerminal).toBe(store.getState().terminals[1]?.id);
+  });
+
+  it('외부 터미널을 띄웠으면(null) 터미널 탭도 도구 창도 건드리지 않는다', async () => {
+    const { store } = await setup({ openInTerminal: async () => null });
+    const dock = store.getState().dock;
+    expect(await store.getState().openInTerminal('/r')).toBe(true);
+    expect(store.getState().terminals).toEqual([]);
+    expect(store.getState().dock).toEqual(dock);
+  });
+
+  it('없는 경로처럼 실패하면 탭 없이 오류만 남긴다', async () => {
+    const { store } = await setup({
+      openInTerminal: async () => {
+        throw { kind: 'internal', message: '경로가 없습니다: /gone' };
+      },
+    });
+    const dock = store.getState().dock;
+    expect(await store.getState().openInTerminal('/gone')).toBe(false);
+    expect(store.getState().lastError).toContain('/gone');
+    expect(store.getState().terminals).toEqual([]);
+    expect(store.getState().dock).toEqual(dock);
+    expect(store.getState().openingExternal).toEqual([]);
+  });
+
+  it('같은 경로를 여는 동안 다시 부르면 탭을 두 개 열지 않는다', async () => {
+    let finish: (dir: string) => void = () => {};
+    const openInTerminal = vi.fn(() => new Promise<string>((resolve) => (finish = resolve)));
+    const { store } = await setup({ openInTerminal });
+    const first = store.getState().openInTerminal('/r');
+    expect(store.getState().openingExternal).toEqual([externalKey('terminal', '/r')]);
+    expect(await store.getState().openInTerminal('/r')).toBe(false);
+    finish('/r');
+    expect(await first).toBe(true);
+    expect(openInTerminal).toHaveBeenCalledTimes(1);
+    expect(store.getState().terminals).toHaveLength(1);
+  });
+});

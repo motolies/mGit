@@ -676,10 +676,11 @@ describe('커밋 영역 (W14)', () => {
     const { mock, id } = await mountFolder('project');
     const batch = vi.spyOn(mock, 'folderBatch');
     // 외부 앱 열기는 앱 스토어의 동작을 바꿔 본다 (스토어가 만들 때 받은 클라이언트는 이 목이 아니다)
-    const originalOpenExternal = useAppStore.getState().openExternal;
+    const { openExternal, openInTerminal } = useAppStore.getState();
     const external = vi.fn(async (_kind: string, _path: string) => true);
-    act(() => useAppStore.setState({ openExternal: external }));
-    onTestFinished(() => useAppStore.setState({ openExternal: originalOpenExternal }));
+    const terminal = vi.fn(async (_path: string) => true);
+    act(() => useAppStore.setState({ openExternal: external, openInTerminal: terminal }));
+    onTestFinished(() => useAppStore.setState({ openExternal, openInTerminal }));
     const b = S.folder.batch;
     const openDialog = () =>
       document.querySelector<HTMLDialogElement>('dialog[open]') as HTMLDialogElement;
@@ -715,17 +716,15 @@ describe('커밋 영역 (W14)', () => {
     press('e', { ...MOD, shiftKey: true });
     press('t', { ...MOD, shiftKey: true });
     await tick();
-    expect(external.mock.calls).toEqual([
-      ['editor', FOLDER],
-      ['terminal', FOLDER],
-    ]);
+    expect(external.mock.calls).toEqual([['editor', FOLDER]]);
+    expect(terminal.mock.calls).toEqual([[FOLDER]]);
     // 일괄 작업 중이면 ⌘B 는 꺼지고 외부 앱 열기는 그대로다
     act(() => getFolderStore(id)?.setState({ batchRunning: true }));
     press('b', MOD);
     press('e', { ...MOD, shiftKey: true });
     await tick();
     expect(document.querySelector('dialog[open]')).toBeNull();
-    expect(external).toHaveBeenCalledTimes(3);
+    expect(external).toHaveBeenCalledTimes(2);
     expect(batch).toHaveBeenCalledTimes(1);
   });
 
@@ -1021,7 +1020,10 @@ describe('Commit 도구 창 파일 메뉴 (Finder·터미널·변경 되돌리�
   it('확인창에서 취소하면 부르지 않고, 저장소 줄은 이 저장소만 커밋 두 가지·저장소 탭 열기 뒤 Finder·터미널', async () => {
     const { mock } = await mountFolder();
     const rollback = vi.spyOn(mock, 'rollbackPaths');
-    const terminal = vi.spyOn(originalClient, 'openExternal').mockResolvedValue();
+    // 터미널은 코어가 돌려준 폴더로 새 터미널 탭을 열고 터미널 도구 창을 보인다
+    const terminal = vi.spyOn(originalClient, 'openInTerminal').mockResolvedValue(WEB);
+    const { dock, terminals, activeTerminal } = useAppStore.getState();
+    onTestFinished(() => useAppStore.setState({ dock, terminals, activeTerminal }));
     fireEvent.contextMenu(crow('orders.ts'));
     await tick();
     fireEvent.click(screen.getByRole('menuitem', { name: S.project.menu.rollback }));
@@ -1043,6 +1045,11 @@ describe('Commit 도구 창 파일 메뉴 (Finder·터미널·변경 되돌리�
     ]);
     fireEvent.click(screen.getByRole('menuitem', { name: S.actions.openTerminal }));
     await tick();
-    expect(terminal).toHaveBeenCalledWith('terminal', WEB);
+    expect(terminal).toHaveBeenCalledWith(WEB);
+    expect(useAppStore.getState().terminals.map((t) => t.cwd)).toEqual([
+      ...terminals.map((t) => t.cwd),
+      WEB,
+    ]);
+    expect(useAppStore.getState().dock.tool).toBe('terminal');
   });
 });

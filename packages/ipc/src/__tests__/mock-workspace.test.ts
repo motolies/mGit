@@ -79,6 +79,20 @@ describe('장면이 없는 목 클라이언트', () => {
     expect(events.some((e) => e.type === 'commandLogged')).toBe(false);
   });
 
+  it('터미널에서 열기는 열린 탭의 파일이면 그 파일이 든 폴더, 아니면 받은 경로를 준다', async () => {
+    const { client, path } = await start('repo');
+    const session = await client.openRepo(path, ignore);
+    const listing = await client.fsListDir(session.session, '');
+    if (listing.kind !== 'listed') {
+      throw new Error('목록이 아니다');
+    }
+    const file = listing.entries.find((e) => e.kind === 'file');
+    expect(file).toBeDefined();
+    expect(await client.openInTerminal(`${path}/${file?.name}`)).toBe(path);
+    expect(await client.openInTerminal(path)).toBe(path);
+    expect(await client.openInTerminal('/elsewhere/dir')).toBe('/elsewhere/dir');
+  });
+
   it('터미널은 탭마다 새 PTY 번호와 안내 한 줄을 준다', async () => {
     const client = createMockClient({ rows: ROWS, progressIntervalMs: 0 });
     const lines: string[] = [];

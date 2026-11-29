@@ -61,6 +61,7 @@ function ctx(
     toggleDockMaximized: vi.fn(),
     setDockMaximized: vi.fn(),
     openExternal: vi.fn(async () => {}),
+    openInTerminal: vi.fn(async () => true),
     setSettingsOpen: vi.fn(),
     setTheme: vi.fn(),
   } as unknown as ActionContext['app'];
@@ -231,9 +232,9 @@ describe('actions', () => {
     byId['external.reveal']?.run();
     expect(vi.mocked(c.app.openExternal).mock.calls).toEqual([
       ['editor', '/work/folder'],
-      ['terminal', '/work/folder'],
       ['reveal', '/work/folder'],
     ]);
+    expect(vi.mocked(c.app.openInTerminal).mock.calls).toEqual([['/work/folder']]);
     // 파일 탐색기에서 보기는 기본 키가 없다 (팔레트로만)
     expect(byId['external.reveal']?.shortcut).toBeUndefined();
     // 일괄 작업 중이면 branch 동작은 꺼지고, 외부 앱 열기는 그대로 켜져 있다
@@ -263,10 +264,8 @@ describe('actions', () => {
     byId['external.reveal']?.run();
     expect(c.openQuickSwitch).toHaveBeenCalledTimes(1);
     expect(c.promptBranch).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(c.app.openExternal).mock.calls).toEqual([
-      ['terminal', '/r'],
-      ['reveal', '/r'],
-    ]);
+    expect(vi.mocked(c.app.openInTerminal).mock.calls).toEqual([['/r']]);
+    expect(vi.mocked(c.app.openExternal).mock.calls).toEqual([['reveal', '/r']]);
     expect(folder.checkout).not.toHaveBeenCalled();
     expect(folder.createBranch).not.toHaveBeenCalled();
     // 저장소 탭은 세션이 바쁘면 branch 동작이 꺼진다 (예전 그대로)

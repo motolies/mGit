@@ -2748,6 +2748,16 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
       return (typeof navigator === 'undefined' ? '' : navigator.language) || null;
     },
 
+    // 터미널에서 열기: 목의 설정은 늘 자동이므로 앱 안에서 연다. 파일이면 코어처럼 그 파일이 든 폴더다
+    async openInTerminal(path) {
+      const root = [...folders.keys(), ...sessions.keys()]
+        .map(fsRootOf)
+        .find((r) => path.startsWith(`${r}/`));
+      const file =
+        root !== undefined && scene?.fs.kind(root, path.slice(root.length + 1)) === 'file';
+      return file ? path.slice(0, path.lastIndexOf('/')) : path;
+    },
+
     // 터미널: 셸이 없으므로 탭마다 안내 한 줄만 보내고 입력은 버린다 (PTY 번호로 뷰가 다시 열렸는지 알 수 있다)
     async ptyOpen(cwd, _cols, _rows, onEvent) {
       const id = nextPty++;

@@ -362,6 +362,12 @@ export const commands = {
 	 */
 	openExternal: (kind: ExternalKind, path: string) => __TAURI_INVOKE<null>("open_external", { kind, path }),
 	/**
+	 *  터미널에서 열기 (UX-07·08). 설정이 mGit 터미널이면 아무것도 띄우지 않고 열 폴더를 돌려준다 (프런트가 그 폴더로 터미널
+	 *  탭을 연다). 외부 터미널이면 띄우고 null 이다. 파일이면 그 파일이 든 폴더를 연다. 경로를 여기서 확인하는 이유: PTY 는
+	 *  폴더가 아닌 시작 위치를 오류 없이 홈으로 바꾼다
+	 */
+	openInTerminal: (path: string) => __TAURI_INVOKE<string | null>("open_in_terminal", { path }),
+	/**
 	 *  OS 의 화면 언어 (BCP 47 태그, 예: `ko-KR`). 프런트가 "시스템 언어 따름"을 정할 때 쓴다. macOS 는 사용자 선호
 	 *  언어 목록(`CFLocaleCopyPreferredLanguages`)의 첫 항목, Windows 는 사용자 UI 언어, 그 밖의 유닉스는
 	 *  `LANGUAGE`·`LC_ALL`·`LC_MESSAGES`·`LANG` 순서다. 읽지 못하면 null (프런트는 영어로 정한다)
@@ -1638,15 +1644,15 @@ export type ExternalApps = {
 	/**  `vscode` | `idea` | `custom` | `` (자동) */
 	editor: string,
 	editorCustom: string,
-	/**  `terminal` | `iterm` | `wt` | `custom` | `` (자동) */
+	/**  `terminal` | `iterm` | `wt` | `custom` | `` (자동: macOS 는 mGit 터미널, 그 밖은 OS 기본 터미널) */
 	terminal: string,
 	terminalCustom: string,
 };
 
-/**  외부 앱 종류 */
+/**  외부 앱 종류. 터미널은 설정에 따라 앱 안에서 열리므로 여기 없다 (`open_in_terminal`) */
 export type ExternalKind = 
 /**  파일 탐색기에서 보기 (Finder / 탐색기) */
-"reveal" | "editor" | "terminal";
+"reveal" | "editor";
 
 /**  파일 하나의 diff */
 export type FileDiff = FileDiff_Serialize | FileDiff_Deserialize;

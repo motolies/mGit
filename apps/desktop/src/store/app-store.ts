@@ -168,8 +168,8 @@ export interface CredentialRequest {
   receivedAt: number;
 }
 
-/** 진행 중인 외부 앱 열기를 가리키는 키 */
-export function externalKey(kind: ExternalKind, path: string): string {
+/** 진행 중인 외부 앱·터미널 열기를 가리키는 키 */
+export function externalKey(kind: ExternalKind | 'terminal', path: string): string {
   return `${kind}:${path}`;
 }
 
@@ -440,7 +440,7 @@ export interface AppStore {
   cloneOp: OperationState | null;
   /** `.gitignore` 템플릿 (REPO-04) */
   templates: GitignoreTemplate[];
-  /** 여는 중인 외부 앱 (`externalKey`). 코어가 최대 3초 걸리므로 그동안 버튼을 막는다 */
+  /** 여는 중인 외부 앱·터미널 (`externalKey`). 코어가 최대 3초 걸리므로 그동안 버튼을 막는다 */
   openingExternal: string[];
   /** 대화상자에 보이는 자격 증명 요청 (AU-01). 없으면 null */
   credentialRequest: CredentialRequest | null;
@@ -512,6 +512,11 @@ export interface AppStore {
   openUrl(url: string): Promise<void>;
   /** 외부 앱으로 연다. 성공 여부를 돌려주고, 같은 대상을 여는 중이면 다시 부르지 않고 false */
   openExternal(kind: ExternalKind, path: string): Promise<boolean>;
+  /**
+   * 터미널에서 연다 (파일이면 그 파일이 든 폴더). 설정에 따라 새 터미널 탭이거나 외부 터미널이다. 결과와 중복 막기는
+   * `openExternal` 과 같다
+   */
+  openInTerminal(path: string): Promise<boolean>;
   /** 터미널 명령 `mgit` 의 설치 상태. 아직 읽지 않았으면 null */
   cliTool: CliTool | null;
   /** 터미널 명령의 상태를 다시 읽는다. 읽지 못하면 설치할 수 없는 것으로 본다 */
@@ -1300,6 +1305,23 @@ export function createAppStore(deps: AppStoreDeps) {
       });
       if (!credentialRequest) {
         showNextCredential();
+      }
+    };
+
+    /** 같은 대상(`key`)을 여는 중이 아닐 때만 연다. 성공 여부를 돌려주고 실패 사유는 `lastError` 에 남긴다 */
+    const openOnce = async (key: string, open: () => Promise<void>): Promise<boolean> => {
+      if (get().openingExternal.includes(key)) {
+        return false;
+      }
+      set({ openingExternal: [...get().openingExternal, key], lastError: null });
+      try {
+        await open();
+        return true;
+      } catch (e) {
+        set({ lastError: describeError(e) });
+        return false;
+      } finally {
+        set({ openingExternal: get().openingExternal.filter((k) => k !== key) });
       }
     };
 
@@ -2149,21 +2171,15 @@ export function createAppStore(deps: AppStoreDeps) {
         }
       },
 
-      async openExternal(kind, path) {
-        const key = externalKey(kind, path);
-        if (get().openingExternal.includes(key)) {
-          return false;
-        }
-        set({ openingExternal: [...get().openingExternal, key], lastError: null });
-        try {
-          await deps.client.openExternal(kind, path);
-          return true;
-        } catch (e) {
-          set({ lastError: describeError(e) });
-          return false;
-        } finally {
-          set({ openingExternal: get().openingExternal.filter((k) => k !== key) });
-        }
+      openExternal(kind, path) {
+        return openOnce(externalKey(kind, path), () => deps.client.openExternal(kind, path));
+      },
+
+      openInTerminal(path) {
+        return openOnce(externalKey('terminal', path), async () => {
+          const dir = await deps.client.openInTerminal(path);
+          if (dir !== null) get().openTerminal(dir);
+        });
       },
 
       async loadCliTool() {

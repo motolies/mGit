@@ -489,6 +489,8 @@ export interface IpcClient {
   externalAppsGet(): Promise<ExternalApps>;
   externalAppsSet(apps: ExternalApps): Promise<void>;
   openExternal(kind: ExternalKind, path: string): Promise<void>;
+  /** 터미널에서 열기. 앱 안에서 열면 터미널 탭을 열 폴더(파일이면 그 폴더), 외부 터미널을 띄웠으면 null */
+  openInTerminal(path: string): Promise<string | null>;
 
   // 터미널 명령 `mgit` (REPO-01)
   /** 설치 상태. 쓸 수 있는 폴더가 없는지는 설치해 봐야 알므로 `manual` 은 오지 않는다 */
@@ -1282,6 +1284,7 @@ export function createTauriClient(): IpcClient {
     externalAppsGet: () => call(() => commands.externalAppsGet()),
     externalAppsSet: (apps) => voidCall(() => commands.externalAppsSet(apps)),
     openExternal: (kind, path) => voidCall(() => commands.openExternal(kind, path)),
+    openInTerminal: (path) => call(() => commands.openInTerminal(path)),
     cliToolGet: () => call(() => commands.cliToolGet()),
     cliToolInstall: () => call(() => commands.cliToolInstall()),
     autoFetchGet: () => call(() => commands.autoFetchGet()),

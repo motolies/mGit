@@ -1,7 +1,7 @@
 import type { ExternalApps } from '@mgit/ipc';
 import { S, setStringsLocale } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { codeFontOptions, SettingsDialog } from '../features/app/AppDialogs';
 import { Root } from '../Root';
 import { useAppStore } from '../store';
@@ -196,7 +196,36 @@ describe('설정 대화상자 (⌘,)', () => {
     expect(within(dialog).getByRole('button', { name: '저장' })).toBeTruthy();
   });
 
-  it('터미널의 자동은 OS 기본 터미널로 적고, 명령 입력칸은 "직접 입력"일 때만 켠다', async () => {
+  it('터미널의 자동은 macOS 에서 mGit 터미널, 그 밖에서 OS 기본 터미널이다', async () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, 'platform');
+    onTestFinished(() => {
+      if (original) Object.defineProperty(navigator, 'platform', original);
+      else Reflect.deleteProperty(navigator, 'platform');
+    });
+    for (const [platform, labels] of [
+      [
+        'MacIntel',
+        [
+          S.external.autoTerminal(S.external.builtinTerminal),
+          S.external.terminalApp,
+          S.external.iterm,
+          S.external.custom,
+        ],
+      ],
+      ['Win32', [S.external.autoTerminal(S.external.wt), S.external.wt, S.external.custom]],
+    ] as const) {
+      Object.defineProperty(navigator, 'platform', { value: platform, configurable: true });
+      openSettings('ko');
+      render(<SettingsDialog />);
+      await tick();
+      const terminal = screen.getByLabelText(S.external.terminal) as HTMLSelectElement;
+      expect(terminal.value).toBe('');
+      expect([...terminal.options].map((o) => o.textContent)).toEqual(labels);
+      cleanup();
+    }
+  });
+
+  it('명령 입력칸은 "직접 입력"일 때만 켠다', async () => {
     openSettings('ko');
     render(<SettingsDialog />);
     await tick();
@@ -204,10 +233,7 @@ describe('설정 대화상자 (⌘,)', () => {
     const [editor, terminal] = [selects[1], selects[2]] as HTMLSelectElement[];
     // 편집기의 자동 설명(code → idea)을 터미널에 쓰지 않는다
     expect(editor?.options[0]?.textContent).toBe(S.external.autoEditor);
-    expect([
-      S.external.autoTerminal(S.external.terminalApp),
-      S.external.autoTerminal(S.external.wt),
-    ]).toContain(terminal?.options[0]?.textContent);
+    expect(terminal?.options[0]?.textContent).not.toBe(S.external.autoEditor);
 
     const editorCommand = within(dialog).getByLabelText(
       S.external.customEditor,

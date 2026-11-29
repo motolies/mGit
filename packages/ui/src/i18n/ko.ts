@@ -2391,12 +2391,13 @@ export const ko = {
     terminal: '터미널',
     // 편집기의 자동: PATH 의 code → idea → OS 기본 순서로 시도한다
     autoEditor: '자동 (PATH의 code → idea)',
-    // 터미널의 자동: OS 기본 터미널 (macOS Terminal.app, Windows Terminal)
+    // 터미널의 자동: macOS 는 앱 안의 터미널, 그 밖은 OS 기본 터미널 (Windows Terminal)
     autoTerminal: (app: string) => `자동 (${app})`,
     vscode: 'Visual Studio Code',
     idea: 'IntelliJ IDEA',
     custom: '직접 입력',
     customEditor: '편집기 명령 (경로가 뒤에 붙음)',
+    builtinTerminal: 'mGit 터미널',
     terminalApp: 'Terminal.app',
     iterm: 'iTerm',
     wt: 'Windows Terminal',

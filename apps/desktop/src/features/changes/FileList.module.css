@@ -32,6 +32,11 @@
   background: var(--bg-selected);
 }
 
+/* 키보드 커서: 고르기(Space)와 따로 움직이므로 회색 배경으로 그린다 (브랜치 트리와 같은 규칙) */
+.file:focus:not([data-selected="true"]) {
+  background: var(--bg-selected-inactive);
+}
+
 .letter {
   width: 14px;
   flex: 0 0 auto;
@@ -65,8 +70,8 @@
   color: var(--status-conflict);
 }
 
-/* 선택 배경 위에서는 색 글자의 대비가 모자라 기본 글자색으로 쓴다 (뜻은 글자가 전한다) */
-.file[data-selected="true"] .letter {
+/* 선택·커서 배경 위에서는 색 글자의 대비가 모자라 기본 글자색으로 쓴다 (뜻은 글자가 전한다) */
+:is(.file[data-selected="true"], .file:focus) .letter {
   color: var(--fg);
 }
 
@@ -84,6 +89,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 11px;
+}
+
+.file:focus:not([data-selected="true"]) .dir {
+  color: var(--fg);
 }
 
 .toggle {

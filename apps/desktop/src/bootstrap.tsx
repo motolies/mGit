@@ -1,5 +1,5 @@
 import { createTauriClient } from '@mgit/ipc';
-import { S } from '@mgit/ui';
+import { installDialogTabCycle, S } from '@mgit/ui';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { installFileEditorLifecycle } from './file-editor-lifecycle';
@@ -35,6 +35,9 @@ export async function bootstrap(): Promise<void> {
       message: error instanceof Error ? error.message : String(error),
     });
   });
+
+  // 대화상자의 Tab 이 창 밖(문서)이나 창 자신으로 빠지지 않고 안에서 돌게 한다
+  installDialogTabCycle();
 
   // 시스템 테마 변경은 선호가 system 일 때만 반영한다 (리스너는 앱 수명 동안 1회 등록)
   watchSystemTheme((dark) => {

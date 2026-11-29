@@ -107,10 +107,9 @@
   background: var(--bg-selected);
 }
 
-/* 키보드 커서: 선택과 따로 움직이므로 테두리로 그린다 */
-.tree:focus .row[data-cursor="true"] {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
+/* 키보드 커서: 선택과 따로 움직이므로(묶음 행은 선택할 수도 없다) 회색 배경으로 그린다. 고른 행 위에서는 선택 색이다 */
+.tree:focus .row[data-cursor="true"]:not([aria-selected="true"]) {
+  background: var(--bg-selected-inactive);
 }
 
 .twisty {
@@ -181,8 +180,8 @@
   color: var(--vcs-outgoing);
 }
 
-/* 선택 행 위에서는 색 글자의 대비가 모자란다. 본문색으로 두고 화살표 모양으로 구분한다 */
-.row[aria-selected="true"] .track [data-dir] {
+/* 선택·커서 행 위에서는 색 글자의 대비가 모자란다. 본문색으로 두고 화살표 모양으로 구분한다 */
+:is(.row[aria-selected="true"], .tree:focus .row[data-cursor="true"]) .track [data-dir] {
   color: var(--fg);
 }
 
@@ -275,14 +274,9 @@
   color: var(--ref-head);
 }
 
-/* 선택 배경 위에서는 색 글자의 대비가 모자라므로 기본 글자색으로 쓴다 (뜻은 아이콘 모양·굵기가 전한다) */
-.row[aria-selected="true"] .twisty,
-.row[aria-selected="true"] .count,
-.row[aria-selected="true"] .track,
-.row[aria-selected="true"] .suffix,
-.row[aria-selected="true"] .badge,
-.row[aria-selected="true"] .rowAction,
-.row[aria-selected="true"] .star {
+/* 선택·커서 배경 위에서는 색 글자의 대비가 모자라므로 기본 글자색으로 쓴다 (뜻은 아이콘 모양·굵기가 전한다) */
+:is(.row[aria-selected="true"], .tree:focus .row[data-cursor="true"])
+  :is(.twisty, .count, .track, .suffix, .badge, .rowAction, .star) {
   color: var(--fg);
 }
 

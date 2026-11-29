@@ -35,6 +35,21 @@ function Fixture({
   );
 }
 
+/** 확인창을 막대 안에 그리는 화면 (폴더 탭의 push 단추와 확인창) */
+function DialogInside() {
+  const roving = useRovingToolbar<HTMLDivElement>('horizontal');
+  return (
+    <div role="toolbar" ref={roving.ref} onFocus={roving.onFocus} onKeyDown={roving.onKeyDown}>
+      <button type="button">fetch</button>
+      <button type="button">push</button>
+      <dialog open>
+        <button type="button">cancel</button>
+        <button type="submit">confirm</button>
+      </dialog>
+    </div>
+  );
+}
+
 describe('공통 도구 모음 조작', () => {
   it('버튼 방향키 이동은 입력·선택창을 가로채지 않는다', () => {
     render(<Fixture />);
@@ -72,5 +87,13 @@ describe('공통 도구 모음 조작', () => {
     screen.getByText('outside').focus();
     rerender(<Fixture disabled />);
     expect(document.activeElement).toBe(screen.getByText('outside'));
+  });
+  it('막대 안에 그린 대화상자의 단추는 Tab 으로 닿는다', () => {
+    const { rerender } = render(<DialogInside />);
+    rerender(<DialogInside />);
+    expect(screen.getByText('fetch').tabIndex).toBe(0);
+    expect(screen.getByText('push').tabIndex).toBe(-1);
+    expect(screen.getByText('cancel').tabIndex).toBe(0);
+    expect(screen.getByText('confirm').tabIndex).toBe(0);
   });
 });

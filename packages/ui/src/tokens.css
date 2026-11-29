@@ -276,8 +276,15 @@ samp {
   color: var(--tok-name);
 }
 
-/* 키보드 포커스 링 (UX-10) */
+/* 포커스 링 (UX-10): 조작 요소에만 그린다. 영역·묶음·행·대화상자는 포커스를 받아도 링이 없다(브라우저 기본 링 포함) —
+   WebKit 은 단축키(⌘⇧K 등)·Esc·화살표를 누르는 순간 이미 포커스를 쥔 요소까지 `:focus-visible` 로 바꿔, 누르기만 한
+   큰 영역에 테두리가 생긴다. 목록 안의 위치는 행 배경으로 알린다. `:where()` 라 명시도가 앞 규칙과 같아 컴포넌트의
+   재정의(`outline-offset` 등)가 늘 이긴다 */
 :focus-visible {
+  outline: none;
+}
+
+:where(button, input, select, textarea, a[href], summary):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

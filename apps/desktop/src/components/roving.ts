@@ -93,16 +93,19 @@ export function useRovingToolbar<T extends HTMLElement>(
   const inside = useRef(false);
   const selector = options.items ?? 'button';
   const wrap = options.wrap ?? true;
-  /** 묶음 안의 항목들 (기본: 켜진 단추) */
-  const items = () =>
+  /** 묶음 자신의 요소들. 묶음 안에 그린 대화상자(폴더 탭의 push 확인창 등)의 것은 빼 그 창의 Tab 순서를 건드리지 않는다 */
+  const own = () =>
     [...(ref.current?.querySelectorAll<HTMLElement>(selector) ?? [])].filter((el) => {
       const modal = el.closest('dialog, [role="dialog"]');
-      return (
-        !el.matches(':disabled, [aria-disabled="true"]') &&
-        !el.closest('[hidden], [inert], [aria-hidden="true"]') &&
-        (!modal || modal === ref.current?.closest('dialog, [role="dialog"]'))
-      );
+      return !modal || modal === ref.current?.closest('dialog, [role="dialog"]');
     });
+  /** 묶음 안의 항목들 (기본: 켜진 단추) */
+  const items = () =>
+    own().filter(
+      (el) =>
+        !el.matches(':disabled, [aria-disabled="true"]') &&
+        !el.closest('[hidden], [inert], [aria-hidden="true"]'),
+    );
   /** Tab 정지를 지금 단추 하나로 맞춘다 */
   const sync = () => {
     if (ref.current && !ref.current.hasAttribute('tabindex')) ref.current.tabIndex = -1;
@@ -121,7 +124,7 @@ export function useRovingToolbar<T extends HTMLElement>(
     } else if (active === ref.current && previous && list.includes(previous)) {
       previous.focus({ preventScroll: true });
     }
-    for (const el of ref.current?.querySelectorAll<HTMLElement>(selector) ?? []) el.tabIndex = -1;
+    for (const el of own()) el.tabIndex = -1;
     list.forEach((el, i) => {
       el.tabIndex = i === at ? 0 : -1;
     });

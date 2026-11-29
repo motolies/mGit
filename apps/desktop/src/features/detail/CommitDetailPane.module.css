@@ -11,10 +11,6 @@
   outline: none;
 }
 
-.pane:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
 /* 폴더 탭에서는 이 칸이 영역(data-panel=git-detail) 그 자체다. 저장소 탭에서는 감싼 RepoGitLog .detail 이 영역이다 */
 .pane[data-panel] {
   /* 배치 경계: 영역 안의 변화가 문서 루트부터의 배치를 부르지 않게 한다 — WebKit 은 경계가 없으면 패널 안 변화에도

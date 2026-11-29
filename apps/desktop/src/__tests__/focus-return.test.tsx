@@ -2,6 +2,7 @@ import { PromptDialog } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { useRovingToolbar } from '../components/roving';
 import { captureFocusReturn, useModal } from '../components/use-modal';
 import { EditorArea } from '../features/workspace/EditorArea';
 import { installDialogStub, removeDialogStub } from './dialog-stub';
@@ -104,6 +105,35 @@ function NavigationDialogFixture() {
   );
 }
 
+/** 동기화 단추 묶음: 확인창을 승인하면 명령이 도는 동안 push 가 꺼지고 옆의 선택칸은 켜져 있다 */
+function SyncFixture({ busy, asking }: { busy: boolean; asking: boolean }) {
+  const roving = useRovingToolbar<HTMLDivElement>('horizontal');
+  return (
+    <>
+      <div
+        role="toolbar"
+        ref={roving.ref}
+        onKeyDown={roving.onKeyDown}
+        onFocus={roving.onFocus}
+        tabIndex={-1}
+      >
+        <button type="button" disabled={busy}>
+          push
+        </button>
+        <select aria-label="mode" />
+        <button type="button">remotes</button>
+      </div>
+      <PromptDialog
+        open={asking}
+        title="push"
+        fields={[{ key: 'name', label: 'name' }]}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />
+    </>
+  );
+}
+
 beforeEach(installDialogStub);
 afterEach(() => {
   cleanup();
@@ -182,6 +212,34 @@ describe('출발 요소 포커스 복귀', () => {
     before.remove();
     restore();
     expect(document.activeElement).toBe(container.firstElementChild);
+  });
+
+  it('꺼진 출발 단추는 옆의 다른 동작이 아니라 묶음에 두었다가 다시 켜지면 돌려준다', () => {
+    const { rerender } = render(<SyncFixture busy={false} asking={false} />);
+    const push = screen.getByText('push', { selector: 'button' });
+    act(() => push.focus());
+    rerender(<SyncFixture busy={false} asking={true} />);
+    act(() => screen.getByRole('textbox').focus());
+    // 승인과 함께 명령이 시작돼 창이 닫힐 때 이미 꺼져 있다
+    rerender(<SyncFixture busy={true} asking={false} />);
+    expect(document.activeElement).toBe(screen.getByRole('toolbar'));
+    rerender(<SyncFixture busy={false} asking={false} />);
+    expect(document.activeElement).toBe(push);
+  });
+
+  it('묶음이 없는 꺼진 출발 단추로는 복귀하지 않는다', () => {
+    render(
+      <button type="button" data-testid="origin">
+        origin
+      </button>,
+    );
+    const origin = screen.getByTestId<HTMLButtonElement>('origin');
+    origin.focus();
+    const restore = captureFocusReturn();
+    origin.blur();
+    origin.disabled = true;
+    restore();
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('대화상자를 닫으면 출발 버튼으로 복귀한다', () => {

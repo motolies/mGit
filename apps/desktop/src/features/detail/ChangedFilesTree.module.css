@@ -54,10 +54,6 @@
   background: var(--bg-selected);
 }
 
-.tree:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
 /* 펼침 화살표 자리. 파일 행도 같은 폭을 비워 글자 줄을 맞춘다 */
 .twisty {
   display: inline-flex;

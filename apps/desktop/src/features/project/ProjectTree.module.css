@@ -54,10 +54,6 @@
   outline: none;
 }
 
-.tree:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
 .inner {
   position: relative;
   width: 100%;

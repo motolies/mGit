@@ -146,3 +146,36 @@ describe('컨트롤 글자 선택 정책', () => {
     expect(tokensCss).toContain('-webkit-user-select: text !important');
   });
 });
+
+describe('포커스 링 (UX-10)', () => {
+  const css = tokensCss.replace(/\/\*[\s\S]*?\*\//g, '');
+
+  it('기본은 끄고 그 뒤에서 조작 요소만 다시 켠다', () => {
+    const off = css.search(/(?:^|\n):focus-visible\s*\{\s*outline:\s*none;\s*\}/);
+    const on = css.search(
+      /:where\([^)]*\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/,
+    );
+    expect(off).toBeGreaterThanOrEqual(0);
+    // 명시도가 같으므로 뒤에 와야 이긴다
+    expect(on).toBeGreaterThan(off);
+  });
+
+  it('켜는 요소는 조작 요소뿐이다 (영역·행·대화상자를 넣지 않는다)', () => {
+    const list = /:where\(([^)]*)\):focus-visible/.exec(css)?.[1] ?? '';
+    expect(list.split(',').map((s) => s.trim())).toEqual([
+      'button',
+      'input',
+      'select',
+      'textarea',
+      'a[href]',
+      'summary',
+    ]);
+  });
+
+  it('포커스 링 규칙은 전역에 이 둘뿐이다', () => {
+    expect(css.match(/:focus(?:-visible|-within)?(?![\w-])/g)).toEqual([
+      ':focus-visible',
+      ':focus-visible',
+    ]);
+  });
+});

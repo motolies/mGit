@@ -133,11 +133,6 @@
   min-width: 100%;
 }
 
-.blame:focus-visible {
-  outline: 2px solid var(--accent-text);
-  outline-offset: -2px;
-}
-
 .blameRow {
   display: grid;
   grid-template-columns: 300px 48px max-content;

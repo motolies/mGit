@@ -27,10 +27,6 @@
   contain: layout size;
 }
 
-.area:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
 /* 분할선: 패널 사이 이음매 한 줄. 끄는 범위는 라이브러리가 좌우로 넓혀 잡는다 */
 .separator {
   width: 1px;

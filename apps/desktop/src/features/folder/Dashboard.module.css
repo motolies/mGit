@@ -128,7 +128,7 @@
   font-weight: 600;
 }
 
-/* 키보드 포커스 (W19 ③): all: unset 이 지운 링을 다시 그린다. 줄은 안쪽 테두리 */
+/* 키보드 포커스 (W19 ③): all: unset 이 지운 링을 다시 그린다. 줄은 아래에서 배경으로 */
 .filter:focus-visible,
 .th:focus-visible {
   outline: 2px solid var(--accent);
@@ -136,9 +136,9 @@
   border-radius: 2px;
 }
 
-.row:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+/* 오류 줄의 --danger 글자와 흐린 글자가 4.5:1 을 지키는 hover 배경을 쓴다 */
+.row:focus {
+  background: var(--bg-hover);
 }
 
 .op {

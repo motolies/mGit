@@ -10,6 +10,7 @@ import {
 } from '../../components/tab-navigation';
 import { terminalPassKey } from '../../global-keys';
 import { useAppStore } from '../../store';
+import { useCodeFont } from '../../store/code-font';
 import styles from './TerminalPanel.module.css';
 
 /** 경로의 마지막 조각 */
@@ -145,6 +146,7 @@ export function TerminalPanel() {
   const open = useAppStore((st) => st.openTerminal);
   const markExited = useAppStore((st) => st.markTerminalExited);
   const clearInput = useAppStore((st) => st.clearTerminalInput);
+  const { stack: fontFamily } = useCodeFont();
   const io = useMemo<TerminalIo>(
     () => ({
       open: (cwd, cols, rows, onEvent) =>
@@ -182,6 +184,7 @@ export function TerminalPanel() {
           <TerminalView
             cwd={term.cwd}
             io={io}
+            fontFamily={fontFamily}
             passKey={(e) => terminalPassKey(e, commands.current())}
             initialInput={term.initialInput}
             onInitialInputSent={() => clearInput(term.id)}

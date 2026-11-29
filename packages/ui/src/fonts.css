@@ -1,0 +1,46 @@
+/* 내장 코드 글꼴 JetBrains Mono 2.304 (SIL OFL 1.1 — fonts/OFL.txt, THIRD-PARTY-NOTICES.md). 공식 woff2 를 고치지 않고 쓴다.
+   합자는 글꼴을 등록하는 여기서 끈다: diff 는 `=>`·`!==` 가 입력된 글자 그대로 보여야 하고, 이 글꼴에만 걸려 UI 글꼴의 문맥
+   대체에는 영향이 없다. 설치 글꼴은 apps/desktop/src/store/code-font.ts 가 같은 값으로 등록한다 */
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./fonts/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+  font-feature-settings:
+    "calt" 0,
+    "liga" 0;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./fonts/JetBrainsMono-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+  font-feature-settings:
+    "calt" 0,
+    "liga" 0;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./fonts/JetBrainsMono-Italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: block;
+  font-feature-settings:
+    "calt" 0,
+    "liga" 0;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("./fonts/JetBrainsMono-BoldItalic.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: block;
+  font-feature-settings:
+    "calt" 0,
+    "liga" 0;
+}

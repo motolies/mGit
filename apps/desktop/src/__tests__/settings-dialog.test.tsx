@@ -2,9 +2,14 @@ import type { ExternalApps } from '@mgit/ipc';
 import { S, setStringsLocale } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SettingsDialog } from '../features/app/AppDialogs';
+import { codeFontOptions, SettingsDialog } from '../features/app/AppDialogs';
 import { Root } from '../Root';
 import { useAppStore } from '../store';
+import {
+  type CodeFontPreference,
+  familyPreference,
+  saveCodeFontPreference,
+} from '../store/code-font';
 import { getEditorPreferences, setEditorPreferences } from '../store/editor-preferences';
 import type { LanguagePreference } from '../store/language';
 import { installDialogStub, removeDialogStub, tick } from './dialog-stub';
@@ -46,6 +51,9 @@ function openSettings(language: LanguagePreference, autoFetch = 5) {
   const setLanguage = vi.fn(async (pref: LanguagePreference) => {
     order.push(`language:${pref}`);
   });
+  const setCodeFont = vi.fn((pref: CodeFontPreference) => {
+    order.push(`codeFont:${pref}`);
+  });
   act(() => {
     useAppStore.setState({
       settingsOpen: true,
@@ -56,9 +64,11 @@ function openSettings(language: LanguagePreference, autoFetch = 5) {
       autoFetchSet,
       setSettingsOpen,
       setLanguage,
+      codeFontsList: async () => ['D2Coding', 'Menlo'],
+      setCodeFont,
     });
   });
-  return { order, externalAppsSet, autoFetchSet, setLanguage };
+  return { order, externalAppsSet, autoFetchSet, setLanguage, setCodeFont };
 }
 
 /** 대화상자의 자동 fetch 간격 select */
@@ -355,6 +365,70 @@ describe('설정 대화상자의 터미널 안내', () => {
     await tick();
     expect(screen.getByText(S.settings.languageRestartsTerminals)).toBeTruthy();
     act(() => useAppStore.setState({ terminals: [] }));
+  });
+});
+
+describe('설정 대화상자의 코드 글꼴', () => {
+  afterEach(() => localStorage.clear());
+  /** 코드 글꼴 select */
+  const codeFontSelect = () => screen.getByLabelText(S.settings.codeFont) as HTMLSelectElement;
+
+  it('자동 fetch 간격 뒤에 있고 내장·시스템·설치 글꼴을 보이며 처음 값은 내장 글꼴이다', async () => {
+    openSettings('ko');
+    render(<SettingsDialog />);
+    await tick();
+    const { selects } = languageSelect();
+    const select = codeFontSelect();
+    expect(selects.indexOf(select)).toBe(4);
+    expect(select.value).toBe('builtin');
+    expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
+      ['builtin', S.settings.codeFontBuiltin],
+      ['system', S.settings.codeFontSystem],
+      ['family:D2Coding', 'D2Coding'],
+      ['family:Menlo', 'Menlo'],
+    ]);
+  });
+
+  it('바꾼 때만 저장 뒤·닫기 앞에서 적용하고, 그대로 두면 적용하지 않는다', async () => {
+    const first = openSettings('ko');
+    const { unmount } = render(<SettingsDialog />);
+    await tick();
+    fireEvent.change(codeFontSelect(), { target: { value: 'family:Menlo' } });
+    submit();
+    await tick();
+    expect(first.order).toEqual(['save', 'codeFont:family:Menlo', 'open:false']);
+    unmount();
+
+    saveCodeFontPreference(familyPreference('Menlo'));
+    const second = openSettings('ko');
+    render(<SettingsDialog />);
+    await tick();
+    expect(codeFontSelect().value).toBe('family:Menlo');
+    submit();
+    await tick();
+    expect(second.setCodeFont).not.toHaveBeenCalled();
+  });
+
+  it('저장된 글꼴이 설치돼 있지 않으면 "찾을 수 없음" 으로 보이고 저장해도 바뀌지 않는다', async () => {
+    saveCodeFontPreference(familyPreference('지운 글꼴'));
+    const { setCodeFont } = openSettings('ko');
+    render(<SettingsDialog />);
+    await tick();
+    const select = codeFontSelect();
+    expect(select.value).toBe('family:지운 글꼴');
+    expect(select.selectedOptions[0]?.textContent).toBe(S.settings.codeFontMissing('지운 글꼴'));
+    submit();
+    await tick();
+    expect(setCodeFont).not.toHaveBeenCalled();
+  });
+
+  it('목록을 읽지 못해도 내장·시스템과 저장된 글꼴은 고를 수 있다', () => {
+    expect(codeFontOptions('system', []).map((o) => o.value)).toEqual(['builtin', 'system']);
+    expect(codeFontOptions(familyPreference('Menlo'), []).map((o) => o.value)).toEqual([
+      'builtin',
+      'system',
+      'family:Menlo',
+    ]);
   });
 });
 

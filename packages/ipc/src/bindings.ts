@@ -368,6 +368,13 @@ export const commands = {
 	 *  이후에 만드는 오류·일괄 작업 라벨 등부터 따른다
 	 */
 	setLanguage: (lang: string) => __TAURI_INVOKE<void>("set_language", { lang }),
+	/**  설치된 고정폭 글꼴 패밀리 (이름순). 지원하지 않는 OS 에서는 비어 있다 */
+	codeFontsList: () => __TAURI_INVOKE<string[]>("code_fonts_list"),
+	/**
+	 *  설치된 고정폭 글꼴의 얼굴 하나를 단일 글꼴 파일 내용으로 읽는다. `family` 는 `codeFontsList` 가 준 이름이어야 한다.
+	 *  그 모양이 없는 글꼴이면 빈 내용을 돌려준다 (보통 모양은 늘 있다)
+	 */
+	codeFontFace: (family: string, style: CodeFontStyle) => __TAURI_INVOKE<ArrayBuffer>("code_font_face", { family, style }),
 	/**  undo 스택 (SF-03) */
 	undoState: (session: number) => __TAURI_INVOKE<UndoState>("undo_state", { session }),
 	/**  직전 작업 되돌리기. 되돌린 항목과 건너뛴 ref (없으면 None) */
@@ -1178,6 +1185,9 @@ export type CloneTargetDto = {
 	url: string,
 	name: string,
 };
+
+/**  화면이 쓰는 네 가지 모양 */
+export type CodeFontStyle = "regular" | "bold" | "italic" | "boldItalic";
 
 /**  명령 로그 한 줄 (SF-01) */
 export type CommandLogRecord = CommandLogRecord_Serialize | CommandLogRecord_Deserialize;

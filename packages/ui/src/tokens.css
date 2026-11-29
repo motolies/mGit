@@ -1,3 +1,5 @@
+@import "./fonts.css";
+
 /* 디자인 토큰. 라이트가 기본이고 [data-theme="dark"] 에서 교체한다 (UX-05).
    다크 값은 IntelliJ IDEA 다크 테마에 맞춘 것이다(스크린샷 추정값).
    색 토큰은 두 테마에 같은 이름으로 정의하고, 크기·간격 토큰은 :root 에만 둔다.
@@ -75,7 +77,8 @@
   --font-ui:
     -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic",
     system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "D2Coding", monospace;
+  /* 코드 글꼴. 설정에서 고른 글꼴은 apps/desktop/src/store/code-font.ts 가 문서 루트에 다시 정한다 */
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
   --font-size: 13px;
   --font-size-title: 16px;
   --font-size-section: 13px;
@@ -211,6 +214,14 @@ body {
 
 * {
   box-sizing: border-box;
+}
+
+/* 클래스가 글꼴을 정하지 않은 코드 요소도 코드 글꼴을 쓴다 (없으면 WKWebView 기본 고정폭인 Courier 로 나온다).
+   요소 선택자라 클래스 규칙이 늘 이긴다. 단축키 표시(kbd)는 UI 글꼴이라 넣지 않는다 */
+pre,
+code,
+samp {
+  font-family: var(--font-mono);
 }
 
 /* @lezer/highlight classHighlighter 의 tok-* 클래스 (diff 뷰·편집기 공용) */

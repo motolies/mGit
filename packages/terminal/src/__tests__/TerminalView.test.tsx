@@ -8,12 +8,19 @@ const shared = vi.hoisted(() => ({
   fit: 0,
   resize: null as (() => void) | null,
   keyHandler: null as ((e: KeyboardEvent) => boolean) | null,
+  /** 만든 터미널들의 글꼴 (옵션 객체 그대로) */
+  terminals: [] as { fontFamily?: string }[],
 }));
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80;
     rows = 24;
+    options: { fontFamily?: string };
+    constructor(options: { fontFamily?: string }) {
+      this.options = options;
+      shared.terminals.push(options);
+    }
     /** 입력 구독을 잡아 둔다 */
     onData(cb: (data: string) => void) {
       shared.onData = cb;
@@ -58,6 +65,7 @@ const flush = () => act(() => new Promise<void>((r) => setTimeout(r, 0)));
 
 beforeEach(() => {
   shared.lines.length = 0;
+  shared.terminals.length = 0;
   shared.onData = null;
   shared.fit = 0;
   shared.resize = null;
@@ -133,6 +141,66 @@ describe('TerminalView', () => {
     await flush();
     expect(shared.fit).toBe(before);
     expect(resize).not.toHaveBeenCalled();
+  });
+
+  /** 터미널 칸의 크기를 정한다 (jsdom 은 늘 0) */
+  const sizeOf = (container: HTMLElement, size: number) => {
+    const host = container.firstElementChild as HTMLElement;
+    for (const key of ['clientWidth', 'clientHeight']) {
+      Object.defineProperty(host, key, { value: size, configurable: true });
+    }
+  };
+
+  it('글꼴을 바꾸면 열린 터미널에 그대로 적용하고 크기를 알린다 — PTY 를 다시 열거나 닫지 않는다', async () => {
+    const pty = io();
+    const { container, rerender } = render(
+      <TerminalView cwd="/r" io={pty} active fontFamily="A" />,
+    );
+    await flush();
+    sizeOf(container, 400);
+    expect(shared.terminals).toEqual([{ ...shared.terminals[0], fontFamily: 'A' }]);
+    vi.mocked(pty.resize).mockClear();
+    const fits = shared.fit;
+    const focused = document.activeElement;
+    rerender(<TerminalView cwd="/r" io={pty} active fontFamily="B" />);
+    await flush();
+    expect(shared.terminals).toHaveLength(1);
+    expect(shared.terminals[0]?.fontFamily).toBe('B');
+    expect(shared.fit).toBe(fits + 1);
+    expect(pty.resize).toHaveBeenCalledWith(7, 80, 24);
+    expect(pty.open).toHaveBeenCalledTimes(1);
+    expect(pty.close).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(focused);
+
+    // 같은 글꼴로 다시 그려도 다시 재지 않는다
+    vi.mocked(pty.resize).mockClear();
+    rerender(<TerminalView cwd="/r" io={pty} active fontFamily="B" />);
+    await flush();
+    expect(pty.resize).not.toHaveBeenCalled();
+  });
+
+  it('크기가 0 인 터미널(숨은 탭·홈 화면)은 글꼴을 미뤄 두었다가 보일 때 맞추기 전에 적용한다', async () => {
+    const pty = io();
+    // 홈 화면은 터미널을 감추지만 active 는 그대로다
+    const { container, rerender } = render(
+      <TerminalView cwd="/r" io={pty} active fontFamily="A" />,
+    );
+    await flush();
+    sizeOf(container, 0);
+    vi.mocked(pty.resize).mockClear();
+    const fits = shared.fit;
+    rerender(<TerminalView cwd="/r" io={pty} active fontFamily="B" />);
+    await flush();
+    expect(shared.terminals[0]?.fontFamily).toBe('A');
+    expect(shared.fit).toBe(fits);
+    expect(pty.resize).not.toHaveBeenCalled();
+
+    sizeOf(container, 400);
+    shared.resize?.();
+    await flush();
+    expect(shared.terminals[0]?.fontFamily).toBe('B');
+    expect(pty.resize).toHaveBeenCalledTimes(1);
+    expect(pty.open).toHaveBeenCalledTimes(1);
   });
 
   it('앱 단축키(⇧Esc)는 xterm 이 처리하지 않고 넘기며, 셸의 키(맨 Esc·Ctrl 조합·글자)는 그대로 처리한다 (W19 ③)', async () => {

@@ -6,6 +6,13 @@ import { tabNavigationIndex } from '../../components/tab-navigation';
 import { bool, raw, str } from '../../components/use-dialogs';
 import { useModal } from '../../components/use-modal';
 import { useAppStore } from '../../store';
+import {
+  type CodeFontPreference,
+  familyOf,
+  familyPreference,
+  loadCodeFontPreference,
+  parseCodeFontPreference,
+} from '../../store/code-font';
 import { getEditorPreferences, setEditorPreferences } from '../../store/editor-preferences';
 import type { LanguagePreference } from '../../store/language';
 import {
@@ -112,10 +119,31 @@ export function autoFetchOptions(saved: number): { value: string; label: string 
   }));
 }
 
-/** 설정 대화상자를 열 때 읽는 값: 외부 앱과 자동 fetch 간격(분) */
+/**
+ * 코드 글꼴 select 의 선택지: 내장·시스템 고정폭·설치된 글꼴. 저장된 글꼴이 목록에 없으면(지웠거나 목록을 읽지 못했으면) 못 찾은
+ * 글꼴로 더해 저장값이 바뀌지 않게 한다
+ */
+export function codeFontOptions(
+  saved: CodeFontPreference,
+  installed: readonly string[],
+): { value: string; label: string }[] {
+  const family = familyOf(saved);
+  return [
+    { value: 'builtin', label: S.settings.codeFontBuiltin },
+    { value: 'system', label: S.settings.codeFontSystem },
+    ...(family !== null && !installed.includes(family)
+      ? [{ value: saved, label: S.settings.codeFontMissing(family) }]
+      : []),
+    ...installed.map((name) => ({ value: familyPreference(name), label: name })),
+  ];
+}
+
+/** 설정 대화상자를 열 때 읽는 값: 외부 앱, 자동 fetch 간격(분), 저장된 코드 글꼴과 설치된 고정폭 글꼴 */
 interface SettingsValues {
   apps: ExternalApps;
   autoFetch: number;
+  codeFont: CodeFontPreference;
+  codeFonts: readonly string[];
 }
 
 /** 일반·단축키를 같은 대화상자에서 편집한다. 닫힌 뒤 도착한 조회 결과는 버린다. */
@@ -123,18 +151,23 @@ export function SettingsDialog({ actions = [] }: { actions?: readonly Action[] }
   const open = useAppStore((s) => s.settingsOpen);
   const get = useAppStore((s) => s.externalAppsGet);
   const getAutoFetch = useAppStore((s) => s.autoFetchGet);
+  const getCodeFonts = useAppStore((s) => s.codeFontsList);
   const [loaded, setLoaded] = useState<SettingsValues | null>(null);
   useEffect(() => {
     let cancelled = false;
     if (open) {
-      void Promise.all([get(), getAutoFetch()]).then(([apps, autoFetch]) => {
-        if (!cancelled) setLoaded({ apps, autoFetch });
-      });
+      void Promise.all([get(), getAutoFetch(), getCodeFonts()]).then(
+        ([apps, autoFetch, codeFonts]) => {
+          if (!cancelled) {
+            setLoaded({ apps, autoFetch, codeFont: loadCodeFontPreference(), codeFonts });
+          }
+        },
+      );
     } else setLoaded(null);
     return () => {
       cancelled = true;
     };
-  }, [open, get, getAutoFetch]);
+  }, [open, get, getAutoFetch, getCodeFonts]);
   return open && loaded ? <SettingsForm actions={actions} initial={loaded} /> : null;
 }
 
@@ -166,6 +199,7 @@ function SettingsForm({
   const [draft, setDraft] = useState(() => ({ ...overrides }));
   const save = useAppStore((s) => s.externalAppsSet);
   const saveAutoFetch = useAppStore((s) => s.autoFetchSet);
+  const setCodeFont = useAppStore((s) => s.setCodeFont);
   const initialLanguage = useAppStore((s) => s.language);
   const setLanguage = useAppStore((s) => s.setLanguage);
   const hasTerminals = useAppStore((s) => s.terminals.length > 0);
@@ -264,6 +298,13 @@ function SettingsForm({
       initial: String(initial.autoFetch),
       options: autoFetchOptions(initial.autoFetch),
     },
+    {
+      key: 'codeFont',
+      label: S.settings.codeFont,
+      type: 'select',
+      initial: initial.codeFont,
+      options: codeFontOptions(initial.codeFont, initial.codeFonts),
+    },
   ];
   const [values, setValues] = useState<Record<string, string | boolean>>(() =>
     Object.fromEntries(fields.map((field) => [field.key, field.initial ?? ''])),
@@ -302,6 +343,9 @@ function SettingsForm({
         allBlame: bool(values, 'allBlame'),
         changeMarkers: bool(values, 'changeMarkers'),
       });
+      // 글꼴은 파일을 읽어야 해서 적용을 기다리지 않는다 (읽지 못하면 알림으로 알린다)
+      const nextCodeFont = parseCodeFontPreference(str(values, 'codeFont'));
+      if (nextCodeFont !== initial.codeFont) setCodeFont(nextCodeFont);
       setOpen(false);
       const nextLanguage = languageOf(values);
       if (nextLanguage !== initialLanguage) await setLanguage(nextLanguage);

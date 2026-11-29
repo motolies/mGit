@@ -2288,6 +2288,13 @@ export const ko = {
     autoFetch: '자동 원격 정보 가져오기 간격',
     autoFetchOff: '끔',
     autoFetchMinutes: (n: number) => `${formatNumber(n)}분`,
+    // 코드 글꼴 (편집기·diff·병합·터미널). 글꼴 이름은 번역하지 않는다
+    codeFont: '코드 글꼴',
+    codeFontBuiltin: 'JetBrains Mono (내장)',
+    codeFontSystem: '시스템 고정폭 (SF Mono)',
+    codeFontMissing: (name: string) => `${name} (찾을 수 없음)`,
+    codeFontFailed: (name: string) =>
+      `글꼴 ${name} 을(를) 읽지 못해 JetBrains Mono 로 표시합니다. 설정은 그대로 둡니다.`,
     save: '저장',
   },
   external: {

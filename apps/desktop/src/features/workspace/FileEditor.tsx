@@ -36,9 +36,12 @@ import {
 } from './editor/annotations';
 import { editingAssist } from './editor/editing-assist';
 import { editorContextItems } from './editor/editor-context';
+import { refreshFontMetrics } from './editor/font-metrics';
 import { formatText } from './editor/formatter';
 import { formatterParser } from './editor/formatter-language';
 import { indentUnitFor } from './editor/indentation';
+import { replaceState, restoreScroll, type ScrollPlace } from './editor/keep-scroll';
+import { stablePhrases } from './editor/phrases';
 import styles from './FileEditor.module.css';
 import { canHighlight, type FileViewRepoTools } from './FileView';
 import { MarkdownPreview, type PreviewSource } from './markdown/MarkdownPreview';
@@ -106,13 +109,19 @@ export function headKeyOf(head: HeadState | null | undefined): string {
   }
 }
 
+/** 문서에 적어 둔 보던 자리 */
+function savedPlace(doc: EditorFile): ScrollPlace {
+  return { top: doc.scrollTop, left: doc.scrollLeft };
+}
+
 /**
  * 찾기·바꾸기 패널과 줄로 이동 패널의 CodeMirror 문구를 앱 언어로 바꾼다 (접기 문구와 같은 `EditorState.phrases` 방식).
- * 열쇠는 `@codemirror/search` 가 `state.phrase()` 로 묻는 영어 원문이고, `$` 자리에는 CodeMirror 가 수·줄 번호를 넣는다
+ * 열쇠는 `@codemirror/search` 가 `state.phrase()` 로 묻는 영어 원문이고, `$` 자리에는 CodeMirror 가 수·줄 번호를 넣는다.
+ * 같은 언어면 같은 객체를 돌려준다 (`stablePhrases`)
  */
 export function searchPhrases(): Record<string, string> {
   const p = S.fileEditor.findPanel;
-  return {
+  return stablePhrases(p, () => ({
     Find: p.find,
     Replace: p.replace,
     next: p.next,
@@ -130,7 +139,7 @@ export function searchPhrases(): Record<string, string> {
     'replaced match on line $': p.replacedOnLine,
     'Go to line': p.goToLine,
     go: p.go,
-  };
+  }));
 }
 
 /** 위 줄에 보일 들여쓰기 이름 (`탭`·`공백 2칸`) */
@@ -239,6 +248,29 @@ export function FileEditor({
   const host = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  // 숨은 동안 화면을 다시 만들어 되돌리지 못한 자리. 보일 때 한 번 되돌린다
+  const pendingScroll = useRef<ScrollPlace | null>(null);
+  /**
+   * 화면을 공유 상태에 맞춘다: 편집기 설정까지 다시 구성한 상태를 한 번에 보이고 보던 자리를 지킨다. 원문을 다시 읽은 문서는
+   * 설정이 빈 상태라, 상태를 맞추는 곳은 모두 이 함수를 써야 줄 번호·단축키·스크롤이 사라지지 않는다. 숨은 편집기는 마지막으로
+   * 보이던 자리를 적어 둔다
+   */
+  const syncState = (view: EditorView) => {
+    if (view.state === doc.state) return;
+    const { state } = doc.state.update({
+      effects: doc.controls.reconfigure(extensions(doc, getEditorPreferences().autoCloseBrackets)),
+    });
+    fileEditors.update(doc, state);
+    if (!replaceState(view, state)) pendingScroll.current ??= savedPlace(doc);
+  };
+  /** 적어 둔 자리가 있고 이제 보이면 되돌린다 */
+  const restorePending = () => {
+    const view = viewRef.current;
+    const place = pendingScroll.current;
+    if (view && place && restoreScroll(view, place)) pendingScroll.current = null;
+  };
+  const restorePendingRef = useRef(restorePending);
+  restorePendingRef.current = restorePending;
   const zoom = useEditorZoom(paneRef);
   useLayoutEffect(() => {
     void zoom.fontSize;
@@ -449,7 +481,7 @@ export function FileEditor({
   useLayoutEffect(() => {
     const view = viewRef.current;
     if (!view || !doc.annotations) return;
-    if (view.state !== doc.state) view.setState(doc.state);
+    syncState(view);
     view.dispatch({
       effects: doc.annotations.reconfigure(
         annotating
@@ -526,7 +558,10 @@ export function FileEditor({
   useLayoutEffect(() => {
     const element = body.current;
     if (!element) return;
-    const resize = () => setHorizontal(element.getBoundingClientRect().width >= 800);
+    const resize = () => {
+      setHorizontal(element.getBoundingClientRect().width >= 800);
+      restorePendingRef.current();
+    };
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(element);
@@ -539,6 +574,7 @@ export function FileEditor({
       view.scrollDOM.scrollTop = doc.scrollTop;
       view.scrollDOM.scrollLeft = doc.scrollLeft;
     }
+    restorePendingRef.current();
     view?.requestMeasure();
   }, [doc, mode, horizontal, ratio]);
   const highlighting = canHighlight(doc.state.doc.lines, doc.state.doc.length);
@@ -560,10 +596,13 @@ export function FileEditor({
     view.dispatch({
       effects: doc.controls.reconfigure(extensions(doc, getEditorPreferences().autoCloseBrackets)),
     });
-    view.scrollDOM.scrollTop = doc.scrollTop;
-    view.scrollDOM.scrollLeft = doc.scrollLeft;
+    // 다시 연 문서는 보던 자리로 (처음 여는 문서는 맨 위라 되돌릴 것이 없다)
+    const place = savedPlace(doc);
+    pendingScroll.current = place.top > 0 || place.left > 0 ? place : null;
+    restorePendingRef.current();
     return () => {
-      if (!host.current?.hidden) {
+      // 숨은 편집기(미리보기·최대화한 도구 창)의 스크롤은 0 으로 읽히므로 마지막으로 보이던 자리를 둔다
+      if (view.scrollDOM.clientHeight > 0) {
         doc.scrollTop = view.scrollDOM.scrollTop;
         doc.scrollLeft = view.scrollDOM.scrollLeft;
       }
@@ -575,14 +614,7 @@ export function FileEditor({
   // 다른 화면에서 같은 파일을 편집하거나 원문을 다시 읽으면 공유 상태로 맞춘다.
   useLayoutEffect(() => {
     const view = viewRef.current;
-    if (view && view.state !== doc.state) {
-      view.setState(doc.state);
-      view.dispatch({
-        effects: doc.controls.reconfigure(
-          extensions(doc, getEditorPreferences().autoCloseBrackets),
-        ),
-      });
-    }
+    if (view) syncState(view);
     const focus = doc.revealFocus;
     const ownsReveal = !focus || (source?.session === focus.session && source.path === focus.path);
     if (view && focus && ownsReveal && markdown && mode === 'preview') {
@@ -591,6 +623,8 @@ export function FileEditor({
     }
     if (view && ownsReveal && !host.current?.closest('[hidden], [inert]')) {
       if (doc.revealPosition !== undefined) {
+        // 보여 달라는 위치가 있으면 되돌릴 자리보다 먼저다
+        pendingScroll.current = null;
         view.dispatch({ effects: EditorView.scrollIntoView(doc.revealPosition, { y: 'center' }) });
         delete doc.revealPosition;
       }
@@ -600,6 +634,26 @@ export function FileEditor({
       }
     }
   });
+
+  // 코드 글꼴이 바뀌면 다시 잰다. 조합·구조 변경 중이면 끝난 뒤, 숨은 편집기는 보일 때 한다 (위 효과가 상태를 맞춘 다음이라야
+  // 옛 상태로 다시 만들지 않는다)
+  const measuredFont = useRef(zoom.fontKey);
+  useLayoutEffect(() => {
+    const element = host.current;
+    if (measuredFont.current === zoom.fontKey || !element) return;
+    if (doc.composing || doc.mutationLocked) return;
+    const refresh = () => {
+      if (!viewRef.current || !refreshFontMetrics(viewRef.current)) return false;
+      measuredFont.current = zoom.fontKey;
+      return true;
+    };
+    if (refresh()) return;
+    const observer = new ResizeObserver(() => {
+      if (refresh()) observer.disconnect();
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [doc, zoom.fontKey, doc.composing, doc.mutationLocked]);
 
   useEffect(() => {
     const view = viewRef.current;

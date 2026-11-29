@@ -32,6 +32,7 @@ export type {
   CloneBatchRequest,
   CloneRequest,
   CloneTargetDto as CloneTarget,
+  CodeFontStyle,
   CommandLogRecord,
   CommandOutputDto as CommandOutput,
   CommandRunDto as CommandRun,

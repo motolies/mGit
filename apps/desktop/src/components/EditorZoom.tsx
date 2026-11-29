@@ -1,12 +1,14 @@
 import { Button, S, ToolGroup } from '@mgit/ui';
 import { type CSSProperties, type RefObject, useEffect } from 'react';
 import { commandTarget, registerCommand } from '../command-registry';
+import { useCodeFont } from '../store/code-font';
 import { changeEditorZoom, useEditorPreferences } from '../store/editor-preferences';
 import { useCommandTitle } from './use-command-shortcut';
 
-/** 활성 본문에만 배율 명령을 연결하고 일반 입력란의 키는 보호한다. */
+/** 활성 본문에만 배율 명령을 연결하고 일반 입력란의 키는 보호한다. `fontKey` 는 코드 글꼴이 바뀔 때마다 달라진다. */
 export function useEditorZoom(ref: RefObject<HTMLElement | null>) {
   const { zoomPercent } = useEditorPreferences();
+  const { revision: fontKey } = useCodeFont();
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -21,7 +23,7 @@ export function useEditorZoom(ref: RefObject<HTMLElement | null>) {
         cleanup();
       });
   });
-  return { zoomPercent, fontSize: (12 * zoomPercent) / 100 };
+  return { zoomPercent, fontSize: (12 * zoomPercent) / 100, fontKey };
 }
 
 /** 배율 % 단추: 숫자 폭을 고정해 배율이 바뀌어도 옆 묶음이 밀리지 않는다 */

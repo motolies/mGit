@@ -18,6 +18,7 @@ import type {
   CheckoutTarget,
   CloneBatchRequest,
   CloneRequest,
+  CodeFontStyle,
   CommandLogRecord,
   CommandRun,
   CommitDetail,
@@ -496,6 +497,15 @@ export interface IpcClient {
    * 다시 걸린다(타이머도 처음부터). 범위를 벗어나면 `internal` 오류다
    */
   autoFetchSet(minutes: number): Promise<void>;
+
+  // 코드 글꼴
+  /** 설치된 고정폭 글꼴 이름 (이름순). 지원하지 않는 OS 에서는 비어 있다 */
+  codeFontsList(): Promise<string[]>;
+  /**
+   * 설치된 글꼴의 얼굴 하나를 단일 글꼴 파일 내용으로 읽는다. `family` 는 `codeFontsList` 가 준 이름이어야 하고, 그 모양이 없는
+   * 글꼴이면 빈 내용이다 (보통 모양은 늘 있다)
+   */
+  codeFontFace(family: string, style: CodeFontStyle): Promise<ArrayBuffer>;
 
   // 화면 언어 (다국어 L3)
   /** OS 의 화면 언어 (BCP 47 태그, 예: `ko-KR`). 읽지 못하면 null */
@@ -1027,6 +1037,14 @@ async function call<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * raw 응답을 `ArrayBuffer` 로 맞춘다. tauri 는 커스텀 프로토콜을 못 쓰면 postMessage 로 내려가는데, 그때 macOS 에서는 바이트가
+ * 숫자 배열로 온다
+ */
+function rawBytes(body: ArrayBuffer | readonly number[]): ArrayBuffer {
+  return body instanceof ArrayBuffer ? body : Uint8Array.from(body).buffer;
+}
+
 /** `null` 을 돌려주는 커맨드를 `void` 로 감싼다 */
 function voidCall(fn: () => Promise<unknown>): Promise<void> {
   return call(async () => {
@@ -1243,6 +1261,9 @@ export function createTauriClient(): IpcClient {
     openExternal: (kind, path) => voidCall(() => commands.openExternal(kind, path)),
     autoFetchGet: () => call(() => commands.autoFetchGet()),
     autoFetchSet: (minutes) => voidCall(() => commands.autoFetchSet(minutes)),
+    codeFontsList: () => call(() => commands.codeFontsList()),
+    codeFontFace: (family, style) =>
+      call(async () => rawBytes(await commands.codeFontFace(family, style))),
     systemLocale: () => call(() => commands.systemLocale()),
     setLanguage: (lang) => voidCall(() => commands.setLanguage(lang)),
     undoState: (session) => call(() => commands.undoState(session)),

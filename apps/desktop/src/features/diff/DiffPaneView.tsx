@@ -392,6 +392,7 @@ export function DiffPaneView({
       <div className={styles.body}>
         <DiffView
           fontSize={zoom.fontSize}
+          fontKey={zoom.fontKey}
           onNavigationReady={onNavigationReady}
           arrival={arrival}
           diff={diff}

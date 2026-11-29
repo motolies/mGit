@@ -22,7 +22,10 @@ export async function bootstrap(): Promise<void> {
 
   // 저장된 선호 → (system 이면 OS 로캘, 최대 1초·실패면 영어) → 문구·포맷·<html lang> 적용 → Rust 에 알림.
   // 언어를 알리기 전에 코어를 부르면 그 응답의 문구(.gitignore 템플릿 라벨 등)가 기본 언어로 오므로 bootstrap 보다 먼저 한다
-  await useAppStore.getState().initLanguage();
+  // 코드 글꼴은 함께 읽기 시작하고 첫 렌더 전에 기다린다 (편집기·터미널이 처음부터 맞는 글자 폭을 잰다, 최대 1초)
+  const language = useAppStore.getState().initLanguage();
+  const codeFont = useAppStore.getState().initCodeFont(language);
+  await language;
 
   window.addEventListener('mgit-settings-error', (event) => {
     const error = (event as CustomEvent<unknown>).detail;
@@ -98,6 +101,7 @@ export async function bootstrap(): Promise<void> {
     );
   }
 
+  await codeFont;
   createRoot(container).render(
     <StrictMode>
       <Root />

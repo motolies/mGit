@@ -37,9 +37,11 @@
   color: var(--danger);
 }
 
+/* 단축키 표시는 <kbd> 라 글꼴을 정하지 않으면 브라우저 기본 고정폭으로 나온다 */
 .chevron {
   margin-left: auto;
   color: var(--fg-muted);
+  font-family: var(--font-ui);
 }
 
 .separator {

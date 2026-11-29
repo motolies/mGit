@@ -28,6 +28,18 @@ import {
 } from '@mgit/ipc';
 import { getLocale, type Locale, S } from '@mgit/ui';
 import { create, type StoreApi } from 'zustand';
+import { isNativeRuntime } from '../runtime';
+import {
+  applyCodeFont,
+  CODE_FONT_TIMEOUT_MS,
+  type CodeFontPreference,
+  type CodeFontResult,
+  familyOf,
+  loadCodeFontPreference,
+  type ReadCodeFontFace,
+  saveCodeFontPreference,
+  startCodeFont,
+} from './code-font';
 import { commitRevealStep, EMPTY_COMMIT_REVEAL } from './commit-reveal';
 import {
   existingFiles,
@@ -489,6 +501,12 @@ export interface AppStore {
   /** 자동 fetch 간격을 저장하고 곧바로 적용한다 (저장소 탭·폴더 탭 공용). 실패하면 사유를 `lastError` 에 둔다 */
   /** 저장 실패는 lastError에 기록하고 호출자에게 거부로 전달한다. */
   autoFetchSet(minutes: number): Promise<void>;
+  /** 설치된 고정폭 글꼴 이름. 읽지 못하거나 1초를 넘기면 빈 목록 (설정 대화상자가 막히지 않게) */
+  codeFontsList(): Promise<string[]>;
+  /** 코드 글꼴을 저장하고 적용을 시작한다 (기다리지 않는다). 글꼴을 읽지 못하면 내장 글꼴로 보이고 알린다 */
+  setCodeFont(pref: CodeFontPreference): void;
+  /** 시작할 때 저장된 코드 글꼴을 적용한다. 첫 렌더가 기다릴 시간(최대 1초)만 기다리고, 실패 알림은 `language` 뒤에 낸다 */
+  initCodeFont(language: Promise<void>): Promise<void>;
 
   /** 시작 시 git 버전을 읽고 테마를 적용하고, 탭을 복원하고, 시작 인자·앱 이벤트를 처리한다 */
   bootstrap(): Promise<void>;
@@ -1565,6 +1583,18 @@ export function createAppStore(deps: AppStoreDeps) {
       set({ language: pref, uiLocale: locale });
     };
 
+    /** 설치된 글꼴을 읽는 길. 셸이 없는 화면(dev:web·테스트)에는 없다 */
+    const codeFontReader = (): ReadCodeFontFace | null =>
+      isNativeRuntime() ? (family, style) => deps.client.codeFontFace(family, style) : null;
+
+    /** 설치된 글꼴을 읽지 못해 내장 글꼴로 보이면 알린다 */
+    const noticeCodeFont = (pref: CodeFontPreference, result: CodeFontResult) => {
+      const family = familyOf(pref);
+      if (result === 'failed' && family !== null) {
+        get().notice({ kind: 'error', title: S.settings.codeFontFailed(family) });
+      }
+    };
+
     // 일괄 사전 검증을 끝낸 탭만 기존 닫기 본체의 중복 확인을 건너뛴다.
     const approvedCloseIds = new Set<SessionId>();
     let closeFinishing = false;
@@ -2076,6 +2106,32 @@ export function createAppStore(deps: AppStoreDeps) {
           set({ lastError: describeError(e) });
           throw e;
         }
+      },
+
+      async codeFontsList() {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<string[]>((resolve) => {
+          timer = setTimeout(() => resolve([]), CODE_FONT_TIMEOUT_MS);
+        });
+        try {
+          return await Promise.race([deps.client.codeFontsList(), timeout]);
+        } catch {
+          return [];
+        } finally {
+          clearTimeout(timer);
+        }
+      },
+
+      setCodeFont(pref) {
+        saveCodeFontPreference(pref);
+        void applyCodeFont(pref, codeFontReader()).then((result) => noticeCodeFont(pref, result));
+      },
+
+      async initCodeFont(language) {
+        const pref = loadCodeFontPreference();
+        const { ready, result } = startCodeFont(codeFontReader());
+        void Promise.all([result, language]).then(([r]) => noticeCodeFont(pref, r));
+        await ready;
       },
 
       async bootstrap() {

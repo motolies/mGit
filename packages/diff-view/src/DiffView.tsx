@@ -93,6 +93,8 @@ export interface DiffArrival {
 export interface DiffViewProps {
   /** 코드 글자 크기. 생략하면 기존 12px을 유지한다. */
   fontSize?: number;
+  /** 코드 글꼴이 바뀔 때마다 달라지는 값. 바뀌면 줄 높이를 다시 잰다 */
+  fontKey?: number;
   arrival?: DiffArrival;
   /** 앱의 유효 키맵에 구간 이동을 연결한다. 반환한 함수는 뷰 변경·해제 때 정리한다 */
   onNavigationReady?: (
@@ -220,6 +222,7 @@ function renderPieces(pieces: Piece[]) {
  */
 export function DiffView({
   fontSize = 12,
+  fontKey = 0,
   diff,
   document,
   fullFile = true,
@@ -407,13 +410,14 @@ export function DiffView({
   const onDiscardRow = useCallback((ref: LineRef) => discardRef.current(ref), []);
 
   /**
-   * 글자 크기·줄바꿈·분할 폭·탭 폭·보기 모드가 바뀌면 잰 높이를 버리고 다시 잰다. 줄바꿈이 켜져 있으면 본문 폭이 바뀔 때도 버린다
+   * 글자 크기·글꼴·줄바꿈·분할 폭·탭 폭·보기 모드가 바뀌면 잰 높이를 버리고 다시 잰다. 줄바꿈이 켜져 있으면 본문 폭이 바뀔 때도 버린다
    * (화면 밖 행의 옛 높이가 남지 않게). 줄바꿈이 꺼져 있으면 폭으로 높이가 바뀌는 행은 hunk 머리 줄뿐이고 그 행은 제 관찰자가
    * 다시 잰다 — 본문 크기가 바뀔 때마다(처음 그린 직후 포함) 잰 높이를 모두 버려 머리 줄이 어림값으로 돌아가고 뒤 행이 모두
    * 자리를 옮기던 것을 하지 않는다 (H)
    */
   useEffect(() => {
     void fontSize;
+    void fontKey;
     void splitRatio;
     void tabWidth;
     void mode;
@@ -437,7 +441,7 @@ export function DiffView({
     const observer = new ResizeObserver(remeasure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [fontSize, wrap, splitRatio, tabWidth, mode, virtualizer]);
+  }, [fontSize, fontKey, wrap, splitRatio, tabWidth, mode, virtualizer]);
 
   /**
    * 공통 세로 뷰포트 안의 코드만 이동해 거터와 중앙 경계를 고정한다. 아래 막대의 scroll 이벤트(프레임에 한 번)가 부른다.

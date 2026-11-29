@@ -4,6 +4,7 @@ import { EditorState, type Extension, Prec } from '@codemirror/state';
 import { crosshairCursor, EditorView, keymap, rectangularSelection } from '@codemirror/view';
 import { S } from '@mgit/ui';
 import { EDITOR_TAB_SIZE } from './indentation';
+import { stablePhrases } from './phrases';
 
 export interface EditingAssistOptions {
   /** 괄호·따옴표 자동 닫기 (설정, 기본 켜짐) */
@@ -30,17 +31,18 @@ const assistTheme = EditorView.theme({
   },
 });
 
-/** 접기 여백·접힌 자리의 CodeMirror 문구를 앱 언어로 바꾼다. */
+/** 접기 여백·접힌 자리의 CodeMirror 문구를 앱 언어로 바꾼다. 같은 언어면 같은 객체다 (`stablePhrases`) */
 function foldPhrases(): Record<string, string> {
-  return {
-    'Fold line': S.fileEditor.foldLine,
-    'Unfold line': S.fileEditor.unfoldLine,
-    'folded code': S.fileEditor.foldedCode,
-    unfold: S.fileEditor.unfoldLine,
-    'Folded lines': S.fileEditor.foldedLines,
-    'Unfolded lines': S.fileEditor.unfoldedLines,
-    to: S.fileEditor.foldRangeTo,
-  };
+  const t = S.fileEditor;
+  return stablePhrases(t, () => ({
+    'Fold line': t.foldLine,
+    'Unfold line': t.unfoldLine,
+    'folded code': t.foldedCode,
+    unfold: t.unfoldLine,
+    'Folded lines': t.foldedLines,
+    'Unfolded lines': t.unfoldedLines,
+    to: t.foldRangeTo,
+  }));
 }
 
 /**

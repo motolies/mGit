@@ -269,7 +269,19 @@ function sha256(file) {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
-/** 최종 앱의 버전·아키텍처·서명과 내장 leaf 인증서를 검증한다. */
+/** 앱에 함께 싣는 라이선스·고지 파일 (tauri.conf.json 의 bundle.resources 와 같다) */
+const NOTICES = ['LICENSE', 'THIRD-PARTY-NOTICES.md'];
+
+/** 배포하는 사본마다 고지가 있어야 하는 구성 요소(내장 글꼴 OFL 등)가 있어, 앱 안의 고지가 저장소 원본과 같은지 확인한다. */
+function verifyNotices(app, root) {
+  for (const name of NOTICES) {
+    const bundled = path.join(app, 'Contents/Resources', name);
+    if (!fs.existsSync(bundled) || sha256(bundled) !== sha256(path.join(root, name)))
+      throw new Error(`Bundled ${name} is missing or differs from the repository.`);
+  }
+}
+
+/** 최종 앱의 버전·아키텍처·고지·서명과 내장 leaf 인증서를 검증한다. */
 export function verifyApp(run, app, expected, scratch) {
   const plist = path.join(app, 'Contents/Info.plist');
   const get = (key) => run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist]);
@@ -285,6 +297,7 @@ export function verifyApp(run, app, expected, scratch) {
   const binary = path.join(app, 'Contents/MacOS', executable);
   if (run('/usr/bin/lipo', ['-archs', binary]).trim() !== 'arm64')
     throw new Error('Release must contain only arm64.');
+  verifyNotices(app, expected.root);
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
   const prefix = path.join(fs.mkdtempSync(path.join(scratch, 'certificate-')), 'leaf-');
   run('/usr/bin/codesign', ['--display', `--extract-certificates=${prefix}`, app]);
@@ -393,8 +406,9 @@ function packageMacos(ctx, info) {
     const scratch = fs.mkdtempSync(path.join(root, 'target/release-verify-'));
     let appInfo;
     try {
-      appInfo = verifyApp(run, app, info, scratch);
-      verifyDmg(run, path.join(stage, dmgName), info, scratch, appInfo);
+      const expected = { ...info, root };
+      appInfo = verifyApp(run, app, expected, scratch);
+      verifyDmg(run, path.join(stage, dmgName), expected, scratch, appInfo);
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }

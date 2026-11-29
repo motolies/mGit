@@ -217,6 +217,8 @@ export function createNullClient(): IpcClient {
     openExternal: async () => {},
     autoFetchGet: async () => 5,
     autoFetchSet: async () => {},
+    codeFontsList: async () => [],
+    codeFontFace: async () => new ArrayBuffer(0),
     systemLocale: async () => null,
     setLanguage: async () => {},
     undoState: async () => ({ entries: [], redoCount: 0 }),

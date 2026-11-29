@@ -147,6 +147,29 @@ describe('줄 높이 (H)', () => {
     expect(rule('.scroller[data-wrap="false"] .code')).toContain('white-space: pre;');
   });
 
+  it('글자 크기가 같아도 코드 글꼴(fontKey)이 바뀌면 줄바꿈된 행을 다시 잰다', async () => {
+    recordObserved();
+    size.hunkHeight = 24;
+    size.rowHeight = 20;
+    const props = {
+      path: 'a.txt',
+      mode: 'unified',
+      fullFile: false,
+      initialHeight: 600,
+      wrap: true,
+    } as const;
+    const view = render(<DiffView {...props} diff={small()} fontKey={1} />);
+    await settle();
+    const grid = scroller();
+    const before = startOf(grid, 3);
+    // 넓은 글꼴로 바뀌어 줄이 두 줄로 접혔다
+    size.rowHeight = 40;
+    view.rerender(<DiffView {...props} diff={small()} fontKey={2} />);
+    await settle();
+    expect(scroller()).toBe(grid);
+    expect(startOf(grid, 3)).toBe(before + 40);
+  });
+
   it('구간 머리 줄과 "개행 없음" 표시는 한 줄일 때 높이가 --diff-line-height 와 같다 (L-2 — 엔진의 글꼴 메트릭에 맡기지 않는다)', () => {
     const css = diffCss;
     const rule = (selector: string) => {

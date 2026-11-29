@@ -65,6 +65,8 @@ function fixture() {
     'apps/desktop/src-tauri/Cargo.toml',
     'apps/desktop/src-tauri/tauri.conf.json',
     'bench/mgit-bench/Cargo.toml',
+    'LICENSE',
+    'THIRD-PARTY-NOTICES.md',
   ];
   for (const name of fs.readdirSync(path.join(ROOT, 'crates')))
     files.push(`crates/${name}/Cargo.toml`);
@@ -120,6 +122,15 @@ function runner(root, overrides = {}) {
       fs.writeFileSync(path.join(app, 'Contents/Info.plist'), 'fixture plist');
       fs.writeFileSync(path.join(app, 'Contents/MacOS/mgit-desktop'), 'fixture arm64 binary');
       fs.writeFileSync(path.join(app, 'Contents/Resources/data'), 'resource');
+      // 실제 번들처럼 설정의 resources 맵을 따라 복사한다
+      const conf = path.join(root, 'apps/desktop/src-tauri/tauri.conf.json');
+      const { resources } = JSON.parse(fs.readFileSync(conf, 'utf8')).bundle;
+      for (const [source, name] of Object.entries(resources))
+        fs.copyFileSync(
+          path.resolve(path.dirname(conf), source),
+          path.join(app, 'Contents/Resources', name),
+        );
+      overrides.bundle?.(app);
       fs.symlinkSync('Resources/data', path.join(app, 'Contents/data'));
       fs.mkdirSync(path.join(bundle, 'dmg'));
       const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
@@ -164,6 +175,7 @@ function runner(root, overrides = {}) {
             path.join(mount, 'mGit.app/Contents/MacOS/mgit-desktop'),
             overrides.dmgBinary,
           );
+        overrides.dmg?.(path.join(mount, 'mGit.app'));
       }
       if (args[0] === 'detach') {
         fs.rmSync(path.join(args[1], 'mGit.app'), { recursive: true });
@@ -369,6 +381,27 @@ for (const [name, overrides, expected] of [
   });
 
 // 같은 버전 준비는 버전과 무관한 JSON 배치를 바꾸지 않는다.
+test('packaging requires the license and notices inside both the app and the DMG', () => {
+  const resource = (app, name) => path.join(app, 'Contents/Resources', name);
+  const cases = [
+    ['LICENSE', { bundle: (app) => fs.unlinkSync(resource(app, 'LICENSE')) }],
+    [
+      'THIRD-PARTY-NOTICES.md',
+      { bundle: (app) => fs.writeFileSync(resource(app, 'THIRD-PARTY-NOTICES.md'), 'old') },
+    ],
+    ['LICENSE', { dmg: (app) => fs.unlinkSync(resource(app, 'LICENSE')) }],
+  ];
+  for (const [name, overrides] of cases) {
+    const root = fixture();
+    main(['tag'], context(root));
+    assert.throws(
+      () => main(['macos'], context(root, overrides)),
+      new RegExp(`Bundled ${name.replace('.', '\\.')} is missing or differs`),
+    );
+    assert.equal(fs.existsSync(path.join(root, 'release/v1.2.3')), false);
+  }
+});
+
 test('same version preserves all manifest formatting', () => {
   for (const [file, content] of versionUpdates(
     ROOT,

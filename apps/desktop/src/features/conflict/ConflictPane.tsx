@@ -233,6 +233,7 @@ function ConflictPaneBody({
           asking ? null : (
             <MergeEditor
               fontSize={zoom.fontSize}
+              fontKey={zoom.fontKey}
               key={`${path}:${useWorktree ? 'wt' : 'doc'}:${editorEpoch}`}
               path={path ?? ''}
               doc={doc}

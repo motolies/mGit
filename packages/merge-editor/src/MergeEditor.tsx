@@ -36,6 +36,8 @@ export interface MergeSaveOptions {
 export interface MergeEditorProps {
   /** 코드 글자 크기는 문서 상태와 독립적으로 변경한다. */
   fontSize?: number;
+  /** 코드 글꼴이 바뀔 때마다 달라지는 값. 바뀌면 레이아웃을 다시 잰다 */
+  fontKey?: number;
   path: string;
   doc: ConflictDoc;
   labels: SideLabels;
@@ -80,6 +82,7 @@ function Pane({
 /** 3-way 병합 편집기 (CF-06~10·13): ours·base·theirs 읽기 전용 + 결과 편집. 블록 정렬 스크롤 동기 */
 export function MergeEditor({
   fontSize = 12,
+  fontKey = 0,
   path,
   doc,
   labels,
@@ -360,11 +363,12 @@ export function MergeEditor({
     };
   }, [editorDoc, labels, path, initialText, sides, save]);
 
-  // 배율 변경은 기존 뷰와 실행 취소 기록을 유지하고 레이아웃만 다시 측정한다.
+  // 배율·글꼴 변경은 기존 뷰와 실행 취소 기록을 유지하고 레이아웃만 다시 측정한다.
   useEffect(() => {
     void fontSize;
+    void fontKey;
     for (const view of Object.values(views.current)) view.requestMeasure();
-  }, [fontSize]);
+  }, [fontSize, fontKey]);
 
   /** 자동 결합 제안을 미해결 블록에 적용 (CF-15) */
   const applyAuto = () => {

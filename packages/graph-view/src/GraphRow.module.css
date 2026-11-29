@@ -80,8 +80,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 칸 폭(60px)은 내장 글꼴에 맞췄다. 설정에서 고른 더 넓은 글꼴은 말줄임하지 않고 오른쪽 여백까지 쓴다 */
 .hash {
   font-family: var(--font-mono);
+  overflow: visible;
 }
 
 .skeleton,

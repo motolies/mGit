@@ -11,6 +11,7 @@ mod commands_branch_delete;
 mod commands_changes;
 mod commands_conflict;
 mod commands_folder;
+mod commands_fonts;
 mod commands_fs;
 mod commands_fs_operations;
 mod commands_group;
@@ -38,8 +39,10 @@ mod error;
 mod events;
 #[cfg(test)]
 mod export;
+mod font_face_file;
 mod messages;
 mod native_files;
+mod native_fonts;
 mod pty;
 mod runtime_profile;
 mod state;
@@ -196,6 +199,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands_app::open_external,
             commands_app::system_locale,
             commands_app::set_language,
+            commands_fonts::code_fonts_list,
+            commands_fonts::code_font_face,
             commands_safety::undo_state,
             commands_safety::undo,
             commands_safety::redo,

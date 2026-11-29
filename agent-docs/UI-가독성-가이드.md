@@ -79,7 +79,7 @@
 | 파일 내용   | `LINE_H`: 20px                  | [FileView.tsx](../apps/desktop/src/features/workspace/FileView.tsx)의 행 높이·위치 계산           |
 | Diff        | 행 추정 높이: 20px              | [DiffView.tsx](../packages/diff-view/src/DiffView.tsx)의 가상화와 실제 행 스타일                  |
 
-이 값은 가독성 개선을 이유로 일괄 확대하지 않습니다. 별도 밀도 변경 작업에서는 CSS와 가상화 계산을 함께 수정하고 스크롤 복원·키보드 탐색을 검증합니다. 병합 편집기와 터미널의 글꼴·행간 역시 독립 설정이므로 전역 CSS로 확대하지 않습니다.
+이 값은 가독성 개선을 이유로 일괄 확대하지 않습니다. 별도 밀도 변경 작업에서는 CSS와 가상화 계산을 함께 수정하고 스크롤 복원·키보드 탐색을 검증합니다. 병합 편집기와 터미널의 글자 크기·행간 역시 독립 설정이므로 전역 CSS로 확대하지 않습니다. 코드 글꼴의 종류는 [code-font.ts](../apps/desktop/src/store/code-font.ts)가 정하고, 글자 폭을 재는 화면(편집기·diff·병합·터미널)은 `useCodeFont`로 바뀐 때를 알아 다시 잽니다.
 
 ### 대화상자와 좁은 화면
 

@@ -145,6 +145,12 @@ export const enTools: Pick<
     autoFetch: 'Auto fetch interval',
     autoFetchOff: 'Off',
     autoFetchMinutes: (n: number) => `${formatNumber(n)} ${plural(n, 'minute', 'minutes')}`,
+    codeFont: 'Code font',
+    codeFontBuiltin: 'JetBrains Mono (built-in)',
+    codeFontSystem: 'System monospace (SF Mono)',
+    codeFontMissing: (name: string) => `${name} (not found)`,
+    codeFontFailed: (name: string) =>
+      `Could not read the font ${name}. Showing JetBrains Mono instead; your setting is kept`,
     save: 'Save',
   },
   external: {

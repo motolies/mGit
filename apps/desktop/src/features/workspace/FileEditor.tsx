@@ -41,6 +41,7 @@ import { formatText } from './editor/formatter';
 import { formatterParser } from './editor/formatter-language';
 import { indentUnitFor } from './editor/indentation';
 import { replaceState, restoreScroll, type ScrollPlace } from './editor/keep-scroll';
+import { panelTheme } from './editor/panel-theme';
 import { stablePhrases } from './editor/phrases';
 import styles from './FileEditor.module.css';
 import { canHighlight, type FileViewRepoTools } from './FileView';
@@ -69,16 +70,6 @@ const theme = EditorView.theme({
   '.cm-selectionBackground': { backgroundColor: 'var(--bg-selected-inactive)' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
     backgroundColor: 'var(--bg-selected)',
-  },
-  '.cm-panels': {
-    color: 'var(--fg)',
-    backgroundColor: 'var(--bg-panel)',
-    fontFamily: 'var(--font-ui)',
-  },
-  '.cm-textfield, .cm-button': {
-    color: 'var(--fg)',
-    background: 'var(--bg)',
-    border: '1px solid var(--border)',
   },
   '.cm-searchMatch': { backgroundColor: 'color-mix(in srgb, var(--accent) 30%, transparent)' },
 });
@@ -155,6 +146,7 @@ function extensions(doc: EditorFile, autoCloseBrackets: boolean): Extension {
   const readOnly = doc.mutationLocked === true;
   return [
     theme,
+    panelTheme,
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),
     lineNumbers(),

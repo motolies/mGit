@@ -470,6 +470,11 @@ export interface SessionState {
   search: SearchState;
   /** 그래프가 스크롤해야 할 행 (소비하면 null) */
   scrollToRow: number | null;
+  /**
+   * 로그가 맨 위를 따라가는 중인지. 커밋하면 켜져 새 커밋을 보이고, 사용자가 맨 위를 벗어나거나(`endFollowTop`) 질의를
+   * 바꾸면 꺼진다. 커밋 응답과 그래프 재로드(여러 번일 수 있다)의 순서는 정해져 있지 않아 재로드로는 끄지 않는다
+   */
+  followTop: boolean;
   /** 로드가 끝나면 이동할 커밋 */
   pendingJump: string | null;
   pendingHint: PendingHint | null;
@@ -634,6 +639,8 @@ export interface SessionState {
   loadFullDiff(): Promise<void>;
   clearActionError(): void;
   consumeScroll(): void;
+  /** 로그가 맨 위를 벗어났다 (`followTop` 을 끈다) */
+  endFollowTop(): void;
   jumpToCommit(
     oid: string,
     signal?: AbortSignal,
@@ -1807,6 +1814,7 @@ export function createSessionStore(
       containing: null,
       search: EMPTY_SEARCH,
       scrollToRow: null,
+      followTop: false,
       pendingJump: null,
       pendingHint: null,
       busy: false,
@@ -2320,6 +2328,13 @@ export function createSessionStore(
         set({ scrollToRow: null });
       },
 
+      endFollowTop() {
+        // 스크롤 이벤트마다 불릴 수 있으므로 바뀔 때만 알린다
+        if (get().followTop) {
+          set({ followTop: false });
+        }
+      },
+
       jumpToCommitWhenLoaded(oid) {
         if (get().loadState === 'complete') {
           void get().jumpToCommit(oid);
@@ -2488,6 +2503,7 @@ export function createSessionStore(
             commitAmend: false,
             lastCommitHash: hash,
             secretHits: null,
+            followTop: true,
           });
           return true;
         } catch (e) {
@@ -2611,6 +2627,8 @@ export function createSessionStore(
 
       async setGraphQuery(query) {
         const seq = ++querySeq;
+        // 질의를 바꾸면 보던 커밋을 따라간다 (LG-10). 재로드가 응답보다 먼저 올 수 있어 요청할 때 끈다
+        get().endFollowTop();
         // 잘못된 정규식은 `run` 의 알림(`actionError`)이 아니라 필터 바의 안내로: 표식으로 돌려받는다
         const result = await run(async (): Promise<{ invalid: string | null }> => {
           try {

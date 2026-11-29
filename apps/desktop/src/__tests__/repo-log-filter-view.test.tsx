@@ -375,6 +375,18 @@ describe('본문 상태 (LG-11, W26)', () => {
   });
 });
 
+describe('커밋 뒤 맨 위 따라가기', () => {
+  it('세션의 값을 뷰에 넘기고, 뷰가 끝을 알리면 꺼진다', async () => {
+    const { st, set } = await mountRepo();
+    expect(views.last?.followTop).toBe(false);
+    act(() => set({ followTop: true }));
+    expect(views.last?.followTop).toBe(true);
+    act(() => views.last?.onFollowTopEnd?.());
+    expect(st().followTop).toBe(false);
+    expect(views.last?.followTop).toBe(false);
+  });
+});
+
 describe('목록 모드의 다시 마운트 (W26)', () => {
   /** 로그 뷰에 그린 행을 알린다 */
   const rendered = (lanes: number[]) =>

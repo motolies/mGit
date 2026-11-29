@@ -366,6 +366,11 @@ export interface TimelineState {
    * 바뀌면 맨 위로 스크롤한다 (있으면 뷰가 스스로 그 커밋으로 간다, LG-10)
    */
   scrollReset: number;
+  /**
+   * 로그가 맨 위를 따라가는 중인지. 일괄 커밋에서 하나라도 커밋되면 켜져 새 커밋을 보이고, 사용자가 맨 위를 벗어나거나
+   * (`endTimelineFollowTop`) 질의·범위를 바꾸면 꺼진다. 다시 읽기는 커밋 응답보다 앞서거나 여러 번 올 수 있어 끄지 않는다
+   */
+  followTop: boolean;
   /** 레이아웃 설정 (보기 옵션의 "긴 엣지 접기") */
   prefs: GraphLayoutPrefs;
   /** 로그 필터의 작성자 후보 */
@@ -645,6 +650,8 @@ export interface FolderState {
   rememberTimelineAnchor(anchor: GraphScrollAnchor): void;
   /** 기억해 둔 스크롤 기준. 없으면 null */
   timelineAnchor(): GraphScrollAnchor | null;
+  /** 로그가 맨 위를 벗어났다 (`timeline.followTop` 을 끈다) */
+  endTimelineFollowTop(): void;
   dispose(): void;
 }
 
@@ -1315,6 +1322,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
         filterError: null,
         listMode: false,
         scrollReset: 0,
+        followTop: false,
         prefs: DEFAULT_TIMELINE_PREFS,
         authors: { state: 'idle', list: null, error: null },
         selected: null,
@@ -1689,6 +1697,9 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           const r = await (repoMessages === undefined
             ? client.folderCommit(id, repos, message, stageAll)
             : client.folderCommit(id, repos, message, stageAll, repoMessages));
+          if (r.succeeded > 0) {
+            patchTimeline({ followTop: true });
+          }
           // 대상 저장소를 다시 읽은 뒤에 끝낸다: 커밋된 줄이 빠지고 ahead 가 오른 값이 실린 다음에 체크·버튼을 푼다
           await reloadNow(r.results.map((row) => row.path));
           set({ batchRunning: false });
@@ -1816,6 +1827,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           reveal: null,
           detail: null,
           filterError: null,
+          followTop: false,
           ...(before.opened ? { loadState: 'loading' as const } : {}),
         });
         try {
@@ -1869,6 +1881,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           scope,
           ...(keep ? {} : { selected: null, detail: null }),
           reveal: keep && reveal !== null ? { ...reveal, state: 'finding', row: null } : null,
+          followTop: false,
           ...(before.opened ? { loadState: 'loading' as const } : {}),
         });
         scopeInflight += 1;
@@ -2054,6 +2067,13 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
 
       timelineAnchor() {
         return timelineAnchor;
+      },
+
+      endTimelineFollowTop() {
+        // 스크롤 이벤트마다 불릴 수 있으므로 바뀔 때만 알린다
+        if (get().timeline.followTop) {
+          patchTimeline({ followTop: false });
+        }
       },
 
       dispose() {

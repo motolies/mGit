@@ -301,6 +301,41 @@ describe('로그 탭의 스크롤 위치 유지 (LG-10)', () => {
   });
 });
 
+describe('커밋 뒤 맨 위 따라가기', () => {
+  it('일괄 커밋이 성공하면 뷰에 넘기고, 다시 마운트돼도 이어지며, 뷰가 끝을 알리면 꺼진다', async () => {
+    const { client } = folderClient(async () => 240);
+    const store = registerFolderTab(FOLDER_ID, {
+      ...client,
+      folderCommit: async () => ({
+        label: 'commit',
+        results: [],
+        succeeded: 1,
+        skipped: 0,
+        failed: 0,
+      }),
+    });
+    openTabs([FOLDER_ID], FOLDER_ID);
+    await renderDock();
+    expect(view().followTop).toBe(false);
+
+    await act(async () => {
+      await store.getState().commitAll(['/f/api'], 'm', false);
+    });
+    expect(view().followTop).toBe(true);
+
+    // 재로드를 기다리는 사이 콘솔 탭에 갔다 와도 맨 위에서 시작한다
+    act(() => useAppStore.getState().setGitDockTab('console'));
+    await tick();
+    act(() => useAppStore.getState().setGitDockTab('log'));
+    await tick();
+    expect(mounted(1).followTop).toBe(true);
+
+    act(() => view().onFollowTopEnd?.());
+    expect(view().followTop).toBe(false);
+    expect(store.getState().timeline.followTop).toBe(false);
+  });
+});
+
 describe('로그 탭의 행 선택: 저장소 경로 식별자 (W7)', () => {
   it('행 선택은 저장소 경로로 남아, 재스캔으로 번호가 밀려도 같은 커밋 행이 선택으로 보인다 (W7)', async () => {
     let current = info(1);

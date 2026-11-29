@@ -114,6 +114,8 @@ export function GraphPane() {
     searchStep: st.searchStep,
     scrollToRow: st.scrollToRow,
     consumeScroll: st.consumeScroll,
+    followTop: st.followTop,
+    endFollowTop: st.endFollowTop,
     checkout: st.checkout,
     createBranch: st.createBranch,
     createTag: st.createTag,
@@ -513,6 +515,8 @@ export function GraphPane() {
             resolveRow={s.resolveRow}
             initialAnchor={anchor?.recall() ?? null}
             onAnchorChange={anchor?.remember}
+            followTop={s.followTop}
+            onFollowTopEnd={s.endFollowTop}
             wipRow={hasChanges ? s.summary : null}
             wipSelected={s.wipSelected}
             onSelectWip={activateWip}

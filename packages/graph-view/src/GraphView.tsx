@@ -79,6 +79,12 @@ export interface GraphViewProps {
   initialAnchor?: GraphScrollAnchor | null;
   /** 스크롤 기준이 바뀔 때마다 알린다. 받은 값을 `initialAnchor` 로 되돌려 주면 자리가 이어진다 */
   onAnchorChange?: (anchor: GraphScrollAnchor) => void;
+  /**
+   * 맨 위(WIP 행 포함)를 따라간다 (커밋 뒤 새 커밋을 보인다). 켜지면 맨 위로 가고, 켜진 동안에는 재로드·재마운트에도
+   * 보던 커밋을 찾지 않고 맨 위에 둔다. 사용자가 맨 위를 벗어나면 `onFollowTopEnd` 로 끄라고 알린다
+   */
+  followTop?: boolean;
+  onFollowTopEnd?: () => void;
   /** 작업 트리에 변경이 있으면 맨 위에 WIP 행을 둔다 (GRAPH-03) */
   wipRow?: WipSummary | null;
   wipSelected?: boolean;
@@ -145,6 +151,8 @@ export function GraphView({
   resolveRow,
   initialAnchor,
   onAnchorChange,
+  followTop = false,
+  onFollowTopEnd,
   wipRow,
   wipSelected,
   onSelectWip,
@@ -171,8 +179,8 @@ export function GraphView({
   const [maxLaneSeen, setMaxLaneSeen] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(initialRect?.width ?? 0);
   const [internalSelected, setInternalSelected] = useState<string | null>(null);
-  // 마운트할 때의 스크롤 기준. 이후에 바뀌는 prop 은 보지 않는다
-  const [startAnchor] = useState(() => initialAnchor ?? null);
+  // 마운트할 때의 스크롤 기준. 이후에 바뀌는 prop 은 보지 않는다. 맨 위를 따라가는 중이면 기준 없이 맨 위에서 시작한다
+  const [startAnchor] = useState(() => (followTop ? null : (initialAnchor ?? null)));
   const startAnchorChecked = useRef(false);
   const dpr = useDevicePixelRatio();
   const colors = usePalette();
@@ -217,6 +225,21 @@ export function GraphView({
     onRowsRendered?.(slice.rows);
   }, [slice, onRowsRendered]);
 
+  // 맨 위로 옮길 때마다 올린다: 그 전에 시작한 기준 커밋 찾기의 늦은 응답이 자리를 되돌리지 않게 한다
+  const restoreSeq = useRef(0);
+  // 맨 위를 따라가는 중인지. 실제로 맨 위로 옮긴 뒤에만 참이다
+  const followingTop = useRef(false);
+  // 맨 위 따라가기가 켜지면 맨 위로 간다. 레이아웃 effect 라 "켜졌지만 아직 옮기지 않은" 틈의 스크롤 이벤트를 사용자가
+  // 벗어난 것으로 보지 않고, 명시한 행 이동(아래 effect)은 나중에 돌아 이긴다
+  useLayoutEffect(() => {
+    followingTop.current = followTop;
+    if (followTop) {
+      restoreSeq.current += 1;
+      startAnchorChecked.current = true;
+      virtualizer.scrollToOffset(0);
+    }
+  }, [followTop, virtualizer]);
+
   // 검색·링크 이동: 요청한 행을 가운데로 스크롤한다
   useEffect(() => {
     if (scrollToRow === null || scrollToRow === undefined) {
@@ -258,18 +281,19 @@ export function GraphView({
     }
   }, [anchorOid, anchorRepo, anchorIndex, anchorOffset, onAnchorChange]);
 
-  // 재로드: 세대가 바뀌기 직전의 기준 커밋을 새 데이터에서 다시 찾아 그 자리로 간다
+  // 재로드: 세대가 바뀌기 직전의 기준 커밋을 새 데이터에서 다시 찾아 그 자리로 간다 (맨 위를 따라가는 중이면 그대로 맨 위)
   useEffect(() => {
     if (!resolveRow) {
       return;
     }
     return cache.subscribeInvalidation(() => {
       const anchor = anchorRef.current;
-      if (!anchor) {
+      if (!anchor || followingTop.current) {
         return;
       }
+      const seq = restoreSeq.current;
       void resolveRow(anchor.oid, anchor.repo).then((row) => {
-        if (row === null) {
+        if (row === null || seq !== restoreSeq.current) {
           return;
         }
         virtualizer.scrollToOffset((row + offset) * rowHeight + anchor.offset);
@@ -284,7 +308,7 @@ export function GraphView({
     }
     let live = true;
     void resolveRow(startAnchor.oid, startAnchor.repo).then((row) => {
-      if (!live) {
+      if (!live || startAnchorChecked.current) {
         return;
       }
       startAnchorChecked.current = true;
@@ -417,14 +441,16 @@ export function GraphView({
     redraw();
   }, [redraw]);
 
-  // 스크롤 리스너가 다시 붙지 않고도 최신 슬라이스·크기로 그리게 한다.
+  // 스크롤 리스너가 다시 붙지 않고도 최신 슬라이스·크기로 그리고 최신 콜백을 부르게 한다.
   // 레이아웃 effect 라 가상 스크롤이 스크롤 이벤트 안에서 flushSync 로 다시 렌더한 직후에도 최신이다
   const redrawRef = useRef(redraw);
+  const followTopEndRef = useRef(onFollowTopEnd);
   useLayoutEffect(() => {
     redrawRef.current = redraw;
-  }, [redraw]);
+    followTopEndRef.current = onFollowTopEnd;
+  }, [redraw, onFollowTopEnd]);
 
-  // 스크롤 이벤트마다: 활동 표시(프레임 측정용)와 캔버스 다시 그리기.
+  // 스크롤 이벤트마다: 활동 표시(프레임 측정용)와 캔버스 다시 그리기, 맨 위를 따라가는 중에 벗어났는지 확인.
   // 가상 스크롤은 보이는 행 범위·isScrolling 이 바뀔 때만 다시 렌더하므로, 범위 안의 스크롤은 여기서 맞춘다.
   // 스크롤 이벤트는 브라우저가 프레임당 한 번 보내므로 rAF 로 다시 묶지 않는다
   useEffect(() => {
@@ -435,6 +461,9 @@ export function GraphView({
     const onScroll = () => {
       markActivity();
       redrawRef.current();
+      if (followingTop.current && el.scrollTop >= 1) {
+        followTopEndRef.current?.();
+      }
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);

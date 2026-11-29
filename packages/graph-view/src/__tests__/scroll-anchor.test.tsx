@@ -228,6 +228,182 @@ describe('재로드 뒤 보던 커밋으로 돌아가기 (LG-10)', () => {
   });
 });
 
+describe('맨 위 따라가기 (커밋 뒤, followTop)', () => {
+  /** 스크롤 상자 */
+  const scrollerOf = (container: HTMLElement) =>
+    container.querySelector<HTMLElement>('[data-testid="graph-scroller"]') as HTMLElement;
+
+  /** 사용자가 그 자리로 스크롤했다 */
+  const scrollBy = (el: HTMLElement, top: number) =>
+    act(() => {
+      el.scrollTop = top;
+      el.dispatchEvent(new Event('scroll'));
+    });
+
+  /** 실제 요소처럼 쓴 위치가 곧바로 `scrollTop` 이 되게 한다 */
+  beforeEach(() => {
+    scrollTo.mockImplementation(function (this: HTMLElement, options: { top: number }) {
+      this.scrollTop = options.top;
+    });
+  });
+  afterEach(() => {
+    scrollTo.mockReset();
+  });
+
+  /** 행 400 을 보고 있는 뷰. `followTop` 을 바꿔 다시 그릴 수 있다 */
+  async function viewAtMiddle(
+    resolveRow: (oid: string, repo: number | null) => Promise<number | null>,
+  ) {
+    const { mock, cache } = setup();
+    const onFollowTopEnd = vi.fn();
+    const element = (followTop: boolean) => (
+      <GraphView
+        cache={cache}
+        totalRows={ROWS}
+        rowHeight={ROW_H}
+        initialRect={RECT}
+        resolveRow={resolveRow}
+        followTop={followTop}
+        onFollowTopEnd={onFollowTopEnd}
+      />
+    );
+    const view = render(element(false));
+    await flush();
+    const scroller = scrollerOf(view.container);
+    scrollBy(scroller, 400 * ROW_H);
+    await flush();
+    await flush();
+    const follow = (on: boolean) => act(() => view.rerender(element(on)));
+    return { mock, cache, scroller, onFollowTopEnd, follow };
+  }
+
+  it('중간을 보다가 켜지면 맨 위로 간다. 올라간 스크롤 이벤트로는 풀리지 않는다', async () => {
+    const { scroller, onFollowTopEnd, follow } = await viewAtMiddle(async () => 400);
+    follow(true);
+    expect(lastScrollTop()).toBe(0);
+    expect(scroller.scrollTop).toBe(0);
+    scrollBy(scroller, 0);
+    expect(onFollowTopEnd).not.toHaveBeenCalled();
+  });
+
+  it('켜진 동안에는 재로드가 이어져도 보던 커밋을 찾지 않고 맨 위를 지킨다', async () => {
+    const resolveRow = vi.fn(async () => 401);
+    const { cache, scroller, follow } = await viewAtMiddle(resolveRow);
+    follow(true);
+    const writes = scrollTo.mock.calls.length;
+    // 맨 위로 갔지만 스크롤 이벤트(뷰의 새 기준)가 아직 오지 않은 때의 재로드
+    act(() => cache.invalidateAll());
+    await flush();
+    scrollBy(scroller, 0);
+    await flush();
+    act(() => cache.invalidateAll());
+    await flush();
+    expect(resolveRow).not.toHaveBeenCalled();
+    expect(scrollTo.mock.calls.length).toBe(writes);
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it('재로드가 보던 커밋을 찾는 중에 켜지면 늦게 온 응답이 자리를 되돌리지 않는다', async () => {
+    let answer!: (row: number) => void;
+    const resolveRow = vi.fn(() => new Promise<number>((resolve) => (answer = resolve)));
+    const { cache, scroller, follow } = await viewAtMiddle(resolveRow);
+    act(() => cache.invalidateAll());
+    expect(resolveRow).toHaveBeenCalledTimes(1);
+    follow(true);
+    await act(async () => answer(401));
+    await flush();
+    expect(scroller.scrollTop).toBe(0);
+  });
+
+  it('재마운트 교정을 기다리는 중에 켜져도 늦게 온 응답이 자리를 되돌리지 않는다', async () => {
+    const { mock, cache } = setup();
+    let answer!: (row: number) => void;
+    const resolveRow = vi.fn(() => new Promise<number>((resolve) => (answer = resolve)));
+    const element = (followTop: boolean) => (
+      <GraphView
+        cache={cache}
+        totalRows={ROWS}
+        rowHeight={ROW_H}
+        initialRect={RECT}
+        initialAnchor={{ oid: mock.graph.rows[400]?.oid ?? '', repo: null, row: 400, offset: 0 }}
+        resolveRow={resolveRow}
+        followTop={followTop}
+      />
+    );
+    const { container, rerender } = render(element(false));
+    expect(resolveRow).toHaveBeenCalledTimes(1);
+    act(() => rerender(element(true)));
+    await act(async () => answer(520));
+    await flush();
+    expect(scrollerOf(container).scrollTop).toBe(0);
+  });
+
+  it('사용자가 맨 위를 벗어나면 끝을 알리고, 끈 뒤의 재로드는 다시 보던 커밋으로 간다', async () => {
+    const resolveRow = vi.fn(async () => 11);
+    const { mock, cache, scroller, onFollowTopEnd, follow } = await viewAtMiddle(resolveRow);
+    follow(true);
+    scrollBy(scroller, 0);
+    await flush();
+    scrollBy(scroller, 10 * ROW_H);
+    expect(onFollowTopEnd).toHaveBeenCalledTimes(1);
+    follow(false);
+    await flush();
+    act(() => cache.invalidateAll());
+    await flush();
+    expect(resolveRow).toHaveBeenCalledWith(mock.graph.rows[10]?.oid, null);
+    expect(lastScrollTop()).toBe(11 * ROW_H);
+    // 꺼진 뒤의 스크롤은 알리지 않는다
+    expect(onFollowTopEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('기억한 기준이 있어도 켜진 채 마운트하면 맨 위에서 시작하고 행 번호를 교정하지 않는다', async () => {
+    const { mock, cache } = setup();
+    const resolveRow = vi.fn(async () => 520);
+    const { container } = render(
+      <GraphView
+        cache={cache}
+        totalRows={ROWS}
+        rowHeight={ROW_H}
+        initialRect={RECT}
+        initialAnchor={{ oid: mock.graph.rows[400]?.oid ?? '', repo: null, row: 400, offset: 6 }}
+        resolveRow={resolveRow}
+        followTop
+      />,
+    );
+    expect(renderedRows(container)).toContain(0);
+    expect(renderedRows(container)).not.toContain(400);
+    await flush();
+    await flush();
+    expect(resolveRow).not.toHaveBeenCalled();
+    expect(scrollerOf(container).scrollTop).toBe(0);
+  });
+
+  it('켜져 있어도 명시한 행 이동(scrollToRow)이 이긴다', async () => {
+    const { cache } = setup();
+    const onFollowTopEnd = vi.fn();
+    const element = (scrollToRow: number | null) => (
+      <GraphView
+        cache={cache}
+        totalRows={ROWS}
+        rowHeight={ROW_H}
+        initialRect={RECT}
+        followTop
+        onFollowTopEnd={onFollowTopEnd}
+        scrollToRow={scrollToRow}
+      />
+    );
+    const { container, rerender } = render(element(null));
+    await flush();
+    act(() => rerender(element(300)));
+    const scroller = scrollerOf(container);
+    expect(scroller.scrollTop).toBe(300 * ROW_H + ROW_H / 2 - RECT.height / 2);
+    act(() => {
+      scroller.dispatchEvent(new Event('scroll'));
+    });
+    expect(onFollowTopEnd).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('저장소 띠의 이름 (LG-02)', () => {
   it('구간의 첫 행에만 이름 글자가 있고, 이어지는 행은 띠만 있다', async () => {
     // 저장소가 4행씩 이어진다: 0~3 → 1번, 4~7 → 2번, …

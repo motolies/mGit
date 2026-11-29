@@ -1,5 +1,6 @@
 import {
   type AuthorList,
+  type BatchResult,
   type CommitDetail,
   createNullClient,
   type GraphQuery,
@@ -546,6 +547,86 @@ describe('질의 변경 뒤 보던 위치 (LG-10)와 목록 모드', () => {
     await tick();
     expect(c.folderTimelineFindRow).toHaveBeenCalledTimes(1);
     expect(store.getState().timelineAnchor()?.row).toBe(7);
+  });
+});
+
+describe('일괄 커밋 뒤 로그의 맨 위 따라가기', () => {
+  /** 저장소마다 커밋됐는지·건너뛰었는지로 일괄 커밋 결과를 만든다 */
+  const result = (rows: { ok: boolean; skipped?: string }[]): BatchResult => ({
+    label: 'commit',
+    results: rows.map((r, i) => ({
+      path: [API, WEB][i] ?? '',
+      name: ['api', 'web'][i] ?? '',
+      ok: r.ok,
+      skipped: r.skipped ?? null,
+      message: '',
+    })),
+    succeeded: rows.filter((r) => r.ok && r.skipped === undefined).length,
+    skipped: rows.filter((r) => r.skipped !== undefined).length,
+    failed: rows.filter((r) => !r.ok).length,
+  });
+
+  /** 그 결과로 일괄 커밋한 폴더 스토어 */
+  async function committed(folderCommit: IpcClient['folderCommit']) {
+    const store = await opened(client({ folderCommit }));
+    expect(store.getState().timeline.followTop).toBe(false);
+    await store.getState().commitAll([API, WEB], 'm', false);
+    return store;
+  }
+
+  it('하나라도 커밋되면 켜진다 (다른 저장소가 실패·건너뛰어도)', async () => {
+    const store = await committed(async () => result([{ ok: true }, { ok: false }]));
+    expect(store.getState().timeline.followTop).toBe(true);
+    // 커밋 응답 뒤의 재로드들로는 풀리지 않는다
+    reloaded(store, 2);
+    reloaded(store, 3);
+    await tick();
+    expect(store.getState().timeline.followTop).toBe(true);
+  });
+
+  it('커밋 응답이 오면 저장소를 다시 읽기 전에 켜진다', async () => {
+    const summaries = deferred<never[]>();
+    const c = client({ folderCommit: async () => result([{ ok: true }]) });
+    const store = await opened(c);
+    // 목록에 있는 저장소만 다시 읽는다
+    store.setState({ repos: [{ path: API, kind: 'standalone' }] });
+    c.folderSummaries.mockImplementationOnce(() => summaries.promise);
+    const done = store.getState().commitAll([API], 'm', false);
+    await tick();
+    expect(store.getState().batchRunning).toBe(true);
+    expect(store.getState().timeline.followTop).toBe(true);
+    summaries.resolve([]);
+    await done;
+  });
+
+  it('아무것도 커밋되지 않았으면 켜지 않는다 (모두 건너뜀·실패·예외)', async () => {
+    const skipped = await committed(async () => result([{ ok: true, skipped: '변경 없음' }]));
+    expect(skipped.getState().timeline.followTop).toBe(false);
+    const failed = await committed(async () => result([{ ok: false }]));
+    expect(failed.getState().timeline.followTop).toBe(false);
+    const thrown = await committed(async () => {
+      throw new IpcClientError({ kind: 'internal', message: 'x' });
+    });
+    expect(thrown.getState().timeline.followTop).toBe(false);
+  });
+
+  it('뷰가 끝을 알리거나 질의·범위를 바꾸면 풀린다', async () => {
+    const ended = await committed(async () => result([{ ok: true }]));
+    ended.getState().endTimelineFollowTop();
+    expect(ended.getState().timeline.followTop).toBe(false);
+    const listener = vi.fn();
+    const unsubscribe = ended.subscribe(listener);
+    ended.getState().endTimelineFollowTop();
+    expect(listener).not.toHaveBeenCalled();
+    unsubscribe();
+
+    const query = await committed(async () => result([{ ok: true }]));
+    void query.getState().setTimelineQuery(withDates(Q, { since: 1, until: 2 }));
+    expect(query.getState().timeline.followTop).toBe(false);
+
+    const scope = await committed(async () => result([{ ok: true }]));
+    void scope.getState().setTimelineScope([WEB]);
+    expect(scope.getState().timeline.followTop).toBe(false);
   });
 });
 

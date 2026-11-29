@@ -177,6 +177,7 @@ export function FolderTimeline() {
     resolveTimelineRow: st.resolveTimelineRow,
     rememberTimelineAnchor: st.rememberTimelineAnchor,
     timelineAnchor: st.timelineAnchor,
+    endTimelineFollowTop: st.endTimelineFollowTop,
   }));
   const withRepoSession = useAppStore((s) => s.withRepoSession);
   const openRepositoryAt = useAppStore((s) => s.openRepositoryAt);
@@ -886,6 +887,8 @@ export function FolderTimeline() {
                 resolveRow={f.resolveTimelineRow}
                 initialAnchor={f.timelineAnchor()}
                 onAnchorChange={f.rememberTimelineAnchor}
+                followTop={tl.followTop}
+                onFollowTopEnd={f.endTimelineFollowTop}
                 selectedOid={tl.selected?.oid ?? null}
                 isRowSelected={isRowSelected}
                 scrollToRow={scrollToRow}

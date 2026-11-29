@@ -17,7 +17,8 @@ import {
 
 /**
  * 가짜 시계: rAF 는 16ms 씩, sleep 은 그만큼 시간을 옮긴다(둘 다 다음 차례에 푼다). `hidden(now)` 이 참인 동안은 창이 숨어
- * rAF 가 오지 않는다. 프레임 기다림의 시간 제한은 실제 타이머라 `frameTimeoutMs` 를 짧게 둔다
+ * rAF 가 오지 않는다. 프레임 기다림의 시간 제한은 `setTimeout` 이므로 진단은 가짜 타이머로 돌린다(`runFake`) — 실제 타이머면
+ * 기계가 밀렸을 때 프레임보다 시간 제한이 먼저 끝나 멈춘 것으로 본다
  */
 function fakeEnv(
   overrides: Partial<SelftestEnv> = {},
@@ -66,6 +67,13 @@ function fakeEnv(
     ...overrides,
   };
   return { env, recorder, removeKey, close, advance: (ms: number) => (now += ms) };
+}
+
+/** 가짜 타이머로 진단을 끝까지 돌린다: 프레임(0ms)은 늘 시간 제한보다 먼저 오고, 오지 않을 때만 제한이 끝난다 */
+async function runFake(...args: Parameters<typeof runSelftest>): Promise<void> {
+  const done = runSelftest(...args);
+  await vi.runAllTimersAsync();
+  await done;
 }
 
 /** 화면 크기가 있는 것처럼 보이게 한다 (jsdom 은 배치를 하지 않는다) */
@@ -158,10 +166,17 @@ describe('자가 진단 설정 값 (G)', () => {
 });
 
 describe('그리기 자가 진단 (G)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('탐침마다 프레임 간격·React 렌더·문서 상태를 남기고, 없는 영역은 건너뛰며, 끝나면 화면을 되돌린다', async () => {
     const { scroller, html } = fixture();
     const { env, recorder, removeKey, close } = fakeEnv();
-    await runSelftest(env, { frames: 6, exit: true, window: true });
+    await runFake(env, { frames: 6, exit: true, window: true });
 
     const lines = selftestLines(recorder.entries());
     const byName = new Map(lines.map((line) => [line.probe, line]));
@@ -237,7 +252,7 @@ describe('그리기 자가 진단 (G)', () => {
       }),
     };
     const { env, recorder, close } = fakeEnv({ windowControl });
-    await runSelftest(env, { frames: 4, exit: false, window: true });
+    await runFake(env, { frames: 4, exit: false, window: true });
 
     const resized = selftestLines(recorder.entries()).filter((l) => l.stage === 'resized');
     expect(resized.map((l) => l.probe)).toEqual([
@@ -268,7 +283,7 @@ describe('그리기 자가 진단 (G)', () => {
     fixture();
     // 처음 한 프레임(보이는지 확인)만 오고 멈춘다
     const { env, recorder } = fakeEnv({}, { rafLimit: 1 });
-    await runSelftest(env, { frames: 4, exit: false, window: true });
+    await runFake(env, { frames: 4, exit: false, window: true });
     const lines = selftestLines(recorder.entries());
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({ probe: 'idle', stalled: true, frames: 0 });
@@ -286,7 +301,7 @@ describe('그리기 자가 진단 (G)', () => {
     removeKey.mockImplementation(async () => {
       removedAt = env.now();
     });
-    await runSelftest(env, { frames: 4, exit: false, window: true });
+    await runFake(env, { frames: 4, exit: false, window: true });
     const waited = recorder.entries().find((e) => e.message === 'selftest waited for visible');
     // 다시 보인 뒤 첫 프레임(16ms)까지 기다린다
     expect(waited).toMatchObject({ reason: 'hidden', phase: 'start', waitedMs: 60_016 });
@@ -301,7 +316,7 @@ describe('그리기 자가 진단 (G)', () => {
     const { env, recorder } = fakeEnv({}, { hidden: (now) => now >= 10_080 && now < 12_080 });
     const states: BadgeState[] = [];
     env.badge = { show: (state) => states.push(state), remove: () => {} };
-    await runSelftest(env, { frames: 6, exit: false, window: true });
+    await runFake(env, { frames: 6, exit: false, window: true });
     const entries = recorder.entries();
     expect(entries.find((e) => e.message === 'selftest probe interrupted')).toMatchObject({
       probe: 'idle',
@@ -371,7 +386,7 @@ describe('그리기 자가 진단 (G)', () => {
     });
     observer.observe(document.body, { subtree: true, attributes: true, childList: true });
     const { env, recorder } = fakeEnv();
-    await runSelftest(env, { frames: 4, exit: false, window: false });
+    await runFake(env, { frames: 4, exit: false, window: false });
     observer.disconnect();
 
     const line = selftestLines(recorder.entries()).find((l) => l.probe === 'layout:project');
@@ -405,7 +420,7 @@ describe('그리기 자가 진단 (G)', () => {
       } as DOMRect;
     });
     const { env, recorder } = fakeEnv();
-    await runSelftest(env, { frames: 4, exit: false, window: false });
+    await runFake(env, { frames: 4, exit: false, window: false });
 
     const paint = selftestLines(recorder.entries()).find((l) => l.probe === 'paint:editor');
     expect(paint).toMatchObject({ detail: { x: 104, y: 54 } });

@@ -151,6 +151,8 @@ describe('고정 비교 문서', () => {
       { context: state.ws.options.context, ignoreWhitespace: state.ws.options.ignoreWhitespace },
       false,
     );
+    // 결과는 문서가 화면에 들어온 뒤에 둔다 — 조회를 보낸 것만 보고 내리면 느릴 때 둘 것이 아직 없다
+    await screen.findByRole('grid', { name: 'a.txt' });
     mounted.unmount();
     // 탭으로 돌아오면 같은 OID 의 결과를 그대로 보이고 다시 해석하지도 조회하지도 않는다 (G5)
     render(<ComparisonDoc doc={target} />);

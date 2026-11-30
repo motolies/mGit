@@ -143,7 +143,7 @@ export function createNullClient(): IpcClient {
     remoteRemove: async () => {},
     remoteSetUrl: async () => {},
     fetch: async () => {},
-    pull: async () => {},
+    pull: async () => 'clean',
     push: async () => {},
     listStashes: async () => [],
     stashPush: async () => {},

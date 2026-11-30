@@ -7,17 +7,27 @@ import { folderHintMode } from '../../store/repo-sessions';
 import type { PendingHint } from '../../store/session-store';
 import { commitPairLine } from '../tags/tag-flows';
 import { branchNameField } from './branch-name';
+import { pullCoversPush } from './push-rejected';
 
 /** 힌트 대화상자가 읽는 세션 상태와 동작 */
 function pickHint(st: SessionState) {
+  const hint = st.pendingHint;
   return {
-    hint: st.pendingHint,
+    hint,
+    // 갈라진 이력 대화상자(push·pull 거부)만 읽는 값. 다른 힌트에서는 고정값이라 상태가 바뀌어도 다시 그리지 않는다
+    canIntegrate: hint?.kind === 'nonFastForward' && pullCoversPush(st.refs, hint.spec),
+    uncommitted:
+      (hint?.kind === 'nonFastForward' || hint?.kind === 'pullDiverged') &&
+      st.status.summary.staged + st.status.summary.unstaged > 0,
+    ahead: hint?.kind === 'pullDiverged' ? st.status.summary.ahead : 0,
+    behind: hint?.kind === 'pullDiverged' ? st.status.summary.behind : 0,
     dismiss: st.dismissHint,
     reapplyKept: st.reapplyKept,
     saveConflict: st.saveConflict,
     checkout: st.checkout,
     deleteBranch: st.deleteBranch,
     pull: st.pull,
+    pullThenPush: st.pullThenPush,
     push: st.push,
     submoduleAdopt: st.submoduleAdopt,
     ignoreAdd: st.ignoreAdd,
@@ -32,7 +42,7 @@ function pickHint(st: SessionState) {
 
 /**
  * 쓰기 실패 힌트에 따른 대화상자 (BR-03 변경 중 전환, BR-04 미병합 삭제, WT-05 워크트리 충돌,
- * RM-04 non-fast-forward). 저장소 탭: 범위 세션(그 탭의 세션)의 힌트
+ * RM-03 갈라진 pull, RM-04 non-fast-forward). 저장소 탭: 범위 세션(그 탭의 세션)의 힌트
  */
 export function HintDialogs() {
   return <HintDialogsBody s={useSession(pickHint)} />;
@@ -57,6 +67,16 @@ export function SessionHintDialogs({
     return null;
   }
   return <HintDialogsBody s={s} title={(t) => S.repoSession.hintTitle(repoName, t)} />;
+}
+
+/** 갈라진 이력 대화상자의 본문: 안내, 두 방식의 설명, 커밋하지 않은 변경이 있으면 보관 안내 */
+function integrationMessage(lead: string, uncommitted: boolean): string {
+  return [
+    lead,
+    S.dialog.pullMergeNote,
+    S.dialog.pullRebaseNote,
+    ...(uncommitted ? [S.dialog.pullAutostashNote] : []),
+  ].join('\n');
 }
 
 /**
@@ -315,22 +335,48 @@ function HintDialogsBody({
         <ConfirmDialog
           open
           title={title(S.dialog.nonFastForward)}
-          message={S.dialog.nonFastForwardMessage}
+          message={
+            s.canIntegrate
+              ? integrationMessage(S.dialog.nonFastForwardMessage, s.uncommitted)
+              : S.dialog.nonFastForwardManual
+          }
           confirmLabel={S.dialog.forcePush}
           danger
-          secondaryLabel={S.dialog.pullThenPush}
+          tertiaryLabel={s.canIntegrate ? S.dialog.rebaseThenPush : undefined}
+          onTertiary={() => {
+            s.dismiss();
+            void s.pullThenPush(h.spec, 'rebase');
+          }}
+          secondaryLabel={s.canIntegrate ? S.dialog.mergeThenPush : undefined}
           onSecondary={() => {
             s.dismiss();
-            // pull 이 실패하면 run 은 오류를 남기고 false 로 끝난다. 그때는 push 하지 않는다
-            void s.pull().then((ok) => {
-              if (ok) {
-                void s.push(h.spec, { skipSubmoduleCheck: true });
-              }
-            });
+            void s.pullThenPush(h.spec, 'merge');
           }}
           onConfirm={() => {
             s.dismiss();
             void s.push({ ...h.spec, forceWithLease: true }, { skipSubmoduleCheck: true });
+          }}
+          onCancel={s.dismiss}
+        />
+      );
+    case 'pullDiverged':
+      return (
+        <ConfirmDialog
+          open
+          title={title(S.dialog.pullDiverged)}
+          message={integrationMessage(
+            S.dialog.pullDivergedMessage(s.ahead, s.behind),
+            s.uncommitted,
+          )}
+          confirmLabel={S.dialog.pullMerge}
+          secondaryLabel={S.dialog.pullRebase}
+          onSecondary={() => {
+            s.dismiss();
+            void s.pull({ mode: 'rebase' });
+          }}
+          onConfirm={() => {
+            s.dismiss();
+            void s.pull({ mode: 'merge' });
           }}
           onCancel={s.dismiss}
         />

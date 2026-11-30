@@ -21,6 +21,17 @@ pub enum PullMode {
     FfOnly,
 }
 
+/// pull 의 결과 (RM-03). 합치지 못한 다른 실패는 오류다
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PullOutcome {
+    /// 충돌 없이 끝났다
+    Clean,
+    /// 합치다 충돌이 나서 merge·rebase 가 멈췄다
+    Conflicts,
+    /// 합치기는 끝났지만 자동 보관(autostash)한 변경을 되돌리다 충돌이 났다. 원본은 스태시에 남는다
+    RestoreConflicts,
+}
+
 /// push 옵션 (RM-04). 강제 push 는 `--force-with-lease --force-if-includes` 만 제공한다
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PushSpec {

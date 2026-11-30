@@ -59,6 +59,11 @@
   gap: 8px;
 }
 
+/* 단추가 넷인 ConfirmDialog: 좁으면 줄을 바꾼다. `.actions` 는 PromptDialog 도 써서 따로 둔다 */
+.wrapActions {
+  flex-wrap: wrap;
+}
+
 /* 위험한 확인 단추: 채움 위 글자는 테마마다 대비가 맞는 `--danger-fg` (흰색 고정은 다크에서 2.78:1, W19 ③) */
 .danger {
   background: var(--danger);

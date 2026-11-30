@@ -340,8 +340,10 @@ export type PendingHint =
     }
   | { kind: 'notFullyMerged'; name: string }
   | { kind: 'branchElsewhere'; path: string; name: string }
-  /** `spec` 은 거부된 push 그대로. 강제 push·pull 후 push 가 같은 대상으로 가게 한다 */
+  /** `spec` 은 거부된 push 그대로. 강제 push·합친 뒤 push 가 같은 대상으로 가게 한다 */
   | { kind: 'nonFastForward'; spec: PushSpec }
+  /** pull 이 갈라져 거부됐다 (RM-03): 병합할지 리베이스할지 고른다. 아무것도 바뀌지 않았다 */
+  | { kind: 'pullDiverged' }
   /** 강제 push 가 lease 로 거부됐다 */
   | { kind: 'staleInfo'; spec: PushSpec }
   /**
@@ -372,6 +374,9 @@ export type PendingHint =
       compare: SyntaxCompare;
       allowConflictMarkers: boolean;
     };
+
+/** 갈라진 pull 을 합치는 방식 (RM-03) */
+export type PullMethod = Extract<PullMode, 'merge' | 'rebase'>;
 
 /** 충돌 마커로 거부된 동작. "그래도 진행" 하면 허용 플래그를 켜고 다시 한다 */
 export type MarkerRetry =
@@ -847,8 +852,16 @@ export interface SessionState {
   setPullMode(mode: PullMode): void;
   lastFetchAt: number | null;
   fetch(remote: string | null, prune: boolean): Promise<void>;
-  /** 성공 여부. 실패는 힌트나 `actionError` 로 간다 */
-  pull(): Promise<boolean>;
+  /**
+   * 충돌 없이 끝났는지. 실패는 힌트나 `actionError` 로, 충돌은 진행 중 작업·충돌 파일로 간다. `mode` 를 주면 툴바의 방식
+   * 대신 그 방식으로 하고, 커밋하지 않은 변경은 보관했다가 되돌린다(`--autostash`)
+   */
+  pull(opts?: { mode?: PullMethod }): Promise<boolean>;
+  /**
+   * 거부된 push 를 이어 간다 (RM-04): 정한 방식으로 pull 하고, 충돌 없이 끝났을 때만 `spec` 그대로 push 한다. 충돌로
+   * push 하지 않았으면 알린다
+   */
+  pullThenPush(spec: PushSpec, mode: PullMethod): Promise<void>;
   /**
    * 성공 여부. `skipSubmoduleCheck` 가 아니면 push 안 된 서브모듈 commit 을 먼저 확인한다 (SUB-09).
    * 힌트 대화상자에는 고른 대상을 담아, 강제 push·재시도가 같은 곳으로 가게 한다
@@ -1682,6 +1695,53 @@ export function createSessionStore(
       return { results: results ?? null, error };
     };
 
+    /**
+     * pull 을 돌린다. op 끝 이벤트는 실패한 pull 을 알리지 않으므로(`operationFinished`) 여기서 한 번 알린다 — 대화상자로
+     * 이어졌거나 사용자가 취소했으면 알리지 않는다. 돌려주는 값은 결과, 실패하면 undefined
+     */
+    const runPull = async (mode: PullMode, autostash: boolean) => {
+      // 방식을 정한 pull 은 다시 묻지 않는다 (`merge.ff=only` 면 병합을 골라도 거부돼 대화상자가 되풀이된다)
+      const ask = mode === 'default' || mode === 'ffOnly';
+      let failure: unknown = null;
+      const result = await run(
+        async () => {
+          try {
+            return await client.pull(id, mode, autostash);
+          } catch (e) {
+            failure = e;
+            throw e;
+          }
+        },
+        (hint) => (ask && hint.kind === 'divergentBranches' ? { kind: 'pullDiverged' } : null),
+      );
+      if (result === 'conflicts') {
+        set({ lastOutcome: 'conflicts' });
+      }
+      // 대화상자로 이어지면 오류 줄이 비어 있다
+      if (result === undefined && get().actionError !== null) {
+        const err = toIpcError(failure);
+        if (err.kind !== 'cancelled') {
+          notifyHub.notify({
+            kind: 'error',
+            title: S.notify.opFailed('pull'),
+            message: (err.kind === 'gitFailed' ? err.stderr : describeError(err)) || undefined,
+            os: true,
+          });
+        }
+      }
+      return result;
+    };
+
+    /** 보관한 변경을 되돌리다 난 충돌을 알린다. `pushSkipped` 는 이어서 push 하려던 것 */
+    const notifyRestoreConflicts = (pushSkipped: boolean) => {
+      notifyHub.notify({
+        kind: 'info',
+        title: S.dialog.pullRestoreConflicts,
+        message: S.dialog.pullRestoreConflictsMessage(pushSkipped),
+        os: true,
+      });
+    };
+
     /** 작업 명령을 돌린다 (`ownOp` 를 세우고 끝나면 정리한다) */
     const runOwnOp = async (cmd: OwnOpCommand, fn: () => Promise<unknown>) => {
       const mark = { cmd, seen: false, done: false };
@@ -2132,7 +2192,8 @@ export function createSessionStore(
               lockLeft: event.lockLeft,
             });
             // 오래 걸린 작업·실패는 알린다 (UX-09). 결과를 스스로 알리는 tag 작업의 op(`quietOps`)와 원격 tag 확인
-            // (kind `tagCheck` — 결과는 보고서의 `lastError`·안내가 보인다, D15)는 뺀다
+            // (kind `tagCheck` — 결과는 보고서의 `lastError`·안내가 보인다, D15)는 뺀다. 실패한 pull 은 응답을 받은
+            // `runPull` 이 알린다 — 갈라져 거부되었거나 충돌이면 실패 알림 대신 대화상자·충돌 화면으로 이어진다
             {
               const op = s.operations[event.opId];
               const quiet = quietOps.delete(event.opId);
@@ -2140,6 +2201,7 @@ export function createSessionStore(
                 op &&
                 !quiet &&
                 op.kind !== 'tagCheck' &&
+                (event.ok || op.kind !== 'pull') &&
                 !event.cancelled &&
                 (!event.ok || Date.now() - op.startedAt >= LONG_OP_MS)
               ) {
@@ -3426,11 +3488,34 @@ export function createSessionStore(
         }).then(() => {});
       },
 
-      pull() {
-        return run(async () => {
-          await client.pull(id, get().pullMode);
-          return true;
-        }).then((ok) => ok === true);
+      async pull(opts) {
+        const r = await runPull(opts?.mode ?? get().pullMode, opts?.mode !== undefined);
+        if (r === 'restoreConflicts') {
+          notifyRestoreConflicts(false);
+        }
+        return r === 'clean';
+      },
+
+      async pullThenPush(spec, mode) {
+        const branch = headBranchOf(get().refs);
+        const r = await runPull(mode, true);
+        if (r === 'conflicts') {
+          notifyHub.notify({
+            kind: 'info',
+            title: S.dialog.pullConflictsNotPushed,
+            message: S.dialog.pullConflictsNotPushedMessage,
+            os: true,
+          });
+        } else if (r === 'restoreConflicts') {
+          notifyRestoreConflicts(true);
+        } else if (r === 'clean') {
+          // push 는 그때의 현재 branch 를 보낸다. 도는 동안 밖에서 branch 를 바꿨으면 엉뚱한 branch 를 보내지 않는다
+          if (headBranchOf(get().refs) !== branch) {
+            notifyHub.notify({ kind: 'info', title: S.dialog.pullBranchChanged, os: true });
+            return;
+          }
+          await get().push(spec, { skipSubmoduleCheck: true });
+        }
       },
 
       async push(spec, opts) {

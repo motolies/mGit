@@ -166,10 +166,10 @@ pub use mgit_model::{
     BackupRecord, BinaryInfo, BranchHeader, ChangedFile, CloneSpec, CommandLogRecord,
     CommitGraphStatus, ConflictKind, DiffChange, DiffLine, FileDiff, FileState, FoundRepo,
     GitError, GitHint, GitVersion, GitignoreTemplate, HeadState, Hunk, InProgressOp, LineKind,
-    LineSelection, MarkerHit, ObjectFormat, Oid, OpKind, PullMode, PushSpec, RecentEntry,
-    RecentKind, RefKind, RefLabel, RemoteInfo, RepoInfo, RepoKind, RepoSummary, StashInfo,
-    StatusEntry, StatusSummary, SubmoduleInfo, SubmoduleState, SubmoduleStatus, WorkTreeStatus,
-    WorktreeInfo, WorktreeRemoveCheck,
+    LineSelection, MarkerHit, ObjectFormat, Oid, OpKind, PullMode, PullOutcome, PushSpec,
+    RecentEntry, RecentKind, RefKind, RefLabel, RemoteInfo, RepoInfo, RepoKind, RepoSummary,
+    StashInfo, StatusEntry, StatusSummary, SubmoduleInfo, SubmoduleState, SubmoduleStatus,
+    WorkTreeStatus, WorktreeInfo, WorktreeRemoveCheck,
 };
 
 // tag 관리 (BR-06) 모델 재수출

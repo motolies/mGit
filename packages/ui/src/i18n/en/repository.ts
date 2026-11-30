@@ -201,9 +201,31 @@ export const enRepository: Pick<
     openWorktree: 'Open worktree',
     nonFastForward: 'Remote has new commits',
     nonFastForwardMessage:
-      'Push was rejected. Pull to integrate the remote changes and then push, or push with force-with-lease to overwrite them.',
-    pullThenPush: 'Pull, then push',
+      'Push was rejected. Choose how to integrate the remote changes, and the push continues afterward. Push with force-with-lease to overwrite them instead.',
+    nonFastForwardManual:
+      "Push was rejected. The current branch doesn't track the remote you're pushing to, so its changes can't be integrated here. Fetch and integrate them yourself, then push again, or push with force-with-lease to overwrite them.",
+    rebaseThenPush: 'Rebase and push',
+    mergeThenPush: 'Merge and push',
     forcePush: 'Push with force-with-lease',
+    pullDiverged: 'Local and remote have diverged',
+    pullDivergedMessage: (ahead: number, behind: number) =>
+      ahead > 0 && behind > 0
+        ? `${formatNumber(ahead)} ${plural(ahead, 'commit is', 'commits are')} only on local and ${formatNumber(behind)} only on remote. Choose how to integrate them.`
+        : 'Choose how to integrate them.',
+    pullRebase: 'Rebase',
+    pullMerge: 'Merge',
+    pullMergeNote: 'Merge: joins the local and remote commits with a merge commit.',
+    pullRebaseNote:
+      'Rebase: moves the local commits on top of the remote ones. Their hashes change.',
+    pullAutostashNote: 'Uncommitted changes are set aside and then restored.',
+    pullConflictsNotPushed: 'Not pushed because of conflicts',
+    pullConflictsNotPushedMessage: 'Resolve the conflicts, finish the operation, then push again.',
+    pullRestoreConflicts: 'Integrated, but restoring your changes caused conflicts',
+    pullRestoreConflictsMessage: (pushSkipped: boolean) =>
+      pushSkipped
+        ? 'Nothing was pushed. Your original changes are in the stash.'
+        : 'Your original changes are in the stash.',
+    pullBranchChanged: 'Not pushed because the branch changed while pulling',
     staleInfo: 'Force push was rejected',
     staleInfoMessage:
       "The remote changed since your last fetch. Stopped to avoid overwriting others' commits. Pull, review the changes, then push again.",

@@ -90,6 +90,7 @@ export function folderHintMode(hint: PendingHint): FolderHintMode {
     case 'notFullyMerged':
     case 'branchElsewhere':
     case 'nonFastForward':
+    case 'pullDiverged':
     case 'staleInfo':
     case 'tagExists':
     case 'detachedHead':

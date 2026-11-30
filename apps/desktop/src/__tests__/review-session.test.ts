@@ -3,13 +3,14 @@ import {
   emptyRepoState,
   GraphRangeCache,
   type IpcClient,
+  type PullOutcome,
   type PushSpec,
   type RepoOpened,
   type StashEntry,
 } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { notifyHub } from '../store/notify';
+import { type Notice, notifyHub } from '../store/notify';
 import { createSessionStore, type SessionState } from '../store/session-store';
 import { documentOf } from './diff-document-fixture';
 
@@ -57,7 +58,7 @@ function setup(over: Partial<IpcClient> = {}) {
 
 const flush = () => new Promise<void>((r) => setTimeout(r, 0));
 
-const notes: { title: string; message?: string }[] = [];
+const notes: Notice[] = [];
 beforeEach(() => {
   notes.length = 0;
   notifyHub.setHandler((n) => notes.push(n));
@@ -276,6 +277,244 @@ describe('push 힌트는 처음 고른 대상을 보존한다', () => {
       },
     });
     expect(await bad.store.getState().pull()).toBe(false);
+  });
+});
+
+describe('pull 의 결과와 알림 (RM-03)', () => {
+  const failed = (kind: string | null, stderr = 'boom') => ({
+    kind: 'gitFailed',
+    args: ['pull'],
+    status: 1,
+    stderr,
+    hint: kind === null ? null : { kind },
+  });
+
+  /** op 시작·끝 이벤트를 보낸다 */
+  const events = (store: ReturnType<typeof setup>['store'], kind = 'pull') => ({
+    start: () =>
+      store
+        .getState()
+        .applyEvent({ type: 'operationStarted', session: 1, opId: 7, kind, label: kind }),
+    finish: (ok: boolean, cancelled = false) =>
+      store.getState().applyEvent({
+        type: 'operationFinished',
+        session: 1,
+        opId: 7,
+        ok,
+        cancelled,
+        message: ok ? '' : 'boom',
+        lockLeft: false,
+      }),
+  });
+
+  /** 응답이 `respond` 인 pull. 끝 이벤트는 응답 앞이나 뒤에 온다 */
+  async function pullWith(
+    order: 'before' | 'after',
+    respond: () => Promise<PullOutcome>,
+    ev: { ok: boolean; cancelled?: boolean },
+  ) {
+    const made = setup({
+      pull: async () => {
+        const e = events(made.store);
+        e.start();
+        if (order === 'before') {
+          e.finish(ev.ok, ev.cancelled);
+        }
+        return await respond();
+      },
+    });
+    const ok = await made.store.getState().pull();
+    if (order === 'after') {
+      events(made.store).finish(ev.ok, ev.cancelled);
+    }
+    return { store: made.store, ok };
+  }
+
+  /** 거부된 응답 */
+  const reject = (e: unknown) => async (): Promise<PullOutcome> => {
+    throw e;
+  };
+
+  for (const order of ['before', 'after'] as const) {
+    const when = order === 'before' ? '앞' : '뒤';
+
+    it(`실패는 한 번만 알린다 (끝 이벤트가 응답 ${when})`, async () => {
+      const { store, ok } = await pullWith(order, reject(failed('authFailed')), { ok: false });
+      expect(ok).toBe(false);
+      expect(notes).toEqual([
+        expect.objectContaining({
+          kind: 'error',
+          title: S.notify.opFailed('pull'),
+          message: 'boom',
+          os: true,
+        }),
+      ]);
+      expect(store.getState().actionError).not.toBeNull();
+      expect(store.getState().pendingHint).toBeNull();
+    });
+
+    it(`갈라져 거부되면 대화상자만 뜬다 (끝 이벤트가 응답 ${when})`, async () => {
+      const { store, ok } = await pullWith(order, reject(failed('divergentBranches')), {
+        ok: false,
+      });
+      expect(ok).toBe(false);
+      expect(store.getState().pendingHint).toEqual({ kind: 'pullDiverged' });
+      expect(store.getState().actionError).toBeNull();
+      expect(notes).toEqual([]);
+    });
+
+    it(`합치다 충돌하면 병합·리베이스처럼 결과만 남긴다 (끝 이벤트가 응답 ${when})`, async () => {
+      const { store, ok } = await pullWith(order, async () => 'conflicts', { ok: false });
+      expect(ok).toBe(false);
+      expect(store.getState().lastOutcome).toBe('conflicts');
+      expect(store.getState().actionError).toBeNull();
+      expect(notes).toEqual([]);
+    });
+
+    it(`사용자가 취소하면 알리지 않는다 (끝 이벤트가 응답 ${when})`, async () => {
+      const { ok } = await pullWith(order, reject({ kind: 'cancelled' }), {
+        ok: false,
+        cancelled: true,
+      });
+      expect(ok).toBe(false);
+      expect(notes).toEqual([]);
+    });
+
+    it(`되돌리다 충돌하면 원본이 스태시에 있다고 알린다 (끝 이벤트가 응답 ${when})`, async () => {
+      const { store, ok } = await pullWith(order, async () => 'restoreConflicts', { ok: true });
+      expect(ok).toBe(false);
+      expect(notes.map((n) => [n.title, n.message])).toEqual([
+        [S.dialog.pullRestoreConflicts, S.dialog.pullRestoreConflictsMessage(false)],
+      ]);
+      expect(store.getState().actionError).toBeNull();
+    });
+  }
+
+  it('다른 대화상자(업스트림 없음)로 이어진 실패도 토스트를 겹치지 않는다', async () => {
+    const { store } = await pullWith('before', reject(failed('noUpstream')), { ok: false });
+    expect(store.getState().pendingHint).toEqual({ kind: 'noUpstream' });
+    expect(notes).toEqual([]);
+  });
+
+  it('오래 걸린 성공은 그대로 알리고, push·fetch 의 실패 알림도 그대로다', () => {
+    const { store } = setup();
+    const e = events(store);
+    e.start();
+    const op = store.getState().operations[7];
+    store.setState({
+      operations: { 7: { ...(op as NonNullable<typeof op>), startedAt: Date.now() - 60_000 } },
+    });
+    e.finish(true);
+    expect(notes.map((n) => n.title)).toEqual([S.notify.opDone('pull')]);
+    for (const kind of ['push', 'fetch']) {
+      notes.length = 0;
+      const other = events(store, kind);
+      other.start();
+      other.finish(false);
+      expect(notes.map((n) => n.title)).toEqual([S.notify.opFailed(kind)]);
+    }
+  });
+
+  it('ff-only 는 갈라지면 묻고, 방식을 정한 pull 은 거부돼도 다시 묻지 않는다', async () => {
+    const { store } = setup({ pull: reject(failed('divergentBranches')) });
+    store.getState().setPullMode('ffOnly');
+    await store.getState().pull();
+    expect(store.getState().pendingHint).toEqual({ kind: 'pullDiverged' });
+    store.getState().dismissHint();
+
+    for (const run of [
+      () => store.getState().pull({ mode: 'merge' }),
+      () => {
+        store.getState().setPullMode('merge');
+        return store.getState().pull();
+      },
+    ]) {
+      notes.length = 0;
+      expect(await run()).toBe(false);
+      expect(store.getState().pendingHint).toBeNull();
+      expect(store.getState().actionError).toContain('boom');
+      expect(notes.map((n) => n.title)).toEqual([S.notify.opFailed('pull')]);
+    }
+  });
+});
+
+describe('push 거부 뒤 합치고 이어서 push (RM-04)', () => {
+  const spec: PushSpec = {
+    remote: 'origin',
+    setUpstream: false,
+    tags: true,
+    forceWithLease: false,
+    confirmUpstreamMismatch: true,
+    rememberUpstreamMismatch: false,
+  };
+
+  /** pull 응답을 정해 이어 push 를 돌린다 */
+  async function run(respond: (store: ReturnType<typeof setup>['store']) => Promise<PullOutcome>) {
+    const push = vi.fn(async () => {});
+    const pull = vi.fn(async () => respond(made.store));
+    const made = setup({ pull, push, submoduleUnpushed: vi.fn(async () => []) });
+    made.store.setState({ submodules: [{ path: 'sub' }] as never });
+    await made.store.getState().pullThenPush(spec, 'rebase');
+    return { ...made, pull, push };
+  }
+
+  it('깨끗이 합쳤으면 거부된 push 를 그대로 다시 보낸다 (서브모듈은 다시 묻지 않는다)', async () => {
+    const { pull, push, client, store } = await run(async () => 'clean');
+    expect(pull).toHaveBeenCalledWith(1, 'rebase', true);
+    expect(push).toHaveBeenCalledWith(1, spec);
+    expect(client.submoduleUnpushed).not.toHaveBeenCalled();
+    expect(store.getState().actionError).toBeNull();
+    expect(notes).toEqual([]);
+  });
+
+  it('합치다 충돌하면 push 하지 않고 알린다', async () => {
+    const { push, store } = await run(async () => 'conflicts');
+    expect(push).not.toHaveBeenCalled();
+    expect(store.getState().lastOutcome).toBe('conflicts');
+    expect(notes.map((n) => n.title)).toEqual([S.dialog.pullConflictsNotPushed]);
+  });
+
+  it('되돌리다 충돌해도 push 하지 않고, 원본이 스태시에 있다고 알린다', async () => {
+    const { push } = await run(async () => 'restoreConflicts');
+    expect(push).not.toHaveBeenCalled();
+    expect(notes.map((n) => [n.title, n.message])).toEqual([
+      [S.dialog.pullRestoreConflicts, S.dialog.pullRestoreConflictsMessage(true)],
+    ]);
+  });
+
+  it('실패·취소면 push 하지 않는다. 거부돼도 갈라진 pull 을 다시 묻지 않는다', async () => {
+    const { push, store } = await run(async () => {
+      throw {
+        kind: 'gitFailed',
+        args: ['pull'],
+        status: 128,
+        stderr: 'fatal: Not possible to fast-forward, aborting.',
+        hint: { kind: 'divergentBranches' },
+      };
+    });
+    expect(push).not.toHaveBeenCalled();
+    expect(store.getState().pendingHint).toBeNull();
+    expect(store.getState().actionError).toContain('Not possible to fast-forward');
+    expect(notes.map((n) => n.title)).toEqual([S.notify.opFailed('pull')]);
+
+    notes.length = 0;
+    const cancelled = await run(async () => {
+      throw { kind: 'cancelled' };
+    });
+    expect(cancelled.push).not.toHaveBeenCalled();
+    expect(notes).toEqual([]);
+  });
+
+  it('도는 동안 branch 가 바뀌었으면 push 하지 않고 알린다', async () => {
+    const { push } = await run(async (store) => {
+      const refs = store.getState().refs;
+      store.setState({
+        refs: { ...refs, head: { state: 'attached', branch: 'other', oid: HEAD } },
+      });
+      return 'clean';
+    });
+    expect(push).not.toHaveBeenCalled();
+    expect(notes.map((n) => n.title)).toEqual([S.dialog.pullBranchChanged]);
   });
 });
 

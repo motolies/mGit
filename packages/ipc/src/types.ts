@@ -154,6 +154,7 @@ export type {
   PrTemplateDto as PrTemplate,
   PtyEvent,
   PullModeDto as PullMode,
+  PullOutcome,
   PullRequestDto as PullRequest,
   PushRemoteDto as PushRemote,
   PushSpecDto as PushSpec,

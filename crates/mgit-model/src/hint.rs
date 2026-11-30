@@ -21,6 +21,8 @@ pub enum GitHint {
     IndexLock,
     /// non-fast-forward 로 push 거부
     NonFastForward,
+    /// 로컬과 원격이 갈라졌는데 합치는 방식이 없거나 fast-forward 만 허용해 pull·merge 가 거부됨
+    DivergentBranches,
     /// 인증 실패
     AuthFailed,
     /// 원격 ref 가 바뀌어 `--force-with-lease`·`--force-if-includes` 가 거부됨
@@ -69,6 +71,12 @@ pub fn classify_stderr(stderr: &str) -> Option<GitHint> {
     }
     if lower.contains("stale info") || lower.contains("remote ref updated since checkout") {
         return Some(GitHint::StaleInfo);
+    }
+    // 갈라진 pull 의 거부: 합치는 방식이 정해지지 않았거나(pull.rebase·pull.ff 없음) fast-forward 만 허용한다
+    if lower.contains("need to specify how to reconcile divergent branches")
+        || lower.contains("not possible to fast-forward")
+    {
+        return Some(GitHint::DivergentBranches);
     }
     // push 거부는 구체적인 것부터: non-fast-forward → tag 이름 충돌 → 서버 거부 → 그 밖의 push 실패(NFF 대비책).
     // 예전에는 `failed to push some refs` 만 보고 NFF 로 판단해 tag·hook 거부에도 강제 push 를 권했다
@@ -263,5 +271,39 @@ mod tests {
         );
         // 로컬 tag 생성 실패는 원격 충돌이 아니다
         assert_eq!(classify_stderr("fatal: tag 'v1' already exists\n"), None);
+    }
+
+    /// RM-03: 갈라진 pull 의 거부 (방식 미정, ff-only 로 합칠 수 없음). 앞에 fetch 결과 줄이 붙어도 같다
+    #[test]
+    fn divergent_pull_refusals() {
+        // 방식이 정해지지 않은 pull (pull.rebase·pull.ff 설정 없음)
+        assert_eq!(
+            classify_stderr(
+                "From /r\n   1a2b3c4..5d6e7f8  main       -> origin/main\nhint: You have divergent branches and need to specify how to reconcile them.\nhint: You can do so by running one of the following commands sometime before\nhint: your next pull:\nhint:\nhint:   git config pull.rebase false  # merge\nhint:   git config pull.rebase true   # rebase\nhint:   git config pull.ff only       # fast-forward only\nhint:\nfatal: Need to specify how to reconcile divergent branches.\n"
+            ),
+            Some(GitHint::DivergentBranches)
+        );
+        // --ff-only·pull.ff=only·merge.ff=only
+        assert_eq!(
+            classify_stderr(
+                "hint: Diverging branches can't be fast-forwarded, you need to either:\nhint:\nhint: \tgit merge --no-ff\nhint:\nhint: or:\nhint:\nhint: \tgit rebase\nhint:\nhint: Disable this message with \"git config set advice.diverging false\"\nfatal: Not possible to fast-forward, aborting.\n"
+            ),
+            Some(GitHint::DivergentBranches)
+        );
+        // 로컬 변경·push 거부 같은 다른 사유는 그대로 먼저 본다
+        assert_eq!(
+            classify_stderr(
+                "error: Your local changes to the following files would be overwritten by merge:\n\ta.txt\nPlease commit your changes or stash them before you merge.\nAborting\n"
+            ),
+            Some(GitHint::DirtyWorkTree {
+                files: vec!["a.txt".into()]
+            })
+        );
+        assert_eq!(
+            classify_stderr(
+                " ! [rejected] main -> main (non-fast-forward)\nerror: failed to push some refs to 'x'\nhint: Updates were rejected because the tip of your current branch is behind\n"
+            ),
+            Some(GitHint::NonFastForward)
+        );
     }
 }

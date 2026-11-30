@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use mgit_l10n::pick;
-use mgit_model::{PullMode, PushSpec, RemoteInfo, matching_remote};
+use mgit_model::{GitHint, PullMode, PullOutcome, PushSpec, RemoteInfo, matching_remote};
 
 use crate::core::Core;
 use crate::error::CoreError;
@@ -137,13 +137,16 @@ impl Core {
         res.map(|_| ())
     }
 
-    /// pull (RM-03). `Default` 는 플래그 없이 git 설정을 따른다. 충돌은 `CommandFailed{hint: Conflicts}`
+    /// pull (RM-03). `Default` 는 플래그 없이 git 설정을 따른다. `autostash` 는 방식을 정한 merge·rebase 에만 붙는다
+    /// (커밋하지 않은 변경을 보관했다가 되돌린다). 합치다 난 충돌과 되돌리다 난 충돌은 결과로, 나머지 실패는 오류로
+    /// 돌려준다. 갈라져 거부되면 `CommandFailed{hint: DivergentBranches}` 이고 아무것도 바뀌지 않는다
     pub async fn pull(
         &self,
         session: SessionId,
         mode: PullMode,
+        autostash: bool,
         op: Option<OpHandle>,
-    ) -> Result<(), CoreError> {
+    ) -> Result<PullOutcome, CoreError> {
         let mut args: Vec<String> = vec!["pull".into(), "--progress".into(), "--no-edit".into()];
         match mode {
             PullMode::Default => {}
@@ -151,11 +154,42 @@ impl Core {
             PullMode::Rebase => args.push("--rebase".into()),
             PullMode::FfOnly => args.push("--ff-only".into()),
         }
+        if autostash && matches!(mode, PullMode::Merge | PullMode::Rebase) {
+            args.push("--autostash".into());
+        }
+        let s = self.inner().get(session)?;
+        let before = s.state().status.summary();
+        // SF-04: 내 커밋을 다시 쓰는 rebase 전 현재 브랜치를 백업한다
+        if mode == PullMode::Rebase
+            && before.ahead > 0
+            && let Some(b) = self.head_branch_name(session)
+        {
+            let _ = self.backup_ref(session, &b, "rebase").await;
+        }
         let mut spec = WriteSpec::new(args).network();
         if let Some(op) = op {
             spec = spec.with_op(op).progress();
         }
-        self.run_write_tracking_tags(session, spec).await
+        let result = self.run_write_tracking_tags(session, spec).await;
+        // 쓰기는 응답 전에 상태를 다시 읽으므로 여기의 상태는 pull 뒤의 것이다
+        let (conflicted, in_progress) = {
+            let st = s.state();
+            (st.status.summary().conflicted > 0, st.op.is_some())
+        };
+        match result {
+            // git 은 되돌리다 충돌이 나도 0 으로 끝난다
+            Ok(()) if conflicted => Ok(PullOutcome::RestoreConflicts),
+            Ok(()) => Ok(PullOutcome::Clean),
+            // 이미 충돌 중이면 git 이 아무것도 하지 않고 거부한 것("Pulling is not possible …")이라 오류로 둔다
+            Err(e)
+                if matches!(e.hint(), Some(GitHint::Conflicts))
+                    && before.conflicted == 0
+                    && (conflicted || in_progress) =>
+            {
+                Ok(PullOutcome::Conflicts)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// push (RM-04). 원격은 `spec.remote` → 업스트림의 원격 → 기본 원격 순으로 고른다.

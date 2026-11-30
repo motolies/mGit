@@ -60,6 +60,28 @@ impl From<PullModeDto> for PullMode {
     }
 }
 
+/// pull 결과
+#[derive(Debug, Clone, Copy, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PullOutcome {
+    Clean,
+    /// 합치다 충돌이 나서 멈췄다
+    Conflicts,
+    /// 합쳤지만 보관한 변경을 되돌리다 충돌이 났다. 원본은 스태시에 있다
+    RestoreConflicts,
+}
+
+impl From<mgit_core::PullOutcome> for PullOutcome {
+    /// 코어 → wire
+    fn from(o: mgit_core::PullOutcome) -> Self {
+        match o {
+            mgit_core::PullOutcome::Clean => PullOutcome::Clean,
+            mgit_core::PullOutcome::Conflicts => PullOutcome::Conflicts,
+            mgit_core::PullOutcome::RestoreConflicts => PullOutcome::RestoreConflicts,
+        }
+    }
+}
+
 /// push 옵션
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -191,18 +213,21 @@ pub async fn fetch(
     Ok(())
 }
 
-/// pull (RM-03)
+/// pull (RM-03). `autostash` 는 merge·rebase 에만 쓰인다
 #[tauri::command]
 #[specta::specta]
 pub async fn pull(
     state: State<'_, AppState>,
     session: u32,
     mode: PullModeDto,
-) -> Result<(), IpcError> {
+    autostash: bool,
+) -> Result<PullOutcome, IpcError> {
     let core = &state.core()?.core;
     let op = core.begin_operation(SessionId(session), "pull", "pull")?;
-    core.pull(SessionId(session), mode.into(), Some(op)).await?;
-    Ok(())
+    let outcome = core
+        .pull(SessionId(session), mode.into(), autostash, Some(op))
+        .await?;
+    Ok(outcome.into())
 }
 
 /// push (RM-04)

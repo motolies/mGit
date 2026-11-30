@@ -98,6 +98,62 @@ describe('ConfirmDialog 닫힘 처리', () => {
   });
 });
 
+describe('ConfirmDialog 의 세 번째 선택지', () => {
+  /** 단추 이름들과 단추 줄의 클래스 */
+  const row = () => {
+    const actions = screen.getByText(S.confirm.cancel).parentElement as HTMLElement;
+    return {
+      names: [...actions.querySelectorAll('button')].map((b) => b.textContent),
+      wraps: actions.classList.contains(styles.wrapActions as string),
+    };
+  };
+
+  it('취소와 두 번째 선택지 사이에 놓이고, 누르면 그것만 부른다', async () => {
+    const calls = { tertiary: vi.fn(), secondary: vi.fn(), confirm: vi.fn(), cancel: vi.fn() };
+    render(
+      <ConfirmDialog
+        open
+        title="t"
+        message="m"
+        confirmLabel="확인 선택"
+        secondaryLabel="둘째"
+        onSecondary={calls.secondary}
+        tertiaryLabel="셋째"
+        onTertiary={calls.tertiary}
+        onConfirm={calls.confirm}
+        onCancel={calls.cancel}
+      />,
+    );
+    await tick();
+    expect(row()).toEqual({ names: [S.confirm.cancel, '셋째', '둘째', '확인 선택'], wraps: true });
+    // 줄바꿈은 이 단추 줄에만 있다 (`.actions` 는 PromptDialog 도 쓴다)
+    expect(dialogCss).toMatch(/\.wrapActions \{\s*flex-wrap: wrap;/);
+    expect(dialogCss.match(/flex-wrap/g)).toHaveLength(1);
+    fireEvent.click(screen.getByText('셋째'));
+    expect(calls.tertiary).toHaveBeenCalledTimes(1);
+    for (const other of [calls.secondary, calls.confirm, calls.cancel]) {
+      expect(other).not.toHaveBeenCalled();
+    }
+  });
+
+  it('없으면 단추 줄이 지금과 같다', async () => {
+    render(
+      <ConfirmDialog
+        open
+        title="t"
+        message="m"
+        secondaryLabel="둘째"
+        onSecondary={() => {}}
+        onTertiary={() => {}}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    await tick();
+    expect(row()).toEqual({ names: [S.confirm.cancel, '둘째', S.confirm.ok], wraps: false });
+  });
+});
+
 describe('PromptDialog 입력 유지', () => {
   it('부모가 인라인 fields 로 다시 그려도 입력값이 남는다', async () => {
     const field = (initial: string) => [{ key: 'secret', label: '비밀번호', initial }];

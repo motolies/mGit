@@ -438,6 +438,7 @@ describe('힌트 대화상자의 push 경로', () => {
       pendingHint: hint,
       dismissHint: vi.fn(),
       pull: vi.fn(async () => true),
+      pullThenPush: vi.fn(async () => {}),
       push: vi.fn(async () => true),
       pushSubmodulesThenPush: vi.fn(async () => {}),
       commit: vi.fn(async () => true),
@@ -449,7 +450,7 @@ describe('힌트 대화상자의 push 경로', () => {
   }
 
   it('강제 push 는 고른 원격으로 간다', async () => {
-    const s = session({ kind: 'nonFastForward', spec });
+    const s = session({ kind: 'nonFastForward', spec }, tracking());
     render(<HintDialogs />);
     fireEvent.submit(document.querySelector('form') as HTMLFormElement);
     await tick();
@@ -459,13 +460,115 @@ describe('힌트 대화상자의 push 경로', () => {
     );
   });
 
-  it('pull 후 push 는 pull 이 성공했을 때만, 고른 원격으로 간다', async () => {
-    const s = session({ kind: 'nonFastForward', spec });
-    render(<HintDialogs />);
-    fireEvent.click(screen.getByText(S.dialog.pullThenPush));
+  /** 단추 이름들 (화면 순서) */
+  const buttons = () => [...document.querySelectorAll('dialog button')].map((b) => b.textContent);
+  /** 대화상자 본문 */
+  const body = () => document.querySelector('dialog p')?.textContent;
+  /** 현재 branch 가 origin/main 을 추적하는 ref 와, 커밋하지 않은 변경 수 */
+  const tracking = (changes: { staged?: number; unstaged?: number; untracked?: number } = {}) => ({
+    refs: {
+      labels: [
+        { fullName: 'refs/heads/main', isCurrent: true, upstream: 'refs/remotes/origin/main' },
+      ],
+      remotes: [{ name: 'origin' }, { name: 'fork' }],
+    },
+    status: {
+      summary: { staged: 0, unstaged: 0, untracked: 0, ahead: 1, behind: 2, ...changes },
+    },
+  });
+  const toOrigin = { ...spec, remote: null };
+
+  it('push 거부: 취소·리베이스·병합·강제 순이고 첫 포커스는 취소다. 고른 방식으로 거부된 push 를 이어 간다', async () => {
+    const s = session({ kind: 'nonFastForward', spec: toOrigin }, tracking());
+    const { unmount } = render(<HintDialogs />);
     await tick();
-    expect(s.pull).toHaveBeenCalled();
-    expect(s.push).toHaveBeenCalledWith(spec, { skipSubmoduleCheck: true });
+    expect(buttons()).toEqual([
+      S.confirm.cancel,
+      S.dialog.rebaseThenPush,
+      S.dialog.mergeThenPush,
+      S.dialog.forcePush,
+    ]);
+    expect(document.activeElement?.textContent).toBe(S.confirm.cancel);
+    expect(body()).toBe(
+      [S.dialog.nonFastForwardMessage, S.dialog.pullMergeNote, S.dialog.pullRebaseNote].join('\n'),
+    );
+    fireEvent.click(screen.getByText(S.dialog.mergeThenPush));
+    expect(s.dismissHint).toHaveBeenCalledTimes(1);
+    expect(s.pullThenPush).toHaveBeenLastCalledWith(toOrigin, 'merge');
+    unmount();
+
+    render(<HintDialogs />);
+    fireEvent.click(screen.getByText(S.dialog.rebaseThenPush));
+    expect(s.pullThenPush).toHaveBeenLastCalledWith(toOrigin, 'rebase');
+    // push 는 스토어가 이어 간다
+    expect(s.push).not.toHaveBeenCalled();
+  });
+
+  it('커밋하지 않은 변경(스테이징·작업 트리)이 있을 때만 보관했다가 되돌린다고 알린다', () => {
+    for (const [changes, shown] of [
+      [{ staged: 1 }, true],
+      [{ unstaged: 1 }, true],
+      [{ untracked: 1 }, false],
+    ] as const) {
+      for (const kind of ['nonFastForward', 'pullDiverged']) {
+        session({ kind, spec: toOrigin }, tracking(changes));
+        render(<HintDialogs />);
+        expect(body()?.includes(S.dialog.pullAutostashNote)).toBe(shown);
+        cleanup();
+      }
+    }
+  });
+
+  it('push 한 원격이 업스트림의 원격이 아니거나 업스트림이 없으면 병합·리베이스를 숨기고 직접 합치라고 안내한다', () => {
+    const noUpstream = tracking({ unstaged: 1 });
+    for (const label of noUpstream.refs.labels) {
+      Object.assign(label, { upstream: null });
+    }
+    for (const [target, state] of [
+      [spec, tracking({ unstaged: 1 })],
+      [toOrigin, noUpstream],
+    ] as const) {
+      session({ kind: 'nonFastForward', spec: target }, state);
+      render(<HintDialogs />);
+      expect(buttons()).toEqual([S.confirm.cancel, S.dialog.forcePush]);
+      expect(body()).toBe(S.dialog.nonFastForwardManual);
+      cleanup();
+    }
+  });
+
+  it('pull 거부: 취소·리베이스·병합 순이고 첫 포커스는 병합이다. 고른 방식으로 다시 pull 한다', async () => {
+    const s = session({ kind: 'pullDiverged' }, tracking());
+    const { unmount } = render(<HintDialogs />);
+    await tick();
+    expect(buttons()).toEqual([S.confirm.cancel, S.dialog.pullRebase, S.dialog.pullMerge]);
+    expect(document.activeElement?.textContent).toBe(S.dialog.pullMerge);
+    expect(body()).toBe(
+      [S.dialog.pullDivergedMessage(1, 2), S.dialog.pullMergeNote, S.dialog.pullRebaseNote].join(
+        '\n',
+      ),
+    );
+    fireEvent.submit(document.querySelector('form') as HTMLFormElement);
+    expect(s.pull).toHaveBeenLastCalledWith({ mode: 'merge' });
+    unmount();
+
+    render(<HintDialogs />);
+    fireEvent.click(screen.getByText(S.dialog.pullRebase));
+    expect(s.pull).toHaveBeenLastCalledWith({ mode: 'rebase' });
+    expect(s.push).not.toHaveBeenCalled();
+    expect(s.pullThenPush).not.toHaveBeenCalled();
+  });
+
+  it('두 거부 모두 취소하면 아무것도 하지 않는다', () => {
+    for (const kind of ['nonFastForward', 'pullDiverged']) {
+      const s = session({ kind, spec: toOrigin }, tracking());
+      render(<HintDialogs />);
+      fireEvent.click(screen.getByText(S.confirm.cancel));
+      expect(s.dismissHint).toHaveBeenCalledTimes(1);
+      for (const action of [s.pull, s.push, s.pullThenPush]) {
+        expect(action).not.toHaveBeenCalled();
+      }
+      cleanup();
+    }
   });
 
   it('tag 이름 충돌은 안내만 한다: 강제 push·pull 단추 없이 확인 하나, 아무것도 다시 하지 않는다 (TG-02)', async () => {
@@ -533,14 +636,6 @@ describe('힌트 대화상자의 push 경로', () => {
     expect(s.dismissHint).toHaveBeenCalled();
     expect(s.commit).not.toHaveBeenCalled();
     expect(s.setCommitNoVerify).not.toHaveBeenCalled();
-  });
-
-  it('pull 이 실패하면 push 하지 않는다', async () => {
-    const s = session({ kind: 'nonFastForward', spec }, { pull: vi.fn(async () => false) });
-    render(<HintDialogs />);
-    fireEvent.click(screen.getByText(S.dialog.pullThenPush));
-    await tick();
-    expect(s.push).not.toHaveBeenCalled();
   });
 
   it('서브모듈 대화상자는 원래 spec 으로 이어 간다', async () => {

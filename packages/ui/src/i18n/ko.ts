@@ -1322,9 +1322,30 @@ export const ko = {
     openWorktree: '워크트리 열기',
     nonFastForward: '원격에 새 커밋이 있습니다.',
     nonFastForwardMessage:
-      '푸시가 거부되었습니다. 먼저 원격 변경 내용을 가져와 반영한 뒤 푸시하세요. 원격 변경 내용을 덮어쓰려면 force-with-lease를 사용하세요.',
-    pullThenPush: '원격 변경 반영 후 푸시',
+      '푸시가 거부되었습니다. 원격 변경 내용을 합칠 방식을 선택하면 합친 뒤 이어서 푸시합니다. 원격 변경 내용을 덮어쓰려면 force-with-lease를 사용하세요.',
+    nonFastForwardManual:
+      '푸시가 거부되었습니다. 현재 브랜치가 푸시할 원격을 추적하지 않아 여기서는 합칠 수 없습니다. 원격 변경 내용을 직접 가져와 합친 뒤 다시 푸시하세요. 원격 변경 내용을 덮어쓰려면 force-with-lease를 사용하세요.',
+    rebaseThenPush: '리베이스 후 푸시',
+    mergeThenPush: '병합 후 푸시',
     forcePush: 'force-with-lease로 푸시',
+    pullDiverged: '로컬과 원격의 커밋이 갈라졌습니다.',
+    pullDivergedMessage: (ahead: number, behind: number) =>
+      ahead > 0 && behind > 0
+        ? `로컬에만 있는 커밋 ${ahead}개와 원격에만 있는 커밋 ${behind}개가 있습니다. 합칠 방식을 선택하세요.`
+        : '합칠 방식을 선택하세요.',
+    pullRebase: '리베이스',
+    pullMerge: '병합',
+    pullMergeNote: '병합: 로컬 커밋과 원격 커밋을 병합 커밋으로 잇습니다.',
+    pullRebaseNote: '리베이스: 로컬 커밋을 원격 커밋 위로 옮깁니다. 로컬 커밋의 해시가 바뀝니다.',
+    pullAutostashNote: '커밋하지 않은 변경은 잠시 보관했다가 되돌립니다.',
+    pullConflictsNotPushed: '충돌이 나서 푸시하지 않았습니다.',
+    pullConflictsNotPushedMessage: '충돌을 해결해 작업을 마친 뒤 다시 푸시하세요.',
+    pullRestoreConflicts: '원격 변경은 합쳤지만 보관한 변경을 되돌리다 충돌이 났습니다.',
+    pullRestoreConflictsMessage: (pushSkipped: boolean) =>
+      pushSkipped
+        ? '푸시하지 않았습니다. 보관한 변경의 원본은 스태시에 있습니다.'
+        : '보관한 변경의 원본은 스태시에 있습니다.',
+    pullBranchChanged: '원격 변경을 가져오는 동안 브랜치가 바뀌어 푸시하지 않았습니다.',
     staleInfo: '강제 푸시가 거부됐습니다.',
     staleInfoMessage:
       '마지막으로 정보를 가져온 뒤 원격 저장소가 변경되어 푸시를 중단했습니다. 원격 변경 내용을 가져와 확인한 뒤 다시 푸시하세요.',

@@ -55,7 +55,7 @@ pub use oid::Oid;
 pub use op::{InProgressOp, OpKind};
 pub use refs::{HeadState, RefKind, RefLabel, matching_remote};
 pub use rel_path::{REL_PATH_COMPONENT_MAX_BYTES, REL_PATH_MAX_BYTES, RelPath, RelPathError};
-pub use remote::{PullMode, PushSpec, RemoteInfo, WorktreeRemoveCheck};
+pub use remote::{PullMode, PullOutcome, PushSpec, RemoteInfo, WorktreeRemoveCheck};
 pub use repo::{CommitGraphStatus, ObjectFormat, RepoInfo};
 pub use runner::{
     BoxFuture, CancelToken, ExitInfo, GitOutput, GitRequest, GitRunner, GitStream, OutputSink,

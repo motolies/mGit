@@ -190,8 +190,8 @@ export const commands = {
 	remoteSetUrl: (session: number, name: string, url: string) => __TAURI_INVOKE<null>("remote_set_url", { session, name, url }),
 	/**  fetch (RM-02). 진행률·출력은 operation 이벤트로 온다 */
 	fetch: (session: number, remote: string | null, prune: boolean) => __TAURI_INVOKE<null>("fetch", { session, remote, prune }),
-	/**  pull (RM-03) */
-	pull: (session: number, mode: PullModeDto) => __TAURI_INVOKE<null>("pull", { session, mode }),
+	/**  pull (RM-03). `autostash` 는 merge·rebase 에만 쓰인다 */
+	pull: (session: number, mode: PullModeDto, autostash: boolean) => __TAURI_INVOKE<PullOutcome>("pull", { session, mode, autostash }),
 	/**  push (RM-04) */
 	push: (session: number, spec: PushSpecDto_Deserialize) => __TAURI_INVOKE<null>("push", { session, spec }),
 	/**  스태시 목록 (출처 워크트리 포함) */
@@ -2114,7 +2114,7 @@ export type FsSaveResultDto = { kind: "saved"; revision: string } | { kind: "con
 export type FsSource = { kind: "session"; session: number; path: string } | { kind: "external"; token: string; index: number };
 
 /**  실패한 쓰기 명령의 힌트 */
-export type GitHint = { kind: "dirtyWorkTree"; files: string[] } | { kind: "branchCheckedOutElsewhere"; path: string } | { kind: "notFullyMerged" } | { kind: "conflicts" } | { kind: "indexLock" } | { kind: "nonFastForward" } | { kind: "authFailed" } | { kind: "staleInfo" } | { kind: "detachedHead" } | { kind: "nothingToCommit" } | { kind: "hookFailed" } | { kind: "noUpstream" } | { kind: "remoteTagExists" } | { kind: "remoteRejected"; reason: string };
+export type GitHint = { kind: "dirtyWorkTree"; files: string[] } | { kind: "branchCheckedOutElsewhere"; path: string } | { kind: "notFullyMerged" } | { kind: "conflicts" } | { kind: "indexLock" } | { kind: "nonFastForward" } | { kind: "divergentBranches" } | { kind: "authFailed" } | { kind: "staleInfo" } | { kind: "detachedHead" } | { kind: "nothingToCommit" } | { kind: "hookFailed" } | { kind: "noUpstream" } | { kind: "remoteTagExists" } | { kind: "remoteRejected"; reason: string };
 
 /**  상태 바에 표시할 git 버전 정보 */
 export type GitVersionInfo = {
@@ -2851,6 +2851,13 @@ export type PtyEvent_Serialize =
 
 /**  pull 방식 */
 export type PullModeDto = "default" | "merge" | "rebase" | "ffOnly";
+
+/**  pull 결과 */
+export type PullOutcome = "clean" | 
+/**  합치다 충돌이 나서 멈췄다 */
+"conflicts" | 
+/**  합쳤지만 보관한 변경을 되돌리다 충돌이 났다. 원본은 스태시에 있다 */
+"restoreConflicts";
 
 /**  PR/MR */
 export type PullRequestDto = PullRequestDto_Serialize | PullRequestDto_Deserialize;

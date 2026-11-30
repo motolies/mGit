@@ -15,9 +15,12 @@ export interface ConfirmDialogProps {
   confirmLabel?: string;
   /** 파괴적 작업이면 확인 버튼을 빨갛게 */
   danger?: boolean;
-  /** 두 번째 선택지 (예: "pull 후 push") */
+  /** 두 번째 선택지 (예: "병합 후 푸시"). 확인 단추 앞에 놓인다 */
   secondaryLabel?: string;
   onSecondary?: () => void;
+  /** 세 번째 선택지. 취소와 두 번째 선택지 사이에 놓이고, 있으면 단추 줄이 넘칠 때 줄을 바꾼다 */
+  tertiaryLabel?: string;
+  onTertiary?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -37,6 +40,8 @@ export function ConfirmDialog({
   danger,
   secondaryLabel,
   onSecondary,
+  tertiaryLabel,
+  onTertiary,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -45,6 +50,7 @@ export function ConfirmDialog({
   const messageId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const tertiary = Boolean(tertiaryLabel && onTertiary);
   // 열릴 때 시작 단추에 포커스를 준다. 대화상자는 늘 마운트돼 있어 autoFocus 는 처음 한 번만 돌고, 네이티브 대화상자가
   // 열며 고르는 곳은 첫 조작 요소(취소)라 직접 정한다. `showModal` 뒤에 돌도록 대화상자 훅보다 뒤에 둔다
   useEffect(() => {
@@ -76,10 +82,15 @@ export function ConfirmDialog({
           {message}
         </p>
         <DialogItems items={items} expandable={expandableItems} />
-        <div className={styles.actions}>
+        <div className={tertiary ? `${styles.actions} ${styles.wrapActions}` : styles.actions}>
           <Button ref={cancelRef} type="button" onClick={onCancel}>
             {S.confirm.cancel}
           </Button>
+          {tertiary ? (
+            <Button type="button" onClick={onTertiary}>
+              {tertiaryLabel}
+            </Button>
+          ) : null}
           {secondaryLabel && onSecondary ? (
             <Button type="button" onClick={onSecondary}>
               {secondaryLabel}

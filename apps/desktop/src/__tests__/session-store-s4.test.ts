@@ -41,7 +41,7 @@ function client(): IpcClient {
         };
       }
     }),
-    pull: vi.fn(async () => {}),
+    pull: vi.fn(async () => 'clean' as const),
     listStashes: vi.fn(async () => [ENTRY]),
     stashFiles: vi.fn(async () => [
       { path: 'f.txt', oldPath: null, change: { kind: 'modified' as const } },
@@ -115,7 +115,10 @@ describe('SessionStore (S4)', () => {
     const { store, client: c } = setup();
     store.getState().setPullMode('rebase');
     await store.getState().pull();
-    expect(c.pull).toHaveBeenCalledWith(1, 'rebase');
+    expect(c.pull).toHaveBeenLastCalledWith(1, 'rebase', false);
+    // 방식을 주면(대화상자) 툴바의 방식 대신 그 방식으로, 커밋하지 않은 변경을 보관했다가 되돌린다
+    await store.getState().pull({ mode: 'merge' });
+    expect(c.pull).toHaveBeenLastCalledWith(1, 'merge', true);
   });
 
   it('refsChanged 가 stash 목록을 다시 읽고, selectStash 가 파일을 읽는다. 스태시 보기와 로그 선택은 서로를 비우지 않는다 (W23)', async () => {

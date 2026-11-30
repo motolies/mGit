@@ -5,11 +5,16 @@
 
 mod common;
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use common::{collector, core, core_with, wait_finished, wait_for};
-use mgit_core::{CoreConfig, CoreError, CoreEvent, GitHint, PullMode, PushSpec};
-use mgit_testkit::{Scenario, TestRepo, build};
+use common::{collector, core, core_on, core_with, wait_finished, wait_for};
+use mgit_core::{
+    CommitSpec, Core, CoreConfig, CoreError, CoreEvent, GitHint, InProgressOp, OpOutcome, PullMode,
+    PullOutcome, PushSpec, SessionId,
+};
+use mgit_git::{RunnerConfig, TokioGitRunner};
+use mgit_testkit::{DeterministicEnv, Scenario, TestRepo, build};
 
 /// 원격 bare 저장소를 둔 두 개의 clone 을 만든다: (origin 을 가진 repo, 같은 원격의 두 번째 clone)
 fn two_clones() -> (TestRepo, std::path::PathBuf, TestRepo) {
@@ -104,7 +109,7 @@ async fn fetch_pull_push_round_trip_with_progress() {
     assert_eq!((main.ahead, main.behind), (Some(0), Some(1)));
 
     // pull (ff-only) → 같은 커밋
-    core.pull(opened.session, PullMode::FfOnly, None)
+    core.pull(opened.session, PullMode::FfOnly, false, None)
         .await
         .unwrap();
     assert_eq!(
@@ -161,7 +166,7 @@ async fn fetch_pull_push_round_trip_with_progress() {
     assert_eq!(err.hint(), Some(&GitHint::NonFastForward), "{err:?}");
 
     // pull --rebase 로 정리한 뒤 force-with-lease 없이도 push 된다
-    core.pull(opened.session, PullMode::Rebase, None)
+    core.pull(opened.session, PullMode::Rebase, false, None)
         .await
         .unwrap();
     core.push(opened.session, PushSpec::default(), None)
@@ -456,7 +461,7 @@ async fn force_with_lease_refuses_commits_seen_only_by_background_fetch() {
     assert!(heads.contains(&theirs.to_hex()), "{heads}");
 
     // 원격 커밋을 받아 통합한 뒤에는 강제 push 가 된다
-    core.pull(opened.session, PullMode::Rebase, None)
+    core.pull(opened.session, PullMode::Rebase, false, None)
         .await
         .unwrap();
     core.push(opened.session, PushSpec::default(), None)
@@ -732,4 +737,338 @@ async fn auto_fetch_interval_changes_apply_to_open_tabs() {
         a.git_ok(["rev-parse", "refs/remotes/origin/main"]).trim(),
         pushed.to_hex()
     );
+}
+
+/// 사용자의 전역·시스템 git 설정(`pull.*`·`merge.*`·`rebase.*`)과 끊긴 코어. 테스트 저장소와 같은 설정을 읽는다
+async fn isolated_core(repo: &TestRepo) -> Core {
+    let (name, email) = DeterministicEnv::AUTHOR;
+    let vars = [
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_AUTHOR_NAME", name),
+        ("GIT_AUTHOR_EMAIL", email),
+        ("GIT_COMMITTER_NAME", name),
+        ("GIT_COMMITTER_EMAIL", email),
+    ];
+    let mut extra_env: Vec<(String, String)> = vars
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+        .collect();
+    extra_env.push((
+        "GIT_CONFIG_GLOBAL".into(),
+        repo.env().config_global.to_string_lossy().into_owned(),
+    ));
+    let runner = TokioGitRunner::new(RunnerConfig {
+        extra_env,
+        ..RunnerConfig::default()
+    })
+    .await
+    .unwrap();
+    core_on(Arc::new(runner))
+}
+
+/// 저장소를 열고 첫 로드를 기다린다
+async fn open(core: &Core, repo: &TestRepo) -> SessionId {
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    opened.session
+}
+
+const SHARED: &str = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+
+/// 원격이 `shared.txt` 첫 줄을 바꾼 커밋만큼 앞선 저장소 (behind 1, 추적 ref 는 아직 모른다)
+fn behind() -> TestRepo {
+    let (mut a, _remote, mut b) = two_clones();
+    a.write_file("shared.txt", SHARED);
+    a.commit("shared");
+    a.git_ok(["push", "-q", "origin", "main"]);
+    b.git_ok(["pull", "-q", "--ff-only", "origin", "main"]);
+    b.write_file("shared.txt", &SHARED.replacen('1', "remote", 1));
+    b.commit("remote change");
+    b.git_ok(["push", "-q", "origin", "main"]);
+    a
+}
+
+/// 원격과 갈라진 저장소 (ahead 1 / behind 1). `conflicting` 이면 로컬 커밋도 같은 줄을 바꾼다
+fn diverged(conflicting: bool) -> TestRepo {
+    let mut a = behind();
+    if conflicting {
+        a.write_file("shared.txt", &SHARED.replacen('1', "local", 1));
+    }
+    a.commit("local change");
+    a
+}
+
+/// pull 이 바꾸면 안 되는 것: HEAD·작업 트리 상태·스태시
+fn untouched(a: &mut TestRepo) -> [String; 3] {
+    [
+        a.git_ok(["rev-parse", "HEAD"]),
+        a.git_ok(["status", "--porcelain=v1"]),
+        a.git_ok(["stash", "list"]),
+    ]
+}
+
+/// 갈라진 pull 은 방식이 없거나 fast-forward 만 허용하면 거부되고, HEAD·작업 트리·스태시는 그대로다 (RM-03)
+#[tokio::test]
+async fn diverged_pull_is_refused_without_touching_anything() {
+    for (mode, autostash, config) in [
+        (PullMode::Default, false, None),
+        (PullMode::Default, false, Some(("pull.ff", "only"))),
+        (PullMode::Default, false, Some(("merge.ff", "only"))),
+        (PullMode::FfOnly, false, None),
+        // `--no-rebase` 는 pull.ff 만 덮는다 — merge.ff=only 는 여전히 거부한다
+        (PullMode::Merge, true, Some(("merge.ff", "only"))),
+    ] {
+        let mut a = diverged(false);
+        a.write_file("f2.txt", "uncommitted\n");
+        if let Some((key, value)) = config {
+            a.git_ok(["config", key, value]);
+        }
+        let core = isolated_core(&a).await;
+        let session = open(&core, &a).await;
+        let before = untouched(&mut a);
+
+        let err = core.pull(session, mode, autostash, None).await.unwrap_err();
+
+        assert_eq!(
+            err.hint(),
+            Some(&GitHint::DivergentBranches),
+            "{mode:?} {config:?}: {err:?}"
+        );
+        assert_eq!(untouched(&mut a), before, "{mode:?} {config:?}");
+        let summary = core.repo_state(session).unwrap().status.summary();
+        assert_eq!((summary.ahead, summary.behind), (1, 1));
+    }
+}
+
+/// 방식을 정하면 `pull.ff=only` 를 덮고 합친 뒤 커밋하지 않은 변경을 되돌린다
+#[tokio::test]
+async fn pull_with_a_method_merges_and_restores_uncommitted_changes() {
+    for (mode, parents) in [(PullMode::Merge, 2), (PullMode::Rebase, 1)] {
+        let mut a = diverged(false);
+        a.git_ok(["config", "pull.ff", "only"]);
+        a.write_file("f2.txt", "uncommitted\n");
+        // git 은 되돌릴 때 스테이징 여부까지 살리지는 않는다 (고친 파일은 작업 트리 변경이 된다). 내용만 확인한다
+        a.write_file("f3.txt", "staged\n");
+        a.write_file("staged.txt", "staged\n");
+        a.git_ok(["add", "f3.txt", "staged.txt"]);
+        let core = isolated_core(&a).await;
+        let session = open(&core, &a).await;
+
+        assert_eq!(
+            core.pull(session, mode, true, None).await.unwrap(),
+            PullOutcome::Clean,
+            "{mode:?}"
+        );
+
+        let head = a.git_ok(["rev-list", "--parents", "-1", "HEAD"]);
+        assert_eq!(head.split_whitespace().count(), parents + 1, "{mode:?}");
+        let summary = core.repo_state(session).unwrap().status.summary();
+        assert_eq!(summary.behind, 0, "{mode:?}");
+        let read = |name: &str| std::fs::read_to_string(a.path().join(name)).unwrap();
+        assert_eq!(read("f2.txt"), "uncommitted\n", "{mode:?}");
+        assert_eq!(read("f3.txt"), "staged\n", "{mode:?}");
+        assert_eq!(read("staged.txt"), "staged\n", "{mode:?}");
+        assert!(read("shared.txt").starts_with("remote\n"), "{mode:?}");
+        assert_eq!(a.git_ok(["stash", "list"]), "", "{mode:?}");
+    }
+}
+
+/// 방식이 같아도 자동 보관을 켜지 않으면 커밋하지 않은 변경이 rebase 를 막는다 (툴바의 `pull --rebase`)
+#[tokio::test]
+async fn rebase_pull_without_autostash_refuses_uncommitted_changes() {
+    let mut a = diverged(false);
+    a.write_file("f2.txt", "uncommitted\n");
+    let core = isolated_core(&a).await;
+    let session = open(&core, &a).await;
+    let before = untouched(&mut a);
+
+    assert!(
+        core.pull(session, PullMode::Rebase, false, None)
+            .await
+            .is_err()
+    );
+    assert_eq!(untouched(&mut a), before);
+}
+
+/// 합치다 충돌하면 진행 중 작업으로 멈추고, 중단하면 HEAD 와 보관한 변경이 되돌아온다
+#[tokio::test]
+async fn pull_conflict_stops_and_abort_restores_everything() {
+    for mode in [PullMode::Merge, PullMode::Rebase] {
+        let mut a = diverged(true);
+        a.write_file("f2.txt", "uncommitted\n");
+        let core = isolated_core(&a).await;
+        let session = open(&core, &a).await;
+        let before = untouched(&mut a);
+
+        assert_eq!(
+            core.pull(session, mode, true, None).await.unwrap(),
+            PullOutcome::Conflicts,
+            "{mode:?}"
+        );
+        let st = core.repo_state(session).unwrap();
+        assert_eq!(st.status.summary().conflicted, 1, "{mode:?}");
+        assert!(
+            matches!(
+                (mode, &st.op),
+                (PullMode::Merge, Some(InProgressOp::Merge { .. }))
+                    | (PullMode::Rebase, Some(InProgressOp::Rebase { .. }))
+            ),
+            "{mode:?}: {:?}",
+            st.op
+        );
+
+        core.op_abort(session).await.unwrap();
+        assert_eq!(untouched(&mut a), before, "{mode:?}");
+        assert_eq!(
+            std::fs::read_to_string(a.path().join("f2.txt")).unwrap(),
+            "uncommitted\n"
+        );
+    }
+}
+
+/// 합치다 난 충돌을 해결하고 끝내면(계속 또는 병합 커밋) 보관한 변경이 되돌아온다
+#[tokio::test]
+async fn pull_conflict_resolved_restores_uncommitted_changes() {
+    for (mode, by_commit) in [
+        (PullMode::Merge, false),
+        (PullMode::Merge, true),
+        (PullMode::Rebase, false),
+    ] {
+        let mut a = diverged(true);
+        a.write_file("f2.txt", "uncommitted\n");
+        let core = isolated_core(&a).await;
+        let session = open(&core, &a).await;
+        assert_eq!(
+            core.pull(session, mode, true, None).await.unwrap(),
+            PullOutcome::Conflicts,
+            "{mode:?}"
+        );
+
+        a.write_file("shared.txt", "resolved\n");
+        core.stage(session, &["shared.txt".into()]).await.unwrap();
+        if by_commit {
+            let spec = CommitSpec {
+                message: "merge".into(),
+                ..CommitSpec::default()
+            };
+            core.commit(session, spec, None).await.unwrap();
+        } else {
+            assert_eq!(
+                core.op_continue(session, false).await.unwrap(),
+                OpOutcome::Clean,
+                "{mode:?}"
+            );
+        }
+
+        let st = core.repo_state(session).unwrap();
+        assert!(st.op.is_none(), "{mode:?} {by_commit}: {:?}", st.op);
+        let summary = st.status.summary();
+        assert_eq!(
+            (summary.conflicted, summary.behind),
+            (0, 0),
+            "{mode:?} {by_commit}"
+        );
+        let read = |name: &str| std::fs::read_to_string(a.path().join(name)).unwrap();
+        assert_eq!(read("f2.txt"), "uncommitted\n", "{mode:?} {by_commit}");
+        assert_eq!(read("shared.txt"), "resolved\n", "{mode:?} {by_commit}");
+        assert_eq!(a.git_ok(["stash", "list"]), "", "{mode:?} {by_commit}");
+    }
+}
+
+/// 되돌리다 충돌해도 git 은 0 으로 끝난다: 합치기는 남고 충돌 파일이 생기며 원본은 스태시에 있다
+#[tokio::test]
+async fn pull_restore_conflict_is_not_clean_and_keeps_the_stash() {
+    for mode in [PullMode::Merge, PullMode::Rebase] {
+        let mut a = diverged(false);
+        a.write_file("shared.txt", &SHARED.replacen('1', "mine", 1));
+        let core = isolated_core(&a).await;
+        let (sink, mut rx) = collector();
+        let opened = core.open_repo(a.path(), sink).await.unwrap();
+        let session = opened.session;
+        wait_finished(&mut rx, session).await;
+        let op = core.begin_operation(session, "pull", "pull").unwrap();
+        let op_id = op.id;
+
+        assert_eq!(
+            core.pull(session, mode, true, Some(op)).await.unwrap(),
+            PullOutcome::RestoreConflicts,
+            "{mode:?}"
+        );
+        // 종료 코드 0
+        wait_for(
+            &mut rx,
+            Duration::from_secs(5),
+            |e| matches!(e, CoreEvent::OperationFinished { op_id: id, ok: true, .. } if *id == op_id),
+        )
+        .await;
+        let st = core.repo_state(session).unwrap();
+        let summary = st.status.summary();
+        assert_eq!((summary.conflicted, summary.behind), (1, 0), "{mode:?}");
+        assert!(st.op.is_none(), "{mode:?}: {:?}", st.op);
+        assert!(a.git_ok(["stash", "list"]).contains("autostash"));
+        assert_eq!(
+            a.git_ok(["show", "stash@{0}:shared.txt"]),
+            SHARED.replacen('1', "mine", 1)
+        );
+
+        // 충돌이 남은 채 다시 pull 하면 git 이 거부한다. 새 충돌이 아니므로 조용한 결과가 아니라 오류다
+        let err = core.pull(session, mode, true, None).await.unwrap_err();
+        assert_eq!(err.hint(), Some(&GitHint::Conflicts), "{err:?}");
+    }
+}
+
+/// 미추적 파일을 덮어쓰게 되어 합치지 못하면 오류이고, 보관했던 변경은 되돌아와 있다
+#[tokio::test]
+async fn pull_failure_after_autostash_restores_uncommitted_changes() {
+    for mode in [PullMode::Merge, PullMode::Rebase] {
+        let (mut a, _remote, mut b) = two_clones();
+        b.write_file("new.txt", "remote\n");
+        b.commit("new file");
+        b.git_ok(["push", "-q", "origin", "main"]);
+        a.commit("local change");
+        a.write_file("f2.txt", "uncommitted\n");
+        a.write_file("new.txt", "mine\n");
+        let core = isolated_core(&a).await;
+        let session = open(&core, &a).await;
+        let before = untouched(&mut a);
+
+        let err = core.pull(session, mode, true, None).await.unwrap_err();
+
+        assert!(
+            matches!(err.hint(), Some(GitHint::DirtyWorkTree { .. })),
+            "{mode:?}: {err:?}"
+        );
+        assert_eq!(untouched(&mut a), before, "{mode:?}");
+        assert!(core.repo_state(session).unwrap().op.is_none(), "{mode:?}");
+    }
+}
+
+/// rebase pull 은 다시 쓸 내 커밋이 있을 때만 원래 HEAD 를 백업한다 (SF-04)
+#[tokio::test]
+async fn rebase_pull_backs_up_head_only_when_ahead() {
+    let mut a = diverged(false);
+    let head = a.head();
+    let core = isolated_core(&a).await;
+    let session = open(&core, &a).await;
+    core.pull(session, PullMode::Rebase, true, None)
+        .await
+        .unwrap();
+    let backups = core.backup_refs(session).await.unwrap();
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    assert_eq!((backups[0].branch.as_str(), backups[0].oid), ("main", head));
+
+    // 내 커밋이 없는 rebase pull 과 merge pull 은 이력을 다시 쓰지 않는다
+    for (repo, mode) in [
+        (behind(), PullMode::Rebase),
+        (diverged(false), PullMode::Merge),
+    ] {
+        let core = isolated_core(&repo).await;
+        let session = open(&core, &repo).await;
+        core.pull(session, mode, true, None).await.unwrap();
+        assert!(
+            core.backup_refs(session).await.unwrap().is_empty(),
+            "{mode:?}"
+        );
+    }
 }

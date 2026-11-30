@@ -91,6 +91,7 @@ import type {
   PrTemplate,
   PtyEvent,
   PullMode,
+  PullOutcome,
   PullRequest,
   PushSpec,
   RadarEntry,
@@ -360,7 +361,8 @@ export interface IpcClient {
   remoteRemove(session: SessionId, name: string): Promise<void>;
   remoteSetUrl(session: SessionId, name: string, url: string): Promise<void>;
   fetch(session: SessionId, remote: string | null, prune: boolean): Promise<void>;
-  pull(session: SessionId, mode: PullMode): Promise<void>;
+  /** `autostash` 는 merge·rebase 에만 쓰인다. 갈라져 거부되면 `gitFailed`(hint `divergentBranches`) */
+  pull(session: SessionId, mode: PullMode, autostash: boolean): Promise<PullOutcome>;
   push(session: SessionId, spec: PushSpec): Promise<void>;
   listStashes(session: SessionId): Promise<StashEntry[]>;
   stashPush(
@@ -1187,7 +1189,7 @@ export function createTauriClient(): IpcClient {
     remoteRemove: (session, name) => voidCall(() => commands.remoteRemove(session, name)),
     remoteSetUrl: (session, name, url) => voidCall(() => commands.remoteSetUrl(session, name, url)),
     fetch: (session, remote, prune) => voidCall(() => commands.fetch(session, remote, prune)),
-    pull: (session, mode) => voidCall(() => commands.pull(session, mode)),
+    pull: (session, mode, autostash) => call(() => commands.pull(session, mode, autostash)),
     push: (session, spec) => voidCall(() => commands.push(session, spec)),
     listStashes: (session) => call(() => commands.listStashes(session)),
     stashPush: (session, message, includeUntracked, stagedOnly, paths) =>

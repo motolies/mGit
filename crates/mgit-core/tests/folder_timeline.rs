@@ -104,6 +104,19 @@ async fn timeline_merges_repos_by_time_with_repo_index() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 통합 타임라인도 라벨 없는 ref 의 커밋을 섞지 않는다
+#[tokio::test]
+async fn timeline_skips_refs_without_labels() {
+    let (root, mut a, _b) = two_repos("unlabelled");
+    a.commit_on_ref("refs/backup/pre-squash", "in backup");
+    let core = core().await;
+    let (fid, _rx) = open_timeline(&core, &root).await;
+    let w = core.folder_timeline_window(fid, 0, 100).unwrap();
+    let subjects: Vec<&str> = w.rows.iter().map(|r| r.subject.as_str()).collect();
+    assert_eq!(subjects, vec!["b2", "a3", "b1", "a2", "a1"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test]
 async fn timeline_keeps_shared_commits_per_repo_and_skips_missing_branch() {
     let root = std::env::temp_dir().join(format!("mgit-timeline-clone-{}", std::process::id()));

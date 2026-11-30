@@ -340,6 +340,144 @@ async fn graph_head_revs_follow_head_only() {
     );
 }
 
+/// 질의를 돌려 제목 목록을 읽는다 (로그 순서)
+async fn graph_subjects(
+    r: &TokioGitRunner,
+    path: &std::path::Path,
+    query: &mgit_model::GraphQuery,
+) -> Vec<String> {
+    let out = r.run(graph_log_request(path, &[], query)).await.unwrap();
+    assert!(out.exit.success(), "{}", out.exit.stderr);
+    let mut p = LogParser::new();
+    let recs = p.feed(&out.stdout).unwrap();
+    p.finish().unwrap();
+    recs.into_iter().map(|c| c.subject).collect()
+}
+
+/// 그래프의 기본 범위는 라벨이 붙는 ref 뿐이다. 다른 네임스페이스에만 있는 커밋은 이름 없는 행이 되므로 읽지 않는다
+#[tokio::test]
+async fn graph_scope_skips_refs_without_labels() {
+    let mut repo = build(Scenario::Linear(2));
+    let replaced = repo.commit_on_ref("refs/backup/a/b", "in backup");
+    for refname in [
+        "refs/backup/flat",
+        "refs/original/refs/heads/main",
+        "refs/prefetch/remotes/origin/main",
+        "refs/pull/1/head",
+        "refs/changes/01/1/1",
+        "refs/bisect/bad",
+        "refs/notes/commits",
+        "refs/mgit/backup/main/100-1",
+        "refs/stashed",
+    ] {
+        repo.commit_on_ref(refname, refname);
+    }
+    repo.commit_on_ref(&format!("refs/replace/{}", replaced.to_hex()), "in replace");
+    let r = runner().await;
+    for sort in [mgit_model::GraphSort::Topo, mgit_model::GraphSort::Date] {
+        for hide_remotes in [false, true] {
+            let query = mgit_model::GraphQuery {
+                sort,
+                hide_remotes,
+                ..mgit_model::GraphQuery::default()
+            };
+            assert_eq!(
+                graph_subjects(&r, repo.path(), &query).await,
+                ["commit 2", "commit 1"],
+                "{sort:?} {hide_remotes}"
+            );
+        }
+    }
+}
+
+/// 브랜치·원격·태그·stash 와 모든 워크트리의 HEAD(detached 포함)는 기본 범위에 든다.
+/// 원격 숨기기는 원격에만 있는 커밋만 빼고, 링크된 워크트리에서 열어도 같다
+#[tokio::test]
+async fn graph_scope_keeps_labelled_refs_and_every_head() {
+    let mut repo = build(Scenario::Linear(2));
+    repo.commit_on_ref("refs/heads/topic/a", "branch only");
+    repo.commit_on_ref("refs/tags/v1", "tag only");
+    repo.commit_on_ref("refs/remotes/origin/x", "remote only");
+    repo.git_ok(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    repo.write_file("f1.txt", "dirty");
+    repo.stash_push("stashed work", false);
+    let linked = repo.add_worktree("linked", None);
+    mgit_testkit::TestRepo::at(&linked).commit("linked detached");
+    repo.git_ok(["checkout", "-q", "--detach"]);
+    repo.commit("main detached");
+
+    let r = runner().await;
+    let everything = [
+        "commit 1",
+        "commit 2",
+        "branch only",
+        "tag only",
+        "stashed work",
+        "linked detached",
+        "main detached",
+    ];
+    for path in [repo.path(), linked.as_path()] {
+        for hide_remotes in [false, true] {
+            let query = mgit_model::GraphQuery {
+                hide_remotes,
+                ..mgit_model::GraphQuery::default()
+            };
+            let got = graph_subjects(&r, path, &query).await;
+            for want in everything {
+                assert!(
+                    got.iter().any(|s| s.contains(want)),
+                    "{want} 이 없다 (원격 숨기기 {hide_remotes}, {}): {got:?}",
+                    path.display()
+                );
+            }
+            assert_eq!(
+                got.iter().any(|s| s == "remote only"),
+                !hide_remotes,
+                "{got:?}"
+            );
+        }
+    }
+}
+
+/// 커밋 없는 HEAD 에서도 기본 범위가 거부되지 않는다 (빈 저장소, 라벨 없는 ref 만 있는 저장소, orphan 브랜치)
+#[tokio::test]
+async fn graph_scope_accepts_unborn_head() {
+    let r = runner().await;
+    let query = mgit_model::GraphQuery::default();
+    let empty = build(Scenario::Empty);
+    assert!(graph_subjects(&r, empty.path(), &query).await.is_empty());
+
+    let mut repo = build(Scenario::Linear(2));
+    repo.commit_on_ref("refs/backup/x", "in backup");
+    repo.checkout_orphan("fresh");
+    assert_eq!(
+        graph_subjects(&r, repo.path(), &query).await,
+        ["commit 2", "commit 1"]
+    );
+    repo.git_ok(["update-ref", "-d", "refs/heads/main"]);
+    assert!(graph_subjects(&r, repo.path(), &query).await.is_empty());
+}
+
+/// 고급 검색은 그래프와 같은 범위를 본다. 라벨 없는 ref 의 커밋이 결과에 들거나 개수 상한을 먹지 않는다
+#[tokio::test]
+async fn advanced_search_ignores_refs_without_labels() {
+    let mut repo = build(Scenario::Linear(1));
+    let wanted = repo.commit("needle in main");
+    repo.commit_on_ref("refs/backup/a/b", "needle in backup");
+    repo.commit_on_ref("refs/mgit/backup/main/100-1", "needle in app backup");
+    let r = runner().await;
+    let query = mgit_model::AdvancedSearch {
+        text: Some("needle".into()),
+        ..mgit_model::AdvancedSearch::default()
+    };
+    for limit in [1, 10] {
+        let hits = mgit_git::cmd::advanced_search(&r, repo.path(), &query, limit)
+            .await
+            .unwrap();
+        assert_eq!(hits, vec![wanted], "상한 {limit}");
+    }
+}
+
 /// 고급 검색의 경로 조건도 글롭을 그대로 쓴다
 #[tokio::test]
 async fn advanced_search_path_keeps_globs() {

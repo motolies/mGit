@@ -14,16 +14,18 @@ pub use scenarios::{Scenario, build};
 /// 그래프 로드에 쓰는 `git log` 인자. 코어의 `cmd::log` 와 같은 형식이어야 한다
 pub const GRAPH_LOG_ARGS: &[&str] = &[
     "log",
-    "--exclude=refs/notes/*",
-    "--exclude=refs/mgit/*",
-    "--exclude=refs/replace/*",
-    "--all",
     "--topo-order",
     "--no-show-signature",
     "--no-color",
     "--encoding=UTF-8",
     "-z",
     "--format=%H%x00%P%x00%aN%x00%aE%x00%at%x00%ct%x00%s",
+    "--branches",
+    "--remotes",
+    "--glob=refs/stas[h]",
+    "--tags",
+    "--exclude=refs/*",
+    "--all",
 ];
 
 /// ref 라벨 조회 인자. 코어의 `cmd::refs` 와 같은 형식이어야 한다

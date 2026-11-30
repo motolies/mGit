@@ -312,6 +312,15 @@ impl TestRepo {
         remote
     }
 
+    /// HEAD 위에 커밋을 만들어 `refname` 에만 건다 (브랜치·HEAD·작업 트리는 그대로). 라벨 없는 ref 를 만들 때 쓴다
+    pub fn commit_on_ref(&mut self, refname: &str, msg: &str) -> Oid {
+        self.clock += 60;
+        let s = self.git_ok(["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", msg]);
+        let oid = Oid::from_hex(s.trim().as_bytes()).expect("커밋 해시 파싱 실패");
+        self.git_ok(["update-ref", refname, &oid.to_hex()]);
+        oid
+    }
+
     /// 현재 HEAD 커밋
     pub fn head(&mut self) -> Oid {
         let s = self.git_ok(["rev-parse", "HEAD"]);

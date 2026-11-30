@@ -281,6 +281,17 @@ async fn hash_prefix_adds_the_commit_with_its_conditions() {
     requery(&core, &mut rx, s, filtered(text(&side_prefix, false))).await;
     assert_eq!(subjects(&core, s), ["side only"]);
 
+    // 라벨 없는 ref 에만 있는 커밋은 기본 범위 밖이라 해시가 맞아도 들지 않는다
+    let backup = repo.commit_on_ref("refs/backup/a", "in backup");
+    requery(
+        &core,
+        &mut rx,
+        s,
+        filtered(text(&backup.to_hex()[..10], false)),
+    )
+    .await;
+    assert!(subjects(&core, s).is_empty());
+
     // 6자는 해시로 보지 않는다: 메시지에 그 글자가 든 커밋만
     requery(&core, &mut rx, s, filtered(text(&prefix[..6], false))).await;
     assert_eq!(subjects(&core, s), [format!("revert {prefix}")]);

@@ -555,7 +555,7 @@ export interface IpcClient {
    */
   setGraphQuery(session: SessionId, query: GraphQuery): Promise<void>;
   /**
-   * 작성자 후보 (필터 바의 작성자 드롭다운): 필터와 무관하게 모든 ref 의 커밋 작성자를 이메일로 묶은 것.
+   * 작성자 후보 (필터 바의 작성자 드롭다운): 필터와 무관하게 그래프 기본 범위의 커밋 작성자를 이메일로 묶은 것.
    * 가벼운 세션은 `graphUnavailable`
    */
   graphAuthors(session: SessionId): Promise<AuthorList>;

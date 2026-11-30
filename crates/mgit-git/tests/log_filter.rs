@@ -126,7 +126,7 @@ fn text_repo() -> TestRepo {
 
 // ── 인자 ────────────────────────────────────────────────────────────────────────
 
-/// 필터가 없는 질의의 인자는 필터 이전과 글자 하나까지 같다
+/// 필터가 없는 질의에는 필터 인자가 하나도 붙지 않는다. 범위를 고르지 않으면 라벨이 붙는 ref 와 HEAD 다
 #[test]
 fn no_filter_keeps_the_previous_args() {
     let req = graph_log_request(Path::new("/r"), &[], &GraphQuery::default());
@@ -134,19 +134,40 @@ fn no_filter_keeps_the_previous_args() {
         req.display_args(),
         [
             "log",
-            "--exclude=refs/notes/*",
-            "--exclude=refs/mgit/*",
-            "--exclude=refs/replace/*",
             "--topo-order",
             "--no-show-signature",
             "--no-color",
             "--encoding=UTF-8",
             "-z",
             "--format=%H%x00%P%x00%aN%x00%aE%x00%at%x00%ct%x00%s",
+            "--branches",
+            "--remotes",
+            "--glob=refs/stas[h]",
+            "--tags",
+            "--exclude=refs/*",
             "--all",
             "--",
         ]
     );
+    // 원격 숨기기는 원격 브랜치만 팁에서 뺀다. `--exclude` 는 바로 뒤의 `--all` 에만 걸린다
+    let hidden = GraphQuery {
+        hide_remotes: true,
+        ..GraphQuery::default()
+    };
+    let args = graph_log_request(Path::new("/r"), &[], &hidden).display_args();
+    let tail: Vec<&str> = args[args.len() - 6..].iter().map(String::as_str).collect();
+    assert_eq!(
+        tail,
+        [
+            "--branches",
+            "--glob=refs/stas[h]",
+            "--tags",
+            "--exclude=refs/*",
+            "--all",
+            "--",
+        ]
+    );
+    assert!(!args.iter().any(|a| a == "--remotes"), "{args:?}");
     // 옵션을 모두 켜도 필터가 없으면 이전 순서 그대로다 (빈 검색어는 조건이 아니다)
     let query = GraphQuery {
         revs: GraphRevs::Head,
@@ -162,9 +183,6 @@ fn no_filter_keeps_the_previous_args() {
         req.display_args(),
         [
             "log",
-            "--exclude=refs/notes/*",
-            "--exclude=refs/mgit/*",
-            "--exclude=refs/replace/*",
             "--date-order",
             "--no-show-signature",
             "--no-color",
@@ -174,7 +192,6 @@ fn no_filter_keeps_the_previous_args() {
             "--max-count=11",
             "--first-parent",
             "--no-merges",
-            "--exclude=refs/remotes/*",
             "--full-history",
             "--parents",
             "--end-of-options",
@@ -653,6 +670,19 @@ async fn author_counts_follow_mailmap_and_cap() {
             ("Lee".to_string(), "lee@x.com".to_string(), 1)
         ]
     );
+    // 라벨 없는 ref 에만 있는 커밋은 그래프에 없으므로 세지 않는다 (개수 상한도 먹지 않는다)
+    let before = repo.head().to_hex();
+    commit_as(&mut repo, "5", "Backup <backup@x.com>", None);
+    repo.git_ok(["update-ref", "refs/backup/a/b", "HEAD"]);
+    repo.git_ok(["reset", "-q", "--hard", &before]);
+    for (cap, commits) in [(None, 4), (Some(2), 2)] {
+        let got = log_authors(&r, repo.path(), &[], cap, Duration::from_secs(10))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(got.iter().all(|a| a.email != "backup@x.com"), "{got:?}");
+        assert_eq!(got.iter().map(|a| a.commits).sum::<u32>(), commits);
+    }
     // 커밋이 없는 저장소는 빈 목록 (오류가 아니다)
     let empty = TestRepo::init();
     assert_eq!(

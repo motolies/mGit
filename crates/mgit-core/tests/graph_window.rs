@@ -631,6 +631,23 @@ async fn replace_refs_do_not_add_phantom_rows() {
     core.verify_layout(opened.session).unwrap();
 }
 
+/// 라벨이 붙지 않는 ref(손으로 만든 백업 등)의 커밋은 이름 없는 행·레인이 되지 않는다
+#[tokio::test]
+async fn refs_without_labels_do_not_add_rows() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(3));
+    let backup = repo.commit_on_ref("refs/backup/pre-squash", "in backup");
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    let w = core.graph_window(opened.session, 0, 100).unwrap();
+    let subjects: Vec<&str> = w.rows.iter().map(|r| r.subject.as_str()).collect();
+    assert_eq!(subjects, vec!["commit 3", "commit 2", "commit 1"]);
+    assert!(w.rows.iter().all(|r| r.lane == 0 && r.in_head));
+    assert_eq!(core.find_row(opened.session, &backup).unwrap(), None);
+    core.verify_layout(opened.session).unwrap();
+}
+
 /// 작업 트리 폴더와 이름이 같은 브랜치도 필터할 수 있다 (`--` 가 없으면 git 이 모호하다고 거부한다)
 #[tokio::test]
 async fn filter_on_branch_named_like_a_directory() {

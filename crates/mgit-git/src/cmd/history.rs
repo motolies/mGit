@@ -6,6 +6,7 @@ use mgit_model::{
 };
 
 use super::commit::parse_name_status;
+use super::log::scope_args;
 use crate::parse::parse_diff;
 
 /// `git diff` 공통 인자 (출력 고정)
@@ -239,7 +240,7 @@ pub async fn compare_file_diff(
     }
 }
 
-/// 고급 검색 (GRAPH-07): 조건에 맞는 커밋 해시 (전체 ref, 최신 순)
+/// 고급 검색 (GRAPH-07): 조건에 맞는 커밋 해시 (그래프 기본 범위, 최신 순)
 pub async fn advanced_search(
     runner: &dyn GitRunner,
     work_tree: &Path,
@@ -248,12 +249,11 @@ pub async fn advanced_search(
 ) -> Result<Vec<Oid>, GitError> {
     let mut args: Vec<String> = vec![
         "log".into(),
-        "--all".into(),
-        "--exclude=refs/mgit/*".into(),
         "--format=%H".into(),
         format!("-n{limit}"),
         "--regexp-ignore-case".into(),
     ];
+    args.extend(scope_args(false));
     if let Some(t) = q.text.as_deref().filter(|t| !t.trim().is_empty()) {
         args.push(format!("--grep={t}"));
     }

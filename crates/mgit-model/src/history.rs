@@ -10,7 +10,7 @@ use crate::Oid;
     rename_all_fields = "camelCase"
 )]
 pub enum GraphRevs {
-    /// 모든 ref (`--all`)
+    /// 라벨이 붙는 모든 ref(브랜치·원격·stash·태그)와 모든 워크트리의 HEAD
     #[default]
     All,
     /// 고른 브랜치·태그만
@@ -95,7 +95,7 @@ impl CommitFilter {
 #[serde(rename_all = "camelCase", default)]
 pub struct GraphQuery {
     pub revs: GraphRevs,
-    /// 원격 브랜치 숨기기 (`--exclude=refs/remotes/*` + 행 배지에서 원격 제외)
+    /// 원격 브랜치 숨기기 (팁에서 원격 브랜치 제외 + 행 배지에서 원격 제외)
     pub hide_remotes: bool,
     /// 경로 범위. 비어 있지 않으면 `--full-history --parents -- <paths>`
     pub path_scope: Vec<String>,
@@ -125,7 +125,7 @@ impl GraphQuery {
         self.no_merges || self.filter.scatters()
     }
 
-    /// 모든 ref 의 모든 커밋을 담는 질의인지 (정렬은 무관). 이 질의로 읽은 테이블은 이력 전체다
+    /// 기본 범위(`GraphRevs::All`)의 모든 커밋을 담는 질의인지 (정렬은 무관). 이 질의로 읽은 테이블은 이력 전체다
     pub fn covers_all_commits(&self) -> bool {
         self.revs == GraphRevs::All
             && !self.hide_remotes

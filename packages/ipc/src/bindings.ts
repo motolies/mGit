@@ -430,7 +430,7 @@ export const commands = {
 	/**  그래프 질의 변경 (재로드) */
 	setGraphQuery: (session: number, query: GraphQueryDto_Deserialize) => __TAURI_INVOKE<null>("set_graph_query", { session, query }),
 	/**
-	 *  작성자 후보 (필터 바의 작성자 드롭다운). 필터와 무관하게 모든 ref 의 커밋 작성자다.
+	 *  작성자 후보 (필터 바의 작성자 드롭다운). 필터와 무관하게 그래프 기본 범위의 커밋 작성자다.
 	 *  가벼운 세션은 `graphUnavailable`
 	 */
 	graphAuthors: (session: number) => __TAURI_INVOKE<AuthorListDto>("graph_authors", { session }),

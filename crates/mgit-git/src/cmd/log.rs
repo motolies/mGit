@@ -102,8 +102,23 @@ pub fn filter_args(filter: &CommitFilter) -> Vec<String> {
     args
 }
 
-/// 토폴로지 순서 로그 요청. notes·백업·replace ref 는 제외하고 `query` 로 ref·원격·경로 범위를 좁힌다 (GRAPH-08, MOD-03).
-/// `refs/replace/*` 는 대체 객체를 가리킬 뿐이라 팁으로 넣으면 ref 없는 유령 행이 생긴다 (대체 자체는 그대로 적용된다).
+/// 그래프 기본 범위의 인자: 라벨이 붙는 ref(브랜치·원격·stash·태그, `list_refs` 와 같은 네임스페이스)와 모든 워크트리의 HEAD.
+/// 그 밖의 ref(notes·앱 백업·replace·`refs/backup` 등)는 이름을 보일 수 없어 팁으로 넣으면 ref 없는 유령 행이 생기고,
+/// 새로 고침 판정(`graph_differs`)도 보지 않는다. `hide_remotes` 면 원격 브랜치를 팁에서 뺀다.
+///
+/// - `--exclude=refs/* --all` 은 ref 를 모두 빼고 HEAD 만 남긴다. `HEAD` 를 인자로 쓰면 커밋 없는 저장소에서 git 이 거부하고
+///   다른 워크트리의 detached HEAD 가 빠진다. `--exclude` 는 바로 뒤의 옵션 하나에만 걸리므로 둘을 맨 뒤에 붙여 둔다
+/// - `--glob` 은 글롭 문자가 없으면 끝에 `/*` 를 붙여 `refs/stash` 자체에 맞지 않는다. 그래서 `stas[h]` 로 적는다 (없어도 오류가 아니다)
+pub(crate) fn scope_args(hide_remotes: bool) -> Vec<String> {
+    let mut args = vec!["--branches"];
+    if !hide_remotes {
+        args.push("--remotes");
+    }
+    args.extend(["--glob=refs/stas[h]", "--tags", "--exclude=refs/*", "--all"]);
+    args.into_iter().map(String::from).collect()
+}
+
+/// 토폴로지 순서 로그 요청. `query` 로 ref·원격·경로 범위를 좁힌다 (GRAPH-08, MOD-03). 범위를 고르지 않으면 `scope_args` 다.
 /// `overrides` 는 `-c key=value` 로 앞에 붙는다 (벤치에서 `core.commitGraph=false` 등)
 pub fn graph_log_request(
     work_tree: &Path,
@@ -124,9 +139,6 @@ pub fn graph_log_request_with(
     // `--` 는 경로가 없어도 붙인다. 없으면 작업 트리 폴더와 이름이 같은 브랜치를 git 이 모호하다고 거부한다
     let mut args: Vec<String> = [
         "log",
-        "--exclude=refs/notes/*",
-        "--exclude=refs/mgit/*",
-        "--exclude=refs/replace/*",
         match query.sort {
             GraphSort::Topo => "--topo-order",
             GraphSort::Date => "--date-order",
@@ -148,9 +160,6 @@ pub fn graph_log_request_with(
     if query.no_merges {
         args.push("--no-merges".into());
     }
-    if query.hide_remotes {
-        args.push("--exclude=refs/remotes/*".into());
-    }
     if !query.path_scope.is_empty() {
         // 경로 범위: 부모를 재작성해(--parents) 범위 밖 커밋을 건너뛴 조상으로 잇는다
         args.push("--full-history".into());
@@ -159,7 +168,7 @@ pub fn graph_log_request_with(
     // 커밋 필터 (필터가 없으면 아무것도 붙지 않아 인자가 필터 이전과 같다)
     args.extend(filter_args(&query.filter));
     match &query.revs {
-        GraphRevs::All => args.push("--all".into()),
+        GraphRevs::All => args.extend(scope_args(query.hide_remotes)),
         GraphRevs::Branches { names } => {
             args.push("--end-of-options".into());
             args.extend(names.iter().cloned());
@@ -217,7 +226,7 @@ pub struct AuthorCount {
     pub commits: u32,
 }
 
-/// 작성자 후보 조회 요청: 그래프와 같은 범위(모든 ref, notes·백업·replace 제외)의 커밋 작성자.
+/// 작성자 후보 조회 요청: 그래프 기본 범위(`scope_args`)의 커밋 작성자.
 /// `max_count` 가 있으면 최신 커밋부터 그만큼만(`--date-order`, 통합 타임라인의 저장소당 범위와 같다)
 pub fn author_log_request(
     work_tree: &Path,
@@ -226,10 +235,6 @@ pub fn author_log_request(
 ) -> GitRequest {
     let mut args: Vec<String> = [
         "log",
-        "--exclude=refs/notes/*",
-        "--exclude=refs/mgit/*",
-        "--exclude=refs/replace/*",
-        "--all",
         "--no-show-signature",
         "--no-color",
         "--encoding=UTF-8",
@@ -238,6 +243,7 @@ pub fn author_log_request(
     ]
     .map(String::from)
     .to_vec();
+    args.extend(scope_args(false));
     if let Some(n) = max_count {
         args.push("--date-order".into());
         args.push(format!("--max-count={n}"));

@@ -780,9 +780,9 @@ impl Core {
     }
 
     /// 폴더 타임라인의 작성자 후보: 저장소 범위에 든 저장소마다 필터 없는 타임라인이 보여 줄 커밋(최신
-    /// `timeline_max_per_repo` 개, 모든 ref)의 작성자를 합친다. 지금 타임라인이 그 범위를 다 담고 있으면(필터·
+    /// `timeline_max_per_repo` 개, 그래프 기본 범위)의 작성자를 합친다. 지금 타임라인이 그 범위를 다 담고 있으면(필터·
     /// 범위 질의 없이 읽혔고 재로드 중이 아니며 그 저장소를 범위 안에서 오류 없이 읽음) 테이블에서 세고, 아니면
-    /// 그 저장소만 `git log --all --date-order --max-count` 를 돈다 (동시 8개, 저장소마다 시간 상한 10초 —
+    /// 그 저장소만 같은 범위의 `git log --date-order --max-count` 를 돈다 (동시 8개, 저장소마다 시간 상한 10초 —
     /// 넘은 저장소는 빠지고 `timed_out`). 실패한 저장소도 빠진다
     pub async fn folder_timeline_authors(
         &self,

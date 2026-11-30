@@ -97,9 +97,9 @@ pub(crate) fn table_counts(table: &CommitTable, repo: Option<u16>) -> Vec<Author
 }
 
 impl Core {
-    /// 저장소 탭의 작성자 후보: 모든 ref 에서 닿는 커밋(그래프 기본 범위)의 작성자. 지금 그래프가 이력 전체를
+    /// 저장소 탭의 작성자 후보: 그래프 기본 범위(라벨이 붙는 ref 와 HEAD)에서 닿는 커밋의 작성자. 지금 그래프가 이력 전체를
     /// 담고 있으면(필터·범위·첫 부모·머지 제외 없는 질의로 다 읽었고 재로드 중이 아니면) 그 테이블에서 세고
-    /// git 을 돌리지 않는다. 아니면 `git log --all` 을 한 번 돈다(시간 상한 10초, 넘으면 빈 목록 + `timed_out`).
+    /// git 을 돌리지 않는다. 아니면 같은 범위의 `git log` 를 한 번 돈다(시간 상한 10초, 넘으면 빈 목록 + `timed_out`).
     /// 가벼운 세션은 그래프 API 라 `GraphUnavailable`
     pub async fn graph_authors(&self, session: SessionId) -> Result<AuthorList, CoreError> {
         let inner = self.inner_arc();

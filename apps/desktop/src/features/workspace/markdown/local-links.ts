@@ -1,3 +1,5 @@
+import { isSpacedLocalPath } from '@mgit/diff-view';
+
 /** mdast 노드 중 이 플러그인이 보는 부분 */
 interface MarkdownNode {
   type: string;
@@ -14,15 +16,6 @@ const INLINE = /(!?)\[([^[\]\n]*)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g;
 
 /** 주소 뒤에 붙은 제목 (`"…"`·`'…'`)을 나눈다 */
 const DESTINATION = /^(.*?)(?:\s+(?:"([^"]*)"|'([^']*)'))?$/;
-
-/**
- * 표준 문법이 받지 않는, 공백이 든 상대 파일 경로인지. 글 속 괄호(`[10/29](설명 문장)`)를 링크로 바꾸지 않도록 `./`·`../` 로
- * 시작하거나 확장자로 끝나는 것만 본다. 스킴·절대 경로·조각은 대상이 아니다
- */
-function isSpacedLocalPath(url: string): boolean {
-  if (!/\s/.test(url) || /^(?:[/\\#<]|[a-z][a-z\d+.-]*:)/i.test(url)) return false;
-  return /^\.{1,2}\//.test(url) || /\.[a-z][a-z\d]{0,9}$/i.test(url.split(/[?#]/, 1)[0] ?? '');
-}
 
 /** 찾은 글자를 링크·그림 노드로 바꾼다. 대상이 아니면 null */
 function inlineNode(image: boolean, label: string, inside: string): MarkdownNode | null {

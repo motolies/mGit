@@ -8,6 +8,7 @@ export {
 } from './DiffView';
 export { codeHighlighter, highlightHunk, parserFor, plainSpans, tokenize } from './highlight';
 export { isMarkdownPath, languagePath, loadLanguage } from './languages';
+export { isSpacedLocalPath } from './markdown-links';
 export {
   buildContextRows,
   buildDocumentRows,

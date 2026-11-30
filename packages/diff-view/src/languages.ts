@@ -1,6 +1,7 @@
 import { LanguageDescription, type LanguageSupport } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import type { Parser } from '@lezer/common';
+import { hasLinkTarget } from './markdown-links';
 
 const supportCache = new Map<string, Promise<LanguageSupport | null>>();
 /** 불러오기를 마친 언어 지원 (언어 이름 → 지원, 없는 언어는 null). 동기로 강조할 수 있는지 볼 때 쓴다 (E-3) */
@@ -33,7 +34,25 @@ export function loadLanguage(path: string): Promise<LanguageSupport | null> {
     cached = (
       description.name === 'Markdown'
         ? import('@codemirror/lang-markdown').then(({ markdown, markdownLanguage }) =>
-            markdown({ base: markdownLanguage, codeLanguages: descriptionForInfo }),
+            markdown({
+              base: markdownLanguage,
+              codeLanguages: descriptionForInfo,
+              // 파서는 `[글자]` 만 있어도 참조 링크로 본다. 뒤에 `(주소)` 가 없는 `]` 를 글자로 소비해 링크·그림이 되지 않게 한다
+              extensions: [
+                {
+                  parseInline: [
+                    {
+                      name: 'PlainBracket',
+                      before: 'LinkEnd',
+                      parse: (cx, next, pos) =>
+                        next === 93 /* ] */ && !hasLinkTarget(cx.text, pos + 1 - cx.offset)
+                          ? pos + 1
+                          : -1,
+                    },
+                  ],
+                },
+              ],
+            }),
           )
         : description.load()
     )

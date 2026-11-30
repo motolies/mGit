@@ -13,11 +13,6 @@
 .preview > div > :first-child {
   margin-top: 0;
 }
-.preview h1,
-.preview h2 {
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 0.25em;
-}
 .preview h1 {
   font-size: 1.8em;
 }
@@ -26,6 +21,17 @@
 }
 .preview h3 {
   font-size: 1.2em;
+}
+/* 빈 줄이 든 목록은 항목마다 문단이 생긴다. 항목 사이는 촘촘하게 두고, 문단이 여럿인 항목만 띄운다 */
+.preview ul,
+.preview ol {
+  padding-left: 24px;
+}
+.preview li > p {
+  margin: 4px 0;
+}
+.preview li > p + p {
+  margin: 10px 0;
 }
 .preview pre {
   overflow: auto;

@@ -1,5 +1,6 @@
 export { Button, type ButtonProps } from './Button';
 export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
+export { contrastRatio, luminance, mixSrgb, type Rgb } from './contrast';
 export { cycleDialogTab, installDialogTabCycle } from './dialog-tab-cycle';
 export { captureFocusReturn } from './focus-return';
 export {

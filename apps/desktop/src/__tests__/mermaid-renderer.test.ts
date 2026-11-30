@@ -66,10 +66,24 @@ describe('Mermaid renderer boundary', () => {
         startOnLoad: false,
         htmlLabels: false,
         maxEdges: 500,
+        gantt: expect.objectContaining({ useWidth: 1200 }),
         themeVariables: expect.objectContaining({ darkMode: true, primaryTextColor: '#dfe1e5' }),
       }),
     );
     expect(document.querySelector('[aria-hidden="true"]')).toBeNull();
+  });
+
+  it('그린 SVG 에 viewBox 의 고유 크기를 적어 이미지로 돌려준다', async () => {
+    const { renderMermaid } = await renderer();
+    api.render.mockResolvedValueOnce({
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100%" style="max-width: 304px;" viewBox="4 4 304 449.5"/>',
+    });
+    const url = await renderMermaid('flowchart TD;A-->B', 'light');
+    const svg = decodeURIComponent(url.slice(url.indexOf(',') + 1));
+    expect(svg).toContain('width="304"');
+    expect(svg).toContain('height="449.5"');
+    expect(svg).not.toContain('max-width');
+    expect(document.querySelector('svg')).toBeNull();
   });
 
   it('bounds parsed connections, including expanded grouped flowchart edges', async () => {

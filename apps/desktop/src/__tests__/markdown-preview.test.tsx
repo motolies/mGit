@@ -1,6 +1,7 @@
 import { createNullClient } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createPortal } from 'react-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MarkdownPreview,
@@ -8,8 +9,14 @@ import {
 } from '../features/workspace/markdown/MarkdownPreview';
 import { localFilePath, markdownViewState } from '../features/workspace/markdown/preview-state';
 
+// 크게 보기처럼 본문 밖(body)에 그린 포털도 둔다
 vi.mock('../features/workspace/markdown/MermaidBlock', () => ({
-  MermaidBlock: ({ source }: { source: string }) => <div data-testid="mermaid">{source}</div>,
+  MermaidBlock: ({ source, theme }: { source: string; theme: string }) => (
+    <div data-testid="mermaid" data-theme={theme}>
+      {source}
+      {createPortal(<div data-testid="portal" />, document.body)}
+    </div>
+  ),
 }));
 afterEach(cleanup);
 
@@ -333,4 +340,56 @@ it('배율 변경은 본문과 Mermaid DOM을 보존하고 같은 읽기 위치�
   expect(preview.scrollTop).toBe(180);
   rerender(<MarkdownPreview {...props} zoomPercent={100} />);
   expect(preview.scrollTop).toBe(120);
+});
+
+it('테마·포커스·새로고침이 바뀌어도 Mermaid 블록을 다시 마운트하지 않고 테마만 넘긴다', async () => {
+  const { props, rerender } = fixture('```mermaid\nflowchart LR\nA --> B\n```');
+  const mermaid = screen.getByTestId('mermaid');
+  expect(mermaid.dataset.theme).toBe('light');
+  try {
+    document.documentElement.dataset.theme = 'dark';
+    await waitFor(() => expect(screen.getByTestId('mermaid').dataset.theme).toBe('dark'));
+    expect(screen.getByTestId('mermaid')).toBe(mermaid);
+  } finally {
+    delete document.documentElement.dataset.theme;
+  }
+  await waitFor(() => expect(screen.getByTestId('mermaid').dataset.theme).toBe('light'));
+  fireEvent(window, new Event('focus'));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(screen.getByTestId('mermaid')).toBe(mermaid);
+  rerender(<MarkdownPreview {...props} refreshKey="1" />);
+  expect(screen.getByTestId('mermaid')).toBe(mermaid);
+});
+
+it('본문에 배율을 CSS 변수로도 적는다 (다이어그램 폭이 배율을 따른다)', () => {
+  const { props, rerender } = fixture('# Heading');
+  const body = screen.getByRole('region', { name: S.markdown.preview })
+    .firstElementChild as HTMLElement;
+  expect(body.style.getPropertyValue('--preview-zoom')).toBe('1');
+  rerender(<MarkdownPreview {...props} zoomPercent={175} />);
+  expect(body.style.zoom).toBe('1.75');
+  expect(body.style.getPropertyValue('--preview-zoom')).toBe('1.75');
+});
+
+it('본문 밖 포털의 휠·누르기·키는 저장된 자리 복원을 그만두게 하지 않는다', () => {
+  const { props, rerender } = fixture('');
+  const viewState = { ...props.viewState, scrollTop: 300 };
+  rerender(
+    <MarkdownPreview {...props} viewState={viewState} text={'```mermaid\nflowchart LR\n```'} />,
+  );
+  const region = screen.getByRole('region', { name: S.markdown.preview });
+  const portal = screen.getByTestId('portal');
+  expect(region.contains(portal)).toBe(false);
+  fireEvent.wheel(portal);
+  fireEvent.pointerDown(portal);
+  fireEvent.keyDown(portal, { key: 'ArrowDown' });
+  region.scrollTop = 20;
+  fireEvent.scroll(region);
+  expect(region.scrollTop).toBe(300);
+  fireEvent.keyDown(screen.getByTestId('mermaid'), { key: 'ArrowDown' });
+  region.scrollTop = 80;
+  fireEvent.scroll(region);
+  expect(viewState.scrollTop).toBe(80);
 });

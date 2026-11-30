@@ -22,6 +22,7 @@ import { flushSync } from 'react-dom';
 import { registerCommand } from '../../command-registry';
 import { EditorZoomControls, useEditorZoom } from '../../components/EditorZoom';
 import { useRovingToolbar } from '../../components/roving';
+import { isModalOpen } from '../../global-keys';
 import { useAppStore } from '../../store';
 import { getEditorPreferences, useEditorPreferences } from '../../store/editor-preferences';
 import { type EditorFile, fileEditors } from '../../store/file-editor-store';
@@ -659,11 +660,13 @@ export function FileEditor({
       className={styles.pane}
       aria-label={S.fileEditor.title}
       onKeyDownCapture={(event) => {
+        // 미리보기가 연 대화상자(다이어그램 크게 보기)의 키는 포털을 지나 여기로도 온다. 문서를 저장하거나 찾지 않는다
         if (
           !previewVisible ||
           event.altKey ||
           host.current?.contains(event.target as Node) ||
-          !(event.metaKey || event.ctrlKey)
+          !(event.metaKey || event.ctrlKey) ||
+          isModalOpen()
         )
           return;
         const key = event.key.toLowerCase();

@@ -3,10 +3,15 @@ import type { FsImage, IpcClient, SessionId } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import {
   Children,
+  type ComponentProps,
+  type CSSProperties,
+  createContext,
   isValidElement,
   type ReactNode,
   type Ref,
+  type SyntheticEvent,
   useCallback,
+  useContext,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -15,13 +20,18 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import ReactMarkdown, { type Components, defaultUrlTransform } from 'react-markdown';
+import ReactMarkdown, {
+  type Components,
+  defaultUrlTransform,
+  type ExtraProps,
+} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { FocusTier, onFocusRefresh } from '../../../store/focus-refresh';
 import { canHighlight, countLines } from '../FileView';
 import { remarkLocalLinks } from './local-links';
 import styles from './MarkdownPreview.module.css';
 import { MermaidBlock } from './MermaidBlock';
+import type { MermaidTheme } from './mermaid-renderer';
 import { localFilePath, type MarkdownViewState } from './preview-state';
 import {
   type LineAttributes,
@@ -268,8 +278,8 @@ function plainText(node: ReactNode): string {
 }
 
 /** 실제 적용 테마 속성을 관찰하므로 시스템 테마 변경도 반영한다. */
-function usePreviewTheme(): 'light' | 'dark' {
-  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+function usePreviewTheme(): MermaidTheme {
+  const [theme, setTheme] = useState<MermaidTheme>(() =>
     document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
   );
   useEffect(() => {
@@ -283,6 +293,28 @@ function usePreviewTheme(): 'light' | 'dark' {
     return () => observer.disconnect();
   }, []);
   return theme;
+}
+
+/** 다이어그램에 넘길 테마. 코드 블록 컴포넌트의 정체를 바꾸지 않고 테마만 바꾼다 */
+const PreviewTheme = createContext<MermaidTheme>('light');
+
+/**
+ * 코드 블록. 테마·포커스·새로고침이 바뀌어도 같은 컴포넌트라야 다이어그램이 다시 마운트되지 않아(다시 그리기·확대 뷰어 닫힘
+ * 없음) 본문 구성(`baseComponents`) 밖에 둔다
+ */
+function PreviewCode({ node, children }: ComponentProps<'pre'> & ExtraProps) {
+  const theme = useContext(PreviewTheme);
+  const lines = lineAttributes(node?.position);
+  const child = Children.toArray(children)[0];
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(child))
+    return <pre {...lines}>{children}</pre>;
+  const language = /language-([^\s]+)/.exec(child.props.className ?? '')?.[1] ?? '';
+  const body = plainText(child.props.children).replace(/\n$/, '');
+  return language.toLowerCase() === 'mermaid' ? (
+    <MermaidBlock source={body} theme={theme} lines={lines} />
+  ) : (
+    <CodeBlock source={body} language={language} lines={lines} />
+  );
 }
 
 /**
@@ -386,19 +418,7 @@ export function MarkdownPreview({
   // 코드·이미지 컴포넌트를 초안 갱신마다 다시 마운트하지 않아 늦은 결과와 스크롤을 보존한다.
   const baseComponents = useMemo<Components>(
     () => ({
-      pre({ node, children }) {
-        const lines = lineAttributes(node?.position);
-        const child = Children.toArray(children)[0];
-        if (!isValidElement<{ className?: string; children?: ReactNode }>(child))
-          return <pre {...lines}>{children}</pre>;
-        const language = /language-([^\s]+)/.exec(child.props.className ?? '')?.[1] ?? '';
-        const body = plainText(child.props.children).replace(/\n$/, '');
-        return language.toLowerCase() === 'mermaid' ? (
-          <MermaidBlock source={body} theme={theme} lines={lines} />
-        ) : (
-          <CodeBlock source={body} language={language} lines={lines} />
-        );
-      },
+      pre: PreviewCode,
       img({ src, alt, title }) {
         return (
           <PreviewImage
@@ -457,7 +477,7 @@ export function MarkdownPreview({
         );
       },
     }),
-    [stableSource, watch, theme, refreshKey, focusEpoch, opens],
+    [stableSource, watch, refreshKey, focusEpoch, opens],
   );
   // 배율만 바뀔 때 Markdown 파싱과 Mermaid 컴포넌트 구성을 반복하지 않는다.
   const rendered = useMemo(() => {
@@ -508,6 +528,10 @@ export function MarkdownPreview({
     host.current.scrollTop = top;
     viewState.scrollTop = top;
   }, [zoomPercent, viewState]);
+  // 사용자가 직접 움직이면 저장된 자리 복원을 그만둔다. 포털(다이어그램 크게 보기)의 조작은 본문을 움직인 것이 아니다
+  const releaseRestore = (event: SyntheticEvent<HTMLElement>) => {
+    if (event.currentTarget.contains(event.target as Node)) restoreTarget.current = null;
+  };
   return (
     <section
       // biome-ignore lint/a11y/noNoninteractiveTabindex: 미리보기 스크롤과 문서 저장 단축키를 위해 포커스를 받는다.
@@ -515,23 +539,20 @@ export function MarkdownPreview({
       className={styles.preview}
       ref={host}
       aria-label={S.markdown.preview}
-      onPointerDown={() => {
-        restoreTarget.current = null;
-      }}
-      onWheel={() => {
-        restoreTarget.current = null;
-      }}
-      onKeyDown={() => {
-        restoreTarget.current = null;
-      }}
+      onPointerDown={releaseRestore}
+      onWheel={releaseRestore}
+      onKeyDown={releaseRestore}
       onScroll={(event) => {
         if (restoreTarget.current === null) viewState.scrollTop = event.currentTarget.scrollTop;
         else if (Math.abs(event.currentTarget.scrollTop - restoreTarget.current) > 1)
           event.currentTarget.scrollTop = restoreTarget.current;
       }}
     >
-      <div ref={content} style={{ zoom: zoomPercent / 100 }}>
-        {rendered}
+      <div
+        ref={content}
+        style={{ zoom: zoomPercent / 100, '--preview-zoom': zoomPercent / 100 } as CSSProperties}
+      >
+        <PreviewTheme value={theme}>{rendered}</PreviewTheme>
       </div>
     </section>
   );

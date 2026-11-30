@@ -3,13 +3,29 @@
   border: 1px solid var(--border);
   border-radius: 4px;
   margin-block: 12px;
-  overflow: auto;
 }
-.block img {
+/* 크게 보기 단추는 차트를 가리지 않게 오른쪽 위 한 줄에 늘 보인다 */
+.tools {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-4);
+}
+.tools [aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+/* 차트만 가로로 스크롤한다 (원문·단추는 제자리에 있다) */
+.scroll {
+  overflow-x: auto;
+  margin-bottom: 12px;
+}
+/* 본문은 CSS zoom 으로 커진다. 그 안의 100% 는 `상자 폭 ÷ 배율` 이라 그대로 두면 큰 차트의 시각 폭이 배율과 무관하게
+   고정된다. 배율을 곱해 시각 폭이 `배율 × min(고유 폭, 상자 폭)` 이 되게 한다 (.preview img 보다 높은 명시도) */
+.block .scroll img {
   display: block;
-  max-width: 100%;
+  max-width: calc(100% * var(--preview-zoom, 1));
   height: auto;
-  margin: 0 auto 12px;
+  margin: 0 auto;
 }
 .block summary {
   cursor: pointer;

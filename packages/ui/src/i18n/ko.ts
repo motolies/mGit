@@ -695,6 +695,13 @@ export const ko = {
     diagram: 'Mermaid 다이어그램',
     renderingDiagram: '다이어그램을 그리는 중…',
     diagramSource: 'Mermaid 원문 보기',
+    // 다이어그램을 큰 화면(대화상자)으로 여는 단추와 그 화면의 조작
+    openDiagram: '크게 보기',
+    viewerZoom: '다이어그램 배율',
+    viewerActual: '원래 크기(100%)로 보기',
+    viewerFit: '화면 맞춤',
+    viewerClose: '닫기',
+    viewerStatus: (percent: number) => `배율 ${percent}%`,
     edit: '편집',
     preview: '미리보기',
     split: '분할',

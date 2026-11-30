@@ -18,7 +18,7 @@ const EXEMPT_FILES: ReadonlyMap<string, string> = new Map([
   ['packages/ui/src/i18n/ko.ts', '한국어 사전'],
   ['packages/ui/src/i18n/language-names.ts', '원어로 쓰는 언어 이름 (모든 사전이 같은 값을 쓴다)'],
   ['packages/ipc/src/bindings.ts', 'Rust 에서 생성한 파일'],
-  ['packages/ui/src/contrast.ts', '테스트만 쓰는 대비 계산'],
+  ['packages/ui/src/contrast.ts', '한글 오류 문구는 테스트만 쓰는 토큰 읽기에 있다'],
 ]);
 
 /** 한글이 있어도 되는 디렉터리 (저장소 루트 기준 접두) */

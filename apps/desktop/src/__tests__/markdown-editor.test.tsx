@@ -3,12 +3,24 @@ import { EditorView } from '@codemirror/view';
 import { createNullClient, type FsEditableFile, type FsSaveResult } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { editorContextItems } from '../features/workspace/editor/editor-context';
 import { FileEditor } from '../features/workspace/FileEditor';
 import { type EditorFile, fileEditors } from '../store/file-editor-store';
 
-vi.mock('../features/workspace/markdown/MermaidBlock', () => ({ MermaidBlock: () => null }));
+// 원문이 viewer 면 크게 보기처럼 body 에 모달을 그린다
+vi.mock('../features/workspace/markdown/MermaidBlock', () => ({
+  MermaidBlock: ({ source }: { source: string }) =>
+    source === 'viewer'
+      ? createPortal(
+          <dialog open>
+            <button type="button">viewer</button>
+          </dialog>,
+          document.body,
+        )
+      : null,
+}));
 let serial = 6000;
 let session = 0;
 beforeEach(() => {
@@ -283,5 +295,22 @@ describe('Markdown editor lifecycle', () => {
     expect(screen.getByRole('button', { name: S.markdown.edit }).getAttribute('aria-pressed')).toBe(
       'true',
     );
+  });
+  it('미리보기가 연 모달 안의 ⌘S·⌘F·⌘H 는 문서를 저장하거나 찾지 않는다', async () => {
+    const { doc, save, container } = await fixture();
+    edit(doc, '```mermaid\nviewer\n```');
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.preview }));
+    const inside = screen.getByRole('button', { name: 'viewer' });
+    for (const key of ['s', 'f', 'h'])
+      for (const modifier of [{ ctrlKey: true }, { metaKey: true }])
+        await act(async () => {
+          fireEvent.keyDown(inside, { key, ...modifier });
+          vi.advanceTimersByTime(20);
+        });
+    expect(save).not.toHaveBeenCalled();
+    expect(container.querySelector('.cm-search')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: S.markdown.preview }).getAttribute('aria-pressed'),
+    ).toBe('true');
   });
 });

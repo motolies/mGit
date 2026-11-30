@@ -1,32 +1,25 @@
+import {
+  type MermaidColors,
+  type MermaidTheme,
+  mermaidColors,
+  mermaidPalette,
+} from './mermaid-palette';
+import { finishMermaidSvg } from './mermaid-svg';
+
 export const MERMAID_MAX_TEXT = 50 * 1024;
 export const MERMAID_MAX_EDGES = 500;
+/**
+ * gantt 의 그림 폭. 정하지 않으면 화면 밖 측정 상자의 폭(300px)으로 그려져 날짜가 겹친다. 날짜 눈금은 많으면 20개쯤이라 800px
+ * 에서도 겹치는 기간이 많다 (WebKit 에서 1~400일 28가지 기간을 그려 재니 800px 9가지, 1000px 4가지, 1200px 2가지)
+ */
+export const MERMAID_GANTT_WIDTH = 1200;
 const CACHE_SIZE = 32;
 const cache = new Map<string, string>();
 const pending = new Map<string, Promise<string>>();
 let queue: Promise<unknown> = Promise.resolve();
 let serial = 0;
 
-export type MermaidTheme = 'light' | 'dark';
-export interface MermaidColors {
-  background: string;
-  foreground: string;
-  panel: string;
-  accent: string;
-  border: string;
-}
-
-/** SVG 이미지에는 앱의 CSS 변수가 전달되지 않으므로 계산된 색상을 넘긴다. */
-export function mermaidColors(theme: MermaidTheme): MermaidColors {
-  const css = getComputedStyle(document.documentElement);
-  const token = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
-  return {
-    background: token('--bg', theme === 'dark' ? '#1e1f22' : '#ffffff'),
-    foreground: token('--fg', theme === 'dark' ? '#dfe1e5' : '#1c1f26'),
-    panel: token('--bg-panel', theme === 'dark' ? '#2b2d30' : '#f7f8fa'),
-    accent: token('--accent', theme === 'dark' ? '#3574f0' : '#2f6feb'),
-    border: token('--border', theme === 'dark' ? '#43454a' : '#d1d5db'),
-  };
-}
+export type { MermaidTheme } from './mermaid-palette';
 
 /** 문서가 렌더러 설정을 바꾸지 못하게 하고 파싱 전에 입력 크기를 제한한다. */
 export function validateMermaidSource(source: string): void {
@@ -87,6 +80,7 @@ export function renderMermaid(
       securityLevel: 'strict',
       htmlLabels: false,
       flowchart: { htmlLabels: false },
+      gantt: { useWidth: MERMAID_GANTT_WIDTH },
       maxTextSize: MERMAID_MAX_TEXT,
       maxEdges: MERMAID_MAX_EDGES,
       suppressErrorRendering: true,
@@ -116,6 +110,7 @@ export function renderMermaid(
         noteBkgColor: colors.panel,
         noteTextColor: colors.foreground,
         noteBorderColor: colors.border,
+        ...mermaidPalette(theme, colors),
       },
     });
     const diagram = await mermaid.mermaidAPI.getDiagramFromText(source);
@@ -127,7 +122,7 @@ export function renderMermaid(
     document.body.append(container);
     try {
       const { svg } = await mermaid.render(`mgit-mermaid-${++serial}`, source, container);
-      const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+      const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(finishMermaidSvg(svg, colors))}`;
       cache.set(key, url);
       while (cache.size > CACHE_SIZE) {
         const oldest = cache.keys().next().value;

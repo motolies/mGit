@@ -621,6 +621,13 @@ export const enWorkspace: Pick<
     diagram: 'Mermaid diagram',
     renderingDiagram: 'Rendering diagram…',
     diagramSource: 'View Mermaid source',
+    // 다이어그램을 큰 화면(대화상자)으로 여는 단추와 그 화면의 조작
+    openDiagram: 'Enlarge',
+    viewerZoom: 'Diagram zoom',
+    viewerActual: 'View actual size (100%)',
+    viewerFit: 'Fit to screen',
+    viewerClose: 'Close',
+    viewerStatus: (percent: number) => `Zoom ${percent}%`,
     edit: 'Edit',
     preview: 'Preview',
     split: 'Split',

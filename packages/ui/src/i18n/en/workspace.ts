@@ -982,6 +982,15 @@ export const enWorkspace: Pick<
     nextFile: 'Next file',
     nextChange: 'Next change',
     viewOptions: 'View options',
+    find: 'Find',
+    findBar: 'Find in diff',
+    findQuery: 'Text to find',
+    findNone: 'No results',
+    findNoneInContext: 'No results (changes only)',
+    findPosition: (current: number, total: number) =>
+      current === 0
+        ? `${formatNumber(total)} found`
+        : `${formatNumber(current)} of ${formatNumber(total)}`,
     loadFullFile: 'Load full file',
     lineLimit: (old: number, next: number) =>
       `Showing changes only because the file exceeds the line limit (before: ${formatNumber(old)} lines · after: ${formatNumber(next)} lines).`,

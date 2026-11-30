@@ -18,7 +18,7 @@ import { FocusTier, onFocusRefresh } from '../../store/focus-refresh';
 import { useEditorSelect } from '../../store/use-file-editors';
 import type { ComparisonTarget } from '../../store/workspace-store';
 import { ChangedFilesTree } from '../detail/ChangedFilesTree';
-import { DiffPaneView } from '../diff/DiffPaneView';
+import { type DiffPaneHandle, DiffPaneView } from '../diff/DiffPaneView';
 import { useCurrentFile } from '../workspace/use-current-file';
 import { ComparisonCommits } from './ComparisonCommits';
 import { comparisonDrafts, comparisonStamp, LOCAL } from './comparison';
@@ -349,6 +349,8 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
   const [diffLoading, setDiffLoading] = useState(false);
   const [full, setFull] = useState(false);
   const edit = useCurrentFile();
+  const box = useRef<HTMLElement>(null);
+  const pane = useRef<DiffPaneHandle>(null);
   const remote = repo.refs.labels.some(
     (r) =>
       r.kind.kind === 'remoteBranch' &&
@@ -729,7 +731,16 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
     error === null;
   return (
     // 문서 칸(세로 flex)을 flex 로 채운다 — height:100% 면 WebKit 이 배치마다 하위 트리를 다시 배치한다 (bench/README.md)
-    <section className={styles.box} style={{ flex: '1 1 0', maxHeight: 'none', minHeight: 0 }}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: 변경 파일 트리·머리에서 올라온 찾기 키를 diff 칸에 넘긴다
+    <section
+      ref={box}
+      className={styles.box}
+      style={{ flex: '1 1 0', maxHeight: 'none', minHeight: 0 }}
+      onKeyDown={(event) => {
+        // 고르기 팝업의 키는 포털을 지나 여기로도 온다 — 이 화면 안의 것만 받는다
+        if (box.current?.contains(event.target as Node)) pane.current?.handleFindKey(event);
+      }}
+    >
       <header className={styles.compareHeader}>
         <div className={styles.refRow}>
           <RefPicker
@@ -789,11 +800,6 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
         >
           {S.comparison.fetchRefresh}
         </Button>
-        {path && (
-          <Button onClick={() => edit(doc.repoPath, path, doc.repoName)}>
-            {S.fileView.editCurrent}
-          </Button>
-        )}
       </header>
       <div className={styles.muted}>
         {doc.repoName} ·{' '}
@@ -863,6 +869,9 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
                 options={ws.options}
                 onOptionsChange={ws.setOptions}
                 onLoadFull={() => setFull(true)}
+                onEditCurrent={() => edit(doc.repoPath, path, doc.repoName)}
+                findKey={doc}
+                handle={pane}
                 path={path}
                 mode={ws.mode}
                 onModeChange={ws.setMode}

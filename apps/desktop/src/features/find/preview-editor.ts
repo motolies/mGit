@@ -2,7 +2,7 @@
 // 탭의 커서·스크롤이 움직이지 않고, 일치 강조가 탭에 새지 않는다. 실행 취소 기록은 공유 문서의 것 하나만 쓴다.
 import { defaultKeymap, indentWithTab, redo, undo } from '@codemirror/commands';
 import { indentOnInput, syntaxHighlighting } from '@codemirror/language';
-import { search, searchKeymap } from '@codemirror/search';
+import { searchKeymap } from '@codemirror/search';
 import {
   Annotation,
   Compartment,
@@ -30,6 +30,7 @@ import { getEditorPreferences } from '../../store/editor-preferences';
 import { type EditorFile, fileEditors } from '../../store/file-editor-store';
 import { documentIndent } from '../workspace/editor/document-indent';
 import { editingAssist } from '../workspace/editor/editing-assist';
+import { fileSearch } from '../workspace/editor/file-search';
 import { panelTheme } from '../workspace/editor/panel-theme';
 import { searchPhrases } from '../workspace/editor/phrases';
 import { editorTheme } from '../workspace/editor/theme';
@@ -185,7 +186,7 @@ export class PreviewEditor {
       drawSelection(),
       highlightActiveLine(),
       indentOnInput(),
-      search({ top: true }),
+      fileSearch,
       EditorState.phrases.of(searchPhrases()),
       syntaxHighlighting(codeHighlighter),
       this.language.of([]),

@@ -215,6 +215,54 @@ describe('DiffPaneView (ED-03)', () => {
     expect(onDifftool).toHaveBeenCalled();
   });
 
+  describe('보기 옵션 팝업', () => {
+    /** 팝업을 연다 */
+    const openOptions = () => {
+      const button = screen.getByRole('button', { name: S.diff.viewOptions });
+      fireEvent.click(button);
+      return button;
+    };
+    const popup = () => screen.queryByRole('dialog', { name: S.diff.viewOptions });
+
+    it('단추로 열고 닫으며, 다른 곳을 누르면 닫히고 안쪽을 누르면 닫히지 않는다', () => {
+      setup();
+      expect(popup()).toBeNull();
+      const button = openOptions();
+      expect(button.getAttribute('aria-expanded')).toBe('true');
+      fireEvent.mouseDown(screen.getByLabelText(S.diff.wrap));
+      expect(popup()).not.toBeNull();
+      fireEvent.mouseDown(screen.getByRole('grid', { name: 'a.txt' }));
+      expect(popup()).toBeNull();
+      expect(button.getAttribute('aria-expanded')).toBe('false');
+      openOptions();
+      fireEvent.mouseDown(button);
+      fireEvent.click(button);
+      expect(popup()).toBeNull();
+    });
+
+    it('Esc 로 닫으면 포커스가 단추로 돌아오고 탭을 닫는 키로 넘어가지 않는다', () => {
+      setup();
+      const button = openOptions();
+      const inside = screen.getByLabelText(S.diff.wrap);
+      inside.focus();
+      expect(fireEvent.keyDown(inside, { key: 'Escape' })).toBe(false);
+      expect(popup()).toBeNull();
+      expect(document.activeElement).toBe(button);
+    });
+
+    it('고른 값을 알리고, 안에서 누른 화살표를 도구 모음이 가로채지 않는다', () => {
+      const props = setup();
+      openOptions();
+      fireEvent.click(screen.getByLabelText(S.diff.wrap));
+      expect(props.onOptionsChange).toHaveBeenCalledWith({ wrap: false });
+      const select = screen.getByLabelText(S.diff.tabWidth);
+      select.focus();
+      expect(fireEvent.keyDown(select, { key: 'ArrowRight' })).toBe(true);
+      expect(document.activeElement).toBe(select);
+      expect(popup()).not.toBeNull();
+    });
+  });
+
   it('보기 옵션을 바꾸면 알린다', () => {
     const props = setup();
     fireEvent.click(screen.getByLabelText(S.diff.ignoreWhitespace));

@@ -1068,6 +1068,15 @@ export const ko = {
     nextFile: '다음 파일',
     nextChange: '다음 변경',
     viewOptions: '보기 옵션',
+    find: '찾기',
+    findBar: 'diff에서 찾기',
+    findQuery: '찾을 내용',
+    findNone: '결과 없음',
+    findNoneInContext: '결과 없음 (변경 주변만)',
+    findPosition: (current: number, total: number) =>
+      current === 0
+        ? `${formatNumber(total)}개 찾음`
+        : `${formatNumber(total)}개 중 ${formatNumber(current)}번째`,
     loadFullFile: '전체 파일 불러오기',
     lineLimit: (old: number, next: number) =>
       `파일 줄 수가 표시 한도를 초과하여 변경 주변을 표시합니다 (이전 ${formatNumber(old)}줄 · 이후 ${formatNumber(next)}줄).`,

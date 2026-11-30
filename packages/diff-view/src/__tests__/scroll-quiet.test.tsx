@@ -7,7 +7,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 import { Profiler } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { type DiffNavigation, DiffView } from '../DiffView';
-import { big, flush, installLayoutStub, scroller } from './diff-layout-stub';
+import { big, centered, flush, installLayoutStub, scroller } from './diff-layout-stub';
 
 installLayoutStub();
 
@@ -112,13 +112,13 @@ describe('스크롤한 뒤 다음/이전 변경은 보이는 곳에서 이어 �
     return { grid, nav, move, ready };
   }
 
-  it('연달아 누르면 덩어리를 하나씩 넘어가며 같은 덩어리에 머물지 않고, 위에 문맥 3줄을 남긴다', async () => {
+  it('연달아 누르면 덩어리를 하나씩 넘어가며 같은 덩어리에 머물지 않고, 덩어리를 가운데에 보인다', async () => {
     const { grid, nav, move } = await open();
-    // 처음 열면 첫 덩어리(101행) 위 3줄(98행)이 맨 위
-    expect(grid.scrollTop).toBe(98 * 20);
+    // 처음 열면 첫 덩어리(101·102행)가 가운데
+    expect(grid.scrollTop).toBe(centered(101, 102));
     expect(nav()?.current).toBe(1);
     expect(await move(1)).toBe(true);
-    expect(grid.scrollTop).toBe(201 * 20);
+    expect(grid.scrollTop).toBe(centered(204, 205));
     expect(nav()?.current).toBe(2);
     expect(await move(1)).toBe(true);
     // 304행은 최대 스크롤(5,580 = 279행)보다 아래라 끝까지만 — 307행은 화면 안
@@ -127,9 +127,9 @@ describe('스크롤한 뒤 다음/이전 변경은 보이는 곳에서 이어 �
     expect(await move(1)).toBe(false);
     expect(nav()?.current).toBe(3);
     expect(await move(-1)).toBe(true);
-    expect(grid.scrollTop).toBe(201 * 20);
+    expect(grid.scrollTop).toBe(centered(204, 205));
     expect(await move(-1)).toBe(true);
-    expect(grid.scrollTop).toBe(98 * 20);
+    expect(grid.scrollTop).toBe(centered(101, 102));
     expect(nav()?.current).toBe(1);
     expect(await move(-1)).toBe(false);
   });
@@ -140,7 +140,7 @@ describe('스크롤한 뒤 다음/이전 변경은 보이는 곳에서 이어 �
     await scrollTo(grid, 150 * 20);
     expect(nav()?.canMove(-1)).toBe(true);
     await move(1);
-    expect(grid.scrollTop).toBe(201 * 20);
+    expect(grid.scrollTop).toBe(centered(204, 205));
     expect(nav()?.current).toBe(2);
     // 맨 위 줄이 덩어리 시작(204행)이고 옮겨 간 곳(204행)도 보인다 — 다음은 307행 (멈추지 않는다)
     await scrollTo(grid, 204 * 20);
@@ -149,16 +149,16 @@ describe('스크롤한 뒤 다음/이전 변경은 보이는 곳에서 이어 �
     // 옮겨 간 곳(307행)이 화면 밖으로 올라가게 250행을 맨 위로: 이전 → 맨 위 줄 위의 204행
     await scrollTo(grid, 250 * 20);
     await move(-1);
-    expect(grid.scrollTop).toBe(201 * 20);
+    expect(grid.scrollTop).toBe(centered(204, 205));
     expect(nav()?.current).toBe(2);
     // 옮겨 간 곳(204행)이 화면 밖이고 맨 위 줄이 덩어리 시작(101행)이면: 다음은 그 덩어리 자신, 그다음은 204행
     await scrollTo(grid, 101 * 20);
     expect(nav()?.current).toBe(1);
     await move(1);
-    expect(grid.scrollTop).toBe(98 * 20);
+    expect(grid.scrollTop).toBe(centered(101, 102));
     expect(nav()?.current).toBe(1);
     await move(1);
-    expect(grid.scrollTop).toBe(201 * 20);
+    expect(grid.scrollTop).toBe(centered(204, 205));
     expect(nav()?.current).toBe(2);
   });
 

@@ -6,6 +6,7 @@ export {
   DiffView,
   type DiffViewProps,
 } from './DiffView';
+export type { DiffFindQuery } from './find';
 export { codeHighlighter, highlightHunk, parserFor, plainSpans, tokenize } from './highlight';
 export { isMarkdownPath, languagePath, loadLanguage } from './languages';
 export { isSpacedLocalPath } from './markdown-links';

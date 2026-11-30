@@ -143,6 +143,23 @@ export function changeStarts(rows: readonly DiffRow[]): number[] {
   return starts;
 }
 
+/** 그 행이 든 변경 덩어리의 첫 행과 마지막 행. 덩어리 밖(문맥·구간 머리 줄)이면 null */
+export function chunkAt(
+  rows: readonly DiffRow[],
+  index: number,
+): { start: number; end: number } | null {
+  const change = (at: number) => {
+    const row = rows[at];
+    return row !== undefined && isChangeRow(row);
+  };
+  if (!change(index)) return null;
+  let start = index;
+  let end = index;
+  while (change(start - 1)) start -= 1;
+  while (change(end + 1)) end += 1;
+  return { start, end };
+}
+
 /** 모드에 따라 행 목록을 만든다 */
 export function buildRows(diff: FileDiff, mode: 'unified' | 'split'): DiffRow[] {
   return mode === 'split' ? buildSplitRows(diff) : buildUnifiedRows(diff);

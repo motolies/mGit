@@ -1,6 +1,7 @@
 // 찾기 창의 편집 가능한 미리보기: 결과를 훑어도 열린 탭을 건드리지 않고, 고친 것은 공유 문서에 저장되며, 저장하지 못한 초안을
 // 잃지 않는다. 문서 저장소·편집 화면은 실제 것을 쓴다.
 
+import { findNext, openSearchPanel, SearchQuery, setSearchQuery } from '@codemirror/search';
 import { EditorView } from '@codemirror/view';
 import {
   createNullClient,
@@ -353,6 +354,29 @@ describe('편집', () => {
     expect(act_.onOpen).toHaveBeenCalledWith(2, 3, true);
     fireEvent.keyDown(preview().contentDOM, { key: 'Escape' });
     expect(act_.onEscape).toHaveBeenCalledTimes(1);
+  });
+
+  it('안에서 ⌘F 로 찾은 현재 항목은 세로 가운데로 옮기고 채운 색으로 구분한다', async () => {
+    mount(A1);
+    await wait(0);
+    const view = preview();
+    act(() => {
+      openSearchPanel(view);
+      view.dispatch({ effects: setSearchQuery.of(new SearchQuery({ search: 'foo' })) });
+    });
+    const dispatch = vi.spyOn(view, 'dispatch');
+    act(() => {
+      findNext(view);
+    });
+    const center = EditorView.scrollIntoView(view.state.selection.main, { y: 'center' });
+    expect(dispatch.mock.calls[0]?.[0]).toMatchObject({
+      effects: expect.arrayContaining([center]),
+    });
+    expect(
+      [...view.dom.querySelectorAll('.cm-searchMatch')].filter(
+        (el) => getComputedStyle(el).backgroundColor === 'var(--accent-fill)',
+      ),
+    ).toHaveLength(1);
   });
 
   it('편집하는 동안(포커스가 안에 있으면) 다시 찾은 결과가 와도 커서를 옮기지 않는다', async () => {

@@ -1,5 +1,14 @@
 import { indentUnit } from '@codemirror/language';
-import { gotoLine, openSearchPanel } from '@codemirror/search';
+import {
+  findNext,
+  findPrevious,
+  gotoLine,
+  openSearchPanel,
+  replaceNext,
+  SearchQuery,
+  selectNextOccurrence,
+  setSearchQuery,
+} from '@codemirror/search';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { loadLanguage } from '@mgit/diff-view';
@@ -327,5 +336,84 @@ describe('찾기·바꾸기 패널 문구', () => {
     const go = view.dom.querySelector('.cm-goto-line') as HTMLElement;
     expect(go.querySelector('label')?.textContent).toBe(`${p.goToLine}: `);
     expect(go.querySelector('button')?.textContent).toBe(p.go);
+  });
+});
+
+describe('찾기의 현재 항목', () => {
+  /** 그 검색어로 찾기 패널을 연 편집기 */
+  async function openSearching() {
+    const editor = await openEditor('a.txt', 'foo one\nfoo two\nfoo three\n');
+    act(() => {
+      openSearchPanel(editor.view);
+      editor.view.dispatch({
+        effects: setSearchQuery.of(new SearchQuery({ search: 'foo', replace: 'bar' })),
+      });
+    });
+    return editor;
+  }
+
+  /** `run` 이 보낸 스크롤 효과의 세로 정렬 (스크롤하지 않았으면 빈 배열) */
+  function scrollsOf(view: EditorView, run: () => void): unknown[] {
+    const center = EditorView.scrollIntoView(0, { y: 'center' });
+    const dispatch = vi.spyOn(view, 'dispatch');
+    act(run);
+    const found = dispatch.mock.calls.flatMap((specs) =>
+      specs.flatMap((spec) => {
+        const effects = (spec as { effects?: unknown }).effects;
+        return [effects].flat().filter((e): e is typeof center => {
+          const effect = e as typeof center | undefined;
+          return effect?.is?.((center as unknown as { type: never }).type) ?? false;
+        });
+      }),
+    );
+    dispatch.mockRestore();
+    return found.map((e) => (e.value as { y: string }).y);
+  }
+
+  it('다음·이전·바꾸기 뒤 다음 항목은 세로 가운데로 옮긴다', async () => {
+    const { view, content } = await openSearching();
+    const input = view.dom.querySelector('.cm-search input[name="search"]') as HTMLElement;
+    const button = (name: string) =>
+      view.dom.querySelector(`.cm-search button[name="${name}"]`) as HTMLElement;
+    const cases: [string, () => void][] = [
+      ['findNext', () => findNext(view)],
+      ['findPrevious', () => findPrevious(view)],
+      ['Enter', () => fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })],
+      ['⇧Enter', () => fireEvent.keyDown(input, { key: 'Enter', keyCode: 13, shiftKey: true })],
+      ['F3', () => fireEvent.keyDown(content, { key: 'F3', keyCode: 114 })],
+      ['Mod-g', () => fireEvent.keyDown(content, { key: 'g', keyCode: 71, ...mod })],
+      ['다음 단추', () => fireEvent.click(button('next'))],
+      ['이전 단추', () => fireEvent.click(button('prev'))],
+      ['바꾸기', () => replaceNext(view)],
+    ];
+    for (const [name, run] of cases) expect(scrollsOf(view, run), name).toEqual(['center']);
+  });
+
+  it('⌘D 는 지금처럼 보일 만큼만 옮기고, 모두 선택은 스크롤하지 않는다', async () => {
+    const { view } = await openSearching();
+    act(() => view.dispatch({ selection: { anchor: 0, head: 3 } }));
+    expect(scrollsOf(view, () => selectNextOccurrence(view))).toEqual(['nearest']);
+    const all = view.dom.querySelector('.cm-search button[name="select"]') as HTMLElement;
+    expect(scrollsOf(view, () => fireEvent.click(all))).toEqual([]);
+  });
+
+  it('현재 항목만 채운 색과 그 위의 글자색이고, 이동하면 따라간다', async () => {
+    const { view } = await openSearching();
+    const matches = () => [...view.dom.querySelectorAll<HTMLElement>('.cm-searchMatch')];
+    const backgrounds = () => matches().map((el) => getComputedStyle(el).backgroundColor);
+    const other = 'color-mix(in srgb, var(--accent) 30%, transparent)';
+    act(() => {
+      findNext(view);
+    });
+    expect(backgrounds()).toEqual(['var(--accent-fill)', other, other]);
+    expect(matches().map((el) => getComputedStyle(el).color === 'var(--accent-fg)')).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    act(() => {
+      findNext(view);
+    });
+    expect(backgrounds()).toEqual([other, 'var(--accent-fill)', other]);
   });
 });

@@ -111,6 +111,7 @@ export function GraphPane() {
     selectCommit: st.selectCommit,
     searchOpen: st.search.open,
     searchRows: st.search.rows,
+    currentMatchRow: st.search.rows[st.search.cursor] ?? null,
     searchStep: st.searchStep,
     scrollToRow: st.scrollToRow,
     consumeScroll: st.consumeScroll,
@@ -526,6 +527,7 @@ export function GraphPane() {
             onSelectExtraWip={(w) => void openRepositoryAt(w.key)}
             onDropRef={onDropRef}
             highlightRows={highlight}
+            currentMatchRow={s.currentMatchRow}
             scrollToRow={s.scrollToRow}
             onScrolledTo={s.consumeScroll}
             onRowsRendered={onRowsRendered}

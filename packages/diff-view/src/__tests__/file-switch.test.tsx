@@ -4,7 +4,16 @@ import type { DiffDocument, FileDiff } from '@mgit/ipc';
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { DiffView } from '../DiffView';
-import { diffOf, flush, hunk, installLayoutStub, scroller, settle, size } from './diff-layout-stub';
+import {
+  centered,
+  diffOf,
+  flush,
+  hunk,
+  installLayoutStub,
+  scroller,
+  settle,
+  size,
+} from './diff-layout-stub';
 
 installLayoutStub();
 
@@ -82,7 +91,7 @@ describe('파일을 옮길 때의 세로 위치', () => {
     expect(drawn()).toEqual(upTo(25));
   });
 
-  it('긴 파일로 옮기면 그 파일의 첫 변경으로 간다 (위에 문맥 3줄)', async () => {
+  it('긴 파일로 옮기면 그 파일의 첫 변경을 가운데에 보인다', async () => {
     const rerender = await openLong();
     rerender(view(null, 'next.txt'));
     await flush();
@@ -90,8 +99,9 @@ describe('파일을 옮길 때의 세로 위치', () => {
     await settle();
     const top = scroller().scrollTop;
     // `@@` 머리 줄(0행) 다음 문맥 60줄 뒤인 61행이 첫 변경
-    expect(top).toBe((61 - 3) * 20);
-    expect(drawn()[0]).toBe(61 - 3 - 20);
+    expect(top).toBe(centered(61));
+    // 가운데 위로 14.5행, 그 위로 overscan 20행
+    expect(drawn()[0]).toBe(61 - 15 - 20);
   });
 
   it('앞 파일에서 잰 행 높이를 다음 파일에 쓰지 않는다', async () => {

@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   /** 로컬 비교의 재조회 신호 (`comparisonStamp`) — 저장소·파일마다 다른 값을 줄 수 있다 */
   stamp: (_root: string, _path?: string): string => '',
   openSession: vi.fn(),
+  /** "현재 파일 편집" 이 부르는 동작 */
+  edit: vi.fn(),
   repo: {
     refs: { head: {}, labels: [] } as { head: unknown; labels: unknown[] },
     status: {},
@@ -57,7 +59,7 @@ vi.mock('../store', () => ({
   useSession: () => ({}),
   getSessionStore: () => null,
 }));
-vi.mock('../features/workspace/use-current-file', () => ({ useCurrentFile: () => vi.fn() }));
+vi.mock('../features/workspace/use-current-file', () => ({ useCurrentFile: () => state.edit }));
 vi.mock('../features/history/ComparisonCommits', () => ({ ComparisonCommits: () => null }));
 vi.mock('../features/history/comparison', () => ({
   LOCAL: '@LOCAL',
@@ -125,6 +127,53 @@ const doc = (): ComparisonTarget => ({
   a: 'main',
   b: 'feature',
   threeDot: false,
+});
+
+describe('현재 파일 편집', () => {
+  it('단추는 다른 diff 처럼 diff 도구 모음에 하나 있고 보고 있는 파일을 연다', async () => {
+    const client = createNullClient();
+    client.resolveRevision = vi.fn(async (_session, rev) =>
+      rev === 'main' ? 'a'.repeat(40) : 'b'.repeat(40),
+    );
+    client.compareRefs = vi.fn(async () => [
+      { path: 'a.txt', oldPath: null, change: { kind: 'modified' as const } },
+    ]);
+    client.compareFileDiffDocument = vi.fn(async () => documentOf());
+    state.client = client;
+    render(<ComparisonDoc doc={doc()} />);
+    await screen.findByRole('grid', { name: 'a.txt' });
+    const toolbar = screen.getByRole('toolbar', { name: S.diff.viewToolbar });
+    const buttons = screen.getAllByRole('button', { name: S.fileView.editCurrent });
+    expect(buttons).toEqual([
+      within(toolbar).getByRole('button', { name: S.fileView.editCurrent }),
+    ]);
+    fireEvent.click(buttons[0] as HTMLElement);
+    expect(state.edit).toHaveBeenCalledWith('/repo', 'a.txt', 'repo');
+  });
+});
+
+describe('비교 탭의 찾기', () => {
+  it('변경 파일 트리 등 탭 어디서든 ⌘F 는 diff 찾기이고, 기준·대상 고르기 팝업 안에서는 열지 않는다', async () => {
+    const client = createNullClient();
+    client.resolveRevision = vi.fn(async (_session, rev) =>
+      rev === 'main' ? 'a'.repeat(40) : 'b'.repeat(40),
+    );
+    client.compareRefs = vi.fn(async () => [
+      { path: 'a.txt', oldPath: null, change: { kind: 'modified' as const } },
+    ]);
+    client.compareFileDiffDocument = vi.fn(async () => documentOf());
+    state.client = client;
+    render(<ComparisonDoc doc={doc()} />);
+    await screen.findByRole('grid', { name: 'a.txt' });
+    const bar = () => document.querySelector(`search[aria-label="${S.diff.findBar}"]`);
+    fireEvent.click(screen.getByLabelText(S.history.compareA, { exact: false }));
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'f', ctrlKey: true });
+    expect(bar()).toBeNull();
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+    const tree = screen.getByRole('tree');
+    expect(fireEvent.keyDown(tree, { key: 'f', ctrlKey: true })).toBe(false);
+    expect(bar()).not.toBeNull();
+  });
 });
 
 describe('고정 비교 문서', () => {

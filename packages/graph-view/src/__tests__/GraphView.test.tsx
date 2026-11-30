@@ -53,6 +53,31 @@ describe('GraphView', () => {
     expect(firstRow?.textContent).toContain('main');
   });
 
+  it('찾기의 일치 행 가운데 현재 행 하나만 표시하고, 옮기면 따라가며, 없으면 표시하지 않는다', async () => {
+    const { cache } = setup(50);
+    const view = (current: number | null) => (
+      <GraphView
+        cache={cache}
+        totalRows={50}
+        initialRect={{ width: 800, height: 240 }}
+        highlightRows={new Set([1, 3, 5])}
+        currentMatchRow={current}
+      />
+    );
+    const { container, rerender } = render(view(1));
+    await flush();
+    await flush();
+    const current = () =>
+      [...container.querySelectorAll('[data-current-match]')].map((el) =>
+        el.getAttribute('data-row'),
+      );
+    expect(current()).toEqual(['1']);
+    rerender(view(3));
+    expect(current()).toEqual(['3']);
+    rerender(view(null));
+    expect(current()).toEqual([]);
+  });
+
   it('행이 0개면 DOM 행도 없다', async () => {
     const { cache } = setup(0);
     const { container } = render(

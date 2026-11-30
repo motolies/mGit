@@ -210,6 +210,35 @@
   user-select: none;
 }
 
+/* 옮겨 간 변경 덩어리 (다음/이전 변경). 코드 배경은 추가·삭제·단어·찾기 강조의 몫이라 거터만 칠한다. 줄바꿈으로 접힌 행에서도
+   끊기지 않게 행 높이를 다 채우고, 체크·번호는 첫 줄에 남긴다 */
+.rowWrap[data-current-chunk="true"] :is(.line, .half) {
+  position: relative;
+}
+
+.rowWrap[data-current-chunk="true"] :is(.line, .half)::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--accent-text);
+  pointer-events: none;
+}
+
+.rowWrap[data-current-chunk="true"] :is(.lineControls, .no, .sign) {
+  align-self: stretch;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.rowWrap[data-current-chunk="true"] .lineControls {
+  height: auto;
+  align-items: flex-start;
+}
+
+.rowWrap[data-current-chunk="true"] .no {
+  color: var(--fg);
+}
+
 .code {
   flex: 1 1 auto;
   min-width: 0;
@@ -222,6 +251,25 @@
 .word {
   background: var(--diff-word-bg);
   border-radius: 2px;
+}
+
+/* 찾기의 일치. 구문 색(.tok-*)·단어 강조 위에서도 읽히게 글자색을 바꾼다. 일치는 구문 경계에서 여러 조각으로 나뉘므로 조각마다
+   좌우 선이나 둥근 모서리를 두지 않고 위·아래 선만 긋는다 */
+.code :is(.match, .matchCurrent) {
+  border-radius: 0;
+}
+
+.code .match {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--fg);
+}
+
+.code .matchCurrent {
+  background: var(--accent-fill);
+  color: var(--accent-fg);
+  box-shadow:
+    inset 0 1px 0 var(--fg),
+    inset 0 -1px 0 var(--fg);
 }
 
 .noNewline {
@@ -295,6 +343,16 @@
   * {
   background: transparent;
 }
+:is(
+    .scroller[data-text-selected="left"] [data-side="left"],
+    .scroller[data-text-selected="right"] [data-side="right"],
+    .scroller[data-text-selected="unified"] [data-side]
+  )
+  .codeText
+  :is(.match, .matchCurrent) {
+  color: inherit;
+  box-shadow: none;
+}
 
 .scroller[data-wrap="false"] .code[data-side="left"] .codeText {
   transform: translateX(calc(-1 * var(--diff-left-scroll, 0px)));
@@ -342,6 +400,19 @@
   border-radius: 1px;
   background: var(--accent);
   cursor: pointer;
+}
+
+/* 변경 위치 띠에서 옮겨 간 덩어리의 자리 (단추를 다시 그리지 않고 위에 겹친다) */
+.overviewCurrent {
+  position: absolute;
+  right: 1px;
+  width: 10px;
+  height: 7px;
+  margin-top: -1px;
+  box-sizing: border-box;
+  border: 2px solid var(--fg);
+  border-radius: 2px;
+  pointer-events: none;
 }
 
 .overview button:hover,

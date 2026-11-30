@@ -182,6 +182,8 @@ export interface GraphRowViewProps {
   selected: boolean;
   /** 검색 일치 행 */
   highlighted?: boolean;
+  /** 검색 일치 행 가운데 지금 보고 있는 행 */
+  currentMatch?: boolean;
   /** 범위 선택에 든 행 (GRAPH-10) */
   inRange?: boolean;
   /** HEAD 에서 닿지 않는 커밋: 글자를 흐리게 */
@@ -216,6 +218,7 @@ export function GraphRowView({
   offsetTop,
   selected,
   highlighted,
+  currentMatch,
   inRange,
   dim,
   columns = DEFAULT_GRAPH_COLUMNS,
@@ -271,6 +274,7 @@ export function GraphRowView({
       data-row={index}
       data-oid={row.oid}
       data-dim={dim ? 'true' : undefined}
+      data-current-match={currentMatch ? 'true' : undefined}
       role="row"
       id={domId}
       aria-rowindex={ariaRowIndex}

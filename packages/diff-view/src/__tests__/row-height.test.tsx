@@ -1,7 +1,8 @@
 // 반응성 H: 줄바꿈이 꺼져 있으면 diff 코드 줄은 높이를 재지 않는다 — 행마다 ResizeObserver 를 달고 붙을 때마다 크기를 읽던
 // 비용을 없앤다. 높이는 CSS 의 `--diff-line-height` 와 같고, hunk 머리 줄과 "줄 끝 개행 없음" 줄만 잰다. 글자 크기·보기 모드를
 // 바꾸면 잰 행을 곧바로 다시 잰다
-import { render } from '@testing-library/react';
+import type { FileDiff } from '@mgit/ipc';
+import { act, render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { DiffView } from '../DiffView';
 import diffCss from '../DiffView.module.css?raw';
@@ -168,6 +169,91 @@ describe('줄 높이 (H)', () => {
     await settle();
     expect(scroller()).toBe(grid);
     expect(startOf(grid, 3)).toBe(before + 40);
+  });
+
+  describe('줄바꿈을 켠 본문의 폭', () => {
+    /** 본문을 보는 관찰자만 손으로 알린다 (행의 관찰자는 알리지 않는다 — 화면 밖 행처럼) */
+    function bodyObserver() {
+      const live = new Set<Manual>();
+      class Manual {
+        readonly targets = new Set<Element>();
+        readonly callback: ResizeObserverCallback;
+        constructor(callback: ResizeObserverCallback) {
+          this.callback = callback;
+          live.add(this);
+        }
+        observe(target: Element) {
+          if ((target as HTMLElement).dataset.testid) this.targets.add(target);
+        }
+        unobserve(target: Element) {
+          this.targets.delete(target);
+        }
+        disconnect() {
+          live.delete(this);
+        }
+        /** 그 요소를 보고 있으면 크기가 바뀌었다고 알린다 */
+        notify(target: Element) {
+          if (this.targets.has(target))
+            this.callback(
+              [{ target } as unknown as ResizeObserverEntry],
+              this as unknown as ResizeObserver,
+            );
+        }
+      }
+      globalThis.ResizeObserver = Manual as unknown as typeof ResizeObserver;
+      return {
+        watched: () => [...new Set([...live].flatMap((observer) => [...observer.targets]))],
+        /** 본문의 폭을 정하고 크기가 바뀌었다고 알린다 */
+        async resize(grid: HTMLElement, width: number) {
+          Object.defineProperty(grid, 'clientWidth', { configurable: true, value: width });
+          act(() => {
+            for (const observer of live) observer.notify(grid);
+          });
+          await settle();
+        },
+      };
+    }
+    const body = (diff: FileDiff | null, path: string) => (
+      <DiffView
+        diff={diff}
+        loading={diff === null}
+        path={path}
+        mode="unified"
+        fullFile={false}
+        initialHeight={600}
+        wrap
+      />
+    );
+
+    it('파일을 옮겨 본문이 새로 생겨도 폭이 바뀌면 줄 높이를 다시 잰다', async () => {
+      const observer = bodyObserver();
+      const view = render(body(small(), 'a.txt'));
+      await settle();
+      view.rerender(body(null, 'b.txt'));
+      await flush();
+      view.rerender(body({ ...small(), oldPath: 'b.txt', newPath: 'b.txt' }, 'b.txt'));
+      await settle();
+      const grid = scroller();
+      expect(observer.watched()).toEqual([grid]);
+      await observer.resize(grid, 800);
+      const before = startOf(grid, 3);
+      // 좁아져 줄이 두 줄로 접혔다
+      size.rowHeight = 40;
+      await observer.resize(grid, 400);
+      expect(startOf(grid, 3)).toBe(before + 40);
+    });
+
+    it('높이만 바뀌면(찾기 줄을 여닫음) 잰 높이를 버리지 않는다', async () => {
+      const observer = bodyObserver();
+      render(body(small(), 'a.txt'));
+      await settle();
+      const grid = scroller();
+      await observer.resize(grid, 800);
+      const before = startOf(grid, 3);
+      size.rowHeight = 40;
+      await observer.resize(grid, 800);
+      expect(startOf(grid, 3)).toBe(before);
+    });
   });
 
   it('구간 머리 줄과 "개행 없음" 표시는 한 줄일 때 높이가 --diff-line-height 와 같다 (L-2 — 엔진의 글꼴 메트릭에 맡기지 않는다)', () => {

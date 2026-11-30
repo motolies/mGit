@@ -114,6 +114,13 @@
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
+/* 찾기에서 지금 보고 있는 행. 배경을 칠하면 선택 행과 구분되지 않아 테두리를 더한다 (일치 띠를 덮지 않게 한 선언에 함께 쓴다) */
+.row[data-current-match="true"] {
+  box-shadow:
+    inset 3px 0 0 var(--accent),
+    inset 0 0 0 1px var(--accent-text);
+}
+
 .highlighted .subject {
   font-weight: 600;
 }

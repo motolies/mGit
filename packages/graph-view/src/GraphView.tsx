@@ -96,6 +96,8 @@ export interface GraphViewProps {
   onDropRef?: (refName: string, row: GraphRow) => void;
   /** 검색 일치 행 (GRAPH-06) */
   highlightRows?: ReadonlySet<number>;
+  /** 검색 일치 행 가운데 지금 보고 있는 행 (n/N 의 n). 없으면 null */
+  currentMatchRow?: number | null;
   /** 이 행이 보이도록 스크롤한 뒤 `onScrolledTo` 를 부른다 */
   scrollToRow?: number | null;
   onScrolledTo?: () => void;
@@ -160,6 +162,7 @@ export function GraphView({
   onSelectExtraWip,
   onDropRef,
   highlightRows,
+  currentMatchRow = null,
   scrollToRow,
   onScrolledTo,
   onRowsRendered,
@@ -755,6 +758,7 @@ export function GraphView({
                 offsetTop={item.start}
                 selected={row !== undefined && isSelected(row)}
                 highlighted={highlightRows?.has(graphRow) ?? false}
+                currentMatch={graphRow === currentMatchRow}
                 inRange={rangeRows?.has(graphRow) ?? false}
                 dim={row !== undefined && (dimRow?.(row) ?? false)}
                 columns={shownColumns}

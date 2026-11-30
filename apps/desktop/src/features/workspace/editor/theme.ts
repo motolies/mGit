@@ -24,4 +24,10 @@ export const editorTheme = EditorView.theme({
     backgroundColor: 'var(--bg-selected)',
   },
   '.cm-searchMatch': { backgroundColor: 'color-mix(in srgb, var(--accent) 30%, transparent)' },
+  // 찾기의 현재 항목. 반투명을 짙게 하면 구문 색 글자가 묻혀, 채우고 글자색도 바꾼다. 위·아래 선은 다른 강조와 겹쳐도 구분되게 한다
+  '.cm-searchMatch.cm-searchMatch-selected': {
+    backgroundColor: 'var(--accent-fill)',
+    boxShadow: 'inset 0 1px 0 var(--fg), inset 0 -1px 0 var(--fg)',
+  },
+  '.cm-searchMatch-selected, .cm-searchMatch-selected *': { color: 'var(--accent-fg)' },
 });

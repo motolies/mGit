@@ -1,11 +1,6 @@
 import { defaultKeymap, historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
 import { indentOnInput, syntaxHighlighting } from '@codemirror/language';
-import {
-  highlightSelectionMatches,
-  openSearchPanel,
-  search,
-  searchKeymap,
-} from '@codemirror/search';
+import { highlightSelectionMatches, openSearchPanel, searchKeymap } from '@codemirror/search';
 import { EditorState, type Extension } from '@codemirror/state';
 import {
   drawSelection,
@@ -39,6 +34,7 @@ import {
 import { documentIndent } from './editor/document-indent';
 import { editingAssist } from './editor/editing-assist';
 import { editorContextItems } from './editor/editor-context';
+import { fileSearch } from './editor/file-search';
 import { refreshFontMetrics } from './editor/font-metrics';
 import { formatText } from './editor/formatter';
 import { formatterParser } from './editor/formatter-language';
@@ -93,7 +89,7 @@ function extensions(doc: EditorFile, autoCloseBrackets: boolean): Extension {
     drawSelection(),
     highlightActiveLine(),
     indentOnInput(),
-    search({ top: true }),
+    fileSearch,
     EditorState.phrases.of(searchPhrases()),
     highlightSelectionMatches(),
     syntaxHighlighting(codeHighlighter),

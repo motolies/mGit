@@ -9,6 +9,15 @@ export interface Span {
 /** 단어 강조까지 합친 최종 조각 */
 export interface Piece extends Span {
   changed: boolean;
+  /** 찾기의 일치인지: 현재 항목이거나 그 밖의 일치 */
+  match?: 'current' | 'other';
+}
+
+/** 찾기가 표시할 범위 */
+export interface Mark {
+  from: number;
+  to: number;
+  current: boolean;
 }
 
 /** [from, to) 범위 */
@@ -109,6 +118,31 @@ export function applyRanges(spans: Span[], ranges: Range[]): Piece[] {
       }
       const stop = Math.min(r[1], end);
       out.push({ text: span.text.slice(start - pos, stop - pos), cls: span.cls, changed: true });
+      start = stop;
+    }
+    pos = end;
+  }
+  return out;
+}
+
+/** 조각을 찾기 범위의 경계에서 한 번 더 잘라 표시한다. 범위는 앞에서부터 겹치지 않는다 */
+export function markPieces(pieces: Piece[], marks: readonly Mark[]): Piece[] {
+  if (marks.length === 0) return pieces;
+  const out: Piece[] = [];
+  let pos = 0;
+  let at = 0;
+  for (const piece of pieces) {
+    const end = pos + piece.text.length;
+    let start = pos;
+    while (start < end) {
+      while ((marks[at]?.to ?? Number.POSITIVE_INFINITY) <= start) at += 1;
+      const mark = marks[at];
+      const inside = mark !== undefined && mark.from <= start;
+      const stop = Math.min(end, mark ? (inside ? mark.to : mark.from) : end);
+      const text = piece.text.slice(start - pos, stop - pos);
+      out.push(
+        inside ? { ...piece, text, match: mark.current ? 'current' : 'other' } : { ...piece, text },
+      );
       start = stop;
     }
     pos = end;

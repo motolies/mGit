@@ -10,12 +10,14 @@ interface ToggleEvent {
 }
 
 import styles from './DiffView.module.css';
+import { type DiffFindQuery, type DiffMatch, findMatches, matchId } from './find';
 import { plainSpans } from './highlight';
 import {
   buildContextRows,
   buildDocumentRows,
   buildRows,
   changeStarts,
+  chunkAt,
   type DiffRow,
   type LineRef,
 } from './rows';
@@ -35,6 +37,8 @@ import {
   applyRanges,
   changeRanges,
   type HighlightMode,
+  type Mark,
+  markPieces,
   type Piece,
   type Range,
   type Span,
@@ -68,8 +72,10 @@ const WHEEL_GESTURE_GAP_MS = 120;
 /** 탭·제어 문자·비 ASCII 가 섞인 줄 (가로 폭을 글자마다 세야 하는 줄) */
 const NOT_PLAIN_ASCII = /[^\x20-\x7e]/;
 const consumedArrivals = new WeakSet<DiffArrival>();
-/** 변경 덩어리로 옮겨 갈 때 그 위에 남기는 행 수 (위가 모자라면 있는 만큼) */
+/** 변경 덩어리로 옮겨 갈 때 그 위아래에 남기는 행 수 (화면보다 긴 덩어리는 위에만, 위가 모자라면 있는 만큼) */
 const CONTEXT_ABOVE = 3;
+/** 줄바꿈을 켠 이동 뒤 행 높이를 재는 동안 목표를 다시 보는 프레임 수 */
+const SETTLE_FRAMES = 12;
 
 /**
  * 다음/이전 변경 탐색 (단위는 변경 덩어리 — 문맥이 아닌 행이 이어진 묶음, J). 이름의 `Hunk` 는 옛 이름이고 `@@` 구간이 아니다
@@ -82,6 +88,17 @@ export interface DiffNavigation {
   available: boolean;
   current: number;
   total: number;
+  /** 찾기의 다음/이전 일치로 옮긴다 (끝에서 돌아간다). 일치가 없으면 false. 포커스는 옮기지 않는다 */
+  moveMatch(direction: 1 | -1): boolean;
+  /** 찾기를 시작할 행을 정한다 (고른 글자가 있는 행) */
+  findFrom(row: number): void;
+  /** 현재 일치의 차례 (1부터, 없으면 0)와 전체 수 */
+  matchCurrent: number;
+  matchTotal: number;
+  /** 일치가 너무 많아 일부만 찾았는지 */
+  matchTruncated: boolean;
+  /** 이 일치들을 찾은 글자 (찾기가 닫혀 있으면 빈 글자) */
+  matchText: string;
 }
 
 export interface DiffArrival {
@@ -122,6 +139,8 @@ export interface DiffViewProps {
   wrap?: boolean;
   /** 탭 폭 (DIFF-03) */
   tabWidth?: number;
+  /** 찾는 글자. 찾기가 닫혀 있으면 null */
+  find?: DiffFindQuery | null;
 }
 
 /** 저장된 분할 폭이 유효할 때만 재사용한다. 저장소 접근이 막히면 기본 50:50을 쓴다. */
@@ -143,12 +162,28 @@ function digits(diff: FileDiff): number {
   return Math.max(2, String(max).length);
 }
 
-/** 줄 하나의 조각을 만든다 (구문 + 단어 강조) */
+/** 찾기가 가로 이동 뒤 일치 옆에 남기는 여백 (px) */
+const FIND_MARGIN_X = 24;
+
+/** 행의 일치 가운데 그 쪽에 표시할 범위 */
+function marksOf(
+  matches: readonly DiffMatch[] | undefined,
+  current: DiffMatch | null,
+  side: 'left' | 'right',
+): Mark[] {
+  if (!matches) return [];
+  return matches
+    .filter((match) => match.side === side || match.side === 'both')
+    .map((match) => ({ from: match.from, to: match.to, current: match === current }));
+}
+
+/** 줄 하나의 조각을 만든다 (구문 + 단어 강조 + 찾기) */
 function piecesOf(
   ref: LineRef,
   pair: LineRef | null,
   highlight: HighlightMap,
   mode: HighlightMode,
+  marks: readonly Mark[],
 ): Piece[] {
   const spans: Span[] = highlight.get(ref.hunk)?.get(ref.index) ?? plainSpans(ref.line.text);
   let ranges: Range[] = [];
@@ -159,7 +194,7 @@ function piecesOf(
         : changeRanges(pair.line.text, ref.line.text, mode);
     ranges = ref.line.kind === 'del' ? w.del : w.add;
   }
-  return applyRanges(spans, ranges);
+  return markPieces(applyRanges(spans, ranges), marks);
 }
 
 /**
@@ -198,13 +233,19 @@ function countBelow(sorted: readonly number[], value: number): number {
   return low;
 }
 
+/** 찾기 일치의 모양 */
+const matchClass = { current: styles.matchCurrent, other: styles.match };
+
 /** 조각을 span 으로 */
 function renderPieces(pieces: Piece[]) {
   return pieces.map((p, i) => (
     <span
       // biome-ignore lint/suspicious/noArrayIndexKey: 조각은 순서로만 식별된다
       key={i}
-      className={[p.cls, p.changed ? styles.word : ''].filter(Boolean).join(' ')}
+      className={[p.cls, p.changed ? styles.word : '', p.match ? matchClass[p.match] : '']
+        .filter(Boolean)
+        .join(' ')}
+      data-find={p.match}
     >
       {p.text}
     </span>
@@ -216,7 +257,7 @@ function renderPieces(pieces: Piece[]) {
  * - 행은 @tanstack/react-virtual 로 가상화한다. 줄바꿈을 켜면 가변 높이를 재고, 끄면 코드 줄은 글자 크기로 정해진 높이라 재지
  *   않는다 (hunk 머리 줄 등만 잰다 — `needsMeasure`)
  * - 커서 줄이 없다 (J): 키보드는 본문을 브라우저 기본으로 스크롤하고, 줄 선택·되돌리기는 거터의 체크·단추로 한다. 다음/이전
- *   변경은 변경 덩어리 단위로 옮겨 가며(위에 문맥 3줄) 스크롤 말고는 DOM 을 바꾸지 않는다
+ *   변경은 변경 덩어리 단위로 옮겨 가며(가운데, 화면보다 길면 위에 문맥 3줄) 옮겨 간 덩어리의 거터를 칠한다
  * - 구문 강조는 비동기(언어 lazy 로드), 단어 강조는 짝지은 삭제·추가 줄에만
  * - `actions` 가 있으면 hunk 헤더 버튼과 줄 체크박스로 부분 스테이징·되돌리기
  */
@@ -240,6 +281,7 @@ export function DiffView({
   tabWidth = 4,
   onNavigationReady,
   arrival,
+  find = null,
 }: DiffViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
@@ -347,10 +389,12 @@ export function DiffView({
 
   // 코드 줄 높이 (CSS `--diff-line-height` 와 같은 값). 줄바꿈이 꺼져 있으면 코드 줄은 이 높이 그대로라 재지 않는다 (H)
   const lineHeight = (20 * fontSize) / 12;
+  /** 본문(스크롤 요소)을 그리는지 */
+  const hasBody = !!diff && !diff.binary;
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     // 본문(스크롤 요소)을 그릴 때만 켠다. 파일을 옮기는 사이(읽는 중·바이너리)에는 본문이 사라졌다 새로 생기는데, 켜 두면 앞
     // 파일의 스크롤 위치와 잰 높이가 남는다 — 새 파일이 한 화면에 들어오면 scroll 이벤트가 오지 않아 윗줄이 그려지지 않았다
-    enabled: !!diff && !diff.binary,
+    enabled: hasBody,
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => lineHeight,
@@ -416,7 +460,8 @@ export function DiffView({
    * 글자 크기·글꼴·줄바꿈·분할 폭·탭 폭·보기 모드가 바뀌면 잰 높이를 버리고 다시 잰다. 줄바꿈이 켜져 있으면 본문 폭이 바뀔 때도 버린다
    * (화면 밖 행의 옛 높이가 남지 않게). 줄바꿈이 꺼져 있으면 폭으로 높이가 바뀌는 행은 hunk 머리 줄뿐이고 그 행은 제 관찰자가
    * 다시 잰다 — 본문 크기가 바뀔 때마다(처음 그린 직후 포함) 잰 높이를 모두 버려 머리 줄이 어림값으로 돌아가고 뒤 행이 모두
-   * 자리를 옮기던 것을 하지 않는다 (H)
+   * 자리를 옮기던 것을 하지 않는다 (H). 높이만 바뀐 것(찾기 줄을 여닫음)으로는 버리지 않는다. 파일을 옮기는 사이 본문이 사라졌다
+   * 새로 생기므로 본문이 보이는지(`hasBody`)도 의존성이다 — 없으면 사라진 옛 본문의 폭을 계속 본다
    */
   useEffect(() => {
     void fontSize;
@@ -440,11 +485,16 @@ export function DiffView({
       }
     };
     remeasure();
-    if (!element || !wrap) return;
-    const observer = new ResizeObserver(remeasure);
+    if (!hasBody || !element || !wrap) return;
+    let width = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth === width) return;
+      width = element.clientWidth;
+      remeasure();
+    });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [fontSize, fontKey, wrap, splitRatio, tabWidth, mode, virtualizer]);
+  }, [fontSize, fontKey, wrap, splitRatio, tabWidth, mode, virtualizer, hasBody]);
 
   /**
    * 공통 세로 뷰포트 안의 코드만 이동해 거터와 중앙 경계를 고정한다. 아래 막대의 scroll 이벤트(프레임에 한 번)가 부른다.
@@ -492,7 +542,7 @@ export function DiffView({
     if (rightScroll.current) rightScroll.current.scrollLeft = 0;
   }, [contentKey, horizontalSync, wrap, mode]);
 
-  const horizontalEnabled = !!diff && !diff.binary && !wrap;
+  const horizontalEnabled = hasBody && !wrap;
   /**
    * 비동기 원문 로드 뒤 새 본문에도 휠을 연결한다. 거터·빈 반쪽도 해당 패널을 따른다 (F-2).
    * - 세로는 브라우저 기본 스크롤에 맡긴다: 리스너는 passive 라 휠마다 화면 스레드가 스크롤을 기다리지 않는다. 전에는 트랙패드가
@@ -593,8 +643,14 @@ export function DiffView({
 
   const position = useRef({ path: '', ordinal: 0 });
   const positioned = useRef<{ key: string; element: HTMLElement } | null>(null);
-  /** 마지막으로 옮겨 간 변경 덩어리의 첫 행 (화면에 그리지 않는다 — 다음/이전 변경의 기준으로만 쓴다, J) */
+  /** 마지막으로 옮겨 간 행 (다음/이전 변경의 기준, J). 옮겨 갈 때만 바뀌고 스크롤로는 바뀌지 않는다 */
   const landedRef = useRef<{ key: string; row: number } | null>(null);
+  // 표시할 덩어리 (옮겨 간 행이 든 덩어리). 보기 모드를 바꾸면 행 번호의 뜻이 달라지므로 그 구성의 것만 쓴다
+  const [landed, setLanded] = useState({ key: '', row: -1 });
+  const currentChunk = useMemo(
+    () => (landed.key === textSelectionKey ? chunkAt(rows, landed.row) : null),
+    [landed, textSelectionKey, rows],
+  );
 
   /**
    * 다음/이전 변경의 기준 위치 (반응성 J). 마지막으로 옮겨 간 덩어리의 첫 행이 아직 화면에 보이면 그 행, 스크롤해 벗어났으면
@@ -643,21 +699,170 @@ export function DiffView({
     [chunkRows],
   );
 
+  /** 그 행을 다음/이전 변경의 기준으로 삼고, 그 행이 든 덩어리를 표시한다 (스크롤하지 않는다) */
+  const land = useCallback(
+    (row: number) => {
+      landedRef.current = { key: contentKey, row };
+      setLanded((previous) =>
+        previous.key === textSelectionKey && previous.row === row
+          ? previous
+          : { key: textSelectionKey, row },
+      );
+      position.current.ordinal = Math.max(0, countAtOrBelow(chunkRows, row) - 1);
+      noteChange(countAtOrBelow(chunkRows, row));
+    },
+    [contentKey, textSelectionKey, chunkRows, noteChange],
+  );
+
+  /** 지금 진행하는 이동의 번호. 새 이동이 시작되면 앞 이동의 남은 보정을 멈춘다 */
+  const moveSeq = useRef(0);
   /**
-   * 덩어리 첫 행으로 옮겨 간다: 위에 문맥 3줄을 남기고 스크롤만 한다(줄 선택·stage 를 하지 않고, 스크롤 말고는 DOM 을 바꾸지
-   * 않는다 — 상태는 "n / 전체" 가 바뀔 때 한 번)
+   * 덩어리 첫 행으로 옮겨 간다(줄 선택·stage 를 하지 않는다). 덩어리와 위아래 3줄이 화면에 들어오면 덩어리를 세로 가운데에,
+   * 넘치면 첫 행 위에 문맥을 남긴다(3행까지, 접힌 긴 줄이 화면을 다 쓰지 않게 화면의 1/3 까지). 줄바꿈을 켜면 재지 않은 행의
+   * 높이가 어림값이라, 재는 동안(`SETTLE_FRAMES`) 어디에 둘지 다시 정한다
    */
   const moveTo = useCallback(
     (index: number) => {
       const row = Math.max(0, Math.min(rows.length - 1, index));
-      landedRef.current = { key: contentKey, row };
-      position.current.ordinal = Math.max(0, countAtOrBelow(chunkRows, row) - 1);
-      noteChange(countAtOrBelow(chunkRows, row));
-      virtualizer.scrollToIndex(Math.max(0, row - CONTEXT_ABOVE), { align: 'start' });
+      const end = chunkAt(rows, row)?.end ?? row;
+      land(row);
+      const target = () => {
+        const items = virtualizer.measurementsCache;
+        const top = items[row]?.start ?? 0;
+        const margin = CONTEXT_ABOVE * lineHeight;
+        const height = virtualizer.scrollRect?.height || scrollRef.current?.clientHeight || 0;
+        if ((items[end]?.end ?? 0) - top + 2 * margin <= height)
+          return { index: Math.floor((row + end) / 2), align: 'center' as const };
+        let at = row;
+        while (
+          at > 0 &&
+          row - at < CONTEXT_ABOVE &&
+          top - (items[at - 1]?.start ?? 0) <= Math.max(margin, height / 3)
+        )
+          at -= 1;
+        return { index: at, align: 'start' as const };
+      };
+      moveSeq.current += 1;
+      const seq = moveSeq.current;
+      let last = target();
+      virtualizer.scrollToIndex(last.index, { align: last.align });
+      if (!wrap) return;
+      const correct = (frames: number) => {
+        if (moveSeq.current !== seq || !scrollRef.current) return;
+        const next = target();
+        if (next.index !== last.index || next.align !== last.align) {
+          last = next;
+          virtualizer.scrollToIndex(next.index, { align: next.align });
+        }
+        if (frames > 0) requestAnimationFrame(() => correct(frames - 1));
+      };
+      requestAnimationFrame(() => correct(SETTLE_FRAMES));
     },
-    [contentKey, rows.length, virtualizer, chunkRows, noteChange],
+    [rows, virtualizer, land, lineHeight, wrap],
   );
 
+  // 찾기의 일치 (열려 있을 때만). 검색어·대소문자·행이 바뀔 때만 다시 찾는다
+  const findText = find?.text ?? '';
+  const findCase = find?.caseSensitive ?? false;
+  const found = useMemo(
+    () => findMatches(rows, { text: findText, caseSensitive: findCase }),
+    [rows, findText, findCase],
+  );
+  const matchRows = useMemo(() => found.list.map((match) => match.row), [found]);
+  // 현재 항목은 번호가 아니라 줄·글자 위치로 기억한다 — 보기 모드를 바꿔도 같은 항목을 이어 보고, 다른 내용의 것은 쓰지 않는다
+  const [foundAt, setFoundAt] = useState({ key: '', id: '' });
+  const matchIndex = useMemo(
+    () =>
+      foundAt.key === contentKey
+        ? found.list.findIndex((match) => matchId(rows, match) === foundAt.id)
+        : -1,
+    [foundAt, contentKey, found, rows],
+  );
+  const currentMatch = found.list[matchIndex] ?? null;
+  // 이동·보기 모드 전환이 지금 그린 현재 항목을 읽는다 (항목이 바뀔 때마다 위치를 다시 잡지 않게 의존성에 넣지 않는다)
+  const currentMatchRef = useRef(currentMatch);
+  currentMatchRef.current = currentMatch;
+
+  /** 줄바꿈이 꺼져 있으면 일치가 가로로 보이게 그 쪽 막대를 옮긴다 (막대의 scroll 이벤트가 코드를 옮긴다) */
+  const revealAcross = useCallback((pieces: readonly HTMLElement[]) => {
+    for (const side of ['left', 'right'] as const) {
+      const bar = side === 'left' ? leftScroll.current : rightScroll.current;
+      const parts = pieces.filter(
+        (piece) => piece.closest('[data-side]')?.getAttribute('data-side') === side,
+      );
+      const area = parts[0]?.closest('[data-side]')?.getBoundingClientRect();
+      if (!bar || !area) continue;
+      const left = parts[0]?.getBoundingClientRect().left ?? 0;
+      const right = parts.at(-1)?.getBoundingClientRect().right ?? 0;
+      if (left >= area.left + FIND_MARGIN_X && right <= area.right - FIND_MARGIN_X) continue;
+      bar.scrollLeft += (left + right) / 2 - (area.left + area.right) / 2;
+    }
+  }, []);
+
+  /**
+   * 일치를 세로 가운데에 보인다. 가상 스크롤은 행의 가운데를 맞추므로, 줄바꿈으로 여러 줄이 된 행은 자리가 멈춘 뒤(두 프레임
+   * 같음) 일치 글자의 자리로 한 번 바로잡는다
+   */
+  const revealMatch = useCallback(
+    (match: DiffMatch) => {
+      land(match.row);
+      moveSeq.current += 1;
+      const seq = moveSeq.current;
+      virtualizer.scrollToIndex(match.row, { align: 'center' });
+      let last = Number.NaN;
+      const settle = (frames: number) => {
+        const body = scrollRef.current;
+        if (moveSeq.current !== seq || !body) return;
+        // 새 항목으로 그려지기 전에는 앞 항목의 표시가 남아 있다 — 그 자리를 재면 이미 보이는 것으로 잘못 안다
+        const pieces =
+          currentMatchRef.current === match
+            ? [
+                ...body.querySelectorAll<HTMLElement>(
+                  `[data-index="${match.row}"] [data-find="current"]`,
+                ),
+              ]
+            : [];
+        if (pieces[0] && !wrap) {
+          revealAcross(pieces);
+          return;
+        }
+        if (pieces[0]) {
+          const rect = pieces[0].getBoundingClientRect();
+          if (rect.top === last) {
+            const area = body.getBoundingClientRect();
+            const off = (rect.top + rect.bottom) / 2 - (area.top + area.bottom) / 2;
+            if (Math.abs(off) > lineHeight) virtualizer.scrollToOffset(body.scrollTop + off);
+            return;
+          }
+          last = rect.top;
+        }
+        if (frames > 0) requestAnimationFrame(() => settle(frames - 1));
+      };
+      requestAnimationFrame(() => settle(SETTLE_FRAMES));
+    },
+    [land, virtualizer, wrap, lineHeight, revealAcross],
+  );
+
+  /**
+   * 다음/이전 일치로 옮긴다. 기준은 다음/이전 변경과 같다(`anchorPosition`): 현재 항목이 그 기준이면 바로 다음 항목, 변경으로
+   * 옮겨 갔거나 스크롤해 벗어났으면 그 자리부터 처음 나오는 항목. 끝에서 돌아간다
+   */
+  const moveMatch = useCallback(
+    (direction: 1 | -1): boolean => {
+      const total = found.list.length;
+      if (total === 0) return false;
+      const at = anchorPosition();
+      const below = countBelow(matchRows, at);
+      const next =
+        matchRows[matchIndex] === at ? matchIndex + direction : direction === 1 ? below : below - 1;
+      const match = found.list[(next + total) % total];
+      if (!match) return false;
+      setFoundAt({ key: contentKey, id: matchId(rows, match) });
+      revealMatch(match);
+      return true;
+    },
+    [found, matchRows, matchIndex, anchorPosition, contentKey, rows, revealMatch],
+  );
   /** 새 문서를 처음 열 때 첫 변경 덩어리로 이동한다. 보기 모드 전환도 새 행 위치를 적용한다. */
   useEffect(() => {
     void contentKey;
@@ -684,12 +889,14 @@ export function DiffView({
         ? 0
         : position.current.ordinal;
     position.current.path = path;
-    moveTo(chunkRows[Math.max(0, Math.min(ordinal, chunkRows.length - 1))] ?? 0);
+    // 찾는 중에 보기 모드를 바꿨으면 보던 항목을 이어 본다
+    if (!fresh && !changedPath && currentMatchRef.current) revealMatch(currentMatchRef.current);
+    else moveTo(chunkRows[Math.max(0, Math.min(ordinal, chunkRows.length - 1))] ?? 0);
     if (fresh) {
       consumedArrivals.add(arrival);
       if (arrival.focus) scrollRef.current?.focus();
     }
-  }, [contentKey, mode, fullFile, chunkRows, moveTo, arrival, path, loading, diff]);
+  }, [contentKey, mode, fullFile, chunkRows, moveTo, revealMatch, arrival, path, loading, diff]);
 
   // 기준 위치의 덩어리 차례 (1부터, 첫 덩어리 위면 0). 도구 모음의 "n / 전체" 가 쓴다 — 덩어리가 바뀔 때만 바뀐다
   const currentChange = chunkRows.length
@@ -731,8 +938,25 @@ export function DiffView({
         element.focus();
         return true;
       },
+      moveMatch,
+      findFrom: land,
+      matchCurrent: matchIndex + 1,
+      matchTotal: found.list.length,
+      matchTruncated: found.truncated,
+      matchText: findText,
     });
-  }, [chunkRows, currentChange, moveTo, onNavigationReady, anchorPosition]);
+  }, [
+    chunkRows,
+    currentChange,
+    moveTo,
+    onNavigationReady,
+    anchorPosition,
+    moveMatch,
+    land,
+    matchIndex,
+    found,
+    findText,
+  ]);
 
   /** 오른쪽 변경 위치 띠에서 고른 덩어리로 간다 (참조는 행 목록이 바뀔 때만 바뀐다 — 띠가 스크롤마다 다시 그려지지 않게) */
   const goToChange = useCallback(
@@ -1081,6 +1305,10 @@ export function DiffView({
               if (!event.currentTarget.contains(event.relatedTarget as Node | null)) clearAllText();
             }}
             onScroll={() => noteChange(ordinalAt(anchorPosition()))}
+            // 손으로 굴리기 시작하면 앞 이동의 남은 보정을 멈춘다
+            onWheel={() => {
+              moveSeq.current += 1;
+            }}
             data-wrap={wrap ? 'true' : 'false'}
             style={{ tabSize: tabWidth }}
           >
@@ -1094,6 +1322,13 @@ export function DiffView({
                     index={item.index}
                     start={item.start}
                     measure={wrap || needsMeasure(row) ? virtualizer.measureElement : undefined}
+                    current={
+                      currentChunk !== null &&
+                      item.index >= currentChunk.start &&
+                      item.index <= currentChunk.end
+                    }
+                    matches={found.byRow.get(item.index)}
+                    currentMatch={currentMatch?.row === item.index ? currentMatch : null}
                     ctx={rowContext}
                   />
                 ) : null;
@@ -1135,6 +1370,13 @@ export function DiffView({
             />
           ) : null}
           <ChangeOverview chunkRows={chunkRows} total={rows.length} onGo={goToChange} />
+          {currentChunk ? (
+            <span
+              className={styles.overviewCurrent}
+              data-current-mark
+              style={{ top: `${(currentChunk.start / Math.max(1, rows.length)) * 100}%` }}
+            />
+          ) : null}
         </div>
       )}
       {!wrap && !diff.binary ? (
@@ -1262,6 +1504,9 @@ const DiffRowView = memo(function DiffRowView({
   index,
   start,
   measure,
+  current,
+  matches,
+  currentMatch,
   ctx,
 }: {
   row: DiffRow;
@@ -1269,6 +1514,11 @@ const DiffRowView = memo(function DiffRowView({
   start: number;
   /** 높이를 재는 행만 받는다 (줄바꿈이 꺼진 코드 줄은 없다 — `needsMeasure`) */
   measure: ((node: Element | null) => void) | undefined;
+  /** 옮겨 간 변경 덩어리의 행인지. 바깥 상자에만 표시해 줄은 다시 그리지 않는다 */
+  current: boolean;
+  /** 이 행의 찾기 일치와, 그중 현재 항목 (이 행에 있을 때만) */
+  matches: readonly DiffMatch[] | undefined;
+  currentMatch: DiffMatch | null;
   ctx: RowContext;
 }) {
   return (
@@ -1278,6 +1528,7 @@ const DiffRowView = memo(function DiffRowView({
       data-index={index}
       role="row"
       aria-rowindex={index + 1}
+      data-current-chunk={current ? 'true' : undefined}
       ref={measure}
       className={styles.rowWrap}
       style={{ transform: `translateY(${start}px)` }}
@@ -1322,6 +1573,8 @@ const DiffRowView = memo(function DiffRowView({
       ) : row.kind === 'line' ? (
         <UnifiedLine
           row={row}
+          matches={matches}
+          currentMatch={currentMatch}
           width={ctx.width}
           highlight={ctx.highlight}
           highlightMode={ctx.highlightMode}
@@ -1339,6 +1592,8 @@ const DiffRowView = memo(function DiffRowView({
       ) : (
         <SplitLine
           row={row}
+          matches={matches}
+          currentMatch={currentMatch}
           width={ctx.width}
           highlight={ctx.highlight}
           highlightMode={ctx.highlightMode}
@@ -1423,6 +1678,8 @@ function LineControls({
  */
 const UnifiedLine = memo(function UnifiedLine({
   row,
+  matches,
+  currentMatch,
   width,
   highlight,
   highlightMode,
@@ -1435,6 +1692,8 @@ const UnifiedLine = memo(function UnifiedLine({
   onDiscard,
 }: {
   row: Extract<DiffRow, { kind: 'line' }>;
+  matches: readonly DiffMatch[] | undefined;
+  currentMatch: DiffMatch | null;
   width: number;
   highlight: HighlightMap;
   highlightMode: HighlightMode;
@@ -1451,7 +1710,13 @@ const UnifiedLine = memo(function UnifiedLine({
     selectable &&
     line.kind !== 'context' &&
     (!worktree || !row.pair || row.ref.index < row.pair.index);
-  const pieces = piecesOf(row.ref, row.pair, highlight, highlightMode);
+  const pieces = piecesOf(
+    row.ref,
+    row.pair,
+    highlight,
+    highlightMode,
+    marksOf(matches, currentMatch, 'right'),
+  );
   return (
     // biome-ignore lint/a11y/useSemanticElements lint/a11y/useFocusableInteractive: 가상 스크롤 행은 grid 레이아웃이 필요해 div 로 두고, 포커스는 본문 grid 하나가 받는다
     <div
@@ -1488,6 +1753,8 @@ const UnifiedLine = memo(function UnifiedLine({
 /** 좌우 패치 참조는 보존하고 작업 트리 조작은 중앙 오른쪽에 모은다. 받은 값이 같으면 다시 그리지 않는다 (E-3) */
 const SplitLine = memo(function SplitLine({
   row,
+  matches,
+  currentMatch,
   width,
   highlight,
   highlightMode,
@@ -1500,6 +1767,8 @@ const SplitLine = memo(function SplitLine({
   onDiscard,
 }: {
   row: Extract<DiffRow, { kind: 'split' }>;
+  matches: readonly DiffMatch[] | undefined;
+  currentMatch: DiffMatch | null;
   width: number;
   highlight: HighlightMap;
   highlightMode: HighlightMode;
@@ -1544,7 +1813,15 @@ const SplitLine = memo(function SplitLine({
         <span className={styles.code} data-side={position}>
           {ref ? (
             <span className={styles.codeText}>
-              {renderPieces(piecesOf(ref, pair, highlight, highlightMode))}
+              {renderPieces(
+                piecesOf(
+                  ref,
+                  pair,
+                  highlight,
+                  highlightMode,
+                  marksOf(matches, currentMatch, position),
+                ),
+              )}
               {ref.line.noNewline ? (
                 <span className={styles.noNewline}>{S.diff.noNewline}</span>
               ) : null}

@@ -76,7 +76,7 @@ const CONTRAST_PAIRS: readonly Pair[] = [
     bg: '--accent-fill',
     kind: 'text',
     where:
-      '강조 단추 글자 (Commit·Continue·확인 — hover 는 채움을 어둡게 해 대비가 오른다), 찾기 결과의 일치 강조',
+      '강조 단추 글자 (Commit·Continue·확인 — hover 는 채움을 어둡게 해 대비가 오른다), 찾기 결과의 일치 강조, 편집기·diff 찾기의 현재 항목',
   },
   // 아이콘 (3:1): ref 아이콘(로그·브랜치 트리·상세)·충돌 ⚠·띠의 눌린 도구 창 아이콘·체크 표시
   ...['--ref-head', '--ref-local', '--ref-remote', '--ref-tag'].flatMap((t) =>

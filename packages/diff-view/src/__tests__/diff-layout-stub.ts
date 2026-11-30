@@ -75,6 +75,40 @@ export function installLayoutStub(): void {
   });
 }
 
+/**
+ * 관찰을 시작한 요소들을 브라우저처럼 **한 번에 묶어** 알리는 ResizeObserver. 하나씩 알리면 가상 스크롤의 위치 보정이 앞 행의
+ * 새 높이를 모른 채 쌓여 실제와 다른 곳으로 간다
+ */
+export function batchResizeObserver(): void {
+  class Batch {
+    private readonly callback: ResizeObserverCallback;
+    private readonly pending = new Set<Element>();
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+    }
+    observe(target: Element) {
+      if (this.pending.size === 0) setTimeout(() => this.deliver(), 0);
+      this.pending.add(target);
+    }
+    unobserve(target: Element) {
+      this.pending.delete(target);
+    }
+    disconnect() {
+      this.pending.clear();
+    }
+    private deliver() {
+      const entries = [...this.pending].map((target) => ({ target }) as ResizeObserverEntry);
+      this.pending.clear();
+      if (entries.length > 0) this.callback(entries, this as unknown as ResizeObserver);
+    }
+  }
+  globalThis.ResizeObserver = Batch as unknown as typeof ResizeObserver;
+}
+
+/** 행 `first`~`last` 의 가운데 행이 본문(600px) 세로 가운데에 오는 스크롤 위치 (코드 줄 20px) */
+export const centered = (first: number, last = first) =>
+  Math.max(0, Math.floor((first + last) / 2) * 20 + 10 - 300);
+
 /** 문맥 줄 `n` 개 뒤에 바뀐 줄 한 쌍이 있는 hunk (unified 행: 머리 1 + 문맥 n + 2) */
 export function hunk(start: number, n: number, noNewline = false): Hunk {
   const lines = [];

@@ -109,6 +109,8 @@ export function WorkspaceSearch() {
       ? items[selection]?.path
       : rankFiles(candidates, query, recent, 1).items[0]?.path;
   const virtual = useVirtualizer({
+    // 창을 닫으면 목록(스크롤 요소)이 사라지므로 끈다 — 켜 두면 다시 열 때 옛 스크롤 위치가 남아 짧은 결과의 윗줄이 빠진다
+    enabled: mode !== null && session !== null,
     count: items.length,
     getScrollElement: () => resultViewport.current,
     estimateSize: () => 34,

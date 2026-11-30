@@ -41,13 +41,16 @@ export function installLayoutStub(): void {
         return Number.parseFloat(inner?.style.height ?? '') || 0;
       },
     });
-    // 가상 스크롤의 이동(scrollToIndex)이 본문 위치를 바꾸고 scroll 이벤트를 내게 한다
+    // 가상 스크롤의 이동(scrollToIndex)이 본문 위치를 바꾸고 scroll 이벤트를 내게 한다. 브라우저처럼 갈 수 있는 범위로 자르고,
+    // 위치가 그대로면 이벤트를 내지 않는다
     Element.prototype.scrollTo = function scrollTo(
       this: Element,
       options?: ScrollToOptions | number,
     ) {
-      const top = typeof options === 'number' ? options : options?.top;
-      if (top === undefined) return;
+      const wanted = typeof options === 'number' ? options : options?.top;
+      if (wanted === undefined) return;
+      const top = Math.max(0, Math.min(wanted, this.scrollHeight - this.clientHeight));
+      if (top === this.scrollTop) return;
       this.scrollTop = top;
       // 브라우저처럼 scroll 이벤트는 다음 차례에 온다
       setTimeout(() => this.dispatchEvent(new Event('scroll')), 0);

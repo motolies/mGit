@@ -348,6 +348,9 @@ export function DiffView({
   // 코드 줄 높이 (CSS `--diff-line-height` 와 같은 값). 줄바꿈이 꺼져 있으면 코드 줄은 이 높이 그대로라 재지 않는다 (H)
   const lineHeight = (20 * fontSize) / 12;
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
+    // 본문(스크롤 요소)을 그릴 때만 켠다. 파일을 옮기는 사이(읽는 중·바이너리)에는 본문이 사라졌다 새로 생기는데, 켜 두면 앞
+    // 파일의 스크롤 위치와 잰 높이가 남는다 — 새 파일이 한 화면에 들어오면 scroll 이벤트가 오지 않아 윗줄이 그려지지 않았다
+    enabled: !!diff && !diff.binary,
     count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => lineHeight,

@@ -66,6 +66,9 @@ export function treeScrollTarget(index: number, count: number): TreeScrollTarget
 export function useVirtualTree({ scrollRef, count, keyOf }: VirtualTreeOptions): VirtualTree {
   const rowHeight = useTreeRowHeight(scrollRef);
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
+    // 행이 없으면 끈다: 빈 안내로 바꾸며 스크롤 요소를 내리는 화면(태그 목록)에서 옛 스크롤 위치가 남으면, 다시 나온 적은 행이
+    // 한 화면에 들어올 때 윗줄이 그려지지 않는다 (scroll 이벤트가 오지 않아 바로잡히지 않는다)
+    enabled: count > 0,
     count,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => rowHeight,

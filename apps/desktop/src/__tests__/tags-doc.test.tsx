@@ -252,6 +252,65 @@ describe('태그 문서 목록 (TG-10 ⑤)', () => {
   });
 });
 
+describe('태그 문서 찾기와 스크롤 위치', () => {
+  /** 태그 200개(목록이 한 화면보다 길다)와 `rare-` 태그 20개(한 화면에 들어온다) */
+  const many = () =>
+    session({
+      refs: {
+        labels: [
+          ...Array.from({ length: 200 }, (_, i) =>
+            tag(`v${String(i).padStart(3, '0')}`, true, C(1)),
+          ),
+          ...Array.from({ length: 20 }, (_, i) =>
+            tag(`rare-${String(i).padStart(2, '0')}`, true, C(1)),
+          ),
+        ],
+        remotes: [],
+      },
+    });
+  const find = (value: string) =>
+    fireEvent.change(screen.getByRole('searchbox', { name: S.tag.doc.search }), {
+      target: { value },
+    });
+  /** 목록을 아래로 내린다 */
+  const scrollDown = async (top: number) => {
+    const list = listbox();
+    list.scrollTop = top;
+    fireEvent.scroll(list);
+    await tick();
+  };
+
+  it('내려 보다가 결과 없음을 거쳐 적은 결과로 바꾸면 첫 줄부터 모두 그린다', async () => {
+    many();
+    render(<TagsDoc />);
+    await tick();
+    await scrollDown(3000);
+    expect(optionNames()).not.toContain('v199');
+    find('zzz');
+    expect(screen.getByText(S.tag.doc.empty.noMatch)).toBeTruthy();
+    await tick();
+    find('rare-');
+    await tick();
+    expect(optionNames()).toEqual(
+      Array.from({ length: 20 }, (_, i) => `rare-${String(19 - i).padStart(2, '0')}`),
+    );
+  });
+
+  it('결과 없음을 거쳐 긴 목록으로 돌아온 뒤에도 스크롤하면 그 자리의 줄을 그린다', async () => {
+    many();
+    render(<TagsDoc />);
+    await tick();
+    find('zzz');
+    await tick();
+    find('');
+    await tick();
+    expect(optionNames()).toContain('v199');
+    await scrollDown(2200);
+    expect(optionNames()).not.toContain('v199');
+    expect(optionNames()).toContain('v099');
+  });
+});
+
 describe('태그 문서 날짜·툴팁·가져오기 (C3b)', () => {
   it('열면 로컬 tag 목록을 읽고, 날짜 열과 줄 툴팁(tag 제목·만든 이)을 보인다. 날짜로 정렬한다', async () => {
     const s = session({

@@ -247,6 +247,30 @@ describe('검색 결과 키보드와 포커스', () => {
     expect(input().getAttribute('aria-activedescendant')).toBe(active);
   });
 
+  it('긴 결과를 내려 보다 닫고 짧은 최근 파일을 열면 첫 줄부터 모두 그린다', async () => {
+    const names = Array.from({ length: 2000 }, (_, i) => `file-${i}.ts`);
+    fixture.files.mockResolvedValue(fileList(names));
+    show();
+    await waitFor(() => expect(input().getAttribute('aria-activedescendant')).toBeTruthy());
+    const list = screen.getByRole('listbox');
+    list.scrollTop = 2000;
+    fireEvent.scroll(list);
+    await waitFor(() =>
+      expect(screen.getAllByRole('option').at(-1)?.getAttribute('aria-posinset')).not.toBe('16'),
+    );
+    act(() => useSearchPanel.getState().close());
+    for (const name of names.slice(0, 9)) recordRecentFile('/workspace', name);
+    act(() => useSearchPanel.getState().open('recent'));
+    // 9줄(306px)은 본문(340px)에 다 들어와 스크롤할 것이 없다
+    await waitFor(() => expect(screen.getAllByRole('option').length).toBeGreaterThan(1));
+    expect(screen.getAllByRole('option').map((option) => option.getAttribute('title'))).toEqual(
+      names
+        .slice(0, 9)
+        .reverse()
+        .map((name) => `${name}:1:1`),
+    );
+  });
+
   it('같은 명령은 입력칸으로 돌아가고 닫으면 원래 영역으로 복귀한다', async () => {
     show();
     const origin = screen.getByText('origin');

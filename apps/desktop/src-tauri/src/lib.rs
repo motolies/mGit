@@ -42,6 +42,8 @@ mod events;
 mod export;
 mod find_window;
 mod font_face_file;
+#[cfg(target_os = "macos")]
+mod fullscreen_focus;
 mod messages;
 mod native_files;
 mod native_fonts;
@@ -474,6 +476,10 @@ pub fn run() {
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 find_window::close(window.app_handle());
+            }
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::WindowEvent::Resized(_)) {
+                fullscreen_focus::resized(window);
             }
             if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
                 && let Some(files) =

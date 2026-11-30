@@ -1,5 +1,6 @@
 import '@mgit/ui/tokens.css';
 import './project-drop.css';
+import { installFullscreenEscapeGuard } from './fullscreen-escape';
 import { startPerfRecorder } from './perf';
 import { initializeRuntime } from './runtime';
 
@@ -20,4 +21,6 @@ async function start(): Promise<void> {
   }
 }
 
+// 시작하지 못해 오류만 보이는 화면에서도 걸리도록 맨 먼저 건다
+installFullscreenEscapeGuard();
 void start();

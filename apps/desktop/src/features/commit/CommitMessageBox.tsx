@@ -23,7 +23,11 @@ export interface CommitMessageBoxProps {
   skipped: readonly string[];
   /** 커밋을 막는 사유 (버튼 툴팁). null 이면 누를 수 있다 */
   blocked: string | null;
-  /** 커밋이 도는 중 (입력란·버튼을 막는다) */
+  /**
+   * "마지막 커밋에 합치기 (amend)" 체크. 켜져 있으면 안내 글자와 버튼 이름도 합치기라고 말한다. 없으면 체크를 두지 않는다
+   */
+  amend?: { checked: boolean; onChange: (on: boolean) => void } | null;
+  /** 커밋이 도는 중 (입력란·버튼·체크를 막는다) */
   committing: boolean;
   onCommit: () => void;
   /** 있으면 "Commit and Push…" 버튼 (커밋 뒤 커밋된 저장소로 push 체크 목록을 연다) */
@@ -35,7 +39,7 @@ export interface CommitMessageBoxProps {
  * (분할선으로 정한다), 대상(저장소·파일 수)과 커밋되지 않을 저장소는 한 줄씩이다 — 커밋되지 않을 저장소는 접힌 한 줄
  * (`skipSummary`)이고 누르면 저장소별 사유가 떠 있는 창(`Popover`)으로 펼쳐진다(툴팁에도 있다). 막혀 있으면 버튼이
  * 꺼지고 툴팁이 사유를 말한다. 저장소별 메시지를 받으면 대상 줄을 눌러 떠 있는 창(`RepoMessageList`)에서 저장소마다
- * 메시지를 덮어쓰고 그 저장소만 커밋한다 — 기본 화면은 그대로이고 펼칠 때만 보인다.
+ * 메시지를 덮어쓰고 그 저장소만 커밋한다 — 기본 화면은 그대로이고 펼칠 때만 보인다. 단추 줄 바로 위에 amend 체크가 있다.
  * ⌘Enter 로 커밋 (한글 조합 중에는 무시 — 단축키는 입력란의 안내 글자와 버튼 툴팁에 보인다).
  * 받은 값과 동작만 그린다
  */
@@ -46,6 +50,7 @@ export function CommitMessageBox({
   repoMessages = null,
   skipped,
   blocked,
+  amend = null,
   committing,
   onCommit,
   onCommitAndPush,
@@ -79,13 +84,17 @@ export function CommitMessageBox({
   const summary = skipSummary(skipped);
   const open = expanded && summary !== null;
   const messagesShown = messagesOpen && hasRepoMessages;
+  const amending = amend?.checked === true;
+  const label = amending
+    ? { commit: t.amendCommit, push: t.amendAndPush, busy: t.amending, tip: t.amendMessagesTip }
+    : { commit: t.commit, push: t.commitAndPush, busy: t.committing, tip: t.repoMessagesTip };
   return (
     <div ref={ref} className={styles.box} data-command-scope="commit-input">
       <textarea
         data-commit-message
         className={styles.message}
         aria-label={t.message}
-        placeholder={t.messageHint(shortcut)}
+        placeholder={amending ? t.amendMessageHint(shortcut) : t.messageHint(shortcut)}
         value={message}
         readOnly={committing}
         onChange={(e) => onMessageChange(e.target.value)}
@@ -97,7 +106,7 @@ export function CommitMessageBox({
           className={styles.targetsToggle}
           aria-haspopup="dialog"
           aria-expanded={messagesShown}
-          title={`${targets.detail}\n${t.repoMessagesTip}`}
+          title={`${targets.detail}\n${label.tip}`}
           onClick={() => setMessagesOpen(!messagesOpen)}
         >
           <span className={styles.targetsText}>{targets.text}</span>
@@ -165,6 +174,18 @@ export function CommitMessageBox({
           ))}
         </ul>
       </Popover>
+      {amend !== null ? (
+        <label className={styles.amend} title={S.commit.amend}>
+          <input
+            type="checkbox"
+            className={styles.amendCheck}
+            checked={amend.checked}
+            disabled={committing}
+            onChange={(e) => amend.onChange(e.target.checked)}
+          />
+          <span className={styles.amendLabel}>{S.commit.amend}</span>
+        </label>
+      ) : null}
       <div className={styles.actions}>
         <Button
           variant="primary"
@@ -173,16 +194,16 @@ export function CommitMessageBox({
           title={blocked ?? shortcut ?? undefined}
           onClick={onCommit}
         >
-          <span className={styles.actionLabel}>{committing ? t.committing : t.commit}</span>
+          <span className={styles.actionLabel}>{committing ? label.busy : label.commit}</span>
         </Button>
         {onCommitAndPush ? (
           <Button
             className={styles.action}
             disabled={blocked !== null}
-            title={blocked ?? t.commitAndPush}
+            title={blocked ?? label.push}
             onClick={onCommitAndPush}
           >
-            <span className={styles.actionLabel}>{t.commitAndPush}</span>
+            <span className={styles.actionLabel}>{label.push}</span>
           </Button>
         ) : null}
       </div>

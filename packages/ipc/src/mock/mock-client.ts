@@ -25,6 +25,7 @@ import type {
   StatusEntry,
   TagRefResult,
 } from '../types';
+import { mockAmendPreview } from './mock-amend';
 import { bigDiffDelay, bigDiffDocument, bigDiffKnobs } from './mock-big-diff';
 import {
   mockBranchDeleteTarget,
@@ -362,8 +363,8 @@ const TIMELINE_QUERY: GraphQuery = {
   filter: EMPTY_COMMIT_FILTER,
 };
 
-/** 저장소 탭의 기본 질의: 토폴로지 순 전체 (코어 기본값과 같다) */
-const GRAPH_QUERY: GraphQuery = { ...TIMELINE_QUERY, sort: 'topo' };
+/** 저장소 탭의 기본 질의: 날짜순 전체 (코어 기본값과 같다) */
+const GRAPH_QUERY: GraphQuery = TIMELINE_QUERY;
 
 /** 변경 없는 깨끗한 저장소 상태 (목·테스트용) */
 export function emptyRepoState(head: HeadState): RepoState {
@@ -2408,7 +2409,12 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
           folderIndexWrite('folderStage', session, repo, target),
         folderUnstage: async (session, repo, target) =>
           folderIndexWrite('folderUnstage', session, repo, target),
-        async folderCommit(session, repos, message, stageAll, repoMessages) {
+        async folderAmendPreview(session, repos) {
+          countMockCall('folderAmendPreview');
+          const folder = folderOf(session);
+          return mockAmendPreview(allHistoryOf(folder), folder.data, repos);
+        },
+        async folderCommit(session, repos, message, stageAll, repoMessages, amend) {
           countMockCall('folderCommit');
           recordMockWrite({
             method: 'folderCommit',
@@ -2416,6 +2422,7 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
             message,
             stageAll,
             ...(repoMessages ? { repoMessages: repoMessages.map((m) => ({ ...m })) } : {}),
+            ...(amend ? { amend: amend.map((t) => ({ ...t })) } : {}),
           });
           const folder = folderOf(session);
           const { result, committed } = mockFolderCommit(
@@ -2424,12 +2431,18 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
             message,
             stageAll,
             repoMessages,
+            amend ? { targets: amend, history: allHistoryOf(folder) } : undefined,
           );
-          for (const { cwd, command } of mockCommitCommands(result, stageAll)) {
+          const hasMessage = (path: string) =>
+            [message, repoMessages?.find((m) => m.path === path)?.message ?? ''].some(
+              (text) => text.trim() !== '',
+            );
+          const commands = mockCommitCommands(result, stageAll, amend ? { hasMessage } : undefined);
+          for (const { cwd, command } of commands) {
             logCommand(cwd, command);
           }
           for (const repo of committed) {
-            syncRepoSessions(folder.data, repo, true);
+            syncRepoSessions(folder.data, repo, amend === undefined);
           }
           // 코어처럼 대상 저장소마다 (건너뛴 것도) `folderChanged`(refs) 를 보낸다
           for (const r of result.results) {

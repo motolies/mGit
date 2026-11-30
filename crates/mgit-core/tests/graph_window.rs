@@ -32,7 +32,7 @@ async fn window_rows_match_rev_list_and_layout_is_valid() {
         assert!(w.finished);
         assert_eq!(w.generation, 1);
 
-        // 부모는 항상 뒤 행에 있다 (topo-order)
+        // 부모는 항상 뒤 행에 있다 (기본 정렬 date-order 도 자식이 먼저다)
         let index: HashMap<_, _> = w.rows.iter().map(|r| (r.oid, r.row)).collect();
         for r in &w.rows {
             for p in &r.parents {
@@ -42,6 +42,73 @@ async fn window_rows_match_rev_list_and_layout_is_valid() {
         core.verify_layout(opened.session).unwrap();
         core.close_repo(opened.session).unwrap();
     }
+}
+
+/// 새 세션의 첫 로그는 커밋 날짜순이다: 갈라진 두 branch 의 커밋이 시각 차례로 섞이고, HEAD branch 는 고정 레인에 남는다.
+/// 토폴로지 순을 고르면 branch 별로 모인다
+#[tokio::test]
+async fn first_load_is_in_commit_date_order() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(1));
+    repo.checkout_new("feature");
+    repo.commit("f1");
+    repo.checkout("main");
+    repo.commit("m1");
+    repo.checkout("feature");
+    repo.commit("f2");
+    repo.checkout("main");
+    repo.commit("m2");
+    repo.checkout("feature");
+    repo.commit("f3");
+    repo.checkout("main");
+
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    assert!(core.graph_query(opened.session).unwrap().is_default());
+    let subjects = |w: &mgit_core::GraphWindow| -> Vec<String> {
+        w.rows.iter().map(|r| r.subject.clone()).collect()
+    };
+    let w = core.graph_window(opened.session, 0, 100).unwrap();
+    assert_eq!(subjects(&w), ["f3", "m2", "f2", "m1", "f1", "commit 1"]);
+    for r in w.rows.iter().filter(|r| r.subject.starts_with('m')) {
+        assert_eq!(
+            r.lane, 0,
+            "HEAD branch 가 고정 레인을 벗어났다: {}",
+            r.subject
+        );
+    }
+    core.verify_layout(opened.session).unwrap();
+    let logs: Vec<Vec<String>> = core
+        .command_log_recent(usize::MAX)
+        .into_iter()
+        .map(|r| r.args)
+        .filter(|args| {
+            args.iter()
+                .any(|a| a == "--date-order" || a == "--topo-order")
+        })
+        .collect();
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    assert!(logs[0].iter().any(|a| a == "--date-order"), "{logs:?}");
+
+    core.set_graph_query(
+        opened.session,
+        mgit_core::GraphQuery {
+            sort: mgit_core::GraphSort::Topo,
+            ..mgit_core::GraphQuery::default()
+        },
+    )
+    .await
+    .unwrap();
+    common::wait_for(&mut rx, std::time::Duration::from_secs(5), |e| {
+        matches!(e, mgit_core::CoreEvent::GraphReloaded { .. })
+    })
+    .await;
+    let topo = core.graph_window(opened.session, 0, 100).unwrap();
+    assert_ne!(subjects(&topo), subjects(&w));
+    let at = |s: &str| topo.rows.iter().position(|r| r.subject == s).unwrap();
+    assert_eq!(at("f1"), at("f3") + 2, "{:?}", subjects(&topo));
+    assert_eq!(at("m1"), at("m2") + 1, "{:?}", subjects(&topo));
 }
 
 #[tokio::test]

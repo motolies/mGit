@@ -1,8 +1,17 @@
 import type { StatusEntry } from '@mgit/ipc';
 import { Button, ConfirmDialog, S } from '@mgit/ui';
-import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { registerCommand } from '../../command-registry';
 import { ContextMenuArea } from '../../components/ContextMenu';
+import { revealTreeRowVertically } from '../../components/tree-width';
 import { useCommandTitle } from '../../components/use-command-shortcut';
 import { entryInArea, useAppStore, useSession } from '../../store';
 import { groupByModule } from '../modules/module-groups';
@@ -96,6 +105,7 @@ function Section({
   const { selected, onSelect, clear } = useAreaSelection(order);
   const [discardPaths, setDiscardPaths] = useState<string[] | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
   const [focusedPath, setFocusedPath] = useState<string | null>(null);
   const stageTitle = useCommandTitle('file.stage', S.changes.stageSelected);
   const unstageTitle = useCommandTitle('file.unstage', S.changes.unstageSelected);
@@ -114,6 +124,38 @@ function Section({
     area === 'conflict' ? void s.openConflict(path) : void s.openFile(path, staged);
   const openPath =
     area === 'conflict' ? s.conflictPath : s.openStaged === staged ? s.openPath : null;
+  // 세 영역을 함께 스크롤하는 칸은 이 영역의 부모다. 트리 보기는 옆으로도 스크롤하므로 영역 머리의 폭을 칸의 보이는 폭(세로
+  // 스크롤바를 뺀 안쪽 폭)으로 막는다. 컨테이너 단위(100cqw)는 WebKit 이 자리를 차지하는 스크롤바가 생기고 사라진 뒤 다시
+  // 계산하지 않아 쓰지 않는다. 칸에 CSS 변수로 두면 바뀔 때마다 모든 행의 스타일이 다시 계산되므로 머리에 직접 적는다
+  useLayoutEffect(() => {
+    const lists = sectionRef.current?.parentElement;
+    const header = headerRef.current;
+    if (view !== 'tree' || !lists || !header) {
+      return;
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) {
+        header.style.maxWidth = `${entry.contentRect.width}px`;
+      }
+    });
+    observer.observe(lists);
+    return () => {
+      observer.disconnect();
+      header.removeAttribute('style');
+    };
+  }, [view]);
+  /**
+   * 키로 옮긴 행을 세로로만 보이게 한다 (트리 보기 — 가로 위치는 사용자가 옮긴 그대로). 위에 붙은 영역 머리와 자리를 차지하는
+   * 가로 스크롤바(항상 보임 설정)에 가리지 않게 그만큼 안쪽으로 맞춘다. 칸 높이가 소수면 정수로 잘린 스크롤 값이 1px 안쪽에서
+   * 멈추므로 아래는 1px 더 올린다
+   */
+  const revealRow = (row: HTMLElement) => {
+    const lists = sectionRef.current?.parentElement ?? null;
+    revealTreeRowVertically(lists, row, {
+      top: headerRef.current?.offsetHeight ?? 0,
+      bottom: lists ? lists.offsetHeight - lists.clientHeight + 1 : 0,
+    });
+  };
   const moduleGroups = view === 'module' ? groupByModule(entries, s.modules) : [];
   // 현재 파일과 선택 집합을 같은 영역의 명령에 연결한다. 폐기는 기존 확인창을 재사용한다.
   useEffect(() => {
@@ -168,7 +210,7 @@ function Section({
         )
       }
     >
-      <header className={styles.header}>
+      <header ref={headerRef} className={styles.header}>
         <span className={styles.title}>{title}</span>
         <span className={styles.actions}>
           {area === 'unstaged' ? (
@@ -316,6 +358,7 @@ function Section({
             onSelect={onSelect}
             onOpen={onOpen}
             openPath={openPath}
+            onReveal={view === 'tree' ? revealRow : undefined}
           />
         )}
       </ContextMenuArea>
@@ -398,7 +441,8 @@ export function ChangesPanel() {
           </button>
         </span>
       </header>
-      <div className={styles.lists}>
+      {/* 트리 보기는 옆으로도 스크롤한다: 세 영역이 가장 긴 이름만큼 함께 넓어진다 */}
+      <div className={styles.lists} data-view={view === 'tree' ? 'tree' : undefined}>
         {groups.conflict.length > 0 ? (
           <Section area="conflict" entries={groups.conflict} view={view} />
         ) : null}

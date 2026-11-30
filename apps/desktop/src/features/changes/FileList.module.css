@@ -80,6 +80,17 @@
   text-overflow: ellipsis;
 }
 
+/* 트리 보기: 이름을 자르지 않는다 (바깥 스크롤 영역이 가장 긴 행만큼 넓어져 옆으로 스크롤한다) */
+.list[data-view="tree"] .name {
+  overflow: visible;
+}
+
+/* 트리 보기의 디렉터리 행: 옆으로 스크롤해 단추(와 그 포커스 링)가 왼쪽으로 나가도 키보드 커서가 보이게 행 배경으로도
+   알린다 (파일 행의 커서와 같은 색) */
+.dirRow:has(.toggle:focus-visible) {
+  background: var(--bg-selected-inactive);
+}
+
 .file[data-open="true"] .name {
   font-weight: 600;
 }

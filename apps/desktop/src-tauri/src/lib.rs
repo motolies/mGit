@@ -295,6 +295,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands_folder::folder_stage,
             commands_folder::folder_unstage,
             commands_folder::folder_commit,
+            commands_folder::folder_amend_preview,
             commands_folder::folder_timeline_open,
             commands_folder::folder_timeline_info,
             commands_folder::folder_timeline_reload,

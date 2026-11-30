@@ -9,6 +9,7 @@ import {
 } from '../commit-filter';
 import { createMockClient } from '../mock/mock-client';
 import { compileMockFilter } from '../mock/mock-filter';
+import { createNullClient } from '../mock/null-client';
 import type { CommitFilter, GraphQuery, GraphRow, SessionEvent } from '../types';
 
 const ROWS = 400;
@@ -264,6 +265,15 @@ describe('폴더 장면: 타임라인 필터·저장소 범위', () => {
     expect(scoped.authors.reduce((n, a) => n + a.commits, 0)).toBe(
       all.rows.filter((r) => r.repo === repo?.index).length,
     );
+  });
+});
+
+describe('저장소 탭의 기본 질의', () => {
+  it('목과 빈 클라이언트 모두 코어처럼 커밋 날짜순이다', async () => {
+    const { client, path } = await start('repo');
+    const { session } = await client.openRepo(path, () => {});
+    expect((await client.graphQuery(session)).sort).toBe('date');
+    expect((await createNullClient().graphQuery(1)).sort).toBe('date');
   });
 });
 

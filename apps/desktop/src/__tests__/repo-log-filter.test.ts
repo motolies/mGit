@@ -119,7 +119,7 @@ describe('보기 옵션 메뉴 = 옛 "옵션 ▾" + 옛 필터 바의 원격 숨
 
   it('쓰기 중(busy)에는 옛 것처럼 정렬·첫 부모만·머지 제외(+원격 숨기기·초기화)가 꺼지고, 보기 넷·열 설정은 켜져 있다', () => {
     const o = S.graph.options;
-    const busy = shape(viewMenu({ busy: true, query: { ...Q, sort: 'date' } }).items);
+    const busy = shape(viewMenu({ busy: true, query: { ...Q, sort: 'topo' } }).items);
     expect(busy).toContain(`radio:${o.sortTopo}|${o.sortDate} (off)`);
     expect(busy).toContain(`check:${S.graph.filter.hideRemotes} (off)`);
     expect(busy).toContain(`check:${o.firstParent} (off)`);
@@ -135,9 +135,9 @@ describe('보기 옵션 메뉴 = 옛 "옵션 ▾" + 옛 필터 바의 원격 숨
     const { items, act, find } = viewMenu({ query: q });
     const radio = items.find((i) => i.kind === 'radio');
     if (radio?.kind === 'radio') {
-      radio.onChange('date');
+      radio.onChange('topo');
     }
-    expect(act.setQuery).toHaveBeenLastCalledWith({ ...q, sort: 'date' });
+    expect(act.setQuery).toHaveBeenLastCalledWith({ ...q, sort: 'topo' });
     const check = (label: string, v: boolean) => {
       const item = find(label);
       if (item?.kind === 'check') {
@@ -181,17 +181,43 @@ describe('보기 옵션 메뉴 = 옛 "옵션 ▾" + 옛 필터 바의 원격 숨
     expect(act.setQuery).toHaveBeenLastCalledWith(DEFAULT_GRAPH_QUERY);
   });
 
+  it('기본 정렬은 커밋 날짜순: 라디오가 날짜순이고 바뀐 옵션이 없다. 토폴로지 순이면 이름이 보이고 초기화하면 날짜순으로 돌아온다', () => {
+    const radioOf = (items: readonly DropdownItem[]) => items.find((i) => i.kind === 'radio');
+    const base = viewMenu();
+    const radio = radioOf(base.items);
+    expect(radio?.kind === 'radio' && radio.value).toBe('date');
+    expect(changedViewOptions(Q)).toEqual([]);
+    const reset = base.find(S.filterBar.resetAll);
+    expect(reset?.kind === 'item' && reset.disabled).toBe(true);
+
+    const topo: GraphQuery = { ...Q, sort: 'topo' };
+    expect(changedViewOptions(topo)).toEqual([S.graph.header.summary.sortTopo]);
+    const menu = viewMenu({ query: topo });
+    const topoRadio = radioOf(menu.items);
+    expect(topoRadio?.kind === 'radio' && topoRadio.value).toBe('topo');
+    if (topoRadio?.kind === 'radio') {
+      topoRadio.onChange('date');
+    }
+    expect(menu.act.setQuery).toHaveBeenLastCalledWith(Q);
+    const topoReset = menu.find(S.filterBar.resetAll);
+    expect(topoReset?.kind === 'item' && topoReset.disabled).toBe(false);
+    if (topoReset?.kind === 'item') {
+      topoReset.onSelect();
+    }
+    expect(menu.act.setQuery).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'date' }));
+  });
+
   it('기본값이 아닌 보기 옵션의 이름 (옛 머리줄 요약 글자 — 메뉴 순서)', () => {
     expect(changedViewOptions(Q)).toEqual([]);
     expect(
       changedViewOptions({
         ...Q,
-        sort: 'date',
+        sort: 'topo',
         hideRemotes: true,
         firstParent: true,
         noMerges: true,
       }),
-    ).toEqual(['날짜순', '원격 숨김', '첫 부모만', '병합 커밋 제외']);
+    ).toEqual(['토폴로지 순', '원격 숨김', '첫 부모만', '병합 커밋 제외']);
     // 조건(ref·경로·텍스트)과 레이아웃 설정은 보기 옵션이 아니다
     expect(changedViewOptions(withPaths({ ...Q, revs: { kind: 'head' } }, ['src']))).toEqual([]);
   });
@@ -271,9 +297,9 @@ describe('경로 범위 (옛 경로 입력, 대조)', () => {
     expect(hasConditions(Q)).toBe(false);
     // 필드가 없는 값(폴더 쪽 옛 호출)은 경로 조건이 없다
     expect(hasConditions({ revs: { kind: 'all' }, filter: Q.filter })).toBe(false);
-    const cleared = clearedQuery({ ...q, sort: 'date', hideRemotes: true });
+    const cleared = clearedQuery({ ...q, sort: 'topo', hideRemotes: true });
     expect(cleared.pathScope).toEqual([]);
-    expect(cleared.sort).toBe('date');
+    expect(cleared.sort).toBe('topo');
     expect(cleared.hideRemotes).toBe(true);
     expect(
       conditionSummary(withText(q, { pattern: 'fix', regex: false, matchCase: false }), {

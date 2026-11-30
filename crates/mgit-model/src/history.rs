@@ -26,9 +26,9 @@ pub enum GraphRevs {
 #[serde(rename_all = "camelCase")]
 pub enum GraphSort {
     /// `--topo-order`: 브랜치 커밋을 모아 선이 덜 엮인다
-    #[default]
     Topo,
     /// `--date-order`: 커밋 시각 순 (자식 먼저는 유지)
+    #[default]
     Date,
 }
 
@@ -109,12 +109,12 @@ pub struct GraphQuery {
 }
 
 impl GraphQuery {
-    /// 기본 질의(전체, 토폴로지 순, 필터 없음)인지
+    /// 기본 질의(전체, 커밋 날짜순, 필터 없음)인지
     pub fn is_default(&self) -> bool {
         self.revs == GraphRevs::All
             && !self.hide_remotes
             && self.path_scope.is_empty()
-            && self.sort == GraphSort::Topo
+            && self.sort == GraphSort::default()
             && !self.first_parent
             && !self.no_merges
             && self.filter.is_empty()
@@ -287,6 +287,20 @@ pub enum DifftoolTarget {
 mod tests {
     use super::*;
 
+    /// 기본 정렬은 커밋 날짜순이고, `sort` 가 빠진 JSON 도 날짜순으로 읽힌다. 토폴로지 순은 기본 질의가 아니다
+    #[test]
+    fn default_sort_is_commit_date() {
+        assert_eq!(GraphSort::default(), GraphSort::Date);
+        assert_eq!(GraphQuery::default().sort, GraphSort::Date);
+        let q: GraphQuery = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(q.sort, GraphSort::Date);
+        assert!(q.is_default());
+        let topo: GraphQuery = serde_json::from_value(serde_json::json!({"sort": "topo"})).unwrap();
+        assert_eq!(topo.sort, GraphSort::Topo);
+        // 정렬은 어느 커밋을 담는지와 무관하다
+        assert!(!topo.is_default() && topo.covers_all_commits());
+    }
+
     /// 필터 필드가 없는 옛 질의 JSON 은 "필터 없음"으로 읽히고 기본 질의로 판정된다
     #[test]
     fn old_query_json_reads_with_no_filter() {
@@ -294,7 +308,7 @@ mod tests {
             "revs": {"kind": "all"},
             "hideRemotes": false,
             "pathScope": [],
-            "sort": "topo",
+            "sort": "date",
             "firstParent": false,
             "noMerges": false
         }))

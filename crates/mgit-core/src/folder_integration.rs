@@ -3,8 +3,9 @@ use crate::{
     Core, CoreError, SessionId,
     core::CoreInner,
     folder::repo_name,
-    folder_batch::{FolderSettings, RepoResult, run_git_env_cancel},
+    folder_batch::{FolderSettings, RepoResult, reason, run_git_env_cancel},
     refname::check_ref_name,
+    safety::{backup_ref_args, new_backup_name},
 };
 use mgit_git::cmd::{discover, in_progress_op, list_unmerged, scanned_repo_status};
 use mgit_l10n::{pick, tr};
@@ -12,8 +13,7 @@ use mgit_model::{CancelToken, EnvProfile, GitRequest, GitRunner, Oid};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, atomic::Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::Arc,
 };
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
@@ -215,10 +215,7 @@ pub(crate) async fn execute(
         || row.head.as_deref() != Some(&target.head)
         || row.source_oid.as_deref() != Some(&target.source_oid)
     {
-        result.skip(pick(
-            "확인 이후 브랜치 또는 커밋이 변경되었습니다. 다시 확인하세요.",
-            "Branch or commit changed after confirmation. Preview again.",
-        ));
+        result.skip(reason::changed_since_preview());
         return result;
     }
     if cancel.is_cancelled() {
@@ -226,25 +223,8 @@ pub(crate) async fn execute(
         return result;
     }
     if mode.is_none() {
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let seq = crate::safety::BACKUP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let backup = format!(
-            "{}{}{timestamp}-{seq:06}",
-            crate::safety::BACKUP_NS,
-            format_args!("{}/", target.current_branch)
-        );
-        let args = vec![
-            "update-ref".into(),
-            "--create-reflog".into(),
-            "-m".into(),
-            "mgit backup: rebase".into(),
-            backup,
-            target.head.clone(),
-            "0".repeat(40),
-        ];
+        let (backup, _) = new_backup_name(&target.current_branch);
+        let args = backup_ref_args(&backup, &target.head, "rebase");
         let (ok, message) =
             run_git_env_cancel(inner, path, &args, false, &[], Some(cancel.clone())).await;
         if !ok {

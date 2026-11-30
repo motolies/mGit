@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use mgit_core::{
-    BatchMergeMode, BatchOp, BatchPullMode, FolderSettings, IndexTarget, IndexWriteResult,
-    IntegrationOutcome, IntegrationPreview, IntegrationTarget, SessionId, SkipReason,
+    AmendPreview, AmendTarget, BatchMergeMode, BatchOp, BatchPullMode, FolderSettings, IndexTarget,
+    IndexWriteResult, IntegrationOutcome, IntegrationPreview, IntegrationTarget, SessionId,
+    SkipReason,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -692,7 +693,8 @@ impl From<RepoCommitMessageDto> for mgit_core::RepoCommitMessage {
 }
 
 /// 일괄 commit (MR-08). `repoMessages` 의 저장소는 자기 메시지로, 나머지는 공통 `message` 로 커밋한다. 빠뜨리면
-/// (옛 호출) 모두 공통 메시지다
+/// (옛 호출) 모두 공통 메시지다. `amend` 가 있으면 새 커밋을 만들지 않고 그 목록의 저장소만, 적힌 branch·HEAD 가 그대로일
+/// 때만 마지막 커밋에 합친다 (메시지가 모두 비면 기존 메시지 유지, 목록에 없는 대상은 건너뜀)
 #[tauri::command]
 #[specta::specta]
 pub async fn folder_commit(
@@ -702,6 +704,7 @@ pub async fn folder_commit(
     message: String,
     stage_all: bool,
     repo_messages: Option<Vec<RepoCommitMessageDto>>,
+    amend: Option<Vec<AmendTarget>>,
 ) -> Result<BatchResult, IpcError> {
     let paths: Vec<PathBuf> = repos.into_iter().map(PathBuf::from).collect();
     let per_repo: Vec<mgit_core::RepoCommitMessage> = repo_messages
@@ -712,9 +715,34 @@ pub async fn folder_commit(
     Ok(state
         .core()?
         .core
-        .folder_commit_each(SessionId(session), &paths, &message, &per_repo, stage_all)
+        .folder_commit_with(
+            SessionId(session),
+            &paths,
+            &message,
+            &per_repo,
+            stage_all,
+            amend.as_deref(),
+        )
         .await?
         .into())
+}
+
+/// 저장소마다 합칠 마지막 커밋과 합칠 수 없는 사유를 읽는다 (읽기 전용). 빈 목록은 아무것도 읽지 않는다
+#[tauri::command]
+#[specta::specta]
+pub async fn folder_amend_preview(
+    state: State<'_, AppState>,
+    session: u32,
+    repos: Vec<String>,
+) -> Result<Vec<AmendPreview>, IpcError> {
+    Ok(state
+        .core()?
+        .core
+        .folder_amend_preview(
+            SessionId(session),
+            &repos.into_iter().map(PathBuf::from).collect::<Vec<_>>(),
+        )
+        .await?)
 }
 
 // ───────────── 브랜치 목록 (PF-03) ─────────────

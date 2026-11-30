@@ -112,6 +112,28 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// 새 백업 ref 의 이름(`refs/mgit/backup/<branch>/<초>-<일련번호>`)과 그 초. 같은 초의 백업이 서로를 덮지 않게 일련번호를
+/// 붙인다
+pub(crate) fn new_backup_name(branch: &str) -> (String, i64) {
+    let ts = now_secs();
+    let seq = BACKUP_SEQ.fetch_add(1, Ordering::Relaxed);
+    (format!("{BACKUP_NS}{branch}/{ts}-{seq:06}"), ts)
+}
+
+/// 백업 ref 를 만드는 git 인자 (일괄 리베이스·일괄 amend). 같은 이름이 이미 있으면 실패하도록 옛 값을 "없음"(해시 길이만큼의
+/// 0)으로 적고, 기본 설정에서도 reflog 가 남게 한다
+pub(crate) fn backup_ref_args(name: &str, oid: &str, reason: &str) -> Vec<String> {
+    vec![
+        "update-ref".into(),
+        "--create-reflog".into(),
+        "-m".into(),
+        format!("mgit backup: {reason}"),
+        name.into(),
+        oid.into(),
+        "0".repeat(oid.len()),
+    ]
+}
+
 /// 작업 트리에서 백업 ref 목록을 읽는다 (최근 순). 세션 쪽(`backup_refs`)과 세션 없는 정리(`backup_cleanup.rs`)가
 /// 함께 쓴다. 이름이 `refs/mgit/backup/<branch>/<초>[-<일련번호>]` 꼴이 아닌 ref 는 빼고 읽는다
 pub(crate) async fn list_backup_refs(
@@ -334,10 +356,7 @@ impl Core {
         let Some(oid) = oid else {
             return Ok(None);
         };
-        let ts = now_secs();
-        // 같은 초의 백업이 서로를 덮지 않게 일련번호를 붙인다
-        let seq = BACKUP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let name = format!("{BACKUP_NS}{branch}/{ts}-{seq:06}");
+        let (name, ts) = new_backup_name(branch);
         let msg = format!("mgit backup: {reason}");
         let hex = oid.to_hex();
         self.run_write(
@@ -630,5 +649,40 @@ impl Core {
         }
         std::fs::remove_file(&lock)?;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 백업 이름은 branch 아래 `<초>-<일련번호>` 이고 같은 초에도 겹치지 않는다
+    #[test]
+    fn backup_names_do_not_collide() {
+        let (a, at) = new_backup_name("feat/x");
+        let (b, _) = new_backup_name("feat/x");
+        assert!(a.starts_with(&format!("{BACKUP_NS}feat/x/{at}-")), "{a}");
+        assert_ne!(a, b);
+    }
+
+    /// 옛 값("없음")은 해시 길이를 따른다 (SHA-256 저장소에서도 같은 길이의 0)
+    #[test]
+    fn backup_old_value_follows_the_hash_length() {
+        for len in [40, 64] {
+            let oid = "a".repeat(len);
+            let args = backup_ref_args("refs/mgit/backup/main/1-000000", &oid, "amend");
+            assert_eq!(
+                args,
+                [
+                    "update-ref",
+                    "--create-reflog",
+                    "-m",
+                    "mgit backup: amend",
+                    "refs/mgit/backup/main/1-000000",
+                    oid.as_str(),
+                    "0".repeat(len).as_str(),
+                ]
+            );
+        }
     }
 }

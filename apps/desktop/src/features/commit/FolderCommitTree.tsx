@@ -33,7 +33,7 @@ export interface FolderCommitTreeProps {
   onIndex?: (row: CommitRow, op: 'stage' | 'unstage') => void;
   /** 선택 파일의 변경 폐기 확인창 */
   onDiscard?: (row: CommitFileRow) => void;
-  /** 저장소·디렉터리 줄을 펼치거나 접는다 */
+  /** 루트·저장소·디렉터리 줄을 펼치거나 접는다 */
   onToggleExpand: (row: CommitRow) => void;
   /** 파일을 연다 (클릭·Enter) */
   onOpen: (row: CommitFileRow) => void;
@@ -59,12 +59,22 @@ function blockedReason(
     return S.commitTool.conflictFile;
   }
   if (row.check === null) {
-    return S.commitTool.conflictOnly;
+    return row.kind === 'root' ? S.commitTool.rootNoTargets : S.commitTool.conflictOnly;
   }
   if (props.locked) {
     return S.commitTool.committingLock;
   }
+  if (row.kind === 'root') {
+    return row.targets.some((t) => props.busyRepos.has(t.path)) ? S.commitTool.rootBusy : null;
+  }
   return props.busyRepos.has(row.repoPath) ? S.commitTool.repoBusy : null;
+}
+
+/** 줄의 툴팁 글자에, 루트면 커밋할 수 없어 체크에서 뺀 저장소 수를 다음 줄로 더한다 */
+function withExcluded(row: CommitRow, title: string): string {
+  return row.kind === 'root' && row.excluded > 0
+    ? `${title}\n${S.commitTool.rootExcluded(row.excluded)}`
+    : title;
 }
 
 /** 줄의 aria-checked 값: 체크 / 빔 / 중간. 충돌은 체크할 수 없는 빔이다 */
@@ -76,11 +86,12 @@ function ariaChecked(row: CommitRow): 'true' | 'false' | 'mixed' {
 }
 
 /**
- * Commit 도구 창 폴더 모드의 변경 트리 (W14): 저장소(색 사각형·이름·브랜치·파일 수) › 폴더(단일 자식 사슬 압축) ›
- * 파일(상태 문자·색). 줄마다 세 상태 체크박스가 있다 — 상태는 행(treeitem)의 `aria-checked`(`mixed` 포함)로 알리고,
- * 상자를 누르거나 Space 를 누르면 `onToggleCheck`. 무엇을 부를지는 컨테이너가 정한다 (스토어를 모른다).
- * 충돌 파일·충돌뿐인 폴더, 처리 중인 저장소, 실행 중에는 상자가 흐려지고 툴팁이 사유를 말한다.
- * 클릭: 파일 = 열기, 저장소·디렉터리 = 펼침 토글. Enter = 열기(디렉터리는 펼침 토글), Space = 체크.
+ * Commit 도구 창 폴더 모드의 변경 트리 (W14): 루트(저장소가 여럿일 때 — 저장소·파일 수) › 저장소(색 사각형·이름·
+ * 브랜치·파일 수) › 폴더(단일 자식 사슬 압축) › 파일(상태 문자·색). 줄마다 세 상태 체크박스가 있다 — 상태는 행(treeitem)의
+ * `aria-checked`(`mixed` 포함)로 알리고, 상자를 누르거나 Space 를 누르면 `onToggleCheck`. 무엇을 부를지는 컨테이너가
+ * 정한다 (스토어를 모른다).
+ * 충돌 파일·충돌뿐인 폴더, 처리 중인 저장소(루트는 대상 저장소 하나라도), 실행 중에는 상자가 흐려지고 툴팁이 사유를 말한다.
+ * 클릭: 파일 = 열기, 루트·저장소·디렉터리 = 펼침 토글. Enter = 열기(디렉터리는 펼침 토글), Space = 체크.
  * 가상 스크롤로 그린다 (변경이 수천 개일 수 있다). 포커스는 트리가 받고 기준 행을 `aria-activedescendant` 로 알린다
  */
 export function FolderCommitTree({
@@ -192,7 +203,7 @@ export function FolderCommitTree({
     scrollToRow(at);
   };
 
-  /** 행의 "누르기": 파일은 열고, 저장소·디렉터리는 펼침을 뒤집는다 */
+  /** 행의 "누르기": 파일은 열고, 루트·저장소·디렉터리는 펼침을 뒤집는다 */
   const activate = (row: CommitRow) => {
     if (row.kind === 'file') {
       onOpen(row);
@@ -203,7 +214,7 @@ export function FolderCommitTree({
 
   /**
    * 트리의 키보드 조작 (공용 규칙 `treeKeyCommand`): ↑↓·Home·End 이동, ←→ 접기·펼치기와 부모·자식 이동, Enter 열기
-   * (저장소·디렉터리 행은 펼침 뒤집기), Space 체크, ⇧F10·메뉴 키 우클릭 메뉴
+   * (루트·저장소·디렉터리 행은 펼침 뒤집기), Space 체크, ⇧F10·메뉴 키 우클릭 메뉴
    */
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const row = rows[selectedIndex];
@@ -257,7 +268,7 @@ export function FolderCommitTree({
         data-state={state}
         data-disabled={blocked !== null ? 'true' : undefined}
         data-check="true"
-        title={blocked ?? S.commitTool.check[state]}
+        title={withExcluded(row, blocked ?? S.commitTool.check[state])}
         aria-hidden="true"
         onClick={(e) => {
           e.stopPropagation();
@@ -274,6 +285,17 @@ export function FolderCommitTree({
   /** 행의 글자 부분 */
   const renderBody = (row: CommitRow) => {
     switch (row.kind) {
+      case 'root': {
+        const summary = S.commitTool.rootSummary(row.repos, row.files);
+        return (
+          <>
+            <span className={styles.repoName}>{row.name}</span>
+            <span className={styles.muted} title={withExcluded(row, summary)}>
+              {`· ${summary}`}
+            </span>
+          </>
+        );
+      }
       case 'repo': {
         const { repo } = row;
         const op = opBadgeText(repo.op);

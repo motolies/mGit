@@ -1,5 +1,6 @@
 import type { GraphViewProps } from '@mgit/graph-view';
 import {
+  type AmendPreview,
   type BatchResult,
   createMockClient,
   type IndexWriteResult,
@@ -395,15 +396,381 @@ describe('세 상태 체크 = git index (W14)', () => {
     const tree = within(commitArea() as HTMLElement).getByRole('tree', { name: S.commitTool.tree });
     act(() => tree.focus());
     act(() => fireEvent.keyDown(tree, { key: 'Home' }));
-    // 맨 위 줄 = auth-service (중간) → Space 로 전부 stage
+    // 맨 위 줄은 루트, 그 다음 줄 = auth-service (중간) → Space 로 그 저장소만 전부 stage
+    act(() => fireEvent.keyDown(tree, { key: 'ArrowDown' }));
     act(() => fireEvent.keyDown(tree, { key: ' ' }));
     await tick();
-    expect(stage).toHaveBeenCalledWith(id, AUTH, { kind: 'all' });
+    expect(stage.mock.calls).toEqual([[id, AUTH, { kind: 'all' }]]);
     // 맨 아래 줄(파일)에서 Enter → 그 저장소 세션으로 diff 를 연다
     act(() => fireEvent.keyDown(tree, { key: 'End' }));
     act(() => fireEvent.keyDown(tree, { key: 'Enter' }));
     await tick();
     expect(open).toHaveBeenCalledWith(id, WEB, expect.any(Function));
+  });
+});
+
+describe('루트 체크 (모든 저장소)', () => {
+  const ROOT = S.commitTool.root;
+  const HOTFIX = `${FOLDER}/design-system-hotfix`;
+  const ALL = { kind: 'all' };
+  /** 변경 트리 */
+  const tree = () =>
+    within(commitArea() as HTMLElement).getByRole('tree', { name: S.commitTool.tree });
+  /** 루트의 체크 상자 */
+  const rootBox = () => crow(ROOT).querySelector('[data-check]') as HTMLElement;
+  /** 그 저장소의 변경 항목 (폴더 스토어가 마지막으로 읽은 값) */
+  const entriesOf = (id: SessionId, path: string) =>
+    getFolderStore(id)
+      ?.getState()
+      .changes.find((c) => c.path === path)?.entries;
+
+  /** 저장소 줄에 적힌 파일 수의 합 */
+  const filesShown = () =>
+    within(commitArea() as HTMLElement)
+      .getAllByRole('treeitem')
+      .filter((r) => r.getAttribute('data-kind') === 'repo')
+      .reduce((sum, r) => sum + Number(/파일 (\d+)개/.exec(r.textContent ?? '')?.[1] ?? 0), 0);
+
+  it('맨 위에 모든 저장소 · 저장소 수 · 파일 수가 보이고 저장소는 한 단계 아래다. 커밋할 수 없는 저장소는 체크에서 뺐다고 알린다', async () => {
+    await mountFolder();
+    const items = within(commitArea() as HTMLElement).getAllByRole('treeitem');
+    const root = crow(ROOT);
+    expect(items[0]).toBe(root);
+    expect(root.textContent).toBe(`${ROOT}· ${S.commitTool.rootSummary(4, filesShown())}`);
+    expect([root.getAttribute('aria-level'), root.getAttribute('aria-setsize')]).toEqual([
+      '1',
+      '1',
+    ]);
+    expect(root.getAttribute('aria-expanded')).toBe('true');
+    expect(root.getAttribute('aria-checked')).toBe('mixed');
+    expect(rootBox().getAttribute('data-state')).toBe('mixed');
+    // 좁은 창에서 잘려도 툴팁으로 저장소·파일 수를 볼 수 있다
+    expect([...root.querySelectorAll('[title]')].map((el) => el.getAttribute('title'))).toContain(
+      `${S.commitTool.rootSummary(4, filesShown())}\n${S.commitTool.rootExcluded(1)}`,
+    );
+    expect(rootBox().getAttribute('title')).toBe(
+      `${S.commitTool.check.mixed}\n${S.commitTool.rootExcluded(1)}`,
+    );
+    expect(
+      ['auth-service', 'catalog-service', 'design-system-hotfix', 'web-console'].map((name) => {
+        const row = crow(name);
+        return [
+          row.getAttribute('aria-level'),
+          row.getAttribute('aria-posinset'),
+          row.getAttribute('aria-setsize'),
+        ];
+      }),
+    ).toEqual([
+      ['2', '1', '4'],
+      ['2', '2', '4'],
+      ['2', '3', '4'],
+      ['2', '4', '4'],
+    ]);
+  });
+
+  it('중간에서 누르면 커밋할 수 있는 저장소 전부 stage, 체크에서 누르면 전부 unstage. 진행 중 저장소의 index 는 그대로이고 그 때문에 중간으로 남지 않는다', async () => {
+    const { mock, id } = await mountFolder();
+    const stage = vi.spyOn(mock, 'folderStage');
+    const unstage = vi.spyOn(mock, 'folderUnstage');
+    // rebase 중인 catalog 를 빔으로 만들어 둔다 (셌다면 루트가 "중간"으로 남는다)
+    clickCheck('src/search');
+    await tick();
+    expect(checkOf('catalog-service')).toBe('false');
+    unstage.mockClear();
+    const catalog = entriesOf(id, CATALOG);
+
+    clickCheck(ROOT);
+    await tick();
+    expect(stage.mock.calls).toEqual([
+      [id, AUTH, ALL],
+      [id, HOTFIX, ALL],
+      [id, WEB, ALL],
+    ]);
+    expect(unstage).not.toHaveBeenCalled();
+    expect(checkOf(ROOT)).toBe('true');
+    expect(['auth-service', 'design-system-hotfix', 'web-console'].map(checkOf)).toEqual([
+      'true',
+      'true',
+      'true',
+    ]);
+    expect(checkOf('catalog-service')).toBe('false');
+    expect(entriesOf(id, CATALOG)).toEqual(catalog);
+    expect(useAppStore.getState().toasts.filter((t) => t.kind === 'error')).toEqual([]);
+
+    stage.mockClear();
+    clickCheck(ROOT);
+    await tick();
+    expect(stage).not.toHaveBeenCalled();
+    expect(unstage.mock.calls).toEqual([
+      [id, AUTH, ALL],
+      [id, HOTFIX, ALL],
+      [id, WEB, ALL],
+    ]);
+    expect(checkOf(ROOT)).toBe('false');
+    expect(entriesOf(id, CATALOG)).toEqual(catalog);
+
+    // 빔에서 누르면 다시 전부 stage
+    clickCheck(ROOT);
+    await tick();
+    expect(stage.mock.calls.map((c) => c[1])).toEqual([AUTH, HOTFIX, WEB]);
+    expect(checkOf(ROOT)).toBe('true');
+  });
+
+  it('이미 전부 stage 된 저장소는 다시 부르지 않는다', async () => {
+    const { mock, id } = await mountFolder();
+    clickCheck('web-console');
+    await tick();
+    expect(checkOf('web-console')).toBe('true');
+    const stage = vi.spyOn(mock, 'folderStage');
+    clickCheck(ROOT);
+    await tick();
+    expect(stage.mock.calls.map((c) => [c[0], c[1]])).toEqual([
+      [id, AUTH],
+      [id, HOTFIX],
+    ]);
+    expect(checkOf(ROOT)).toBe('true');
+  });
+
+  it('키보드: Space = 체크, ←·→ = 접기·펼치기와 부모·첫 자식 이동, Enter = 펼침 뒤집기. 접어도 체크할 수 있고 우클릭 메뉴는 없다', async () => {
+    const { mock } = await mountFolder();
+    const stage = vi.spyOn(mock, 'folderStage');
+    const open = vi.spyOn(mock, 'folderOpenRepoSession');
+    const key = (k: string) => act(() => fireEvent.keyDown(tree(), { key: k }));
+    const selected = () =>
+      within(commitArea() as HTMLElement)
+        .getAllByRole('treeitem')
+        .find((r) => r.getAttribute('aria-selected') === 'true');
+    act(() => tree().focus());
+    key('Home');
+    expect(selected()).toBe(crow(ROOT));
+    // 펼친 루트에서 → 는 첫 저장소, 접힌 저장소의 ← 는 루트
+    key('ArrowRight');
+    expect(selected()).toBe(crow('auth-service'));
+    key('ArrowLeft');
+    expect(crow('auth-service').getAttribute('aria-expanded')).toBe('false');
+    key('ArrowLeft');
+    expect(selected()).toBe(crow(ROOT));
+    key('ArrowLeft');
+    expect(crow(ROOT).getAttribute('aria-expanded')).toBe('false');
+    expect(within(commitArea() as HTMLElement).getAllByRole('treeitem')).toHaveLength(1);
+    key(' ');
+    await tick();
+    expect(stage.mock.calls.map((c) => c[1])).toEqual([AUTH, HOTFIX, WEB]);
+    expect(checkOf(ROOT)).toBe('true');
+    key('Enter');
+    expect(crow(ROOT).getAttribute('aria-expanded')).toBe('true');
+    key('ArrowLeft');
+    key('ArrowRight');
+    expect(crow(ROOT).getAttribute('aria-expanded')).toBe('true');
+    // 줄을 누르면 접고 펼 뿐 파일을 열지 않는다
+    act(() => fireEvent.click(crow(ROOT)));
+    expect(crow(ROOT).getAttribute('aria-expanded')).toBe('false');
+    fireEvent.contextMenu(crow(ROOT));
+    await tick();
+    expect(screen.queryByRole('menu')).toBeNull();
+    act(() => fireEvent.keyDown(tree(), { key: 'F10', shiftKey: true }));
+    await tick();
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('모두 접기는 저장소까지만 접고, 모두 펼치기는 접은 루트도 편다', async () => {
+    await mountFolder();
+    const area = within(commitArea() as HTMLElement);
+    act(() => fireEvent.click(area.getByRole('button', { name: S.commitTool.collapseAll })));
+    expect(area.getAllByRole('treeitem').map((r) => r.getAttribute('data-kind'))).toEqual([
+      'root',
+      'repo',
+      'repo',
+      'repo',
+      'repo',
+    ]);
+    act(() => fireEvent.click(crow(ROOT)));
+    expect(area.getAllByRole('treeitem')).toHaveLength(1);
+    act(() => fireEvent.click(area.getByRole('button', { name: S.commitTool.expandAll })));
+    expect(area.getAllByRole('treeitem').length).toBeGreaterThan(5);
+  });
+
+  it('선택한 루트의 스테이징·해제 명령은 방향을 정해 부른다', async () => {
+    const { mock } = await mountFolder();
+    const unstage = vi.spyOn(mock, 'folderUnstage');
+    const stage = vi.spyOn(mock, 'folderStage');
+    act(() => {
+      useAppStore.getState().setShortcutOverrides({
+        'file.stage': 'alt+shift+s',
+        'file.unstage': 'alt+shift+u',
+      });
+      tree().focus();
+    });
+    act(() => fireEvent.keyDown(tree(), { key: 'Home' }));
+    // 중간에서 해제: 이미 빔인 저장소(design-system-hotfix)는 부르지 않는다
+    act(() => fireEvent.keyDown(tree(), { key: 'u', altKey: true, shiftKey: true }));
+    await tick();
+    expect(stage).not.toHaveBeenCalled();
+    expect(unstage.mock.calls.map((c) => c[1])).toEqual([AUTH, WEB]);
+    expect(checkOf(ROOT)).toBe('false');
+    act(() => fireEvent.keyDown(tree(), { key: 's', altKey: true, shiftKey: true }));
+    await tick();
+    expect(stage.mock.calls.map((c) => c[1])).toEqual([AUTH, HOTFIX, WEB]);
+    expect(checkOf(ROOT)).toBe('true');
+  });
+
+  it('하나가 실패해도 나머지는 적용되고, 실패와 건너뛴 충돌이 알림 하나에 저장소별 줄로 모인다', async () => {
+    const { mock } = await mountFolder();
+    const real = mock.folderStage;
+    vi.spyOn(mock, 'folderStage').mockImplementation(async (session, repo, target) => {
+      if (repo === AUTH) {
+        throw { kind: 'gitFailed', args: ['add'], stderr: 'fatal: boom', status: 128 };
+      }
+      const result = await real(session, repo, target);
+      return repo === HOTFIX
+        ? { ...result, skipped: [{ path: 'c.css', reason: 'unmerged' as const }] }
+        : result;
+    });
+    const before = useAppStore.getState().toasts.length;
+    clickCheck(ROOT);
+    await tick();
+    expect(['auth-service', 'design-system-hotfix', 'web-console', ROOT].map(checkOf)).toEqual([
+      'mixed',
+      'true',
+      'true',
+      'mixed',
+    ]);
+    const toasts = useAppStore.getState().toasts.slice(before);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({ kind: 'error', title: S.commitTool.rootFailed(1) });
+    const lines = toasts[0]?.message?.split('\n') ?? [];
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('auth-service');
+    expect(lines[0]).toContain('boom');
+    expect(lines[1]).toBe(S.commitTool.skipped('design-system-hotfix', 1));
+    // 다 끝나 처리 중이 남지 않았다
+    expect(crow(ROOT).getAttribute('aria-busy')).toBeNull();
+    expect(rootBox().getAttribute('data-disabled')).toBeNull();
+  });
+
+  it('건너뛴 충돌만 있으면 안내 하나로 알린다', async () => {
+    const { mock } = await mountFolder();
+    vi.spyOn(mock, 'folderStage').mockResolvedValue({
+      ran: false,
+      skipped: [{ path: 'a', reason: 'unmerged' }],
+    });
+    const before = useAppStore.getState().toasts.length;
+    clickCheck(ROOT);
+    await tick();
+    const toasts = useAppStore.getState().toasts.slice(before);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatchObject({
+      kind: 'info',
+      title: S.commitTool.rootSkipped(3),
+      message: ['auth-service', 'design-system-hotfix', 'web-console']
+        .map((name) => S.commitTool.skipped(name, 1))
+        .join('\n'),
+    });
+  });
+
+  it('도는 동안 루트와 대상 저장소가 "처리 중"이고 그 체크·커밋이 막힌다. 다시 눌러도 부르지 않고, 대상이 아닌 저장소는 막히지 않는다', async () => {
+    const { mock, id } = await mountFolder();
+    const waiting: (() => void)[] = [];
+    const stage = vi.spyOn(mock, 'folderStage').mockImplementation(
+      () =>
+        new Promise<IndexWriteResult>((resolve) => {
+          waiting.push(() => resolve({ ran: true, skipped: [] }));
+        }),
+    );
+    act(() => fireEvent.change(messageBox(), { target: { value: 'feat: x' } }));
+    // 다시 그리기 전에 두 번 눌러도 한 번만 돈다
+    act(() => {
+      fireEvent.click(rootBox());
+      fireEvent.click(rootBox());
+    });
+    await tick();
+    expect(stage).toHaveBeenCalledTimes(3);
+    for (const name of [ROOT, 'auth-service', 'design-system-hotfix', 'web-console']) {
+      expect(crow(name).getAttribute('aria-busy'), name).toBe('true');
+    }
+    expect(crow('catalog-service').getAttribute('aria-busy')).toBeNull();
+    expect(rootBox().getAttribute('title')).toContain(S.commitTool.rootBusy);
+    expect(
+      crow('src/search').querySelector('[data-check]')?.getAttribute('data-disabled'),
+    ).toBeNull();
+    expect(commitButton().getAttribute('title')).toBe(S.commitTool.pending);
+    clickCheck(ROOT);
+    clickCheck('orders.ts');
+    expect(stage).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      for (const finish of waiting) finish();
+    });
+    await tick();
+    expect(getFolderStore(id)?.getState().indexWrites).toEqual({});
+    expect(crow(ROOT).getAttribute('aria-busy')).toBeNull();
+  });
+
+  it('대상 저장소 하나라도 처리 중이거나 일괄 작업 중이면 막고 사유를 툴팁에 보인다', async () => {
+    const { mock, id } = await mountFolder();
+    let finish: (r: IndexWriteResult) => void = () => {};
+    const stage = vi.spyOn(mock, 'folderStage').mockImplementation(
+      () =>
+        new Promise<IndexWriteResult>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    clickCheck('orders.ts');
+    await tick();
+    expect(rootBox().getAttribute('data-disabled')).toBe('true');
+    expect(rootBox().getAttribute('title')).toContain(S.commitTool.rootBusy);
+    // 루트는 누른 줄이 아니므로 "처리 중"은 아니다
+    expect(crow(ROOT).getAttribute('aria-busy')).toBeNull();
+    clickCheck(ROOT);
+    expect(stage).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ ran: false, skipped: [] }));
+    await tick();
+    expect(rootBox().getAttribute('data-disabled')).toBeNull();
+
+    act(() => getFolderStore(id)?.setState({ batchRunning: true }));
+    expect(rootBox().getAttribute('title')).toContain(S.commitTool.committingLock);
+    clickCheck(ROOT);
+    await tick();
+    expect(stage).toHaveBeenCalledTimes(1);
+  });
+
+  it('커밋할 수 있는 저장소가 하나도 없으면 체크할 수 없고 사유를 보인다', async () => {
+    const { mock, id } = await mountFolder();
+    const stage = vi.spyOn(mock, 'folderStage');
+    act(() => {
+      const st = getFolderStore(id)?.getState();
+      getFolderStore(id)?.setState({
+        summaries: st?.summaries.map((s) => ({ ...s, op: 'merge' as const })),
+      });
+    });
+    expect(checkOf(ROOT)).toBe('false');
+    expect(rootBox().getAttribute('data-disabled')).toBe('true');
+    expect(rootBox().getAttribute('title')).toBe(
+      `${S.commitTool.rootNoTargets}\n${S.commitTool.rootExcluded(4)}`,
+    );
+    clickCheck(ROOT);
+    await tick();
+    expect(stage).not.toHaveBeenCalled();
+  });
+
+  it('저장소가 하나뿐인 폴더와 변경이 없는 폴더에는 루트가 없다 (트리 모양이 전과 같다)', async () => {
+    const { id } = await mountFolder();
+    const before = getFolderStore(id)?.getState();
+    act(() =>
+      getFolderStore(id)?.setState({
+        summaries: before?.summaries.filter((s) => s.path === WEB),
+        changes: before?.changes.filter((c) => c.path === WEB),
+      }),
+    );
+    expect(() => crow(ROOT)).toThrow();
+    expect(crow('web-console').getAttribute('aria-level')).toBe('1');
+    expect(crow('orders.ts').getAttribute('aria-level')).not.toBeNull();
+    // 저장소가 여럿이어도 변경이 있는 저장소가 하나면 루트는 있다 (폴더 전체의 저장소 수로 정한다)
+    act(() => getFolderStore(id)?.setState({ summaries: before?.summaries }));
+    expect(crow('web-console').getAttribute('aria-level')).toBe('2');
+    expect(crow(ROOT).textContent).toContain(S.commitTool.rootSummary(1, 8));
+    act(() => getFolderStore(id)?.setState({ changes: [] }));
+    expect(within(commitArea() as HTMLElement).queryByRole('tree')).toBeNull();
   });
 });
 
@@ -919,6 +1286,470 @@ describe('저장소별 메시지·이 저장소만 커밋', () => {
     ]);
     expect(getWorkspaceStore(id)?.getState().commitRepoMessages).toEqual({});
     expect(screen.queryByRole('dialog', { name: t.repoMessagesLabel })).toBeNull();
+  });
+});
+
+describe('마지막 커밋에 합치기 (amend)', () => {
+  const t = S.commitTool;
+  const HOTFIX = `${FOLDER}/design-system-hotfix`;
+  const area = () => within(commitArea() as HTMLElement);
+  /** amend 체크 */
+  const check = () => area().getByRole<HTMLInputElement>('checkbox', { name: S.commit.amend });
+  /** 체크를 누르고 미리보기가 실리기를 기다린다 */
+  const toggle = async () => {
+    act(() => fireEvent.click(check()));
+    await tick();
+  };
+  /** 커밋 영역의 단추 */
+  const button = (name: string) => area().getByRole<HTMLButtonElement>('button', { name });
+  /** 대상 줄 단추 (저장소별 메시지 창을 여는 단추) */
+  const targetsLine = () =>
+    area()
+      .getAllByRole('button')
+      .find((b) => b.textContent?.startsWith('저장소 ')) as HTMLButtonElement;
+  /** 저장소 한 줄의 미리보기를 바꿔 주는 가짜 (나머지는 목 그대로) */
+  function previewWith(
+    mock: Awaited<ReturnType<typeof mountFolder>>['mock'],
+    patch: Record<string, Partial<AmendPreview>>,
+  ) {
+    const real = mock.folderAmendPreview;
+    return vi
+      .spyOn(mock, 'folderAmendPreview')
+      .mockImplementation(async (session, repos) =>
+        (await real(session, repos)).map((row) => ({ ...row, ...patch[row.path] })),
+      );
+  }
+  /** 지금 HEAD (브랜치 목록의 값) */
+  async function heads(mock: Awaited<ReturnType<typeof mountFolder>>['mock'], id: SessionId) {
+    const rows = await mock.folderAmendPreview(id, [AUTH, WEB]);
+    return Object.fromEntries(rows.map((r) => [r.path, r.head]));
+  }
+
+  it('꺼져 있으면 미리보기를 읽지 않고 커밋 호출의 인자가 전과 같다', async () => {
+    const { mock, id } = await mountFolder();
+    const preview = vi.spyOn(mock, 'folderAmendPreview');
+    const commit = vi.spyOn(mock, 'folderCommit');
+    expect(check().checked).toBe(false);
+    expect(check().closest('label')?.textContent).toBe(S.commit.amend);
+    act(() => fireEvent.change(messageBox(), { target: { value: 'feat: x' } }));
+    act(() => fireEvent.click(commitButton()));
+    await tick();
+    await tick();
+    expect(commit.mock.calls).toEqual([[id, [AUTH, WEB], 'feat: x', false]]);
+    expect(preview).not.toHaveBeenCalled();
+  });
+
+  it('켜면 커밋될 저장소의 합칠 커밋만 읽어 대상 툴팁·안내·단추 이름으로 보이고, 메시지 칸은 채우지 않는다', async () => {
+    const { mock, id } = await mountFolder();
+    const preview = vi.spyOn(mock, 'folderAmendPreview');
+    await toggle();
+    // catalog(리베이스 중)·design-system-hotfix(stage 없음)는 묻지 않는다
+    expect(preview.mock.calls).toEqual([[id, [AUTH, WEB]]]);
+    expect(check().checked).toBe(true);
+    expect(messageBox().value).toBe('');
+    expect(messageBox().placeholder).toContain('기존 메시지 유지');
+    const [auth, web] = await mock.folderAmendPreview(id, [AUTH, WEB]);
+    const label = (p: AmendPreview | undefined) => `${p?.head?.slice(0, 8)} ${p?.subject}`;
+    expect(targetsLine().textContent).toBe(t.targets(2, 6));
+    expect(targetsLine().title).toBe(
+      [
+        t.targets(2, 6),
+        t.amendKeepLine('auth-service', label(auth)),
+        t.amendKeepLine('web-console', label(web)),
+        t.amendMessagesTip,
+      ].join('\n'),
+    );
+    expect(button(t.amendCommit).disabled).toBe(false);
+    expect(button(t.amendAndPush).disabled).toBe(false);
+    // 공통 메시지를 쓰면 무엇을 덮는지 누르기 전에 보인다
+    act(() => fireEvent.change(messageBox(), { target: { value: 'feat: 덮음' } }));
+    expect(targetsLine().textContent).toBe(`${t.targets(2, 6)} · ${t.amendReplaced(2)}`);
+    expect(targetsLine().title).toContain(
+      t.amendReplaceLine('auth-service', label(auth), 'feat: 덮음'),
+    );
+  });
+
+  it('메시지 없이 합치면 화면에 보인 branch·HEAD 를 그대로 넘기고, 커밋 수는 그대로이며, 모두 성공하면 체크가 꺼진다', async () => {
+    const { mock, id } = await mountFolder();
+    const shown = await mock.folderAmendPreview(id, [AUTH, WEB]);
+    const preview = vi.spyOn(mock, 'folderAmendPreview');
+    const commit = vi.spyOn(mock, 'folderCommit');
+    await toggle();
+    act(() => fireEvent.click(button(t.amendCommit)));
+    await tick();
+    await tick();
+    // 실행 중 온 ref 알림으로 다시 읽지 않았다 (모두 성공해 체크가 꺼졌으므로 뒤에도 읽지 않는다)
+    expect(preview).toHaveBeenCalledTimes(1);
+    expect(commit.mock.calls).toEqual([
+      [
+        id,
+        [AUTH, WEB],
+        '',
+        false,
+        [],
+        shown.map(({ path, branch, head }) => ({ path, branch, head })),
+      ],
+    ]);
+    const after = await mock.folderAmendPreview(id, [AUTH, WEB]);
+    expect(after.map((r, i) => [r.message, r.head !== shown[i]?.head])).toEqual(
+      shown.map((r) => [r.message, true]),
+    );
+    const ahead = getFolderStore(id)
+      ?.getState()
+      .summaries.find((s) => s.path === AUTH)?.ahead;
+    expect(ahead).toBe(3);
+    expect(check().checked).toBe(false);
+    expect(commitButton().textContent).toBe(t.commit);
+    expect(getFolderStore(id)?.getState().amendPreviews).toEqual({});
+    expect(useAppStore.getState().toasts.at(-1)?.title).toBe('일괄 커밋 합치기');
+  });
+
+  it('⌘Enter 로도 합치고, 공통·저장소별 메시지를 함께 넘긴 뒤 메시지와 체크를 함께 비운다', async () => {
+    const { mock, id } = await mountFolder();
+    const commit = vi.spyOn(mock, 'folderCommit');
+    await toggle();
+    act(() => {
+      fireEvent.change(messageBox(), { target: { value: 'feat: 공통' } });
+      getWorkspaceStore(id)?.getState().setCommitRepoMessage(WEB, 'fix: 웹');
+    });
+    act(() => {
+      messageBox().focus();
+      fireEvent.keyDown(messageBox(), { key: 'Enter', ...MOD });
+    });
+    await tick();
+    await tick();
+    const [call] = commit.mock.calls;
+    expect(call?.slice(0, 5)).toEqual([
+      id,
+      [AUTH, WEB],
+      'feat: 공통',
+      false,
+      [{ path: WEB, message: 'fix: 웹' }],
+    ]);
+    expect(call?.[5]?.map((x) => x.path)).toEqual([AUTH, WEB]);
+    expect(messageBox().value).toBe('');
+    expect(getWorkspaceStore(id)?.getState().commitRepoMessages).toEqual({});
+    expect(check().checked).toBe(false);
+  });
+
+  it('합칠 수 없는 저장소는 누르기 전에 사유와 함께 빠지고 실행에도 넘기지 않는다. stage 는 여전히 할 수 있다', async () => {
+    const { mock, id } = await mountFolder();
+    previewWith(mock, { [WEB]: { blocked: 'published' } });
+    const commit = vi.spyOn(mock, 'folderCommit');
+    const before = await heads(mock, id);
+    await toggle();
+    expect(targetsLine().textContent).toBe(t.targets(1, 2));
+    const skipLine = area().getByRole('button', { name: new RegExp(t.skippedSummary(2)) });
+    expect(skipLine.title).toBe(
+      [
+        t.skippedLabel,
+        t.skipLine('catalog-service', t.skip.inProgress),
+        t.skipLine('web-console', t.skip.published),
+      ].join('\n'),
+    );
+    // 사유는 글자로 읽힌다 (색만으로 전하지 않는다)
+    act(() => fireEvent.click(skipLine));
+    expect(
+      within(screen.getByRole('dialog', { name: t.skippedLabel }))
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toContain(t.skipLine('web-console', t.skip.published));
+    act(() => fireEvent.click(skipLine));
+    // 막힌 저장소의 "이 저장소만 합치기" 는 꺼지고 사유가 툴팁이다
+    fireEvent.contextMenu(crow('web-console'));
+    await tick();
+    const only = screen.getByRole('menuitem', { name: t.amendOnly });
+    expect(only.getAttribute('aria-disabled')).toBe('true');
+    expect(only.getAttribute('title')).toBe(t.skip.published);
+    act(() => {
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    });
+    await tick();
+    // 루트 체크의 대상에는 남는다 (amend 사유는 stage 를 막지 않는다)
+    const stage = vi.spyOn(mock, 'folderStage');
+    clickCheck(S.commitTool.root);
+    await tick();
+    expect(stage.mock.calls.map((c) => c[1])).toEqual([AUTH, HOTFIX, WEB]);
+
+    act(() => fireEvent.click(button(t.amendCommit)));
+    await tick();
+    await tick();
+    expect(commit.mock.calls[0]?.[1]).toEqual([AUTH, HOTFIX]);
+    expect(commit.mock.calls[0]?.[5]?.map((x) => x.path)).toEqual([AUTH, HOTFIX]);
+    const after = await heads(mock, id);
+    expect(after[WEB]).toBe(before[WEB]);
+    expect(after[AUTH]).not.toBe(before[AUTH]);
+  });
+
+  it('모두 막혔으면 합칠 수 있는 저장소가 없다고 말하고 누를 수 없다', async () => {
+    const { mock } = await mountFolder();
+    previewWith(mock, { [WEB]: { blocked: 'publishUnknown' }, [AUTH]: { blocked: 'readFailed' } });
+    const commit = vi.spyOn(mock, 'folderCommit');
+    act(() => fireEvent.change(messageBox(), { target: { value: 'feat: x' } }));
+    await toggle();
+    expect(button(t.amendCommit).disabled).toBe(true);
+    expect(button(t.amendCommit).title).toBe(t.noAmendTargets);
+    act(() => {
+      messageBox().focus();
+      fireEvent.keyDown(messageBox(), { key: 'Enter', ...MOD });
+    });
+    expect(commit).not.toHaveBeenCalled();
+    // 체크를 끄면 새 커밋은 할 수 있다
+    await toggle();
+    expect(commitButton().disabled).toBe(false);
+  });
+
+  it('읽는 동안과 읽지 못했을 때는 커밋·⌘Enter·이 저장소만·푸시가 모두 막히고 사유가 툴팁에 보인다. 새로고침하면 다시 읽는다', async () => {
+    const { mock } = await mountFolder();
+    let fail: (e: unknown) => void = () => {};
+    const real = mock.folderAmendPreview;
+    const preview = vi.spyOn(mock, 'folderAmendPreview').mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    const commit = vi.spyOn(mock, 'folderCommit');
+    act(() => fireEvent.change(messageBox(), { target: { value: 'feat: x' } }));
+    await toggle();
+    /** 네 길이 모두 그 사유로 막혔는지 */
+    const expectBlocked = async (why: string, tip = why) => {
+      expect([button(t.amendCommit).disabled, button(t.amendCommit).title]).toEqual([true, tip]);
+      expect([button(t.amendAndPush).disabled, button(t.amendAndPush).title]).toEqual([true, tip]);
+      act(() => {
+        messageBox().focus();
+        fireEvent.keyDown(messageBox(), { key: 'Enter', ...MOD });
+      });
+      fireEvent.contextMenu(crow('web-console'));
+      await tick();
+      for (const name of [t.amendOnly, t.amendOnlyAndPush]) {
+        const item = screen.getByRole('menuitem', { name });
+        expect([item.getAttribute('aria-disabled'), item.getAttribute('title')]).toEqual([
+          'true',
+          why,
+        ]);
+      }
+      act(() => {
+        fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      });
+      await tick();
+      act(() => fireEvent.click(targetsLine()));
+      const rows = within(screen.getByRole('dialog', { name: t.repoMessagesLabel }));
+      expect(
+        rows
+          .getAllByRole<HTMLButtonElement>('button', { name: t.amendOnly })
+          .map((b) => [b.disabled, b.title]),
+      ).toEqual([
+        [true, why],
+        [true, why],
+      ]);
+      act(() => fireEvent.click(targetsLine()));
+      expect(commit).not.toHaveBeenCalled();
+    };
+    await expectBlocked(t.amendReading);
+    await act(async () => fail({ kind: 'internal', message: '끊김' }));
+    await tick();
+    await expectBlocked(t.amendFailed, `${t.amendFailed}\n끊김`);
+    // 실패는 저절로 다시 묻지 않고, 새로고침하면 다시 읽는다
+    expect(preview).toHaveBeenCalledTimes(1);
+    preview.mockImplementation(real);
+    act(() => fireEvent.click(area().getByRole('button', { name: t.refresh })));
+    await tick();
+    await tick();
+    expect(preview).toHaveBeenCalledTimes(2);
+    expect(button(t.amendCommit).disabled).toBe(false);
+  });
+
+  it('파일을 stage 할 때마다 다시 묻지 않는다: 새로 대상이 된 저장소만, ref 가 바뀐 저장소만 다시 묻는다', async () => {
+    const { mock, id } = await mountFolder();
+    const preview = vi.spyOn(mock, 'folderAmendPreview');
+    await toggle();
+    expect(preview.mock.calls.map((c) => c[1])).toEqual([[AUTH, WEB]]);
+    clickCheck('orders.ts');
+    await tick();
+    clickCheck('ko.json');
+    await tick();
+    expect(preview).toHaveBeenCalledTimes(1);
+    clickCheck('design-system-hotfix');
+    await tick();
+    await tick();
+    expect(preview.mock.calls.map((c) => c[1])).toEqual([[AUTH, WEB], [HOTFIX]]);
+    act(() =>
+      getFolderStore(id)
+        ?.getState()
+        .applyEvent({ type: 'folderChanged', session: id, refs: true, repo: AUTH }),
+    );
+    expect(button(t.amendCommit).title).toBe(t.amendReading);
+    await tick();
+    expect(preview.mock.calls.map((c) => c[1])).toEqual([[AUTH, WEB], [HOTFIX], [AUTH]]);
+    expect(button(t.amendCommit).disabled).toBe(false);
+  });
+
+  it('실행 중 건너뛰거나 실패한 저장소가 있으면 메시지와 체크를 남기고 미리보기를 다시 읽는다', async () => {
+    const { mock, id } = await mountFolder();
+    const preview = vi.spyOn(mock, 'folderAmendPreview');
+    vi.spyOn(mock, 'folderCommit').mockResolvedValue({
+      label: '일괄 커밋 합치기',
+      results: [
+        { path: AUTH, name: 'auth-service', ok: true, skipped: null, message: '' },
+        { path: WEB, name: 'web-console', ok: true, skipped: '확인 이후 변경', message: '' },
+      ],
+      succeeded: 1,
+      skipped: 1,
+      failed: 0,
+    });
+    await toggle();
+    act(() => fireEvent.change(messageBox(), { target: { value: 'feat: 남김' } }));
+    const before = preview.mock.calls.length;
+    act(() => fireEvent.click(button(t.amendCommit)));
+    await tick();
+    await tick();
+    expect(messageBox().value).toBe('feat: 남김');
+    expect(check().checked).toBe(true);
+    expect(preview.mock.calls.slice(before).flatMap((c) => c[1])).toEqual([AUTH, WEB]);
+    expect(getWorkspaceStore(id)?.getState().commitAmend).toBe(true);
+  });
+
+  it('대상이 하나여도 저장소별 메시지 창이 열리고 합칠 커밋을 보인다. "이 저장소만 합치기" 는 그 저장소만 넘기고 체크·공통 메시지는 남은 대상에 남긴다', async () => {
+    const { mock, id } = await mountFolder();
+    const commit = vi.spyOn(mock, 'folderCommit');
+    await toggle();
+    act(() => fireEvent.click(targetsLine()));
+    const dialog = within(screen.getByRole('dialog', { name: t.repoMessagesLabel }));
+    const [auth] = await mock.folderAmendPreview(id, [AUTH]);
+    expect(dialog.getByText(`${auth?.head?.slice(0, 8)} ${auth?.subject}`).title).toBe(
+      auth?.message,
+    );
+    expect(dialog.getByText(t.amendMessagesHint)).toBeTruthy();
+    expect(
+      dialog.getByRole<HTMLTextAreaElement>('textbox', { name: t.repoMessage('auth-service') })
+        .placeholder,
+    ).toBe(t.amendKeepMessage(auth?.subject ?? ''));
+    const before = await heads(mock, id);
+    act(() =>
+      fireEvent.click(dialog.getAllByRole('button', { name: t.amendOnly })[1] as HTMLElement),
+    );
+    await tick();
+    await tick();
+    expect(commit.mock.calls[0]?.slice(0, 5)).toEqual([id, [WEB], '', false, []]);
+    expect(commit.mock.calls[0]?.[5]?.map((x) => x.path)).toEqual([WEB]);
+    const after = await heads(mock, id);
+    expect(after[AUTH]).toBe(before[AUTH]);
+    expect(after[WEB]).not.toBe(before[WEB]);
+    // auth 가 남은 대상이라 체크가 남고, 하나뿐이어도 창을 열 수 있다
+    expect(check().checked).toBe(true);
+    expect(targetsLine().textContent).toBe(t.targets(1, 2));
+    expect(targetsLine().getAttribute('aria-haspopup')).toBe('dialog');
+    // 공통 메시지를 쓰면 안내가 바뀐다
+    act(() => fireEvent.change(messageBox(), { target: { value: 'feat: 공통' } }));
+    const open = screen.queryByRole('dialog', { name: t.repoMessagesLabel });
+    if (!open) {
+      act(() => fireEvent.click(targetsLine()));
+    }
+    const again = within(screen.getByRole('dialog', { name: t.repoMessagesLabel }));
+    expect(again.getByText(t.amendMessagesCommonHint)).toBeTruthy();
+    expect(again.getByRole<HTMLTextAreaElement>('textbox').placeholder).toBe(
+      t.commonMessage('feat: 공통'),
+    );
+  });
+
+  it('합친 뒤 푸시… 는 합친 저장소로 push 체크 목록을 연다 (앞선 커밋 수는 그대로)', async () => {
+    await mountFolder();
+    await toggle();
+    act(() => fireEvent.click(button(t.amendAndPush)));
+    await tick();
+    await tick();
+    const dialog = document.querySelector<HTMLDialogElement>('dialog[open]') as HTMLDialogElement;
+    expect(
+      within(dialog)
+        .getAllByRole('checkbox')
+        .map((b) => b.closest('label')?.textContent),
+    ).toEqual([
+      S.folder.batch.pushCommits('auth-service', 3),
+      S.folder.batch.pushCommits('web-console', 1),
+    ]);
+  });
+
+  it('합치는 동안 체크·입력·단추가 막히고 단추가 합치는 중이라고 말한다', async () => {
+    const { mock } = await mountFolder();
+    let finish: (r: BatchResult) => void = () => {};
+    vi.spyOn(mock, 'folderCommit').mockImplementation(
+      () =>
+        new Promise<BatchResult>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await toggle();
+    act(() => fireEvent.click(button(t.amendCommit)));
+    await tick();
+    expect(check().disabled).toBe(true);
+    expect(messageBox().readOnly).toBe(true);
+    expect(button(t.amending).disabled).toBe(true);
+    await act(async () => {
+      finish({ label: '', results: [], succeeded: 0, skipped: 0, failed: 0 });
+    });
+    await tick();
+    expect(check().disabled).toBe(false);
+  });
+
+  it('끄면 미리보기를 버리고 새 커밋으로 돌아오며, 다시 켜면 새로 읽는다', async () => {
+    const { mock, id } = await mountFolder();
+    const preview = vi.spyOn(mock, 'folderAmendPreview');
+    await toggle();
+    await toggle();
+    expect(getFolderStore(id)?.getState().amendPreviews).toEqual({});
+    expect(commitButton().title).toBe(t.noMessage);
+    await toggle();
+    expect(preview).toHaveBeenCalledTimes(2);
+  });
+
+  it('체크와 미리보기는 폴더·그룹 탭마다 따로다: 다른 탭으로 바꿔도 새지 않고, 돌아오면 남아 있다. 저장하지 않는다. 그룹 탭에서도 합친다', async () => {
+    const { mock, id } = await mountFolder();
+    const group = await mock.groupCreate('작업', [AUTH, WEB]);
+    const opened = await mock.openGroup(group.id, (e) =>
+      getFolderStore(e.session)?.getState().applyEvent(e),
+    );
+    const other = opened.session;
+    expect(other).not.toBe(id);
+    mounted.push(other);
+    registerFolder(other, createFolderStore(opened, mock));
+    registerWorkspace(other, createWorkspaceStore('folder'));
+    await toggle();
+    expect(JSON.stringify({ ...localStorage })).not.toContain('mend');
+    const preview = vi.spyOn(mock, 'folderAmendPreview');
+    /** 그 탭으로 바꾼다 */
+    const show = async (active: SessionId) => {
+      act(() => useAppStore.setState({ activeSessionId: active }));
+      await tick();
+      await tick();
+    };
+    act(() =>
+      useAppStore.setState((st) => ({
+        sessions: {
+          ...st.sessions,
+          [other]: { id: other, kind: 'folder', path: opened.path, name: '작업', parent: null },
+        },
+        sessionOrder: [id, other],
+      })),
+    );
+    await show(other);
+    expect(check().checked).toBe(false);
+    expect(commitButton().textContent).toBe(t.commit);
+    expect(getFolderStore(other)?.getState().amendPreviews).toEqual({});
+    expect(preview).not.toHaveBeenCalled();
+    // 그룹 탭에서 켜면 그룹의 저장소로 묻고, 그 탭의 세션으로 합친다
+    await toggle();
+    expect(preview.mock.calls).toEqual([[other, [AUTH, WEB]]]);
+    const commit = vi.spyOn(mock, 'folderCommit');
+    act(() => fireEvent.click(button(t.amendCommit)));
+    await tick();
+    await tick();
+    expect(commit.mock.calls[0]?.[0]).toBe(other);
+    expect(commit.mock.calls[0]?.[5]?.map((x) => x.path)).toEqual([AUTH, WEB]);
+    expect(check().checked).toBe(false);
+    // 첫 탭의 체크는 그대로다
+    await show(id);
+    expect(check().checked).toBe(true);
   });
 });
 

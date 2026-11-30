@@ -72,7 +72,7 @@ export function revsOfNames(names: readonly string[]): GraphRevs | null {
 export function changedViewOptions(query: GraphQuery): string[] {
   const t = S.graph.header.summary;
   const parts: [boolean, string][] = [
-    [query.sort === 'date', t.sortDate],
+    [query.sort === 'topo', t.sortTopo],
     [query.hideRemotes, t.hideRemotes],
     [query.firstParent, t.firstParent],
     [query.noMerges, t.noMerges],

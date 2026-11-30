@@ -1,5 +1,7 @@
 import type { GraphScrollAnchor } from '@mgit/graph-view';
 import {
+  type AmendPreview,
+  type AmendTarget,
   type AuthorList,
   type AutoFetchedRepo,
   type BatchOp,
@@ -66,6 +68,12 @@ export interface IndexWriteInFlight {
   target: IndexTarget;
 }
 
+/** 저장소 하나에 할 stage·unstage */
+export interface IndexWriteTarget extends IndexWriteInFlight {
+  /** 저장소의 절대 경로 */
+  repo: string;
+}
+
 /**
  * stage·unstage 의 결과: 끝났음(코어 결과 — 건너뛴 충돌 경로 포함) / 같은 저장소에 이미 돌고 있거나 일괄 작업 중이라
  * 부르지 않았음 / 실패(사유)
@@ -74,6 +82,21 @@ export type IndexWriteOutcome =
   | { kind: 'done'; result: IndexWriteResult }
   | { kind: 'busy' }
   | { kind: 'failed'; error: string };
+
+/** 여러 저장소 stage·unstage 의 저장소별 결과 (넘긴 차례) */
+export interface IndexWriteReport {
+  repo: string;
+  outcome: IndexWriteOutcome;
+}
+
+/** 저장소 하나의 합칠 커밋 미리보기 (Commit 도구 창의 amend): 읽는 중 / 읽음 / 요청 자체가 실패함(사유) */
+export type AmendEntry =
+  | { state: 'loading' }
+  | { state: 'ready'; preview: AmendPreview }
+  | { state: 'failed'; error: string };
+
+/** 여러 저장소를 한 번에 stage·unstage 할 때 동시에 부르는 수 */
+const INDEX_WRITE_CONCURRENCY = 4;
 
 /** 감시 이벤트가 몰릴 때 요약 재조회를 묶는 시간 */
 const REFRESH_DEBOUNCE_MS = 400;
@@ -446,6 +469,12 @@ export interface FolderState {
    * 화면은 그동안 그 줄을 "처리 중"으로 보이고 그 저장소의 체크를 막는다 (낙관적 표시를 하지 않는다)
    */
   indexWrites: Readonly<Record<string, IndexWriteInFlight>>;
+  /**
+   * 저장소 경로 → 합칠 커밋 미리보기. amend 체크가 켜져 있는 동안 커밋될 저장소만 있다. HEAD·branch·게시 상태가 바뀌었을 수
+   * 있는 저장소는 빠지고(ref 변경 알림, 다시 읽은 요약·브랜치 목록과 어긋남, 커밋 실행, 재스캔, 사용자 새로고침), 화면이
+   * 없는 저장소를 다시 읽게 한다. stage·unstage 는 HEAD 를 바꾸지 않으므로 빼지 않는다
+   */
+  amendPreviews: Readonly<Record<string, AmendEntry>>;
   settings: FolderSettings | null;
   /// G2 통합 타임라인
   timeline: TimelineState;
@@ -547,16 +576,28 @@ export interface FolderState {
    */
   writeIndex(repo: string, op: IndexOp, target: IndexTarget): Promise<IndexWriteOutcome>;
   /**
+   * 여러 저장소를 한 번에 stage·unstage 한다 (Commit 도구 창의 루트 체크). 동시에 네 저장소까지 부르고, 하나가 실패해도
+   * 나머지를 이어 간다. 대상 중 하나라도 이미 돌고 있거나 일괄 작업 중이면 아무것도 부르지 않고 null 을 돌려준다. 대상은
+   * 시작할 때 모두 `indexWrites` 에 오르고, 다 끝난 뒤 한 번만 다시 읽은 다음 함께 빠진다
+   */
+  writeIndexMany(targets: readonly IndexWriteTarget[]): Promise<IndexWriteReport[] | null>;
+  /**
    * 일괄 커밋 (`folderCommit`). 실행 중에는 `batchRunning` 이다. 끝나면 대상 저장소의 요약·브랜치·변경을 다시 읽은
    * 뒤에 결과를 돌려준다 (Commit and Push 의 push 확인창이 새 ahead 를 보도록). 부르지 못했으면 null. 결과나 사유를
-   * 작업 기록에 남긴다. `repoMessages` 의 저장소는 자기 메시지로 커밋한다 (없으면 모두 공통 메시지 — 옛 호출 그대로)
+   * 작업 기록에 남긴다. `repoMessages` 의 저장소는 자기 메시지로 커밋한다 (없으면 모두 공통 메시지 — 옛 호출 그대로).
+   * `amend` 를 주면 새 커밋 대신 그 목록의 저장소를 마지막 커밋에 합친다 — 화면이 보인 미리보기의 branch·HEAD 다
    */
   commitAll(
     repos: string[],
     message: string,
     stageAll: boolean,
     repoMessages?: RepoCommitMessage[],
+    amend?: AmendTarget[],
   ): Promise<BatchResult | null>;
+  /** 합칠 커밋 미리보기가 없는 저장소만 읽는다 (읽는 중·읽음·실패는 다시 읽지 않는다) */
+  ensureAmendPreviews(repos: readonly string[]): void;
+  /** 합칠 커밋 미리보기를 모두 버린다 (amend 체크를 껐다). 늦게 온 응답도 버린다 */
+  clearAmendPreviews(): void;
   loadSettings(): Promise<void>;
   /** 성공 여부. 실패 사유는 `error` 에 남긴다 */
   saveSettings(settings: FolderSettings): Promise<boolean>;
@@ -850,6 +891,40 @@ export function changedBranchRepos(prev: FolderBranches | null, next: FolderBran
   return [...paths].filter((path) => before.get(path) !== after.get(path));
 }
 
+/** 읽어 둔 합칠 커밋 미리보기 (읽지 못한 저장소는 뺀다) */
+function readableAmends(entries: Readonly<Record<string, AmendEntry>>): AmendPreview[] {
+  return Object.values(entries).flatMap((e) =>
+    e.state === 'ready' && e.preview.blocked !== 'readFailed' ? [e.preview] : [],
+  );
+}
+
+/** 새로 읽은 요약과 branch 가 어긋나는 미리보기의 저장소 (감시 이벤트를 놓친 branch 전환) */
+function summaryMoved(
+  entries: Readonly<Record<string, AmendEntry>>,
+  summaries: readonly RepoSummary[],
+): string[] {
+  return readableAmends(entries).flatMap((p) => {
+    const summary = summaries.find((s) => s.path === p.path);
+    const branch = summary?.detached ? null : (summary?.branch ?? null);
+    return summary && (summary.error ?? null) === null && branch !== p.branch ? [p.path] : [];
+  });
+}
+
+/** 새로 읽은 브랜치 목록과 HEAD 가 어긋나는 미리보기의 저장소 (감시 이벤트를 놓친 커밋). 워크트리는 목록에 줄이 없다 */
+function headMoved(
+  entries: Readonly<Record<string, AmendEntry>>,
+  listed: FolderBranches,
+): string[] {
+  return readableAmends(entries).flatMap((p) => {
+    const head = listed.repos.find((r) => r.path === p.path)?.head;
+    if (!head) {
+      return [];
+    }
+    const oid = head.state === 'unborn' ? null : head.oid;
+    return oid !== p.head ? [p.path] : [];
+  });
+}
+
 /** 다시 읽을 대상: 전부 또는 저장소 경로들 */
 type RefreshTarget = 'all' | ReadonlySet<string>;
 
@@ -864,14 +939,62 @@ function mergeTargets(
   return new Set([...(a ?? []), ...b]);
 }
 
+/** 다시 읽을 대상을 지금 읽을 것과 미룰 것(`held` 의 저장소)으로 가른다. 전부는 가르지 않는다 (어느 저장소인지 모른다) */
+function splitHeld(
+  target: RefreshTarget,
+  held: ReadonlySet<string>,
+): { now: RefreshTarget | null; later: RefreshTarget | null } {
+  if (target === 'all') {
+    return { now: target, later: null };
+  }
+  const now = [...target].filter((path) => !held.has(path));
+  const later = [...target].filter((path) => held.has(path));
+  return {
+    now: now.length > 0 ? new Set(now) : null,
+    later: later.length > 0 ? new Set(later) : null,
+  };
+}
+
 /** 브랜치 목록을 읽지 못했을 때의 빈 목록 ("읽는 중" 으로 남지 않게 한다) */
 const NO_BRANCHES: FolderBranches = { repos: [], branches: [] };
+
+/** 목록을 동시에 `limit` 개까지 돌리고 결과를 넘긴 차례로 모은다 (`run` 이 던지면 전체가 실패한다) */
+async function mapLimited<T, R>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  const queue = items.entries();
+  /** 남은 것이 없을 때까지 하나씩 꺼내 돌린다 */
+  const worker = async () => {
+    for (const [index, item] of queue) {
+      out[index] = await run(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
 
 /** 경로의 마지막 요소 */
 function nameOf(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, '');
   const idx = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
   return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
+}
+
+/** 응답에 줄이 없는 저장소의 미리보기: 읽지 못한 것으로 본다 (그 저장소만 합치지 않는다) */
+function unreadAmend(path: string): AmendPreview {
+  return {
+    path,
+    name: nameOf(path),
+    branch: null,
+    head: null,
+    subject: null,
+    message: null,
+    blocked: 'readFailed',
+    detail: null,
+  };
 }
 
 /** 폴더 스토어를 만든다. 열자마자 요약과 브랜치 목록을 한 번 읽는다 (타임라인은 로그 탭이 처음 보일 때 연다) */
@@ -882,6 +1005,9 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
   let disposed = false;
   // 감시 이벤트가 디바운스 동안 모아 둔 대상, 읽기를 기다리는 대상, 지금 읽는 대상
   let debounced: RefreshTarget | null = null;
+  // 여러 저장소 stage·unstage 가 도는 저장소. 디바운스가 끝나도 이 저장소들은 `debounced` 에 남겨 두었다가 실행 끝의 다시
+  // 읽기 한 번에 함께 읽는다 (저장소마다 끝날 때의 알림으로 여러 번 읽지 않게. 그사이 온 다른 원인의 알림도 함께 남는다)
+  const held = new Set<string>();
   // ref 가 바뀌어 브랜치 목록도 다시 읽을 저장소 (G1). 작업 트리만 바뀐 저장소(저장·stage 감시)는 요약·변경만 읽는다
   let branchTargets: RefreshTarget | null = null;
   let queued: RefreshTarget | null = null;
@@ -920,6 +1046,9 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
   // 로그에서 보이기 요청 차례와, 다음 질의·범위 변경의 첫 데이터에서 다시 고를 커밋 ("필터 지우고 보기")
   let revealSeq = 0;
   let pendingReveal: TimelineSelection | null = null;
+  // 저장소 → 마지막 합칠 커밋 미리보기 요청의 차례. 버린 저장소는 빠져 늦게 온 응답을 버린다
+  const amendRequests = new Map<string, number>();
+  let amendSeq = 0;
   // 콘솔을 보고 있는 화면 수 (0 이면 실패한 명령을 안 본 실패로 센다)
   let logViewers = 0;
   // 작업 기록 줄의 id (폴더 탭마다 오른다)
@@ -966,7 +1095,11 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
         return;
       }
       const patch: Partial<FolderState> = {};
+      const staleHeads = new Set<string>();
       if (summaries.status === 'fulfilled') {
+        for (const path of summaryMoved(get().amendPreviews, summaries.value)) {
+          staleHeads.add(path);
+        }
         // 전부 읽기도 같은 저장소의 줄이 그대로면 옛 참조를 쓴다 (G3 — 창 포커스·주기 갱신에 바뀐 것이 없으면 화면이 깨지 않게)
         const next = partial
           ? mergeByRepo(get().summaries, summaries.value, asked)
@@ -994,6 +1127,12 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           if (changed.size > 0) {
             containing.invalidate((key) => changed.has(key.repoPath));
           }
+          for (const path of changed) {
+            staleHeads.add(path);
+          }
+        }
+        for (const path of listed === null ? [] : headMoved(get().amendPreviews, listed)) {
+          staleHeads.add(path);
         }
       } else {
         patch.branches = get().branches ?? NO_BRANCHES;
@@ -1009,6 +1148,29 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
         patch.changesError = describeError(changes.reason);
       }
       set(patch);
+      dropAmendPreviews((path) => staleHeads.has(path));
+    };
+
+    /** 조건에 맞는 저장소의 합칠 커밋 미리보기를 버린다 (화면이 다시 읽게 한다). 늦게 온 응답도 버린다 */
+    const dropAmendPreviews = (stale: (path: string) => boolean) => {
+      const before = Object.entries(get().amendPreviews);
+      const kept = before.filter(([path]) => !stale(path));
+      if (kept.length === before.length) {
+        return;
+      }
+      for (const path of amendRequests.keys()) {
+        if (stale(path)) {
+          amendRequests.delete(path);
+        }
+      }
+      set({ amendPreviews: Object.fromEntries(kept) });
+    };
+
+    /** 그 저장소와 ref 를 나눠 쓰는 저장소인지: 같은 저장소거나 같은 묶음(원 저장소와 그 워크트리 — 색 번호가 같다) */
+    const sharesRefs = (path: string, repo: string): boolean => {
+      const colorOf = (p: string) => get().summaries.find((s) => s.path === p)?.color;
+      const color = colorOf(repo);
+      return path === repo || (color !== undefined && colorOf(path) === color);
     };
 
     /**
@@ -1057,6 +1219,24 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       return drain();
     };
 
+    /** 디바운스 타이머를 (다시) 건다. 끝나면 모인 대상을 읽고, 미루는 저장소(`held`)는 남겨 둔다 */
+    const armReload = () => {
+      if (timer) {
+        clearTimeout(timer);
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        if (debounced !== null) {
+          const { now, later } = splitHeld(debounced, held);
+          debounced = later;
+          if (now !== null) {
+            queued = mergeTargets(queued, now);
+            void drain();
+          }
+        }
+      }, REFRESH_DEBOUNCE_MS);
+    };
+
     /**
      * 대상을 디바운스 뒤 읽도록 모은다 (PF-02). 짧은 시간에 여러 저장소가 바뀌면 모아서 한 번에 읽고, 전부가 섞이면
      * 전부 읽는다. 감시 이벤트와 저장소 세션의 상태 변경(`refreshRepos`)이 같은 길을 쓴다
@@ -1064,17 +1244,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
     const scheduleReload = (target: RefreshTarget | readonly string[], refs = true) => {
       debounced = mergeTargets(debounced, target);
       if (refs) branchTargets = mergeTargets(branchTargets, target);
-      if (timer) {
-        clearTimeout(timer);
-      }
-      timer = setTimeout(() => {
-        timer = null;
-        if (debounced !== null) {
-          queued = mergeTargets(queued, debounced);
-          debounced = null;
-          void drain();
-        }
-      }, REFRESH_DEBOUNCE_MS);
+      armReload();
     };
 
     /**
@@ -1091,6 +1261,74 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       branchTargets = mergeTargets(branchTargets, paths);
       debounced = null;
       return drain();
+    };
+
+    /**
+     * 저장소 하나에 stage·unstage 를 부른다. 실패는 던지지 않고 결과로 돌려준다 (여럿을 함께 돌릴 때 나머지를 막지 않게).
+     * 빈 경로 목록은 "전부"가 아니라 아무것도 하지 않는다 — 보내지도 않는다
+     */
+    const callIndexWrite = async ({
+      repo,
+      op,
+      target,
+    }: IndexWriteTarget): Promise<IndexWriteOutcome> => {
+      if (disposed) {
+        return { kind: 'busy' };
+      }
+      if (target.kind === 'paths' && target.paths.length === 0) {
+        return { kind: 'done', result: { ran: false, skipped: [] } };
+      }
+      try {
+        const result =
+          op === 'stage'
+            ? await client.folderStage(id, repo, target)
+            : await client.folderUnstage(id, repo, target);
+        return { kind: 'done', result };
+      } catch (e) {
+        return { kind: 'failed', error: describeError(e) };
+      }
+    };
+
+    /**
+     * stage·unstage 의 공통 흐름 (저장소 하나·여럿): 하나라도 이미 돌고 있거나 일괄 작업 중이면 아무것도 하지 않고 null.
+     * 아니면 대상을 모두 "처리 중" 으로 올리고 동시 `INDEX_WRITE_CONCURRENCY` 개로 부른 뒤, 하나라도 쓰기가 돌았으면
+     * 대상 전체를 한 번 다시 읽고 "처리 중" 을 푼다 (도중에 예외가 나도 푼다). 여럿이면 도는 동안 그 저장소들의 부분
+     * 갱신을 미룬다 — 쓰기가 하나도 돌지 않아 다시 읽지 않았으면 그동안 미룬 알림을 다시 예약한다
+     */
+    const runIndexWrites = async (
+      targets: readonly IndexWriteTarget[],
+    ): Promise<IndexWriteReport[] | null> => {
+      const { indexWrites, batchRunning } = get();
+      if (disposed || batchRunning || targets.some((t) => indexWrites[t.repo] !== undefined)) {
+        return null;
+      }
+      const started = targets.map(({ repo, op, target }) => [repo, { op, target }] as const);
+      set({ indexWrites: { ...indexWrites, ...Object.fromEntries(started) } });
+      const many = targets.length > 1;
+      for (const t of many ? targets : []) {
+        held.add(t.repo);
+      }
+      try {
+        const outcomes = await mapLimited(targets, INDEX_WRITE_CONCURRENCY, callIndexWrite);
+        if (outcomes.some((o) => o.kind === 'done' && o.result.ran)) {
+          await reloadNow(targets.map((t) => t.repo));
+        }
+        return targets.map((t, i) => ({ repo: t.repo, outcome: outcomes[i] ?? { kind: 'busy' } }));
+      } catch (e) {
+        const error = describeError(e);
+        return targets.map((t) => ({ repo: t.repo, outcome: { kind: 'failed', error } }));
+      } finally {
+        // 그사이 시작된 다른 저장소의 기록을 지우지 않게 지금 값에서 뺀다
+        const rest = { ...get().indexWrites };
+        for (const t of targets) {
+          delete rest[t.repo];
+          held.delete(t.repo);
+        }
+        set({ indexWrites: rest });
+        if (many && debounced !== null && timer === null && !disposed) {
+          armReload();
+        }
+      }
     };
 
     /** 타임라인 상태 일부만 바꾼다 */
@@ -1307,6 +1545,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       changesLoading: false,
       changesError: null,
       indexWrites: {},
+      amendPreviews: {},
       diffTools: {},
       settings: null,
       timeline: {
@@ -1347,9 +1586,10 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           return;
         }
         if (event.type === 'folderRescanned') {
-          // 저장소 집합이 바뀌었다: 읽어 둔 포함 branch·작성자 후보를 모두 버린다
+          // 저장소 집합이 바뀌었다: 읽어 둔 포함 branch·작성자 후보·합칠 커밋을 모두 버린다
           containing.invalidate();
           invalidateAuthors();
+          dropAmendPreviews(() => true);
           set({ repos: event.repos });
           // 폴더 루트 감시가 알린 배경 재스캔이다 (바쁨 표시를 켜지 않는다)
           void refreshAll(false);
@@ -1427,6 +1667,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           if (event.refs) {
             containing.invalidate((key) => repo === null || key.repoPath === repo);
             invalidateAuthors();
+            dropAmendPreviews((path) => repo === null || sharesRefs(path, repo));
           }
           // ref 가 바뀌었고 타임라인을 열어 둔 상태면 묶어서 다시 읽는다
           if (event.refs && t.opened) {
@@ -1470,6 +1711,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
         for (const repoPath of diffToolAsked) {
           void readDiffTool(repoPath);
         }
+        dropAmendPreviews(() => true);
         return refreshAll(true);
       },
 
@@ -1664,51 +1906,73 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       },
 
       async writeIndex(repo, op, target) {
-        if (get().indexWrites[repo] !== undefined || get().batchRunning || disposed) {
-          return { kind: 'busy' };
-        }
-        // 빈 경로 목록은 "전부"가 아니라 아무것도 하지 않는다 — 보내지도 않는다
-        if (target.kind === 'paths' && target.paths.length === 0) {
-          return { kind: 'done', result: { ran: false, skipped: [] } };
-        }
-        set({ indexWrites: { ...get().indexWrites, [repo]: { op, target } } });
-        try {
-          const result =
-            op === 'stage'
-              ? await client.folderStage(id, repo, target)
-              : await client.folderUnstage(id, repo, target);
-          if (result.ran) {
-            await reloadNow([repo]);
-          }
-          return { kind: 'done', result };
-        } catch (e) {
-          return { kind: 'failed', error: describeError(e) };
-        } finally {
-          const { [repo]: _done, ...rest } = get().indexWrites;
-          set({ indexWrites: rest });
-        }
+        const reports = await runIndexWrites([{ repo, op, target }]);
+        return reports?.[0]?.outcome ?? { kind: 'busy' };
       },
 
-      async commitAll(repos, message, stageAll, repoMessages) {
+      async writeIndexMany(targets) {
+        return runIndexWrites(targets);
+      },
+
+      ensureAmendPreviews(repos) {
+        const missing = repos.filter((path) => get().amendPreviews[path] === undefined);
+        if (missing.length === 0 || disposed) {
+          return;
+        }
+        amendSeq += 1;
+        const seq = amendSeq;
+        /** 저장소마다 새 값을 넣는다. 그사이 버렸거나 다시 요청한 저장소는 건드리지 않는다 */
+        const put = (entryOf: (path: string) => AmendEntry) => {
+          const mine = missing.filter((path) => amendRequests.get(path) === seq);
+          if (!disposed && mine.length > 0) {
+            const entries = mine.map((path) => [path, entryOf(path)] as const);
+            set({ amendPreviews: { ...get().amendPreviews, ...Object.fromEntries(entries) } });
+          }
+        };
+        for (const path of missing) {
+          amendRequests.set(path, seq);
+        }
+        put(() => ({ state: 'loading' }));
+        client.folderAmendPreview(id, missing).then(
+          (rows) =>
+            put((path) => ({
+              state: 'ready',
+              preview: rows.find((row) => row.path === path) ?? unreadAmend(path),
+            })),
+          (e) => put(() => ({ state: 'failed', error: describeError(e) })),
+        );
+      },
+
+      clearAmendPreviews() {
+        dropAmendPreviews(() => true);
+      },
+
+      async commitAll(repos, message, stageAll, repoMessages, amend) {
         const startedAt = Date.now();
         set({ batchRunning: true, error: null });
+        const label = amend ? S.folder.history.ops.amend : S.folder.history.ops.commit;
         try {
           // 저장소별 메시지가 없으면 옛 모양 그대로 부른다
-          const r = await (repoMessages === undefined
-            ? client.folderCommit(id, repos, message, stageAll)
-            : client.folderCommit(id, repos, message, stageAll, repoMessages));
+          const r = await (amend !== undefined
+            ? client.folderCommit(id, repos, message, stageAll, repoMessages ?? [], amend)
+            : repoMessages === undefined
+              ? client.folderCommit(id, repos, message, stageAll)
+              : client.folderCommit(id, repos, message, stageAll, repoMessages));
           if (r.succeeded > 0) {
             patchTimeline({ followTop: true });
           }
           // 대상 저장소를 다시 읽은 뒤에 끝낸다: 커밋된 줄이 빠지고 ahead 가 오른 값이 실린 다음에 체크·버튼을 푼다
           await reloadNow(r.results.map((row) => row.path));
+          // 커밋했거나 건너뛴 저장소의 합칠 커밋은 낡았다 (알림을 놓쳤어도 다시 읽게 한다)
+          dropAmendPreviews((path) => r.results.some((row) => row.path === path));
           set({ batchRunning: false });
-          recordTask('commit', S.folder.history.ops.commit, startedAt, { result: r });
+          recordTask('commit', label, startedAt, { result: r });
           return r;
         } catch (e) {
           const error = describeError(e);
+          dropAmendPreviews(() => true);
           set({ batchRunning: false, error });
-          recordTask('commit', S.folder.history.ops.commit, startedAt, { error });
+          recordTask('commit', label, startedAt, { error });
           return null;
         }
       },

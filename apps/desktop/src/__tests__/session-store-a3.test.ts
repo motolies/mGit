@@ -131,6 +131,14 @@ describe('SessionStore (A3 diff·히스토리·그래프)', () => {
     expect(isDefaultGraphQuery(q)).toBe(false);
   });
 
+  it('기본 질의는 커밋 날짜순이고, 정렬만 토폴로지 순이어도 기본 질의가 아니다', () => {
+    const { store } = setup();
+    const q = store.getState().graphQuery;
+    expect(q.sort).toBe('date');
+    expect(isDefaultGraphQuery(q)).toBe(true);
+    expect(isDefaultGraphQuery({ ...q, sort: 'topo' })).toBe(false);
+  });
+
   it('⇧+클릭 범위는 행 순서로 newer/older 를 정하고 파일을 읽는다', async () => {
     const { store, client: c } = setup();
     store.setState({ selectedCommit: A });

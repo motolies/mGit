@@ -880,6 +880,17 @@ export const enWorkspace: Pick<
     resolveConflict: 'Resolve conflict',
     processing: 'Processing…',
     repoBusy: 'Waiting for stage/unstage in this repository to finish',
+    root: 'All repositories',
+    rootSummary: (repos: number, files: number) =>
+      `${formatNumber(repos)} ${plural(repos, 'repo', 'repos')} · ${formatNumber(files)} ${plural(files, 'file', 'files')}`,
+    rootExcluded: (n: number) =>
+      `Excludes ${formatNumber(n)} ${plural(n, 'repository', 'repositories')} that can't be committed`,
+    rootNoTargets: 'No repository can be committed, so nothing can be checked',
+    rootBusy: 'Waiting for stage/unstage to finish',
+    rootFailed: (n: number) =>
+      `Couldn't stage/unstage ${formatNumber(n)} ${plural(n, 'repository', 'repositories')}`,
+    rootSkipped: (n: number) =>
+      `Skipped ${formatNumber(n)} conflicted ${plural(n, 'file', 'files')}`,
     committingLock: 'You can check files after the batch operation (commit, etc.) finishes',
     summaryFailed: (message: string) => `Couldn't read status: ${message}`,
     writeFailed: (repo: string) => `${repo}: Couldn't stage/unstage`,
@@ -903,6 +914,11 @@ export const enWorkspace: Pick<
       conflict: "Has conflicts, so it won't be committed",
       summaryFailed: "Couldn't read status, so it won't be committed",
       unknown: "Status not known yet, so it won't be committed",
+      unborn: 'No commit to amend',
+      detached: "Detached HEAD, so it can't be amended",
+      published: "The last commit is already pushed, so it can't be amended",
+      publishUnknown: "Couldn't check whether it's pushed, so it can't be amended",
+      amendReadFailed: "Couldn't read the last commit, so it can't be amended",
     },
     skipLine: (repo: string, why: string) => `${repo}: ${why}`,
     skippedSummary: (n: number) =>
@@ -919,6 +935,25 @@ export const enWorkspace: Pick<
     commonMessageEmpty: 'The common message is empty',
     commitOnly: 'Commit only this repository',
     commitOnlyAndPush: 'Commit and push only this repository…',
+    amendCommit: 'Amend commit',
+    amendAndPush: 'Amend and push…',
+    amending: 'Amending…',
+    amendOnly: 'Amend only this repository',
+    amendOnlyAndPush: 'Amend and push only this repository…',
+    amendMessageHint: (shortcut: string | null) =>
+      shortcut ? `Keep existing messages (${shortcut})` : 'Keep existing messages',
+    amendReading: 'Checking the commits to amend',
+    amendFailed: "Couldn't check the commits to amend. Refresh to check again",
+    noAmendTargets: 'No repository can be amended',
+    amendReplaced: (n: number) => `${formatNumber(n)} ${plural(n, 'message', 'messages')} replaced`,
+    amendKeepLine: (repo: string, commit: string) => `${repo}: ${commit} (message kept)`,
+    amendReplaceLine: (repo: string, commit: string, line: string) =>
+      `${repo}: ${commit} → ${line}`,
+    amendKeepMessage: (line: string) => `Keep existing message: ${line}`,
+    amendMessagesTip:
+      'Click to see the commits to amend, change messages per repository or amend just one repository',
+    amendMessagesHint: 'Leave empty to keep the existing message',
+    amendMessagesCommonHint: 'Leave empty to replace the existing message with the common one',
     tabs: {
       changes: 'Changes',
       stash: 'Stash',

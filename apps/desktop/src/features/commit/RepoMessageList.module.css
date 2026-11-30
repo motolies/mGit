@@ -55,6 +55,15 @@
   margin-left: auto;
 }
 
+/* 합칠 커밋 (amend): 짧은 해시와 제목 한 줄. 전체 메시지는 툴팁 */
+.target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+
 .message {
   box-sizing: border-box;
   width: 100%;

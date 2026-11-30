@@ -964,6 +964,14 @@ export const ko = {
     resolveConflict: '충돌 해결',
     processing: '처리 중…',
     repoBusy: '이 저장소의 스테이징·스테이징 해제가 끝나기를 기다리는 중입니다.',
+    // 루트 줄: 변경이 있는 저장소 전부. 체크는 커밋할 수 있는 저장소만 세고 쓴다
+    root: '모든 저장소',
+    rootSummary: (repos: number, files: number) => `저장소 ${repos}개 · 파일 ${files}개`,
+    rootExcluded: (n: number) => `커밋할 수 없는 저장소 ${n}개는 제외합니다.`,
+    rootNoTargets: '커밋할 수 있는 저장소가 없어 체크할 수 없습니다.',
+    rootBusy: '저장소의 스테이징·스테이징 해제가 끝나기를 기다리는 중입니다.',
+    rootFailed: (n: number) => `저장소 ${n}개의 스테이징 상태를 변경하지 못했습니다.`,
+    rootSkipped: (n: number) => `충돌 파일 ${n}개는 건너뛰었습니다.`,
     committingLock: '일괄 작업(커밋 등)이 끝난 뒤에 체크할 수 있습니다.',
     summaryFailed: (message: string) => `상태를 읽지 못했습니다: ${message}`,
     writeFailed: (repo: string) => `${repo}: 스테이징 상태를 변경하지 못했습니다.`,
@@ -988,6 +996,12 @@ export const ko = {
       conflict: '충돌이 있어 커밋되지 않습니다.',
       summaryFailed: '상태를 읽지 못해 커밋되지 않습니다.',
       unknown: '상태를 아직 몰라 커밋되지 않습니다.',
+      // amend: 커밋할 수는 있지만 마지막 커밋에 합칠 수 없는 저장소
+      unborn: '합칠 커밋이 없습니다.',
+      detached: '분리된 HEAD라서 합칠 수 없습니다.',
+      published: '마지막 커밋이 이미 푸시되어 합칠 수 없습니다.',
+      publishUnknown: '푸시 여부를 확인하지 못해 합칠 수 없습니다.',
+      amendReadFailed: '마지막 커밋을 읽지 못해 합칠 수 없습니다.',
     },
     skipLine: (repo: string, why: string) => `${repo}: ${why}`,
     // 커밋되지 않을 저장소가 여럿일 때의 접힌 한 줄 (W19 — 펼치거나 툴팁으로 저장소별 사유)
@@ -1005,6 +1019,25 @@ export const ko = {
     commonMessageEmpty: '공통 메시지가 비어 있습니다.',
     commitOnly: '이 저장소만 커밋',
     commitOnlyAndPush: '이 저장소만 커밋 후 푸시…',
+    // 마지막 커밋에 합치기 (amend): 체크를 켰을 때의 단추·안내·대상 표시
+    amendCommit: '커밋 합치기',
+    amendAndPush: '합친 뒤 푸시…',
+    amending: '합치는 중…',
+    amendOnly: '이 저장소만 합치기',
+    amendOnlyAndPush: '이 저장소만 합친 뒤 푸시…',
+    amendMessageHint: (shortcut: string | null) =>
+      shortcut ? `기존 메시지 유지 (${shortcut})` : '기존 메시지 유지',
+    amendReading: '합칠 커밋을 확인하는 중입니다.',
+    amendFailed: '합칠 커밋을 확인하지 못했습니다. 새로고침하면 다시 확인합니다.',
+    noAmendTargets: '합칠 수 있는 저장소가 없습니다.',
+    amendReplaced: (n: number) => `메시지 ${n}개 변경`,
+    amendKeepLine: (repo: string, commit: string) => `${repo}: ${commit} (기존 메시지 유지)`,
+    amendReplaceLine: (repo: string, commit: string, line: string) =>
+      `${repo}: ${commit} → ${line}`,
+    amendKeepMessage: (line: string) => `기존 메시지 유지: ${line}`,
+    amendMessagesTip: '눌러서 합칠 커밋을 보고 저장소마다 메시지를 바꾸거나 한 저장소만 합칩니다.',
+    amendMessagesHint: '비워 두면 기존 메시지를 유지합니다.',
+    amendMessagesCommonHint: '비워 두면 기존 메시지를 공통 메시지로 바꿉니다.',
     // 저장소 탭 Commit 도구 창의 탭 (W23): 변경 목록 | Stash
     tabs: {
       changes: '변경',
@@ -2129,6 +2162,7 @@ export const ko = {
         stashPush: '일괄 스태시 저장',
         stashPop: '일괄 스태시 꺼내기',
         commit: '일괄 커밋',
+        amend: '일괄 커밋 합치기',
         runCommand: '일괄 명령 실행',
       },
     },
@@ -2585,7 +2619,7 @@ export const ko = {
     header: {
       summary: {
         hideRemotes: '원격 숨김',
-        sortDate: '날짜순',
+        sortTopo: '토폴로지 순',
         firstParent: '첫 부모만',
         noMerges: '병합 커밋 제외',
       },

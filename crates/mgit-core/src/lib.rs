@@ -26,6 +26,7 @@ mod credentials;
 mod error;
 mod events;
 mod folder;
+mod folder_amend;
 mod folder_auto_fetch;
 mod folder_batch;
 mod folder_command;
@@ -100,6 +101,7 @@ pub use credentials::{
 pub use error::CoreError;
 pub use events::{CoreEvent, EventSink, SessionId};
 pub use folder::{FolderOpened, FolderRepo, FolderSession, SCAN_DEPTH};
+pub use folder_amend::{AmendBlock, AmendPreview, AmendTarget};
 pub use folder_auto_fetch::AutoFetchedRepo;
 pub use folder_batch::{
     BatchOp, BatchPullMode, BatchResult, FolderSettings, NewUpstream, PushRemote, RefMove,

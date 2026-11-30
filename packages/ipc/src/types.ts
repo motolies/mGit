@@ -3,6 +3,9 @@
 
 export type {
   AdvancedSearchDto as AdvancedSearch,
+  AmendBlock,
+  AmendPreview_Serialize as AmendPreview,
+  AmendTarget,
   AppEvent,
   AuthorCandidateDto as AuthorCandidate,
   AuthorListDto as AuthorList,

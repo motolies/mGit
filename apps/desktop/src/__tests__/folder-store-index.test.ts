@@ -5,8 +5,8 @@ import {
   type IpcClient,
   type RepoChanges,
 } from '@mgit/ipc';
-import { describe, expect, it, vi } from 'vitest';
-import { createFolderStore } from '../store/folder-store';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createFolderStore, type IndexWriteTarget } from '../store/folder-store';
 
 const A = '/f/a';
 const B = '/f/b';
@@ -164,5 +164,274 @@ describe('일괄 커밋 뒤 다시 읽기 (W14)', () => {
     expect(client.folderChanges).toHaveBeenCalledWith(9, [A]);
     expect(store.getState().batchRunning).toBe(false);
     expect(store.getState().taskHistory[0]).toMatchObject({ kind: 'commit', result });
+  });
+});
+
+describe('여러 저장소 stage·unstage (루트 체크, writeIndexMany)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** 저장소 n 개의 경로 */
+  const paths = (n: number) => Array.from({ length: n }, (_, i) => `/f/r${i}`);
+  /** 그 저장소들을 전부 stage 하는 대상 */
+  const stageAll = (repos: readonly string[]): IndexWriteTarget[] =>
+    repos.map((repo) => ({ repo, op: 'stage', target: { kind: 'all' } }));
+
+  /** 저장소 목록을 정한 폴더 스토어와 호출 기록 (읽은 저장소 묶음을 `reads` 에 쌓는다) */
+  async function many(repos: readonly string[], overrides: Partial<IpcClient> = {}) {
+    const reads: string[][] = [];
+    const client: IpcClient = {
+      ...createNullClient(),
+      folderSummaries: vi.fn(async (_s, asked?: readonly string[]) => {
+        reads.push([...(asked ?? [])]);
+        return [];
+      }),
+      folderBranches: vi.fn(async () => ({ repos: [], branches: [] })),
+      folderChanges: vi.fn(async () => []),
+      folderStage: vi.fn(async () => DONE),
+      folderUnstage: vi.fn(async () => DONE),
+      ...overrides,
+    };
+    const store = createFolderStore(
+      {
+        session: 9,
+        path: '/f',
+        repos: repos.map((path) => ({ path, kind: 'standalone' as const })),
+      },
+      client,
+    );
+    await store.getState().loadChanges();
+    await store.getState().refresh();
+    reads.length = 0;
+    return { client, store, reads };
+  }
+
+  it('시작할 때 대상을 모두 "처리 중"에 올리고 동시에 네 저장소까지 부르며, 다 끝난 뒤 한 번만 다시 읽고 함께 푼다. 결과는 넘긴 차례다', async () => {
+    const repos = paths(6);
+    const gates = new Map(repos.map((r) => [r, deferred<IndexWriteResult>()]));
+    let running = 0;
+    let peak = 0;
+    const { client, store, reads } = await many(repos, {
+      folderStage: vi.fn(async (_s: number, repo: string) => {
+        running += 1;
+        peak = Math.max(peak, running);
+        const result = await (gates.get(repo)?.promise ?? DONE);
+        running -= 1;
+        return result;
+      }),
+    });
+    const pending = store.getState().writeIndexMany(stageAll(repos));
+    expect(Object.keys(store.getState().indexWrites)).toEqual(repos);
+    expect(client.folderStage).toHaveBeenCalledTimes(4);
+    // 늦게 시작한 것이 먼저 끝나도 결과 차례는 그대로다
+    for (const repo of [...repos].reverse()) {
+      gates.get(repo)?.resolve({ ran: true, skipped: [{ path: repo, reason: 'unmerged' }] });
+      await flush();
+    }
+    const reports = await pending;
+    expect(peak).toBe(4);
+    expect(reports?.map((r) => r.repo)).toEqual(repos);
+    expect(
+      reports?.map((r) => (r.outcome.kind === 'done' ? r.outcome.result.skipped[0]?.path : null)),
+    ).toEqual(repos);
+    expect(reads).toEqual([repos]);
+    expect(client.folderChanges).toHaveBeenLastCalledWith(9, repos);
+    expect(store.getState().indexWrites).toEqual({});
+  });
+
+  it('대상 하나라도 처리 중이거나 일괄 작업 중이거나 닫힌 스토어면 아무것도 시작하지 않는다', async () => {
+    const [a, b] = paths(2) as [string, string];
+    const gate = deferred<IndexWriteResult>();
+    const { client, store } = await many([a, b], { folderUnstage: vi.fn(() => gate.promise) });
+    const single = store.getState().writeIndex(a, 'unstage', { kind: 'all' });
+    expect(await store.getState().writeIndexMany(stageAll([b, a]))).toBeNull();
+    // 이미 도는 저장소의 기록은 그대로이고 나머지도 올리지 않았다
+    expect(store.getState().indexWrites).toEqual({
+      [a]: { op: 'unstage', target: { kind: 'all' } },
+    });
+    gate.resolve(DONE);
+    await single;
+
+    store.setState({ batchRunning: true });
+    expect(await store.getState().writeIndexMany(stageAll([a, b]))).toBeNull();
+    store.setState({ batchRunning: false });
+    store.getState().dispose();
+    expect(await store.getState().writeIndexMany(stageAll([a, b]))).toBeNull();
+    expect(client.folderStage).not.toHaveBeenCalled();
+    expect(store.getState().indexWrites).toEqual({});
+  });
+
+  it('하나가 실패해도(약속을 돌려주기 전에 던져도) 나머지를 이어 가고 실패한 것까지 한 번 다시 읽는다. 처리 중이 남지 않는다', async () => {
+    const repos = paths(6);
+    const { client, store, reads } = await many(repos, {
+      folderStage: vi.fn((_s: number, repo: string) => {
+        if (repo === repos[0]) {
+          throw new Error('동기 실패');
+        }
+        return repo === repos[2] ? Promise.reject(new Error('거부')) : Promise.resolve(DONE);
+      }),
+    });
+    const reports = await store.getState().writeIndexMany(stageAll(repos));
+    expect(client.folderStage).toHaveBeenCalledTimes(6);
+    expect(reports?.map((r) => r.outcome.kind)).toEqual([
+      'failed',
+      'done',
+      'failed',
+      'done',
+      'done',
+      'done',
+    ]);
+    expect(reads).toEqual([repos]);
+    expect(store.getState().indexWrites).toEqual({});
+  });
+
+  it('다시 읽기에서 예외가 나도 처리 중이 남지 않는다', async () => {
+    const repos = paths(2);
+    const { store } = await many(repos);
+    const off = store.subscribe((s, prev) => {
+      if (s.refreshedAt !== prev.refreshedAt) {
+        throw new Error('구독자 오류');
+      }
+    });
+    await new Promise((r) => setTimeout(r, 2));
+    const reports = await store.getState().writeIndexMany(stageAll(repos));
+    off();
+    expect(reports?.every((r) => r.outcome.kind === 'failed')).toBe(true);
+    expect(store.getState().indexWrites).toEqual({});
+  });
+
+  it('도는 동안 시작한 다른 저장소의 기록을 지우지 않고, 그 저장소가 먼저 끝나도 대상의 기록은 남는다', async () => {
+    const [a, b, c] = paths(3) as [string, string, string];
+    const stage = deferred<IndexWriteResult>();
+    const other = deferred<IndexWriteResult>();
+    const first = deferred<IndexWriteResult>();
+    const unstageGates = [first, other];
+    const { store } = await many([a, b, c], {
+      folderStage: vi.fn(() => stage.promise),
+      folderUnstage: vi.fn(() => (unstageGates.shift() ?? other).promise),
+    });
+    const pending = store.getState().writeIndexMany(stageAll([a, b]));
+    const quick = store.getState().writeIndex(c, 'unstage', { kind: 'all' });
+    expect(Object.keys(store.getState().indexWrites)).toEqual([a, b, c]);
+    first.resolve(DONE);
+    await quick;
+    expect(Object.keys(store.getState().indexWrites)).toEqual([a, b]);
+    const slow = store.getState().writeIndex(c, 'unstage', { kind: 'all' });
+    stage.resolve(DONE);
+    await pending;
+    expect(Object.keys(store.getState().indexWrites)).toEqual([c]);
+    other.resolve(DONE);
+    await slow;
+    expect(store.getState().indexWrites).toEqual({});
+  });
+
+  it('도는 동안 스토어를 닫으면 아직 시작하지 않은 저장소는 부르지 않는다', async () => {
+    const repos = paths(6);
+    const gate = deferred<IndexWriteResult>();
+    const { client, store } = await many(repos, { folderStage: vi.fn(() => gate.promise) });
+    const pending = store.getState().writeIndexMany(stageAll(repos));
+    store.getState().dispose();
+    gate.resolve(DONE);
+    expect((await pending)?.map((r) => r.outcome.kind)).toEqual([
+      'done',
+      'done',
+      'done',
+      'done',
+      'busy',
+      'busy',
+    ]);
+    expect(client.folderStage).toHaveBeenCalledTimes(4);
+    expect(store.getState().indexWrites).toEqual({});
+  });
+
+  it('저장소 20개가 500ms 간격으로 끝나며 저마다 folderChanged 를 보내도 다시 읽기는 끝에 한 번이다 (디바운스마다 읽지 않는다)', async () => {
+    vi.useFakeTimers();
+    const repos = paths(20);
+    const { store, reads } = await many(repos, {
+      folderStage: vi.fn(async (_s: number, repo: string) => {
+        const i = repos.indexOf(repo);
+        await new Promise((r) => setTimeout(r, i < 4 ? 500 * (i + 1) : 2000));
+        store.getState().applyEvent({ type: 'folderChanged', session: 9, refs: false, repo });
+        return DONE;
+      }),
+    });
+    const pending = store.getState().writeIndexMany(stageAll(repos));
+    await vi.advanceTimersByTimeAsync(9_900);
+    expect(reads).toEqual([]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await pending;
+    expect(reads).toEqual([repos]);
+  });
+
+  it('미루는 것은 도는 저장소뿐이다: 다른 저장소의 변경은 디바운스 뒤 바로 읽고, 도는 저장소에 온 다른 변경(ref 포함)은 끝의 다시 읽기가 읽는다', async () => {
+    vi.useFakeTimers();
+    const [a, b, c] = paths(3) as [string, string, string];
+    const gate = deferred<IndexWriteResult>();
+    const { client, store, reads } = await many([a, b, c], {
+      folderStage: vi.fn(() => gate.promise),
+    });
+    vi.mocked(client.folderBranches).mockClear();
+    const pending = store.getState().writeIndexMany(stageAll([a, b]));
+    store.getState().applyEvent({ type: 'folderChanged', session: 9, refs: true, repo: a });
+    store.getState().applyEvent({ type: 'folderChanged', session: 9, refs: true, repo: c });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(reads).toEqual([[c]]);
+    expect(client.folderBranches).toHaveBeenLastCalledWith(9, [c]);
+    gate.resolve(DONE);
+    await pending;
+    expect(reads).toEqual([[c], [a, b]]);
+    expect(client.folderBranches).toHaveBeenLastCalledWith(9, [a, b]);
+    // 남은 예약이 없다
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(reads).toHaveLength(2);
+  });
+
+  it('쓰기가 하나도 돌지 않아 끝에 다시 읽지 않아도, 그동안 미룬 변경 알림은 잃지 않고 디바운스 뒤 읽는다', async () => {
+    vi.useFakeTimers();
+    const [a, b] = paths(2) as [string, string];
+    const gate = deferred<IndexWriteResult>();
+    const { client, store, reads } = await many([a, b], { folderStage: vi.fn(() => gate.promise) });
+    vi.mocked(client.folderBranches).mockClear();
+    const pending = store.getState().writeIndexMany(stageAll([a, b]));
+    store.getState().applyEvent({ type: 'folderChanged', session: 9, refs: true, repo: a });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reads).toEqual([]);
+    gate.reject(new Error('실패'));
+    expect((await pending)?.every((r) => r.outcome.kind === 'failed')).toBe(true);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(reads).toEqual([[a]]);
+    expect(client.folderBranches).toHaveBeenLastCalledWith(9, [a]);
+  });
+
+  it('끝의 다시 읽기가 디바운스보다 오래 걸리는 동안 온 알림도 잃지 않는다', async () => {
+    vi.useFakeTimers();
+    const [a, b] = paths(2) as [string, string];
+    const { client, store, reads } = await many([a, b]);
+    const slow = deferred<[]>();
+    vi.mocked(client.folderChanges).mockImplementationOnce(() => slow.promise);
+    const pending = store.getState().writeIndexMany(stageAll([a, b]));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toEqual([[a, b]]);
+    store.getState().applyEvent({ type: 'folderChanged', session: 9, refs: false, repo: b });
+    await vi.advanceTimersByTimeAsync(1_000);
+    slow.resolve([]);
+    await pending;
+    await vi.advanceTimersByTimeAsync(400);
+    expect(reads).toEqual([[a, b], [b]]);
+  });
+
+  it('어느 저장소인지 모르는 알림은 미루지 않고 전부 읽는다', async () => {
+    vi.useFakeTimers();
+    const [a, b] = paths(2) as [string, string];
+    const gate = deferred<IndexWriteResult>();
+    const { store, reads } = await many([a, b], { folderStage: vi.fn(() => gate.promise) });
+    const pending = store.getState().writeIndexMany(stageAll([a, b]));
+    store.getState().applyEvent({ type: 'folderChanged', session: 9, refs: false, repo: null });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(reads).toEqual([[]]);
+    gate.resolve(DONE);
+    await pending;
+    expect(reads).toEqual([[], [a, b]]);
   });
 });

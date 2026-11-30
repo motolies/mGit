@@ -1026,11 +1026,13 @@ export function mockIndexCommand(
 
 /**
  * 폴더 일괄 commit 이 저장소마다 돌린 명령 (코어 `folder_commit`): `stageAll` 이면 진행 중 작업으로 건너뛰지 않은 저장소에
- * `add -A`, 커밋한 저장소에 `commit -q -F -`. 결과의 경로순
+ * `add -A`, 커밋한 저장소에 `commit -q -F -`. 합칠 때(`amend`)는 `commit -q --amend` 이고 메시지가 없는 저장소(`hasMessage`
+ * 가 거짓)는 `--no-edit` 다. 결과의 경로순
  */
 export function mockCommitCommands(
   result: BatchResult,
   stageAll: boolean,
+  amend?: { hasMessage: (path: string) => boolean },
 ): { cwd: string; command: MockCommand }[] {
   return result.results.flatMap((r) => {
     const out: { cwd: string; command: MockCommand }[] = [];
@@ -1038,10 +1040,13 @@ export function mockCommitCommands(
       out.push({ cwd: r.path, command: ran(['add', '-A'], elapsedOf(`${r.path}:add`, 10, 40)) });
     }
     if (r.ok && !r.skipped) {
-      out.push({
-        cwd: r.path,
-        command: ran(['commit', '-q', '-F', '-'], elapsedOf(`${r.path}:commit`, 60, 240)),
-      });
+      const args = [
+        'commit',
+        '-q',
+        ...(amend ? ['--amend'] : []),
+        ...(amend && !amend.hasMessage(r.path) ? ['--no-edit'] : ['-F', '-']),
+      ];
+      out.push({ cwd: r.path, command: ran(args, elapsedOf(`${r.path}:commit`, 60, 240)) });
     }
     return out;
   });

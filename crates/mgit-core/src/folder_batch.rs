@@ -25,6 +25,7 @@ use crate::core::{Core, CoreInner};
 use crate::error::CoreError;
 use crate::events::{CoreEvent, EventSink, SessionId};
 use crate::folder::{FolderSession, canonical_paths, remote_names, repo_name};
+use crate::folder_amend::{self, AmendPlan, AmendTarget};
 use crate::messages;
 use crate::refname::check_ref_name;
 
@@ -357,6 +358,27 @@ fn no_commit_message() -> CoreError {
     CoreError::Invalid(pick("커밋 메시지를 입력하세요.", "Enter a commit message").into())
 }
 
+/// 일괄 커밋이 저장소 하나에 돌리는 명령. 메시지가 있으면 stdin(`-F -`)으로 넘긴다. amend 에서 메시지가 없으면 기존 메시지를
+/// 유지한다(`--no-edit`) — 두 길 모두 편집기를 띄우지 않는다. 서명·hook 은 git 설정대로다
+fn commit_request(work_tree: &Path, message: Option<&str>, amend: bool) -> GitRequest {
+    let mut args = vec!["commit", "-q"];
+    if amend {
+        args.push("--amend");
+    }
+    match message {
+        Some(message) => {
+            args.extend(["-F", "-"]);
+            GitRequest::new(work_tree, args)
+                .with_env(EnvProfile::Write)
+                .with_stdin(message.as_bytes().to_vec())
+        }
+        None => {
+            args.push("--no-edit");
+            GitRequest::new(work_tree, args).with_env(EnvProfile::Write)
+        }
+    }
+}
+
 /// 저장소별 메시지를 정규화한 경로 → 메시지로 모은다. 비었거나 공백뿐인 메시지는 빼서 공통 메시지를 쓰게 한다
 fn own_commit_messages(per_repo: &[RepoCommitMessage]) -> HashMap<PathBuf, &str> {
     per_repo
@@ -406,6 +428,51 @@ pub(crate) mod reason {
     /// 진행 중인 작업(merge·rebase 등)이나 해결하지 않은 충돌이 있다
     pub(crate) fn in_progress() -> &'static str {
         pick("진행 중인 작업이 있습니다", "Operation in progress")
+    }
+
+    /// 사용자가 확인한 뒤 branch 나 커밋이 바뀌었다 (일괄 병합·리베이스·amend)
+    pub(crate) fn changed_since_preview() -> &'static str {
+        pick(
+            "확인 이후 브랜치 또는 커밋이 변경되었습니다. 다시 확인하세요.",
+            "Branch or commit changed after confirmation. Preview again.",
+        )
+    }
+
+    /// amend 대상으로 확인하지 않은 저장소다 (새 커밋도 만들지 않는다)
+    pub(super) fn amend_not_confirmed() -> &'static str {
+        pick(
+            "합칠 커밋을 확인하지 않은 저장소입니다",
+            "The commit to amend was not confirmed",
+        )
+    }
+
+    /// amend 할 커밋이 없다
+    pub(crate) fn amend_unborn() -> &'static str {
+        pick("합칠 커밋이 없습니다", "No commit to amend")
+    }
+
+    /// 분리된 HEAD 라 백업에 쓸 branch 이름이 없다 (amend)
+    pub(crate) fn amend_detached() -> &'static str {
+        pick(
+            "분리된 HEAD 상태에서는 커밋을 합칠 수 없습니다",
+            "Cannot amend on a detached HEAD",
+        )
+    }
+
+    /// 원격 브랜치에 포함된 커밋이다 (amend)
+    pub(crate) fn amend_published() -> &'static str {
+        pick(
+            "원격 브랜치에 포함된 커밋은 합칠 수 없습니다",
+            "Cannot amend a commit contained in a remote branch",
+        )
+    }
+
+    /// 원격 게시 여부를 확인하지 못했다 (amend)
+    pub(crate) fn amend_publish_unknown() -> &'static str {
+        pick(
+            "원격 게시 여부를 확인하지 못해 커밋을 합치지 않았습니다",
+            "Not amended because the remote publication status could not be checked",
+        )
     }
 
     /// 커밋하지 않은 변경이 있다
@@ -1627,8 +1694,36 @@ impl Core {
         per_repo: &[RepoCommitMessage],
         stage_all: bool,
     ) -> Result<BatchResult, CoreError> {
+        self.folder_commit_with(session, repos, message, per_repo, stage_all, None)
+            .await
+    }
+
+    /// `folder_commit_each` 에 amend 를 더한 것. `amend` 가 없으면 완전히 같다. 있으면 새 커밋을 만들지 않는다:
+    /// - 목록의 저장소만, 그 branch 의 HEAD 가 적힌 커밋일 때만 마지막 커밋에 합친다 (재확인·게시 확인·백업은
+    ///   `folder_amend::prepare`). 목록에 없는 대상은 건너뛴다. `repos` 가 비면 "전부"가 아니라 목록의 저장소다
+    /// - 메시지는 저장소별 → 공통 → 기존 유지 순서다. 비었거나 공백뿐이어도 거부하지 않는다
+    /// - 이미 stage 된 것만 합친다. `stage_all` 은 함께 쓸 수 없다 (건너뛸 저장소의 index 를 바꾸지 않게)
+    pub async fn folder_commit_with(
+        &self,
+        session: SessionId,
+        repos: &[PathBuf],
+        message: &str,
+        per_repo: &[RepoCommitMessage],
+        stage_all: bool,
+        amend: Option<&[AmendTarget]>,
+    ) -> Result<BatchResult, CoreError> {
+        let plan = amend.map(AmendPlan::new).transpose()?;
+        if plan.is_some() && stage_all {
+            return Err(CoreError::Invalid(
+                pick(
+                    "커밋을 합칠 때는 모두 스테이징을 함께 쓸 수 없습니다",
+                    "Stage all cannot be combined with amend",
+                )
+                .into(),
+            ));
+        }
         let own = own_commit_messages(per_repo);
-        if message.trim().is_empty() && own.is_empty() {
+        if plan.is_none() && message.trim().is_empty() && own.is_empty() {
             return Err(no_commit_message());
         }
         let inner = self.inner_arc();
@@ -1637,20 +1732,31 @@ impl Core {
         let targets: Vec<FoundRepo> = folder
             .repos()
             .into_iter()
-            .filter(|r| wanted.is_empty() || wanted.iter().any(|p| p == &r.path))
+            .filter(|r| match &plan {
+                Some(plan) if wanted.is_empty() => plan.get(&r.path).is_some(),
+                _ => wanted.is_empty() || wanted.iter().any(|p| p == &r.path),
+            })
             .collect();
-        // 저장소에 쓸 메시지: 자기 메시지가 있으면 그것, 없으면 공통 메시지
-        let message_of = |path: &Path| own.get(path).copied().unwrap_or(message);
-        if targets
-            .iter()
-            .any(|r| message_of(&r.path).trim().is_empty())
-        {
+        // 저장소에 쓸 메시지: 자기 메시지가 있으면 그것, 없으면 공통 메시지. 둘 다 비었으면 없다 (amend 만 허용)
+        let message_of = |path: &Path| {
+            own.get(path)
+                .copied()
+                .or_else(|| (!message.trim().is_empty()).then_some(message))
+        };
+        if plan.is_none() && targets.iter().any(|r| message_of(&r.path).is_none()) {
             return Err(no_commit_message());
         }
         let mut results = Vec::new();
         for found in targets {
             let commit_message = message_of(&found.path);
             let mut r = RepoResult::new(found.path.clone());
+            let amend_target = plan.as_ref().map(|plan| plan.get(&found.path));
+            if let Some(None) = amend_target {
+                r.skip(reason::amend_not_confirmed());
+                results.push(r);
+                continue;
+            }
+            let amend_target = amend_target.flatten();
             let d = match discover(inner.runner(), &found.path).await {
                 Ok(d) => d,
                 Err(e) => {
@@ -1709,9 +1815,13 @@ impl Core {
                 results.push(r);
                 continue;
             }
-            let req = GitRequest::new(&d.work_tree, ["commit", "-q", "-F", "-"])
-                .with_env(EnvProfile::Write)
-                .with_stdin(commit_message.as_bytes().to_vec());
+            if let Some(target) = amend_target
+                && !folder_amend::prepare(&inner, &d.work_tree, target, &mut r).await
+            {
+                results.push(r);
+                continue;
+            }
+            let req = commit_request(&d.work_tree, commit_message, amend_target.is_some());
             match inner.runner().run(req).await {
                 Ok(out) if out.exit.success() => {
                     r.ok = true;
@@ -1723,10 +1833,12 @@ impl Core {
             results.push(r);
         }
         notify_changed(&folder, &results);
-        Ok(BatchResult::tally(
-            pick("일괄 커밋", "Batch commit").into(),
-            results,
-        ))
+        let label = if plan.is_some() {
+            pick("일괄 커밋 합치기", "Batch amend")
+        } else {
+            pick("일괄 커밋", "Batch commit")
+        };
+        Ok(BatchResult::tally(label.into(), results))
     }
 }
 

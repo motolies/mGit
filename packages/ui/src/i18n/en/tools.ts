@@ -334,7 +334,7 @@ export const enTools: Pick<
     header: {
       summary: {
         hideRemotes: 'Remotes hidden',
-        sortDate: 'By date',
+        sortTopo: 'Topological',
         firstParent: 'First parent',
         noMerges: 'No merges',
       },

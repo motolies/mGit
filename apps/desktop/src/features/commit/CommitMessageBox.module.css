@@ -126,6 +126,30 @@
   --icon-size: 14px;
 }
 
+/* 마지막 커밋에 합치기 (amend): 한 줄. 폭이 모자라면 글자가 말줄임으로 줄어든다 (전체는 툴팁) */
+.amend {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-2);
+  align-self: flex-start;
+  box-sizing: border-box;
+  max-width: 100%;
+  color: var(--fg);
+}
+
+.amendCheck {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.amendLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 단추 한 줄: 폭이 모자라면 글자가 말줄임으로 줄어든다 (전체 이름은 툴팁) */
 .actions {
   display: flex;

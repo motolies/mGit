@@ -975,6 +975,7 @@ export const enRepository: Pick<
         stashPush: 'Batch stash',
         stashPop: 'Batch stash pop',
         commit: 'Batch commit',
+        amend: 'Batch amend',
         runCommand: 'Batch command',
       },
     },

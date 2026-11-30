@@ -54,6 +54,13 @@
   overflow: auto;
 }
 
+/* 트리 보기는 이름을 자르지 않고 옆으로 스크롤한다. 한 칸짜리 그리드라 세 영역이 가장 긴 행의 폭(짧으면 칸 폭)을 함께
+   받는다 — 짧은 영역의 선택·hover 배경도 스크롤한 끝까지 이어진다 */
+.lists[data-view="tree"] {
+  display: grid;
+  align-content: start;
+}
+
 .section {
   border-bottom: 1px solid var(--border);
 }
@@ -70,6 +77,12 @@
   top: 0;
   background: var(--bg-group);
   z-index: 1;
+}
+
+/* 트리 보기의 영역 머리: 옆으로 스크롤해도 왼쪽에 붙는다. 폭은 보이는 폭을 넘지 않는다 (`max-width` 는 ChangesPanel.tsx 가
+   적는다 — 단추 줄바꿈도 그 폭에서 일어난다) */
+.lists[data-view="tree"] .header {
+  left: 0;
 }
 
 .title {

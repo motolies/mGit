@@ -1,8 +1,10 @@
 import type { FileState, RepoChanges, RepoSummary, StatusEntry } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { describe, expect, it } from 'vitest';
+import { siblingPositions } from '../components/tree-keys';
 import {
   buildCommitRepos,
+  type CommitRootRow,
   type CommitRow,
   combineChecks,
   commitTreeRows,
@@ -11,7 +13,9 @@ import {
   fileMark,
   fileTarget,
   opensStaged,
+  ROOT_ROW_ID,
   repoRowId,
+  rootToggle,
   rowToggle,
 } from '../features/commit/commit-tree-model';
 
@@ -292,5 +296,170 @@ describe('줄 → stage·unstage 대상', () => {
     expect(opensStaged(st('a', 'modified', 'modified'))).toBe(false);
     expect(opensStaged(st('a', 'unmodified', 'modified'))).toBe(false);
     expect(opensStaged(st('a', 'untracked', 'untracked'))).toBe(false);
+  });
+});
+
+describe('루트 줄 (모든 저장소)', () => {
+  const API = `${ROOT}/api`;
+  const HOT = `${ROOT}/hot`;
+  const LOST = `${ROOT}/lost`;
+  const FAIL = `${ROOT}/fail`;
+  const STAGED = [st('s.ts', 'modified', 'unmodified')];
+  const UNSTAGED = [st('u.ts', 'unmodified', 'modified')];
+  const MIXED = [st('m.ts', 'modified', 'modified')];
+
+  /** 저장소별 변경 → 루트를 둔 줄 (요약은 `extra` 로 덮어쓴다. null 이면 요약이 없다) */
+  function rooted(
+    list: readonly [string, StatusEntry[]][],
+    extra: Record<string, Partial<RepoSummary> | null> = {},
+    collapsed: string[] = [],
+  ): CommitRow[] {
+    const repos = buildCommitRepos(
+      list.map(([path, entries]) => changes(path, entries)),
+      list.flatMap(([path]) => {
+        const over = extra[path];
+        return over === null ? [] : [summary(path, over)];
+      }),
+    );
+    return commitTreeRows(repos, new Set(collapsed), true);
+  }
+  /** 맨 위 줄 (루트) */
+  function rootOf(rows: readonly CommitRow[]): CommitRootRow {
+    const [first] = rows;
+    if (first?.kind !== 'root') {
+      throw new Error('루트 줄이 없다');
+    }
+    return first;
+  }
+
+  it('맨 위에 루트를 두고 저장소·폴더·파일을 한 단계씩 내린다. 저장소 수·파일 수는 변경이 있는 저장소 전부다', () => {
+    const rows = rooted([
+      [CAT, CAT_ENTRIES],
+      [WEB, WEB_ENTRIES],
+    ]);
+    const root = rootOf(rows);
+    expect([root.name, root.depth, root.parentId, root.repos, root.files]).toEqual([
+      S.commitTool.root,
+      0,
+      null,
+      2,
+      CAT_ENTRIES.length + WEB_ENTRIES.length,
+    ]);
+    // 루트를 뺀 나머지는 루트 없는 트리와 같고 깊이만 하나 깊다
+    const plain = rowsOf();
+    expect(rows.slice(1).map((r) => [r.id, r.depth - 1])).toEqual(
+      plain.map((r) => [r.id, r.depth]),
+    );
+    expect(rows.filter((r) => r.kind === 'repo').map((r) => r.parentId)).toEqual([
+      ROOT_ROW_ID,
+      ROOT_ROW_ID,
+    ]);
+    // 형제 수: 루트는 혼자, 저장소 둘은 서로 형제다
+    const positions = siblingPositions(rows.map((r) => r.parentId));
+    expect(positions[0]).toEqual({ setSize: 1, posInSet: 1 });
+    expect(rows.flatMap((r, i) => (r.kind === 'repo' ? [positions[i]] : []))).toEqual([
+      { setSize: 2, posInSet: 1 },
+      { setSize: 2, posInSet: 2 },
+    ]);
+  });
+
+  it('켜지 않았거나 저장소가 없으면 루트가 없고 깊이도 그대로다', () => {
+    expect(rowsOf().some((r) => r.kind === 'root')).toBe(false);
+    expect(rowsOf()[0]?.depth).toBe(0);
+    expect(commitTreeRows([], new Set(), true)).toEqual([]);
+  });
+
+  it('접으면 루트만 남고, 모두 접기는 루트를 접지 않는다', () => {
+    const list: [string, StatusEntry[]][] = [
+      [CAT, CAT_ENTRIES],
+      [WEB, WEB_ENTRIES],
+    ];
+    const folded = rooted(list, {}, [ROOT_ROW_ID]);
+    expect(folded.map((r) => [r.kind, r.expanded])).toEqual([['root', false]]);
+    const repos = buildCommitRepos(
+      list.map(([path, entries]) => changes(path, entries)),
+      list.map(([path]) => summary(path)),
+    );
+    const ids = expandableRowIds(repos);
+    expect(ids).not.toContain(ROOT_ROW_ID);
+    expect(commitTreeRows(repos, new Set(ids), true).map((r) => r.kind)).toEqual([
+      'root',
+      'repo',
+      'repo',
+    ]);
+  });
+
+  it('세 상태: 대상이 모두 체크면 체크, 모두 빔이면 빔, 섞이면 중간. 파일이 중간인 저장소도 중간이다', () => {
+    const check = (a: StatusEntry[], b: StatusEntry[]) =>
+      rootOf(
+        rooted([
+          [API, a],
+          [WEB, b],
+        ]),
+      ).check;
+    expect(check(STAGED, STAGED)).toBe('checked');
+    expect(check(UNSTAGED, UNSTAGED)).toBe('unchecked');
+    expect(check(STAGED, UNSTAGED)).toBe('mixed');
+    expect(check(STAGED, MIXED)).toBe('mixed');
+  });
+
+  it('진행 중·충돌·요약 실패·요약 모름 저장소는 세 상태와 대상에서 뺀다 (그 때문에 "중간"으로 남지 않는다)', () => {
+    const list: [string, StatusEntry[]][] = [
+      [API, STAGED],
+      [CAT, UNSTAGED],
+      [FAIL, UNSTAGED],
+      [HOT, [...UNSTAGED, CAT_ENTRIES[0] as StatusEntry]],
+      [LOST, UNSTAGED],
+      [WEB, STAGED],
+    ];
+    const extra = { [CAT]: { op: 'rebase' as const }, [FAIL]: { error: 'boom' }, [LOST]: null };
+    const root = rootOf(rooted(list, extra));
+    expect(root.check).toBe('checked');
+    expect(root.targets.map((t) => t.path)).toEqual([API, WEB]);
+    expect([root.repos, root.excluded]).toEqual([6, 4]);
+    expect(rootToggle(root).map((t) => t.repo)).toEqual([API, WEB]);
+
+    // 커밋할 수 있는 저장소가 하나도 없으면 체크할 수 없다
+    const none = rootOf(
+      rooted(
+        [
+          [CAT, STAGED],
+          [FAIL, UNSTAGED],
+        ],
+        extra,
+      ),
+    );
+    expect([none.check, none.targets, rootToggle(none)]).toEqual([null, [], []]);
+  });
+
+  it('누르면: 빔·중간은 아직 다 stage 되지 않은 저장소 전부 stage, 체크는 전부 unstage. 이미 그 상태인 저장소는 부르지 않는다', () => {
+    const list: [string, StatusEntry[]][] = [
+      [API, STAGED],
+      [CAT, MIXED],
+      [WEB, UNSTAGED],
+    ];
+    const mixed = rootOf(rooted(list));
+    const all = { kind: 'all' as const };
+    expect(rootToggle(mixed)).toEqual([
+      { repo: CAT, op: 'stage', target: all },
+      { repo: WEB, op: 'stage', target: all },
+    ]);
+    // 명령(모두 unstage)으로 방향을 정해 부르면 그 방향으로
+    expect(rootToggle(mixed, 'unstage')).toEqual([
+      { repo: API, op: 'unstage', target: all },
+      { repo: CAT, op: 'unstage', target: all },
+    ]);
+    const checked = rootOf(
+      rooted([
+        [API, STAGED],
+        [WEB, STAGED],
+      ]),
+    );
+    expect(rootToggle(checked).map((t) => [t.repo, t.op])).toEqual([
+      [API, 'unstage'],
+      [WEB, 'unstage'],
+    ]);
+    // 저장소 하나짜리 호출로는 새지 않는다
+    expect(rowToggle(mixed)).toBeNull();
   });
 });

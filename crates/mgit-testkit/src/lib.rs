@@ -14,7 +14,7 @@ pub use scenarios::{Scenario, build};
 /// 그래프 로드에 쓰는 `git log` 인자. 코어의 `cmd::log` 와 같은 형식이어야 한다
 pub const GRAPH_LOG_ARGS: &[&str] = &[
     "log",
-    "--topo-order",
+    "--date-order",
     "--no-show-signature",
     "--no-color",
     "--encoding=UTF-8",

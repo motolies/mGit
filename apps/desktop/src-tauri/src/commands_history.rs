@@ -626,7 +626,7 @@ mod tests {
             "revs": {"kind": "all"},
             "hideRemotes": false,
             "pathScope": [],
-            "sort": "topo",
+            "sort": "date",
             "firstParent": false,
             "noMerges": false
         }))

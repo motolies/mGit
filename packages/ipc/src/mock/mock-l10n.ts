@@ -65,6 +65,24 @@ export const mockReason = {
       `갈라져 갱신하지 않음 (⇡${ahead} ⇣${behind})`,
       `Diverged, not updated (⇡${ahead} ⇣${behind})`,
     ),
+  /** amend: 확인한 뒤 branch 나 커밋이 바뀌었다 (코어 `reason::changed_since_preview`) */
+  changedSincePreview: () =>
+    pick(
+      '확인 이후 브랜치 또는 커밋이 변경되었습니다. 다시 확인하세요.',
+      'Branch or commit changed after confirmation. Preview again.',
+    ),
+  /** amend: 대상으로 확인하지 않은 저장소다 (코어 `reason::amend_not_confirmed`) */
+  amendNotConfirmed: () =>
+    pick('합칠 커밋을 확인하지 않은 저장소입니다', 'The commit to amend was not confirmed'),
+  /** amend: 분리된 HEAD (코어 `reason::amend_detached`) */
+  amendDetached: () =>
+    pick('분리된 HEAD 상태에서는 커밋을 합칠 수 없습니다', 'Cannot amend on a detached HEAD'),
+  /** amend: 원격 브랜치에 포함된 커밋 (코어 `reason::amend_published`) */
+  amendPublished: () =>
+    pick(
+      '원격 브랜치에 포함된 커밋은 합칠 수 없습니다',
+      'Cannot amend a commit contained in a remote branch',
+    ),
   /** 일괄 stash 저장: 저장할 변경이 없다 (코어 `folder_stash::why::no_changes`) */
   noStashChanges: () => pick('스태시할 변경이 없습니다', 'No changes to stash'),
   /** 일괄 stash 저장: 미추적 파일만 있는데 넣지 않기로 했다 (코어 `why::untracked_only`) */

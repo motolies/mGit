@@ -45,6 +45,11 @@ export interface FileListProps {
   onOpen(path: string): void;
   /** 현재 중앙에 열린 파일 */
   openPath?: string | null;
+  /**
+   * 키로 옮긴 행을 보이게 한다 (옆으로 스크롤하는 트리 보기). 주면 브라우저의 포커스 스크롤 대신 이것만 부른다 — 사용자가 옮긴
+   * 가로 위치를 지키기 위해서다. 없으면 브라우저에 맡긴다
+   */
+  onReveal?: (row: HTMLElement) => void;
 }
 
 /** 목록 안에서 키보드로 옮겨 다니는 항목: 파일 행과 디렉터리 접기 단추 (W27) */
@@ -52,7 +57,8 @@ const FILE_LIST_ITEMS = 'li[data-path], button:not([disabled])';
 
 /**
  * 변경 파일 목록 (CHG-01). 트리·플랫 보기, 다중 선택. 목록 하나가 Tab 정지 하나다 (W27 — 큰 목록의 공용 규칙): 파일 행과
- * 디렉터리 단추 사이를 ↑↓·Home·End·PageUp·PageDown 으로 옮기고(끝에서 멈춘다), 파일 행에서 Enter = 열기, Space = 고르기
+ * 디렉터리 단추 사이를 ↑↓·Home·End·PageUp·PageDown 으로 옮기고(끝에서 멈춘다), 파일 행에서 Enter = 열기, Space = 고르기.
+ * 트리 보기는 이름을 자르지 않는다 — 넘치는 만큼 바깥 스크롤 영역이 옆으로 스크롤한다
  */
 export function FileList({
   entries,
@@ -62,12 +68,19 @@ export function FileList({
   onSelect,
   onOpen,
   openPath,
+  onReveal,
 }: FileListProps) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const tree = useMemo(() => (view === 'tree' ? buildPathTree(entries) : []), [entries, view]);
   const roving = useRovingToolbar<HTMLUListElement>('vertical', {
     items: FILE_LIST_ITEMS,
     wrap: false,
+    focus: onReveal
+      ? (el) => {
+          el.focus({ preventScroll: true });
+          onReveal(el.closest<HTMLElement>('li') ?? el);
+        }
+      : undefined,
   });
 
   /** 파일 행 */
@@ -146,6 +159,7 @@ export function FileList({
     <ul
       ref={roving.ref}
       className={styles.list}
+      data-view={view === 'tree' ? 'tree' : undefined}
       onKeyDown={roving.onKeyDown}
       onFocus={roving.onFocus}
     >

@@ -322,6 +322,17 @@ describe('작업 진행 띠 (WS-10)', () => {
     expect(ws()?.commitReveal).toBeNull();
   });
 
+  it('루트 줄("모든 저장소")을 접어 둔 채 충돌 해결을 눌러도 루트가 펼쳐지고 그 저장소 줄을 고른다', async () => {
+    const { ws } = await mountFolder(1, 'commit');
+    act(() => ws()?.setCommitCollapsed(['root']));
+    expect(crow(S.commitTool.root).getAttribute('aria-expanded')).toBe('false');
+    expect(() => crow('billing-service')).toThrow();
+    await click(within(bandRow('billing-service')).getByRole('button', { name: S.opBand.resolve }));
+    expect(crow(S.commitTool.root).getAttribute('aria-expanded')).toBe('true');
+    expect(crow('billing-service').getAttribute('aria-selected')).toBe('true');
+    expect(ws()?.commitReveal).toBeNull();
+  });
+
   it('충돌 편집 초안이 있는 채 띠에서 Abort 하면 "밖에서 해결" 이 아니라 중단한 사유로 알린다 (W19)', async () => {
     // 세션 스토어의 알림은 앱이 시작할 때(`bootstrap`) 토스트로 이어진다 — 여기서 같은 길을 잇는다
     const before = notifyHub.setHandler((n) => useAppStore.getState().notice(n));

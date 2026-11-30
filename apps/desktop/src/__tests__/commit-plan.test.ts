@@ -1,7 +1,18 @@
-import type { BatchResult, FileState, RepoChanges, RepoSummary, StatusEntry } from '@mgit/ipc';
+import type {
+  AmendPreview,
+  BatchResult,
+  FileState,
+  RepoChanges,
+  RepoSummary,
+  StatusEntry,
+} from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { describe, expect, it } from 'vitest';
 import {
+  type AmendState,
+  amendPlaceholder,
+  amendPlan,
+  amendTargets,
   clearsMessage,
   commitBlocker,
   commitPlan,
@@ -11,6 +22,7 @@ import {
   planFor,
   repoCommitBlocker,
   repoMessagesFor,
+  skipReason,
   skipSummary,
   targetsSummary,
 } from '../features/commit/commit-plan';
@@ -23,6 +35,7 @@ import {
   pushRequest,
   pushTarget,
 } from '../features/folder/FolderBatchBar';
+import type { AmendEntry } from '../store/folder-store';
 
 /** 상태 항목 */
 function st(path: string, index: FileState, worktree: FileState, conflict = false): StatusEntry {
@@ -119,6 +132,19 @@ describe('커밋 대상 (W14 ① 의 규칙: stage 된 것이 있고 충돌·진
     }
   });
 
+  it('커밋할 수 있는지(skipReason)는 stage 된 것이 있는지와 무관하다 — 루트 체크가 같은 기준을 쓴다', () => {
+    const none = [st('t', 'unmodified', 'modified'), st('u', 'untracked', 'untracked')];
+    expect(skipReason(changes('hot', none), summary('hot'))).toBeNull();
+    expect(skipReason(changes('hot', none), undefined)).toBe('unknown');
+    expect(skipReason(changes('hot', none), summary('hot', { error: 'boom' }))).toBe(
+      'summaryFailed',
+    );
+    expect(skipReason(changes('hot', none), summary('hot', { op: 'merge' }))).toBe('inProgress');
+    expect(
+      skipReason(changes('hot', [...none, st('z', 'unmerged', 'unmerged', true)]), summary('hot')),
+    ).toBe('conflict');
+  });
+
   it('누를 수 없는 사유: 실행 중 → stage 처리 중 → 대상 없음 → 메시지 빔. 다 되면 null', () => {
     const plan = commitPlan(CHANGES, SUMMARIES);
     const none = commitPlan([], []);
@@ -212,6 +238,142 @@ describe('저장소별 메시지·이 저장소만 커밋', () => {
     expect(targetsSummary(commitPlan([], []), {})).toBeNull();
     expect(commonPlaceholder('feat: 공통\n\n본문')).toBe(t.commonMessage('feat: 공통'));
     expect(commonPlaceholder('  ')).toBe(t.commonMessageEmpty);
+  });
+});
+
+describe('마지막 커밋에 합치기 (amend)', () => {
+  const t = S.commitTool;
+  const staged = [st('a', 'added', 'unmodified'), st('b', 'modified', 'modified')];
+  const base = commitPlan(
+    ['auth', 'cat', 'web'].map((name) => changes(name, staged)),
+    [summary('auth'), summary('cat', { op: 'rebase' }), summary('web')],
+  );
+  /** 읽은 미리보기 한 줄 */
+  const ready = (name: string, extra: Partial<AmendPreview> = {}): AmendEntry => ({
+    state: 'ready',
+    preview: {
+      path: `/f/${name}`,
+      name,
+      branch: 'main',
+      head: `${name.charCodeAt(0).toString(16)}`.repeat(20),
+      subject: `${name} 제목`,
+      message: `${name} 제목\n\n본문`,
+      blocked: null,
+      detail: null,
+      ...extra,
+    },
+  });
+  const both = { '/f/auth': ready('auth'), '/f/web': ready('web') };
+
+  it('합칠 수 있으면 대상은 그대로이고, 실행에 넘길 값은 미리보기의 branch·HEAD 그대로다', () => {
+    const amend = amendPlan(base, both);
+    expect(amend.plan).toEqual(base);
+    expect([amend.state, amend.error]).toEqual(['ready', null]);
+    expect(amendTargets(amend.plan.repos, amend.commits)).toEqual([
+      { path: '/f/auth', branch: 'main', head: '61'.repeat(20) },
+      { path: '/f/web', branch: 'main', head: '77'.repeat(20) },
+    ]);
+    // "이 저장소만": 대상 하나의 것만
+    const one = planFor(amend.plan, '/f/web');
+    expect(amendTargets(one?.repos ?? [], amend.commits).map((x) => x.path)).toEqual(['/f/web']);
+  });
+
+  it('합칠 수 없는 저장소는 대상·파일 수에서 빠져 사유와 함께 커밋되지 않을 저장소로 간다 (원래 건너뛸 저장소는 그대로)', () => {
+    for (const [blocked, reason] of [
+      ['unborn', 'unborn'],
+      ['detached', 'detached'],
+      ['published', 'published'],
+      ['publishUnknown', 'publishUnknown'],
+      ['readFailed', 'amendReadFailed'],
+    ] as const) {
+      const { plan, state, commits } = amendPlan(base, {
+        ...both,
+        '/f/auth': ready('auth', { blocked }),
+      });
+      expect(plan.repos.map((r) => r.name)).toEqual(['web']);
+      expect(plan.files).toBe(2);
+      expect(plan.skipped.map((s) => [s.name, s.reason])).toEqual([
+        ['cat', 'inProgress'],
+        ['auth', reason],
+      ]);
+      expect(state).toBe('ready');
+      expect([...commits.keys()]).toEqual(['/f/web']);
+      expect(t.skip[reason]).toBeTruthy();
+      expect(
+        repoCommitBlocker(
+          plan,
+          '/f/auth',
+          '',
+          { running: false, pending: false, amend: state },
+          {},
+        ),
+      ).toBe(t.skip[reason]);
+    }
+    // 막히지 않았는데 branch·HEAD 가 없으면 확인하지 못한 것이다
+    for (const missing of [{ branch: null }, { head: null }]) {
+      const { plan } = amendPlan(base, { ...both, '/f/web': ready('web', missing) });
+      expect(plan.skipped.at(-1)).toMatchObject({ name: 'web', reason: 'amendReadFailed' });
+    }
+  });
+
+  it('읽는 중이거나 아직 요청 전이면 대상에 남고 상태가 읽는 중, 요청이 실패하면 실패다 (실패가 앞선다)', () => {
+    const reading = amendPlan(base, { '/f/auth': ready('auth'), '/f/web': { state: 'loading' } });
+    expect([reading.state, reading.plan.repos.length]).toEqual(['reading', 2]);
+    expect(amendPlan(base, { '/f/auth': ready('auth') }).state).toBe('reading');
+    const failed = amendPlan(base, {
+      '/f/auth': { state: 'failed', error: '끊김' },
+      '/f/web': { state: 'loading' },
+    });
+    expect([failed.state, failed.error]).toEqual(['failed', '끊김']);
+  });
+
+  it('누를 수 없는 사유: 읽는 중·실패가 대상 없음보다 앞서고, 빈 메시지로는 막지 않는다. 모두 막혔으면 합칠 수 있는 저장소가 없다', () => {
+    const state = (amend?: AmendState) => ({ running: false, pending: false, amend });
+    expect(commitBlocker(base, ' ', state('ready'))).toBeNull();
+    expect(commitBlocker(base, ' ', state())).toBe('noMessage');
+    expect(commitBlocker(base, 'm', state('reading'))).toBe('amendReading');
+    expect(commitBlocker(base, 'm', state('failed'))).toBe('amendFailed');
+    expect(commitBlocker(base, 'm', { ...state('reading'), running: true })).toBe('running');
+    expect(commitBlocker(base, 'm', { ...state('reading'), pending: true })).toBe('pending');
+    const none = amendPlan(base, {
+      '/f/auth': ready('auth', { blocked: 'published' }),
+      '/f/web': ready('web', { blocked: 'detached' }),
+    });
+    expect(commitBlocker(none.plan, 'm', state(none.state))).toBe('noAmendTargets');
+    expect(commitBlocker(commitPlan([], []), 'm', state('ready'))).toBe('noTargets');
+    expect(commitBlocker(commitPlan([], []), 'm', state())).toBe('noTargets');
+    expect(repoCommitBlocker(base, '/f/web', '', state('reading'), {})).toBe(t.amendReading);
+    expect(repoCommitBlocker(base, '/f/web', '', state('ready'), {})).toBeNull();
+  });
+
+  it('대상 줄 툴팁은 저장소마다 짧은 해시와 옛 제목을 보이고, 메시지를 유지하는지 무엇으로 바뀌는지 적는다. 바뀔 수는 대상 줄에도 보인다', () => {
+    const { plan, commits } = amendPlan(base, both);
+    const counts = t.targets(2, 4);
+    const auth = `${'61'.repeat(4)} auth 제목`;
+    const web = `${'77'.repeat(4)} web 제목`;
+    expect(targetsSummary(plan, {}, { commits, message: ' ' })).toEqual({
+      text: counts,
+      detail: [counts, t.amendKeepLine('auth', auth), t.amendKeepLine('web', web)].join('\n'),
+    });
+    // 저장소별 메시지만: 그 저장소만 바뀐다
+    const one = targetsSummary(plan, { '/f/web': 'fix: 새\n\n본문' }, { commits, message: '' });
+    expect(one?.text).toBe(`${counts} · ${t.amendReplaced(1)}`);
+    expect(one?.detail.split('\n').slice(1)).toEqual([
+      t.amendKeepLine('auth', auth),
+      t.amendReplaceLine('web', web, 'fix: 새'),
+    ]);
+    // 공통 메시지: 모든 저장소의 메시지를 덮는다 (자기 메시지가 있으면 그것)
+    const all = targetsSummary(plan, { '/f/web': 'fix: 새' }, { commits, message: 'feat: 공통' });
+    expect(all?.text).toBe(`${counts} · ${t.amendReplaced(2)}`);
+    expect(all?.detail.split('\n').slice(1)).toEqual([
+      t.amendReplaceLine('auth', auth, 'feat: 공통'),
+      t.amendReplaceLine('web', web, 'fix: 새'),
+    ]);
+    // 빈 저장소별 칸의 안내
+    expect(amendPlaceholder(' ', commits.get('/f/auth'))).toBe(t.amendKeepMessage('auth 제목'));
+    expect(amendPlaceholder('feat: 공통', commits.get('/f/auth'))).toBe(
+      t.commonMessage('feat: 공통'),
+    );
   });
 });
 

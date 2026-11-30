@@ -134,7 +134,7 @@ fn no_filter_keeps_the_previous_args() {
         req.display_args(),
         [
             "log",
-            "--topo-order",
+            "--date-order",
             "--no-show-signature",
             "--no-color",
             "--encoding=UTF-8",

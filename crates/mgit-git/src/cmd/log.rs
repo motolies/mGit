@@ -118,7 +118,7 @@ pub(crate) fn scope_args(hide_remotes: bool) -> Vec<String> {
     args.into_iter().map(String::from).collect()
 }
 
-/// 토폴로지 순서 로그 요청. `query` 로 ref·원격·경로 범위를 좁힌다 (GRAPH-08, MOD-03). 범위를 고르지 않으면 `scope_args` 다.
+/// 그래프 로그 요청. `query` 로 정렬·ref·원격·경로 범위를 정한다 (GRAPH-08, MOD-03). 범위를 고르지 않으면 `scope_args` 다.
 /// `overrides` 는 `-c key=value` 로 앞에 붙는다 (벤치에서 `core.commitGraph=false` 등)
 pub fn graph_log_request(
     work_tree: &Path,

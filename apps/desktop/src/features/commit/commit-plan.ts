@@ -4,13 +4,32 @@
 // 저장소는 대상도 아니고 건너뜀으로 보이지도 않는다. stage 는 됐는데 커밋되지 않을 저장소는 사유와 함께 보인다.
 // 저장소별 메시지: 대상 저장소마다 공통 메시지를 덮어쓸 수 있다 (비었거나 공백뿐이면 공통 메시지 — 코어
 // `folder_commit_each` 와 같은 규칙). "이 저장소만 커밋"은 대상을 그 저장소 하나로 좁힌 같은 흐름이다.
+// amend 를 켜면 대상마다 합칠 커밋(`folderAmendPreview`)을 읽고, 합칠 수 없는 저장소를 대상에서 빼 사유와 함께 보인다
+// (`amendPlan`). 실행에는 화면에 보인 그 branch·HEAD 를 넘긴다 (`amendTargets`).
 
-import type { BatchResult, RepoChanges, RepoCommitMessage, RepoSummary } from '@mgit/ipc';
-import { S } from '@mgit/ui';
+import type {
+  AmendBlock,
+  AmendPreview,
+  AmendTarget,
+  BatchResult,
+  RepoChanges,
+  RepoCommitMessage,
+  RepoSummary,
+} from '@mgit/ipc';
+import { S, shortHash } from '@mgit/ui';
+import type { AmendEntry } from '../../store/folder-store';
 import { entryInArea } from '../../store/session-store';
 
-/** stage 는 됐지만 커밋되지 않을 사유 */
+/** stage 는 됐지만 커밋되지 않을 사유 (stage 할 수 있는지를 정하는 루트 체크도 이것만 본다) */
 export type CommitSkipReason = 'inProgress' | 'conflict' | 'summaryFailed' | 'unknown';
+
+/** 커밋할 수는 있지만 마지막 커밋에 합칠 수 없는 사유 (stage 는 할 수 있다) */
+export type AmendSkipReason =
+  | 'unborn'
+  | 'detached'
+  | 'published'
+  | 'publishUnknown'
+  | 'amendReadFailed';
 
 /** 커밋 대상 저장소 하나 */
 export interface CommitPlanRepo {
@@ -22,7 +41,7 @@ export interface CommitPlanRepo {
 
 /** 커밋되지 않을 저장소 하나와 사유 */
 export interface CommitSkip extends CommitPlanRepo {
-  reason: CommitSkipReason;
+  reason: CommitSkipReason | AmendSkipReason;
 }
 
 export interface CommitPlan {
@@ -39,8 +58,14 @@ export function stagedFiles(rc: RepoChanges): number {
   return rc.entries.filter((e) => entryInArea(e, true)).length;
 }
 
-/** 커밋되지 않을 사유 (코어 순서: 요약 실패·진행 중 작업·충돌). 커밋될 저장소면 null */
-function skipReason(rc: RepoChanges, summary: RepoSummary | undefined): CommitSkipReason | null {
+/**
+ * 커밋되지 않을 사유 (코어 순서: 요약 실패·진행 중 작업·충돌). 커밋할 수 있는 저장소면 null. stage 된 것이 있는지는 보지
+ * 않는다 — 커밋 대상(`commitPlan`)과 변경 트리의 루트 체크(`commit-tree-model`)가 같은 기준을 쓴다
+ */
+export function skipReason(
+  rc: RepoChanges,
+  summary: RepoSummary | undefined,
+): CommitSkipReason | null {
   if (summary === undefined) {
     return 'unknown';
   }
@@ -78,6 +103,102 @@ export function commitPlan(
   return { repos, files: repos.reduce((sum, r) => sum + r.files, 0), skipped };
 }
 
+/** 합칠 커밋을 읽은 상태: 다 읽음 / 읽는 중(아직 요청 전인 저장소 포함) / 요청이 실패함 */
+export type AmendState = 'ready' | 'reading' | 'failed';
+
+/** 화면에 보인 합칠 커밋 하나 */
+export interface AmendCommit {
+  branch: string;
+  /** HEAD 커밋 (전체 해시) */
+  head: string;
+  subject: string;
+  message: string;
+}
+
+/** amend 를 켰을 때의 계획 */
+export interface AmendPlan {
+  /** 합칠 수 없는 저장소를 대상에서 빼 사유와 함께 `skipped` 로 옮긴 계획 */
+  plan: CommitPlan;
+  /** 저장소 경로 → 합칠 커밋 (읽었고 합칠 수 있는 저장소만) */
+  commits: ReadonlyMap<string, AmendCommit>;
+  state: AmendState;
+  /** 요청 실패의 사유 (`state` 가 `failed` 일 때만) */
+  error: string | null;
+}
+
+/** 미리보기가 막은 사유 → 커밋되지 않을 사유 */
+const AMEND_SKIP: Record<AmendBlock, AmendSkipReason> = {
+  unborn: 'unborn',
+  detached: 'detached',
+  published: 'published',
+  publishUnknown: 'publishUnknown',
+  readFailed: 'amendReadFailed',
+};
+
+/** 미리보기를 합칠 커밋이나 합칠 수 없는 사유로 바꾼다. branch·HEAD 가 없으면 확인하지 못한 것이다 */
+function amendCommit(p: AmendPreview): AmendCommit | AmendSkipReason {
+  if (p.blocked !== null) {
+    return AMEND_SKIP[p.blocked];
+  }
+  if (p.branch === null || p.head === null) {
+    return 'amendReadFailed';
+  }
+  return {
+    branch: p.branch,
+    head: p.head,
+    subject: p.subject ?? '',
+    message: p.message ?? '',
+  };
+}
+
+/**
+ * 계획에 amend 를 입힌다: 합칠 수 없는 저장소는 대상(저장소·파일 수)에서 빠져 사유와 함께 `skipped` 로 간다. 읽는 중인
+ * 저장소는 대상에 남고 `state` 가 `reading` 이다 (다 읽을 때까지 누를 수 없다)
+ */
+export function amendPlan(
+  base: CommitPlan,
+  entries: Readonly<Record<string, AmendEntry>>,
+): AmendPlan {
+  const repos: CommitPlanRepo[] = [];
+  const skipped: CommitSkip[] = [...base.skipped];
+  const commits = new Map<string, AmendCommit>();
+  let reading = false;
+  let error: string | null = null;
+  for (const repo of base.repos) {
+    const entry = entries[repo.path];
+    if (entry?.state === 'ready') {
+      const commit = amendCommit(entry.preview);
+      if (typeof commit === 'string') {
+        skipped.push({ ...repo, reason: commit });
+        continue;
+      }
+      commits.set(repo.path, commit);
+    } else if (entry?.state === 'failed') {
+      error ??= entry.error;
+    } else {
+      reading = true;
+    }
+    repos.push(repo);
+  }
+  return {
+    plan: { repos, files: repos.reduce((sum, r) => sum + r.files, 0), skipped },
+    commits,
+    state: error !== null ? 'failed' : reading ? 'reading' : 'ready',
+    error,
+  };
+}
+
+/** 대상의 합칠 커밋 (화면에 보인 branch·HEAD 그대로). 코어에 그대로 넘긴다 */
+export function amendTargets(
+  repos: readonly CommitPlanRepo[],
+  commits: AmendPlan['commits'],
+): AmendTarget[] {
+  return repos.flatMap(({ path }) => {
+    const commit = commits.get(path);
+    return commit ? [{ path, branch: commit.branch, head: commit.head }] : [];
+  });
+}
+
 /** 저장소별 커밋 메시지 초안 (저장소 경로 → 메시지). 없거나 비었거나 공백뿐이면 공통 메시지로 커밋한다 */
 export type RepoMessages = Readonly<Record<string, string>>;
 
@@ -105,16 +226,34 @@ export function planFor(plan: CommitPlan, path: string): CommitPlan | null {
 }
 
 /** 커밋 버튼을 막는 사유 */
-export type CommitBlocker = 'running' | 'pending' | 'noTargets' | 'noMessage';
+export type CommitBlocker =
+  | 'running'
+  | 'pending'
+  | 'amendReading'
+  | 'amendFailed'
+  | 'noTargets'
+  | 'noAmendTargets'
+  | 'noMessage';
+
+/** 커밋을 막는 바깥 상태 */
+export interface CommitState {
+  /** 일괄 작업(커밋 포함)이 돌고 있다 */
+  running: boolean;
+  /** stage·unstage 가 돌고 있다 */
+  pending: boolean;
+  /** amend 를 켰으면 합칠 커밋을 읽은 상태. 없으면 새 커밋이다 */
+  amend?: AmendState;
+}
 
 /**
- * 커밋 버튼을 막는 사유 (툴팁으로 보인다). 일괄 작업(커밋 포함)이 돌고 있음 → stage·unstage 가 돌고 있음 → 커밋될 것이
- * 없음 → 쓸 메시지가 빈 저장소가 있음(공통 메시지가 비었고 자기 메시지도 없는 대상) 순서. 누를 수 있으면 null
+ * 커밋 버튼을 막는 사유 (툴팁으로 보인다). 일괄 작업(커밋 포함)이 돌고 있음 → stage·unstage 가 돌고 있음 → (amend) 합칠
+ * 커밋을 읽는 중·읽지 못함 → 커밋될 것이 없음 → 쓸 메시지가 빈 저장소가 있음(공통 메시지가 비었고 자기 메시지도 없는 대상)
+ * 순서. amend 는 메시지가 비면 기존 메시지를 유지하므로 메시지로 막지 않는다. 누를 수 있으면 null
  */
 export function commitBlocker(
   plan: CommitPlan,
   message: string,
-  state: { running: boolean; pending: boolean },
+  state: CommitState,
   messages: RepoMessages = {},
 ): CommitBlocker | null {
   if (state.running) {
@@ -123,11 +262,19 @@ export function commitBlocker(
   if (state.pending) {
     return 'pending';
   }
+  if (state.amend === 'reading') {
+    return 'amendReading';
+  }
+  if (state.amend === 'failed') {
+    return 'amendFailed';
+  }
   if (plan.repos.length === 0) {
-    return 'noTargets';
+    return state.amend !== undefined && plan.skipped.length > 0 ? 'noAmendTargets' : 'noTargets';
   }
   const commonEmpty = message.trim() === '';
-  return commonEmpty && plan.repos.some((r) => ownMessage(messages, r.path) === null)
+  return state.amend === undefined &&
+    commonEmpty &&
+    plan.repos.some((r) => ownMessage(messages, r.path) === null)
     ? 'noMessage'
     : null;
 }
@@ -140,7 +287,7 @@ export function repoCommitBlocker(
   plan: CommitPlan,
   path: string,
   message: string,
-  state: { running: boolean; pending: boolean },
+  state: CommitState,
   messages: RepoMessages,
 ): string | null {
   const t = S.commitTool;
@@ -166,10 +313,57 @@ export interface TargetsSummary {
   detail: string;
 }
 
-/** 누르기 전에 보이는 대상 줄 (메시지가 다른 저장소를 누르기 전에 알린다). 커밋될 것이 없으면 null */
-export function targetsSummary(plan: CommitPlan, messages: RepoMessages): TargetsSummary | null {
+/** 합칠 커밋의 표시: 짧은 해시와 제목 */
+export function amendLabel(commit: AmendCommit): string {
+  return `${shortHash(commit.head)} ${commit.subject}`;
+}
+
+/**
+ * amend 의 대상 줄과 툴팁: 저장소마다 `저장소: 짧은 해시 옛 제목` 뒤에 새 제목이나 "기존 메시지 유지" 를 적어, 공통 메시지가
+ * 어느 메시지를 덮는지 누르기 전에 보인다. 메시지가 바뀔 저장소 수는 대상 줄에도 보인다
+ */
+function amendSummary(
+  plan: CommitPlan,
+  messages: RepoMessages,
+  amend: { commits: AmendPlan['commits']; message: string },
+): TargetsSummary {
+  const t = S.commitTool;
+  const common = amend.message.trim() === '' ? null : amend.message;
+  let replaced = 0;
+  const lines = plan.repos.flatMap((r) => {
+    const commit = amend.commits.get(r.path);
+    const next = ownMessage(messages, r.path) ?? common;
+    if (next !== null) {
+      replaced += 1;
+    }
+    if (!commit) {
+      return [];
+    }
+    return [
+      next === null
+        ? t.amendKeepLine(r.name, amendLabel(commit))
+        : t.amendReplaceLine(r.name, amendLabel(commit), subjectOf(next)),
+    ];
+  });
+  const base = t.targets(plan.repos.length, plan.files);
+  const text = replaced === 0 ? base : `${base} · ${t.amendReplaced(replaced)}`;
+  return { text, detail: [text, ...lines].join('\n') };
+}
+
+/**
+ * 누르기 전에 보이는 대상 줄 (메시지가 다른 저장소를 누르기 전에 알린다). `amend` 를 주면 합칠 커밋을 보인다. 커밋될 것이
+ * 없으면 null
+ */
+export function targetsSummary(
+  plan: CommitPlan,
+  messages: RepoMessages,
+  amend?: { commits: AmendPlan['commits']; message: string },
+): TargetsSummary | null {
   if (plan.repos.length === 0) {
     return null;
+  }
+  if (amend) {
+    return amendSummary(plan, messages, amend);
   }
   const t = S.commitTool;
   const own = plan.repos.flatMap((r) => {
@@ -187,8 +381,16 @@ export function commonPlaceholder(message: string): string {
   return message.trim() === '' ? t.commonMessageEmpty : t.commonMessage(subjectOf(message));
 }
 
+/** amend 의 빈 저장소별 메시지 칸 안내: 공통 메시지가 있으면 그것, 없으면 유지될 기존 제목 */
+export function amendPlaceholder(message: string, commit: AmendCommit | undefined): string {
+  return message.trim() === ''
+    ? S.commitTool.amendKeepMessage(commit?.subject ?? '')
+    : commonPlaceholder(message);
+}
+
 /**
- * 커밋 뒤 메시지를 비우는지: 대상이 모두 커밋됐을 때만 (실패나 건너뜀이 있으면 남긴다 — 고쳐서 다시 누를 수 있게)
+ * 커밋 뒤 메시지를 비우는지: 대상이 모두 커밋됐을 때만 (실패나 건너뜀이 있으면 남긴다 — 고쳐서 다시 누를 수 있게). amend
+ * 체크도 같은 때에만 끈다
  */
 export function clearsMessage(result: BatchResult): boolean {
   return result.succeeded > 0 && result.failed === 0 && result.skipped === 0;

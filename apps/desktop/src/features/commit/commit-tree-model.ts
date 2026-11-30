@@ -6,13 +6,16 @@
 // 충돌 파일은 체크할 수 없고 폴더·저장소의 세 상태 계산에서도 뺀다 — 넣으면 그 폴더는 영영 "중간" 이 되어 누를 때마다
 // stage 만 반복하고 해제할 길이 없다. 그 폴더·저장소를 누르면 코어가 충돌 경로만 건너뛰고(`skipped`) 나머지를 쓴다.
 // 트리 모양(디렉터리 먼저·이름순, 단일 자식 사슬 압축)은 W8 의 공용 경로 트리, 상태 문자·색은 W12 의 규칙을 쓴다.
+// 저장소가 여럿인 폴더는 저장소들 위에 루트 줄을 둔다. 루트의 체크는 커밋할 수 있는 저장소(`skipReason` 이 null)만 세고
+// 쓴다 — 진행 중·충돌 저장소를 넣으면 그 저장소 때문에 루트가 영영 "중간" 으로 남는다.
 
 import type { IndexTarget, OpKind, RepoChanges, RepoSummary, StatusEntry } from '@mgit/ipc';
 import { S } from '@mgit/ui';
-import type { IndexOp } from '../../store/folder-store';
+import type { IndexOp, IndexWriteTarget } from '../../store/folder-store';
 import { entryInArea } from '../../store/session-store';
 import { buildPathTree, compressPathTree, type PathTreeNode } from '../changes/path-tree';
 import { entryStatus, type StatusTone } from '../project/file-status';
+import { type CommitSkipReason, skipReason } from './commit-plan';
 
 /** 체크박스의 세 상태 */
 export type CheckState = 'checked' | 'unchecked' | 'mixed';
@@ -114,7 +117,7 @@ interface CommitItem {
   entry: StatusEntry;
 }
 
-/** 변경이 있는 저장소 하나 (트리의 맨 위 줄) */
+/** 변경이 있는 저장소 하나 (트리의 저장소 줄) */
 export interface CommitRepo {
   path: string;
   name: string;
@@ -127,6 +130,8 @@ export interface CommitRepo {
   op: OpKind | null;
   /** 요약을 읽지 못한 사유. 없으면 null */
   error: string | null;
+  /** 커밋되지 않을 사유 (stage 여부와 무관). 커밋할 수 있으면 null — 루트 체크의 대상이다 */
+  skip: CommitSkipReason | null;
   nodes: PathTreeNode<CommitItem>[];
   /** 변경 항목 수 */
   files: number;
@@ -182,6 +187,7 @@ export function buildCommitRepos(
       color: summary?.color ?? null,
       op: summary?.op ?? null,
       error: summary?.error ?? null,
+      skip: skipReason(rc, summary),
       nodes,
       files: rc.entries.length,
       conflicts: rc.entries.filter(isConflict).length,
@@ -193,28 +199,55 @@ export function buildCommitRepos(
 
 /** 그릴 줄의 공통 부분 */
 interface RowBase {
-  /** 트리 안에서 안정된 id: 저장소 `r:<저장소>`, 디렉터리 `d:<저장소>\0<경로>`, 파일 `f:<저장소>\0<경로>` */
+  /** 트리 안에서 안정된 id: 루트 `root`, 저장소 `r:<저장소>`, 디렉터리 `d:<저장소>\0<경로>`, 파일 `f:<저장소>\0<경로>` */
   id: string;
-  /** 들여쓰기 깊이. 저장소가 0 */
+  /** 들여쓰기 깊이. 맨 위 줄(루트, 루트가 없으면 저장소)이 0 */
   depth: number;
   name: string;
-  /** 이 줄이 속한 저장소의 절대 경로 */
-  repoPath: string;
-  /** 부모 줄의 id. 저장소 줄은 null */
+  /** 부모 줄의 id. 맨 위 줄은 null */
   parentId: string | null;
   expandable: boolean;
   expanded: boolean;
 }
 
+/** 저장소 하나에 속한 줄의 공통 부분 */
+interface MemberRowBase extends RowBase {
+  /** 이 줄이 속한 저장소의 절대 경로 */
+  repoPath: string;
+}
+
+/** 루트 체크의 대상 저장소 하나 (커밋할 수 있는 저장소)와 지금 상태 */
+export interface RootTarget {
+  path: string;
+  check: CheckState;
+}
+
+/** 루트 줄: 변경이 있는 저장소 전부 */
+export interface CommitRootRow extends RowBase {
+  kind: 'root';
+  /** 저장소 하나의 줄이 아니다 (저장소 경로가 필요한 곳은 이 줄을 먼저 걸러야 한다) */
+  repoPath: null;
+  /** 변경이 있는 저장소 수 */
+  repos: number;
+  /** 변경 항목 수 */
+  files: number;
+  /** 체크의 대상 (커밋할 수 있는 저장소, 트리 순서) */
+  targets: readonly RootTarget[];
+  /** 커밋할 수 없어 체크에서 뺀 저장소 수 */
+  excluded: number;
+  /** 대상의 세 상태. 대상이 없으면 null */
+  check: CheckState | null;
+}
+
 /** 저장소 줄 */
-export interface CommitRepoRow extends RowBase {
+export interface CommitRepoRow extends MemberRowBase {
   kind: 'repo';
   repo: CommitRepo;
   check: CheckState | null;
 }
 
 /** 디렉터리 줄 (단일 자식 사슬은 한 줄로 압축된다) */
-export interface CommitDirRow extends RowBase {
+export interface CommitDirRow extends MemberRowBase {
   kind: 'dir';
   /** 저장소 기준 상대 경로 (압축한 사슬의 마지막 단계까지) */
   path: string;
@@ -223,14 +256,17 @@ export interface CommitDirRow extends RowBase {
 }
 
 /** 파일 줄 */
-export interface CommitFileRow extends RowBase {
+export interface CommitFileRow extends MemberRowBase {
   kind: 'file';
   entry: StatusEntry;
   check: FileCheck;
   mark: FileMark;
 }
 
-export type CommitRow = CommitRepoRow | CommitDirRow | CommitFileRow;
+export type CommitRow = CommitRootRow | CommitRepoRow | CommitDirRow | CommitFileRow;
+
+/** 루트 줄의 id */
+export const ROOT_ROW_ID = 'root';
 
 /** 저장소 줄의 id */
 export function repoRowId(repoPath: string): string {
@@ -242,25 +278,57 @@ function nodeRowId(kind: 'd' | 'f', repoPath: string, path: string): string {
   return `${kind}:${repoPath}\u0000${path}`;
 }
 
+/** 저장소들 위의 루트 줄. 세 상태는 커밋할 수 있는 저장소만 모은다 */
+function rootRow(repos: readonly CommitRepo[], expanded: boolean): CommitRootRow {
+  const targets = repos.flatMap((r) =>
+    r.skip === null && r.check !== null ? [{ path: r.path, check: r.check }] : [],
+  );
+  return {
+    kind: 'root',
+    id: ROOT_ROW_ID,
+    depth: 0,
+    name: S.commitTool.root,
+    repoPath: null,
+    parentId: null,
+    expandable: true,
+    expanded,
+    repos: repos.length,
+    files: repos.reduce((sum, r) => sum + r.files, 0),
+    targets,
+    excluded: repos.length - targets.length,
+    check: combineChecks(targets.map((t) => t.check)),
+  };
+}
+
 /**
  * 트리를 그릴 줄로 편다. `collapsed` 에 든 id 의 자식은 건너뛴다 (기본은 모두 펼침). 세 상태는 모델을 만들 때 셌으므로
- * 접고 펴도 다시 세지 않는다
+ * 접고 펴도 다시 세지 않는다. `root` 면 맨 위에 루트 줄을 두고 저장소를 한 단계 내린다 (저장소가 없으면 두지 않는다)
  */
 export function commitTreeRows(
   repos: readonly CommitRepo[],
   collapsed: ReadonlySet<string>,
+  root = false,
 ): CommitRow[] {
   const rows: CommitRow[] = [];
+  const rooted = root && repos.length > 0;
+  if (rooted) {
+    const top = rootRow(repos, !collapsed.has(ROOT_ROW_ID));
+    rows.push(top);
+    if (!top.expanded) {
+      return rows;
+    }
+  }
+  const repoDepth = rooted ? 1 : 0;
   for (const repo of repos) {
     const id = repoRowId(repo.path);
     const expanded = !collapsed.has(id);
     rows.push({
       kind: 'repo',
       id,
-      depth: 0,
+      depth: repoDepth,
       name: repo.name,
       repoPath: repo.path,
-      parentId: null,
+      parentId: rooted ? ROOT_ROW_ID : null,
       expandable: repo.nodes.length > 0,
       expanded,
       repo,
@@ -311,22 +379,24 @@ export function commitTreeRows(
       }
     };
     if (expanded) {
-      walk(repo.nodes, 1, id);
+      walk(repo.nodes, repoDepth + 1, id);
     }
   }
   return rows;
 }
 
 /**
- * 그 저장소의 줄과 그 아래 디렉터리 줄을 접힌 목록에서 뺀다 (W15 작업 띠의 "충돌 해결": Commit 도구 창에서 그 저장소의
- * 충돌 파일이 보이게). 다른 저장소의 접힘은 그대로다
+ * 그 저장소의 줄과 그 아래 디렉터리 줄, 그 위의 루트 줄을 접힌 목록에서 뺀다 (W15 작업 띠의 "충돌 해결": Commit 도구
+ * 창에서 그 저장소의 충돌 파일이 보이게). 다른 저장소의 접힘은 그대로다
  */
 export function withRepoExpanded(collapsed: readonly string[], repoPath: string): string[] {
   const dirs = nodeRowId('d', repoPath, '');
-  return collapsed.filter((id) => id !== repoRowId(repoPath) && !id.startsWith(dirs));
+  return collapsed.filter(
+    (id) => id !== ROOT_ROW_ID && id !== repoRowId(repoPath) && !id.startsWith(dirs),
+  );
 }
 
-/** 접을 수 있는 줄의 id 전부 (모두 접기) */
+/** 모두 접기가 접는 줄의 id 전부 (저장소·디렉터리). 루트는 넣지 않는다 — 접으면 저장소 줄까지 사라진다 */
 export function expandableRowIds(repos: readonly CommitRepo[]): string[] {
   const ids: string[] = [];
   /** 디렉터리 노드의 id 를 모은다 (재귀) */
@@ -354,10 +424,11 @@ export interface RowToggle {
 
 /**
  * 줄의 체크를 눌렀을 때 부를 것 (저장소 줄 = 전부, 폴더 줄 = 그 디렉터리, 파일 줄 = 그 경로 — 이름 변경은 unstage 때
- * 옛 경로도). 충돌 파일·충돌뿐인 폴더는 null (체크할 수 없다). 빈 경로 목록은 만들지 않는다
+ * 옛 경로도). 충돌 파일·충돌뿐인 폴더는 null (체크할 수 없다). 빈 경로 목록은 만들지 않는다. 루트 줄도 null 이다 —
+ * 저장소 하나가 아니라 여럿이라 `rootToggle` 이 맡는다
  */
 export function rowToggle(row: CommitRow): RowToggle | null {
-  if (row.check === null || row.check === 'conflict') {
+  if (row.kind === 'root' || row.check === null || row.check === 'conflict') {
     return null;
   }
   const op = toggleOp(row.check);
@@ -369,4 +440,19 @@ export function rowToggle(row: CommitRow): RowToggle | null {
     case 'file':
       return { repoPath: row.repoPath, op, target: fileTarget(row.entry, op) };
   }
+}
+
+/**
+ * 루트 줄의 체크를 눌렀을 때 저장소마다 부를 것: 빔·중간이면 stage, 체크면 unstage (`requested` 가 있으면 그것). 이미
+ * 그 상태인 저장소는 뺀다. 대상이 없거나 모두 이미 그 상태면 빈 목록
+ */
+export function rootToggle(row: CommitRootRow, requested?: IndexOp): IndexWriteTarget[] {
+  if (row.check === null) {
+    return [];
+  }
+  const op = requested ?? toggleOp(row.check);
+  const done: CheckState = op === 'stage' ? 'checked' : 'unchecked';
+  return row.targets
+    .filter((t) => t.check !== done)
+    .map((t) => ({ repo: t.path, op, target: REPO_TARGET }));
 }

@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{collector, core, wait_finished, wait_for};
-use mgit_core::{BatchOp, CheckoutTarget, CoreError, CoreEvent, GitError, gitignore_templates};
+use mgit_core::{
+    AmendTarget, BatchOp, CheckoutTarget, CoreError, CoreEvent, GitError, gitignore_templates,
+};
 use mgit_l10n::Lang;
 use mgit_testkit::{Scenario, TestRepo, build};
 
@@ -341,4 +343,88 @@ async fn tag_push_errors_and_summary_are_english() {
         })
         .unwrap();
     assert_eq!(message, "Tags not processed: 1 of 1");
+}
+
+/// 일괄 amend 의 라벨과 건너뜀·실패 사유가 영어다
+#[tokio::test]
+async fn amend_label_and_reasons_are_english() {
+    english();
+    let core = core().await;
+    let (root, mut a, mut b) = two_repos("amend");
+    let (sink, _rx) = collector();
+    let fid = core.open_folder(&root, sink).await.unwrap().session;
+    for repo in [&mut a, &mut b] {
+        repo.write_file("x.txt", "x");
+        repo.stage(&["x.txt"]);
+    }
+    let at = |repo: &mut TestRepo, branch: &str| AmendTarget {
+        path: repo.path().display().to_string(),
+        branch: branch.into(),
+        head: repo.head().to_hex(),
+    };
+    // a 는 원격에 있고, b 는 목록에 없다
+    a.git_ok(["push", "-q", "-u", "origin", "main"]);
+    let targets = [at(&mut a, "main")];
+    let r = core
+        .folder_commit_with(
+            fid,
+            &[root.join("a"), root.join("b")],
+            "",
+            &[],
+            false,
+            Some(&targets),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.label, "Batch amend");
+    let why = |name: &str| {
+        let row = r.results.iter().find(|x| x.name == name).unwrap();
+        row.skipped.clone().unwrap_or_default()
+    };
+    assert_eq!(
+        why("a"),
+        "Cannot amend a commit contained in a remote branch"
+    );
+    assert_eq!(why("b"), "The commit to amend was not confirmed");
+
+    // b: 다른 branch 로 확인했음 → 분리된 HEAD → 백업 실패
+    let wrong = [at(&mut b, "dev")];
+    let here = [at(&mut b, "main")];
+    let run = async |targets: &[AmendTarget]| {
+        let r = core
+            .folder_commit_with(fid, &[], "", &[], false, Some(targets))
+            .await
+            .unwrap();
+        r.results[0].clone()
+    };
+    assert_eq!(
+        run(&wrong).await.skipped.as_deref(),
+        Some("Branch or commit changed after confirmation. Preview again.")
+    );
+    b.git_ok(["checkout", "-q", "--detach"]);
+    assert_eq!(
+        run(&here).await.skipped.as_deref(),
+        Some("Cannot amend on a detached HEAD")
+    );
+    b.git_ok(["checkout", "-q", "main"]);
+    b.git_ok(["update-ref", "refs/mgit/backup/main", "HEAD"]);
+    let failed = run(&here).await;
+    assert!(
+        !failed.ok
+            && failed
+                .message
+                .starts_with("Not amended because the backup could not be created"),
+        "{failed:?}"
+    );
+    let refused = core
+        .folder_commit_with(fid, &[], "m", &[], true, Some(&here))
+        .await
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("Stage all cannot be combined with amend"),
+        "{refused}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

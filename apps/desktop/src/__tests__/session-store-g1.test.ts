@@ -108,14 +108,14 @@ describe('그래프 레이아웃·보기 설정 (G1)', () => {
       ...DEFAULT_GRAPH_QUERY,
       revs: { kind: 'solo' as const, name: 'main' },
       hideRemotes: true,
-      sort: 'date' as const,
+      sort: 'topo' as const,
       firstParent: true,
     };
     await store.getState().setGraphQuery(q);
     expect(c.setGraphQuery).toHaveBeenCalledWith(1, q);
     expect(isDefaultGraphQuery(q)).toBe(false);
     // ref 범위(main 만)는 보기 옵션이 아니라 branch 드롭다운이 보인다
-    expect(changedViewOptions(q)).toEqual(['날짜순', '원격 숨김', '첫 부모만']);
+    expect(changedViewOptions(q)).toEqual(['토폴로지 순', '원격 숨김', '첫 부모만']);
     expect(changedViewOptions({ ...DEFAULT_GRAPH_QUERY, noMerges: true })).toEqual([
       '병합 커밋 제외',
     ]);

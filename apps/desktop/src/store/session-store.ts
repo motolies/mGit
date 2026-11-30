@@ -185,23 +185,24 @@ export function readDiffMode(): DiffMode {
   return readPref<string>(PREF_DIFF_MODE, 'split') === 'unified' ? 'unified' : 'split';
 }
 
+/** 저장소 탭 그래프의 기본 질의: 커밋 날짜순 전체 (코어 `GraphQuery::default` 와 같아야 한다) */
 export const DEFAULT_GRAPH_QUERY: GraphQuery = {
   revs: { kind: 'all' },
   hideRemotes: false,
   pathScope: [],
-  sort: 'topo',
+  sort: 'date',
   firstParent: false,
   noMerges: false,
   filter: EMPTY_COMMIT_FILTER,
 };
 
-/** 전체 그래프(필터·정렬·옵션 없음)인지. 커밋 필터가 빠진 옛 질의는 필터 없음으로 본다 (코어 `is_default`) */
+/** 전체 그래프(필터·옵션 없음, 기본 정렬)인지. 커밋 필터가 빠진 옛 질의는 필터 없음으로 본다 (코어 `is_default`) */
 export function isDefaultGraphQuery(q: GraphQuery): boolean {
   return (
     q.revs.kind === 'all' &&
     !q.hideRemotes &&
     q.pathScope.length === 0 &&
-    q.sort === 'topo' &&
+    q.sort === DEFAULT_GRAPH_QUERY.sort &&
     !q.firstParent &&
     !q.noMerges &&
     isEmptyCommitFilter(q.filter)
@@ -2886,7 +2887,7 @@ export function createSessionStore(
           get().selectCommit(row.oid);
           return;
         }
-        // 행 번호가 작을수록 최신 (토폴로지 순서)
+        // 행 번호가 작을수록 최신 (어느 정렬이든 자식이 먼저다)
         const anchorNewer = anchorRow < row.row;
         const from = anchorNewer ? anchorRow : row.row;
         const to = anchorNewer ? row.row : anchorRow;

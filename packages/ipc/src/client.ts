@@ -3,6 +3,8 @@ import { commands as rawCommands } from './bindings';
 import { observeMethods, tapEvents } from './observe';
 import type {
   AdvancedSearch,
+  AmendPreview,
+  AmendTarget,
   AppEvent,
   AuthorList,
   BackupPrune,
@@ -709,7 +711,10 @@ export interface IpcClient {
   /**
    * 일괄 커밋 (MR-08). `repos` 가 비면 전부. `repoMessages` 에 있는 저장소는 그 메시지로, 나머지는 공통 `message` 로
    * 커밋한다 (비었거나 공백뿐인 저장소별 메시지는 공통 메시지). 대상 중 쓸 메시지가 빈 저장소가 있으면 아무것도
-   * 커밋하지 않고 거부한다. 빠뜨리면 모두 공통 메시지다
+   * 커밋하지 않고 거부한다. 빠뜨리면 모두 공통 메시지다.
+   * `amend` 를 주면 새 커밋을 만들지 않고 그 목록의 저장소만, branch·HEAD 가 적힌 그대로일 때만 마지막 커밋에 합친다
+   * (`folderAmendPreview` 로 보인 것을 그대로 넘긴다). 목록에 없는 대상은 건너뛰고, 빈 목록은 아무것도 하지 않으며,
+   * `repos` 가 비면 전부가 아니라 목록의 저장소다. 메시지가 모두 비면 기존 메시지를 유지한다. `stageAll` 과 함께 쓸 수 없다
    */
   folderCommit(
     session: SessionId,
@@ -717,7 +722,13 @@ export interface IpcClient {
     message: string,
     stageAll: boolean,
     repoMessages?: RepoCommitMessage[],
+    amend?: AmendTarget[],
   ): Promise<BatchResult>;
+  /**
+   * 저장소마다 합칠 마지막 커밋(branch·HEAD·메시지)과 합칠 수 없는 사유를 읽는다 (읽기 전용, 동시 8개). 한 저장소를 읽지
+   * 못해도 그 저장소만 `readFailed` 다. 빈 목록은 아무것도 읽지 않는다. 이 폴더의 저장소가 아닌 경로가 있으면 거부한다
+   */
+  folderAmendPreview(session: SessionId, repos: string[]): Promise<AmendPreview[]>;
   /** 통합 타임라인 (MR-12). 이벤트는 폴더 세션 id 로 `graph*` 가 온다 */
   folderTimelineOpen(session: SessionId): Promise<TimelineInfo>;
   folderTimelineInfo(session: SessionId): Promise<TimelineInfo>;
@@ -1403,8 +1414,18 @@ export function createTauriClient(): IpcClient {
     folderStage: (session, repo, target) => call(() => commands.folderStage(session, repo, target)),
     folderUnstage: (session, repo, target) =>
       call(() => commands.folderUnstage(session, repo, target)),
-    folderCommit: (session, repos, message, stageAll, repoMessages) =>
-      call(() => commands.folderCommit(session, repos, message, stageAll, repoMessages ?? null)),
+    folderCommit: (session, repos, message, stageAll, repoMessages, amend) =>
+      call(() =>
+        commands.folderCommit(
+          session,
+          repos,
+          message,
+          stageAll,
+          repoMessages ?? null,
+          amend ?? null,
+        ),
+      ),
+    folderAmendPreview: (session, repos) => call(() => commands.folderAmendPreview(session, repos)),
     folderTimelineOpen: (session) => call(() => commands.folderTimelineOpen(session)),
     folderTimelineInfo: (session) => call(() => commands.folderTimelineInfo(session)),
     folderTimelineReload: (session) => voidCall(() => commands.folderTimelineReload(session)),

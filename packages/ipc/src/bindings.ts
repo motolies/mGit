@@ -563,9 +563,12 @@ export const commands = {
 	folderUnstage: (session: number, repo: string, target: IndexTargetDto) => __TAURI_INVOKE<IndexWriteResultDto>("folder_unstage", { session, repo, target }),
 	/**
 	 *  일괄 commit (MR-08). `repoMessages` 의 저장소는 자기 메시지로, 나머지는 공통 `message` 로 커밋한다. 빠뜨리면
-	 *  (옛 호출) 모두 공통 메시지다
+	 *  (옛 호출) 모두 공통 메시지다. `amend` 가 있으면 새 커밋을 만들지 않고 그 목록의 저장소만, 적힌 branch·HEAD 가 그대로일
+	 *  때만 마지막 커밋에 합친다 (메시지가 모두 비면 기존 메시지 유지, 목록에 없는 대상은 건너뜀)
 	 */
-	folderCommit: (session: number, repos: string[], message: string, stageAll: boolean, repoMessages: RepoCommitMessageDto[] | null) => __TAURI_INVOKE<BatchResult_Serialize>("folder_commit", { session, repos, message, stageAll, repoMessages }),
+	folderCommit: (session: number, repos: string[], message: string, stageAll: boolean, repoMessages: RepoCommitMessageDto[] | null, amend: AmendTarget[] | null) => __TAURI_INVOKE<BatchResult_Serialize>("folder_commit", { session, repos, message, stageAll, repoMessages, amend }),
+	/**  저장소마다 합칠 마지막 커밋과 합칠 수 없는 사유를 읽는다 (읽기 전용). 빈 목록은 아무것도 읽지 않는다 */
+	folderAmendPreview: (session: number, repos: string[]) => __TAURI_INVOKE<AmendPreview_Serialize[]>("folder_amend_preview", { session, repos }),
 	/**  타임라인을 연다 (처음이면 로드 시작). 이벤트는 폴더 세션 id 로 `graph*` 가 온다 */
 	folderTimelineOpen: (session: number) => __TAURI_INVOKE<TimelineInfoDto_Serialize>("folder_timeline_open", { session }),
 	/**  타임라인 정보 (저장소 목록, 행 수) */
@@ -783,6 +786,67 @@ export type AdvancedSearchDto_Serialize = {
 	pickaxeRegex: boolean,
 	since: string | null,
 	until: string | null,
+};
+
+/**  합칠 수 없는 사유. 화면이 지금 언어로 옮긴다 */
+export type AmendBlock = 
+/**  아직 커밋이 없다 */
+"unborn" | 
+/**  분리된 HEAD 다 (백업에 쓸 branch 이름이 없다) */
+"detached" | 
+/**  원격 브랜치에 포함된 커밋이다 */
+"published" | 
+/**  원격 게시 여부를 확인하지 못했다 (조회 실패·시간 초과) */
+"publishUnknown" | 
+/**  저장소 상태를 읽지 못했다 */
+"readFailed";
+
+/**  저장소 하나의 합칠 커밋 미리보기. 합칠 수 없는 저장소도 사유와 함께 행으로 남는다 */
+export type AmendPreview = AmendPreview_Serialize | AmendPreview_Deserialize;
+
+/**  저장소 하나의 합칠 커밋 미리보기. 합칠 수 없는 저장소도 사유와 함께 행으로 남는다 */
+export type AmendPreview_Deserialize = {
+	path: string,
+	name: string,
+	/**  짧은 branch 이름. 분리된 HEAD·읽기 실패면 없다 */
+	branch?: string | null,
+	/**  HEAD 커밋 (전체 해시). 커밋이 없거나 읽지 못했으면 없다 */
+	head?: string | null,
+	/**  커밋 메시지의 첫 줄 */
+	subject?: string | null,
+	/**  커밋 메시지 전체 */
+	message?: string | null,
+	/**  합칠 수 없는 사유. 합칠 수 있으면 없다 */
+	blocked?: AmendBlock | null,
+	/**  읽기 실패·게시 확인 실패의 오류 글자 */
+	detail?: string | null,
+};
+
+/**  저장소 하나의 합칠 커밋 미리보기. 합칠 수 없는 저장소도 사유와 함께 행으로 남는다 */
+export type AmendPreview_Serialize = {
+	path: string,
+	name: string,
+	/**  짧은 branch 이름. 분리된 HEAD·읽기 실패면 없다 */
+	branch: string | null,
+	/**  HEAD 커밋 (전체 해시). 커밋이 없거나 읽지 못했으면 없다 */
+	head: string | null,
+	/**  커밋 메시지의 첫 줄 */
+	subject: string | null,
+	/**  커밋 메시지 전체 */
+	message: string | null,
+	/**  합칠 수 없는 사유. 합칠 수 있으면 없다 */
+	blocked: AmendBlock | null,
+	/**  읽기 실패·게시 확인 실패의 오류 글자 */
+	detail: string | null,
+};
+
+/**  화면이 보인 커밋: 이 branch 의 HEAD 가 이 커밋일 때만 합친다 */
+export type AmendTarget = {
+	path: string,
+	/**  짧은 branch 이름 */
+	branch: string,
+	/**  HEAD 커밋 (전체 해시) */
+	head: string,
 };
 
 /**  앱 이벤트 (TS 쪽 `type` 태그와 1:1) */

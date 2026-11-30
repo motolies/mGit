@@ -75,6 +75,8 @@ export interface RovingGroupOptions {
    * 받는다 (긴 목록 — 저장소 탭 Commit 도구 창의 변경 목록·커밋 상세의 파일 목록)
    */
   wrap?: boolean;
+  /** 키로 옮긴 항목에 포커스를 주는 방법 (기본 `el.focus()` — 브라우저가 보이게 스크롤한다) */
+  focus?: (el: HTMLElement) => void;
 }
 
 /**
@@ -161,7 +163,12 @@ export function useRovingToolbar<T extends HTMLElement>(
     e.preventDefault();
     current.current = next;
     sync();
-    list[next]?.focus();
+    const target = list[next];
+    if (options.focus && target) {
+      options.focus(target);
+    } else {
+      target?.focus();
+    }
   };
   return { ref, onKeyDown, onFocus };
 }

@@ -9,6 +9,7 @@
 
 import { IpcClientError } from '../client';
 import type {
+  AmendTarget,
   AutoSuggestion,
   BackupRef,
   BatchResult,
@@ -58,6 +59,7 @@ import type {
   SubmoduleInfo,
   TimelineInfo,
 } from '../types';
+import { applyMockAmend, type MockAmendedHead, mockAmendSkip } from './mock-amend';
 import { filterMockGraph } from './mock-filter';
 import { createMockFs, type MockFs, type MockFsLayout } from './mock-fs';
 import { type MockGraph, mulberry32, oidOf } from './mock-graph-source';
@@ -87,6 +89,8 @@ export interface MockFolderData {
   authors: [string, string][];
   /** `folderCommitDetail`·`folderCommitFileDiff` 의 재료 */
   folderCommitDetail: MockFolderCommits;
+  /** 합친(amend) 저장소의 새 HEAD (저장소 경로별) */
+  amended?: Record<string, MockAmendedHead>;
 }
 
 /** 폴더 커밋 상세·diff 의 재료 */
@@ -1273,7 +1277,8 @@ export function mockStatusWith(
  * 오른다. 바뀐 저장소 경로를 `committed` 로 알린다 (호출자가 세션 상태·이벤트를 맞춘다). 훅·서명·충돌 마커
  * 실패는 흉내 내지 않는다. 빈 `repos` 는 전부, 목록 밖 경로는 코어처럼 조용히 빠진다. `repoMessages` 의 저장소는 자기
  * 메시지를 쓰고(비었거나 공백뿐이면 공통 메시지), 대상 중 쓸 메시지가 빈 저장소가 있으면 아무것도 바꾸지 않고 거부한다
- * (코어 `folder_commit_each` 와 같다)
+ * (코어 `folder_commit_each` 와 같다). `amend` 가 있으면 코어 `folder_commit_with` 처럼 새 커밋을 만들지 않고 목록의
+ * 저장소만 마지막 커밋에 합친다 (`history` 는 커밋 제목을 찾을 전체 타임라인)
  */
 export function mockFolderCommit(
   data: MockFolderData,
@@ -1281,6 +1286,7 @@ export function mockFolderCommit(
   message: string,
   stageAll: boolean,
   repoMessages: readonly RepoCommitMessage[] = [],
+  amend?: { targets: readonly AmendTarget[]; history: MockTimeline },
 ): { result: BatchResult; committed: string[] } {
   const own = new Map(
     repoMessages.filter((m) => m.message.trim() !== '').map((m) => [m.path, m.message]),
@@ -1290,11 +1296,25 @@ export function mockFolderCommit(
       kind: 'internal',
       message: pick('커밋 메시지를 입력하세요', 'Enter a commit message'),
     });
-  if (message.trim() === '' && own.size === 0) {
+  if (amend && stageAll) {
+    throw new IpcClientError({
+      kind: 'internal',
+      message: pick(
+        '커밋을 합칠 때는 모두 스테이징을 함께 쓸 수 없습니다',
+        'Stage all cannot be combined with amend',
+      ),
+    });
+  }
+  if (!amend && message.trim() === '' && own.size === 0) {
     throw noMessage();
   }
-  const targets = data.openFolder.filter((r) => repos.length === 0 || repos.includes(r.path));
-  if (targets.some((r) => (own.get(r.path) ?? message).trim() === '')) {
+  const amendTarget = (path: string) => amend?.targets.find((t) => t.path === path);
+  const targets = data.openFolder.filter((r) =>
+    repos.length > 0
+      ? repos.includes(r.path)
+      : amend === undefined || amendTarget(r.path) !== undefined,
+  );
+  if (!amend && targets.some((r) => (own.get(r.path) ?? message).trim() === '')) {
     throw noMessage();
   }
   const committed: string[] = [];
@@ -1302,6 +1322,10 @@ export function mockFolderCommit(
     const summary = data.folderSummaries.find((row) => row.path === path);
     const name = summary?.name ?? path.split('/').pop() ?? path;
     const skip = (why: string): RepoResult => ({ path, name, ok: true, skipped: why, message: '' });
+    const target = amendTarget(path);
+    if (amend && !target) {
+      return skip(mockReason.amendNotConfirmed());
+    }
     let entries = mockFolderEntries(data, path);
     if (summary?.error || summary?.op || entries.some((e) => e.conflict)) {
       return skip(mockReason.inProgress());
@@ -1312,7 +1336,15 @@ export function mockFolderCommit(
     if (!entries.some(isStaged)) {
       return skip(mockReason.nothingStaged());
     }
-    setMockFolderEntries(data, path, commitMockStaged(entries), true);
+    if (amend && target) {
+      const why = mockAmendSkip(amend.history, data, target);
+      if (why !== null) {
+        return skip(why);
+      }
+      const next = own.get(path) ?? message;
+      applyMockAmend(amend.history, data, path, next.trim() === '' ? null : next);
+    }
+    setMockFolderEntries(data, path, commitMockStaged(entries), !amend);
     committed.push(path);
     return { path, name, ok: true, skipped: null, message: '' };
   });
@@ -1320,7 +1352,7 @@ export function mockFolderCommit(
   const failed = results.filter((r) => !r.ok).length;
   return {
     result: {
-      label: pick('일괄 commit', 'Batch commit'),
+      label: amend ? pick('일괄 커밋 합치기', 'Batch amend') : pick('일괄 commit', 'Batch commit'),
       results,
       succeeded: results.length - skipped - failed,
       skipped,

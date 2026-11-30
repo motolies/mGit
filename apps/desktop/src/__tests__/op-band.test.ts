@@ -322,5 +322,7 @@ describe('충돌 해결 진입', () => {
       'r:/f/ab',
       'd:/f/ab\u0000z',
     ]);
+    // 접힌 루트도 펼친다 (그 저장소 줄이 보이게)
+    expect(withRepoExpanded(['root', 'r:/f/b'], '/f/a')).toEqual(['r:/f/b']);
   });
 });

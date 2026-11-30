@@ -216,14 +216,20 @@ export function useTreeContentWidth(
   return width;
 }
 
-/** 행 이동은 세로 위치만 조정해 사용자가 옮긴 가로 스크롤을 보존한다. */
+/**
+ * 행 이동은 세로 위치만 조정해 사용자가 옮긴 가로 스크롤을 보존한다. `inset` 은 스크롤 영역의 위·아래에서 행을 가리는 높이다
+ * (위에 붙은 머리, 자리를 차지하는 가로 스크롤바 — 기본 0)
+ */
 export function revealTreeRowVertically(
   container: HTMLElement | null,
   row: HTMLElement | null | undefined,
+  inset: { top?: number; bottom?: number } = {},
 ): void {
   if (!container || !row) return;
   const viewport = container.getBoundingClientRect();
   const bounds = row.getBoundingClientRect();
-  if (bounds.top < viewport.top) container.scrollTop += bounds.top - viewport.top;
-  else if (bounds.bottom > viewport.bottom) container.scrollTop += bounds.bottom - viewport.bottom;
+  const top = viewport.top + (inset.top ?? 0);
+  const bottom = viewport.bottom - (inset.bottom ?? 0);
+  if (bounds.top < top) container.scrollTop += bounds.top - top;
+  else if (bounds.bottom > bottom) container.scrollTop += bounds.bottom - bottom;
 }

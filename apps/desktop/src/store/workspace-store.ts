@@ -802,6 +802,10 @@ export interface WorkspaceState extends EditorTabs {
    * 메시지(`commitMessage`)로 커밋한다. 공통 메시지처럼 탭을 닫으면 사라진다
    */
   commitRepoMessages: Readonly<Record<string, string>>;
+  /**
+   * Commit 도구 창(폴더 모드)의 "마지막 커밋에 합치기" 체크. 공통 메시지처럼 이 폴더 탭의 것이고 저장하지 않는다
+   */
+  commitAmend: boolean;
   /** Commit 도구 창 변경 트리에서 접은 행 id (저장소·디렉터리). 기본은 모두 펼침 */
   commitCollapsed: readonly string[];
   /**
@@ -859,6 +863,7 @@ export interface WorkspaceState extends EditorTabs {
   setCommitRepoMessage(repoPath: string, message: string): void;
   /** 저장소들의 커밋 메시지 초안을 지운다 (그 저장소가 커밋된 뒤) */
   clearCommitRepoMessages(repoPaths: readonly string[]): void;
+  setCommitAmend(on: boolean): void;
   setCommitCollapsed(ids: readonly string[]): void;
   /** Commit 도구 창 변경 트리를 그 저장소 줄까지 스크롤하게 한다 (펼치는 것은 부르는 쪽이 `setCommitCollapsed` 로) */
   revealCommitRepo(repoPath: string): void;
@@ -1040,6 +1045,7 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
     diffOptions: readDiffOptions(),
     commitMessage: '',
     commitRepoMessages: {},
+    commitAmend: false,
     commitCollapsed: [],
     commitReveal: null,
     branchTree: INITIAL_BRANCH_TREE_VIEW,
@@ -1253,6 +1259,10 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
           Object.entries(before).filter(([path]) => !drop.has(path)),
         ),
       });
+    },
+
+    setCommitAmend(on) {
+      set({ commitAmend: on });
     },
 
     setCommitCollapsed(ids) {

@@ -23,6 +23,7 @@ import {
   sideDoc,
   toFileText,
 } from './model';
+import { linkScroll, type ScrollSync } from './scroll-sync';
 
 /** 초안을 알리는 최소 간격. 큰 파일에서 글자마다 문서 전체를 복사하지 않게 한다 */
 const DRAFT_THROTTLE_MS = 250;
@@ -108,7 +109,6 @@ export function MergeEditor({
     result: null,
   });
   const views = useRef<Partial<Record<'ours' | 'base' | 'theirs' | 'result', EditorView>>>({});
-  const anchorsRef = useRef<Partial<Record<'ours' | 'base' | 'theirs' | 'result', number[]>>>({});
   const onSaveRef = useRef(onSave);
   onSaveRef.current = onSave;
   // 위젯 버튼 구성에만 쓰이므로 ref 로 읽어 뷰를 다시 만들지 않는다
@@ -242,6 +242,8 @@ export function MergeEditor({
         flushDraft();
       }, DRAFT_THROTTLE_MS);
     };
+    // 결과 뷰의 updateListener 가 쓰므로 먼저 선언하고, 네 뷰를 만든 뒤 잇는다
+    let sync: ScrollSync | null = null;
     const result = new EditorView({
       doc: text,
       extensions: [
@@ -254,6 +256,10 @@ export function MergeEditor({
           }
           if (u.docChanged || u.transactions.some((t) => t.effects.length > 0)) {
             setRemaining(remainingOf(u.state));
+          }
+          // 이전·다음·블록 단추·실행 취소는 결과 칸을 코드로 옮긴다. 그때도 옆 칸이 따라오게 한다
+          if (u.docChanged || u.selectionSet) {
+            sync?.lead(u.view);
           }
         }),
       ],
@@ -283,70 +289,25 @@ export function MergeEditor({
     });
 
     // 블록 정렬 스크롤 동기: 충돌 블록 시작 줄을 앵커로 구간 비례 매핑
-    const anchorLines = (side: 'ours' | 'base' | 'theirs') =>
-      sides[side].blockLines.map((b) => b.from);
-    const resultAnchors = () =>
-      blocksOf(result.state)
-        .sort((a, b) => a.from - b.from)
-        .map((b) => result.state.doc.lineAt(b.from).number);
-    anchorsRef.current = {
-      ours: anchorLines('ours'),
-      base: anchorLines('base'),
-      theirs: anchorLines('theirs'),
-    };
-    let syncing = false;
-    const tops = (v: EditorView, lines: number[]) => {
-      const total = v.state.doc.lines;
-      const ys = [
-        0,
-        ...lines.map((n) => v.lineBlockAt(v.state.doc.line(Math.min(n, total)).from).top),
-      ];
-      ys.push(v.contentHeight);
-      return ys;
-    };
-    const onScroll = (src: EditorView, srcLines: () => number[]) => () => {
-      if (syncing) {
-        return;
-      }
-      syncing = true;
-      try {
-        const sy = tops(src, srcLines());
-        const top = src.scrollDOM.scrollTop;
-        let i = 0;
-        while (i + 1 < sy.length - 1 && (sy[i + 1] ?? 0) <= top) {
-          i++;
-        }
-        const s0 = sy[i] ?? 0;
-        const s1 = sy[i + 1] ?? s0 + 1;
-        const frac = s1 > s0 ? (top - s0) / (s1 - s0) : 0;
-        const all: [EditorView, () => number[]][] = [
-          [ours, () => anchorsRef.current.ours ?? []],
-          [base, () => anchorsRef.current.base ?? []],
-          [theirs, () => anchorsRef.current.theirs ?? []],
-          [result, resultAnchors],
-        ];
-        for (const [v, lines] of all) {
-          if (v === src) {
-            continue;
-          }
-          const ty = tops(v, lines());
-          const t0 = ty[i] ?? 0;
-          const t1 = ty[i + 1] ?? t0;
-          v.scrollDOM.scrollTop = t0 + frac * (t1 - t0);
-        }
-      } finally {
-        syncing = false;
-      }
-    };
-    const handlers: [EditorView, () => void][] = [
-      [ours, onScroll(ours, () => anchorsRef.current.ours ?? [])],
-      [base, onScroll(base, () => anchorsRef.current.base ?? [])],
-      [theirs, onScroll(theirs, () => anchorsRef.current.theirs ?? [])],
-      [result, onScroll(result, resultAnchors)],
-    ];
-    for (const [v, h] of handlers) {
-      v.scrollDOM.addEventListener('scroll', h, { passive: true });
-    }
+    const sidePane = (side: 'ours' | 'base' | 'theirs', view: EditorView) => ({
+      view,
+      anchors: () => sides[side].blockLines.map((b) => b.from),
+    });
+    sync = linkScroll(
+      [
+        sidePane('ours', ours),
+        sidePane('base', base),
+        sidePane('theirs', theirs),
+        {
+          view: result,
+          anchors: () =>
+            [...blocksOf(result.state)]
+              .sort((a, b) => a.from - b.from)
+              .map((b) => result.state.doc.lineAt(b.from).number),
+        },
+      ],
+      result,
+    );
     return () => {
       cancelled = true;
       if (draftTimer !== null) {
@@ -355,8 +316,8 @@ export function MergeEditor({
       // 뷰가 사라지기 전에 밀린 편집을 남긴다 (탭 전환·화면 이동·문서 재수신)
       flushDraft();
       flushDraftRef.current = () => {};
-      for (const [v, h] of handlers) {
-        v.scrollDOM.removeEventListener('scroll', h);
+      sync?.destroy();
+      for (const v of [ours, base, theirs, result]) {
         v.destroy();
       }
       views.current = {};

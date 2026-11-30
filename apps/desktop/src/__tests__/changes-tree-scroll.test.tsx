@@ -155,21 +155,21 @@ describe('FileList 의 키 이동', () => {
       fireEvent.keyDown(document.activeElement as HTMLElement, { key });
     }
     expect(calls).toEqual([
-      ['▾ deep', { preventScroll: true }],
+      ['deep', { preventScroll: true }],
       ['z.ts', { preventScroll: true }],
       ['src/deep/b.ts', { preventScroll: true }],
-      ['▾ src', { preventScroll: true }],
+      ['src', { preventScroll: true }],
       ['z.ts', { preventScroll: true }],
-      ['▾ src', { preventScroll: true }],
+      ['src', { preventScroll: true }],
     ]);
     expect(reveal.mock.calls.every(([row]) => (row as HTMLElement).tagName === 'LI')).toBe(true);
     expect(reveal.mock.calls.map(([row]) => (row as HTMLElement).textContent?.trim())).toEqual([
-      '▾ deep',
+      'deep',
       'Mz.ts',
       'Mb.ts',
-      '▾ src',
+      'src',
       'Mz.ts',
-      '▾ src',
+      'src',
     ]);
     cleanup();
     const plain = list('flat').ul.querySelector('li') as HTMLElement;

@@ -72,6 +72,19 @@
 
 [Button](../packages/ui/src/Button.tsx)은 `variant="primary" | "secondary"`, `size="default" | "compact"`를 지원합니다. 기본값은 secondary·default입니다. 화면별 CSS로 크기를 중복 정의하기 전에 이 API를 사용합니다. Push 같은 분할 버튼은 옆의 화살표·선택창 높이도 함께 맞춥니다.
 
+#### 아이콘 버튼 고르기
+
+| 하는 일                                    | 부품                                                                          |
+| ------------------------------------------ | ----------------------------------------------------------------------------- |
+| 단발 동작, 켜고 끄기                       | [ToolButton](../packages/ui/src/ToolButton.tsx) (24×24, 테두리 없음)          |
+| 여럿 중 하나 고르기 (좌우·통합, 편집·분할) | `ToolGroup segmented` + `Button size="compact"` + `Icon`                      |
+| 관례 아이콘이 없어 글자를 남기는 동작      | 같은 줄의 다른 조작 요소와 높이를 맞춘 `Button` (보통 `size="compact"`, 24px) |
+- 관례 아이콘이 있는 동작만 아이콘으로 바꿉니다. 뜻을 한 번에 알기 어려우면 글자를 남깁니다(포맷·Blame·전체 파일·고급).
+- 아이콘 이름은 [icon-set.ts](../packages/ui/src/icon-set.ts)의 의미 이름을 씁니다. `chevron*` 은 펼침·드롭다운에만, `file`·`folder` 는 행의 종류 표시에만 씁니다(만들기는 `newFile`·`newFolder`). 보기 옵션이 눈(`viewOptions`)이라 미리보기는 `preview` 입니다.
+- 아이콘 버튼은 `aria-label` 과 `title` 을 모두 갖습니다. 이름은 동작만 적고(화살표 문자를 넣지 않습니다), 단축키는 `title` 에만 붙입니다 — 재지정할 수 있는 명령은 `useCommandTitle`, 화면이 직접 받는 고정 키(저장·찾기)는 `formatShortcut` 입니다.
+- 켜짐은 `pressed`, 팝오버를 여는 버튼은 `aria-haspopup`·`aria-expanded` 로 알립니다. 강제 색 모드에서는 배경·그림자가 사라지므로 켜진 버튼에 테두리를 그립니다.
+- 크기는 28px 조작 요소(비교 화면의 ref 선택 칸 등)와 같은 줄이면 그 높이에 맞춥니다. 테두리 높이가 한 줄에서 섞이지 않는 것이 목적입니다.
+
 [작업 진행 띠](../apps/desktop/src/features/workspace/OpBand.module.css)는 compact 버튼을 사용하면서 최소 행 높이와 스크롤 상한 계산을 37px 기준으로 맞춥니다. 공용 버튼 높이를 변경할 때 이런 부모의 고정 높이·상한 계산도 확인합니다.
 
 ### 목록 밀도와 가상화

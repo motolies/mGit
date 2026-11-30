@@ -51,6 +51,7 @@ mod open_request;
 mod pty;
 mod runtime_profile;
 mod state;
+mod tooltip_delay;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -402,6 +403,7 @@ pub fn bindings_path() -> &'static str {
 pub fn run() {
     // 저장된 언어 설정을 전달받기 전의 시작 오류도 기본 영어로 표시한다.
     mgit_l10n::set(mgit_l10n::Lang::En);
+    tooltip_delay::apply();
     let profile = runtime_profile::RuntimeProfile::detect().expect("Failed to initialize runtime");
     let mut context = tauri::generate_context!();
     profile.configure(context.config_mut());

@@ -225,7 +225,7 @@ describe('칸 맞춤', () => {
   it('옆 칸을 굴린 뒤 "다음" 을 누르면 다시 결과가 이끈다', async () => {
     const p = await open(MIDDLE);
     await wheelTo(p.theirs, 400);
-    fireEvent.click(screen.getByText(S.conflict.next));
+    fireEvent.click(screen.getByRole('button', { name: S.conflict.next }));
     const top = blockTop(p, 'result', 1);
     p.result.scrollDOM.scrollTop = top;
     await settle();

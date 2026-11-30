@@ -102,7 +102,7 @@ const SCENES = {
   'folder-markdown': {
     scene: 'folder',
     setup: `await M.openEditorFile('api-gateway/README.md', { settle: 1000 });
-      M.click(M.qa('[data-panel="editor"] button').find((b) => b.textContent.trim() === '분할'));
+      M.click(M.buttonNamed('분할', M.q('[data-panel="editor"]')));
       await M.waitFor(() => M.q('[data-panel="editor"] [class*="_preview_"]'), 10000);
       await M.pause(1000);`,
   },

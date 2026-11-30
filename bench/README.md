@@ -763,7 +763,7 @@ pnpm -F @mgit/desktop preview --port 1420 --strictPort
 
    ```js
    const M = window.__mgitMeasure;
-   const open = M.qa('button').find((b) => b.textContent.trim() === '저장소 열기');
+   const open = M.buttonNamed('저장소 열기');
    await M.time(
      () => M.click(open),
      () => M.q('nav[aria-label="repositories"] button[title="/mock/repo-100000"]') && M.scenarios.repoTabReady('git-log')(),

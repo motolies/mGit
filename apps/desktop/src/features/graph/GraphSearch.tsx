@@ -1,4 +1,4 @@
-import { Button, isImeKey, isPlainEscape, S } from '@mgit/ui';
+import { Button, formatShortcut, isImeKey, isPlainEscape, S, ToolButton } from '@mgit/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useCommandTitle } from '../../components/use-command-shortcut';
 import { useSession } from '../../store';
@@ -118,24 +118,34 @@ export function GraphSearch() {
           {S.search.count(s.search.cursor, s.search.total)}
           {s.search.truncated ? ` ${S.search.truncated}` : ''}
         </span>
-        <Button
+        <ToolButton
+          icon="arrowUp"
+          label={S.search.prev}
           title={previousTitle}
           onClick={() => s.step(-1)}
           disabled={s.search.rows.length === 0}
-        >
-          {S.search.prev}
-        </Button>
-        <Button title={nextTitle} onClick={() => s.step(1)} disabled={s.search.rows.length === 0}>
-          {S.search.next}
-        </Button>
+        />
+        <ToolButton
+          icon="arrowDown"
+          label={S.search.next}
+          title={nextTitle}
+          onClick={() => s.step(1)}
+          disabled={s.search.rows.length === 0}
+        />
         <Button
+          size="compact"
           variant={advanced ? 'primary' : undefined}
           aria-pressed={advanced}
           onClick={() => setAdvanced((v) => !v)}
         >
           {S.search.advanced}
         </Button>
-        <Button onClick={() => s.setOpen(false)}>{S.search.close}</Button>
+        <ToolButton
+          icon="close"
+          label={S.search.close}
+          title={`${S.search.close} (${formatShortcut('escape')})`}
+          onClick={() => s.setOpen(false)}
+        />
       </div>
       {advanced ? (
         <div className={styles.advanced}>

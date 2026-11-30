@@ -243,6 +243,8 @@ export const ko = {
     closeTabsChanged: '닫을 대상이나 편집 내용이 변경되어 다시 확인이 필요합니다.',
     closeTabDraft: (repo: string, path: string) => `${repo}: 미저장 충돌 편집 ${path}`,
 
+    // 시작 화면을 여는 툴바 단추의 글자. 툴팁과 OS 폴더 선택 창의 제목은 openRepo 다
+    open: '열기',
     openRepo: '저장소 열기',
     opening: '여는 중…',
     // 상단 탭의 고정·이동. 에디터의 "미리보기 탭 고정"·홈의 "즐겨찾기"와 다른 것이다
@@ -276,16 +278,7 @@ export const ko = {
     groupWorkspace: '작업 공간',
     groupSync: '원격 동기화',
     groupApp: '앱 도구',
-    refresh: '새로고침',
-    // ⌘J 단추: Git 도구 창의 콘솔 탭 (팔레트의 "Git 콘솔 열기/닫기"와 같은 이름, W28)
-    log: 'Git 콘솔',
     cancel: '취소',
-    theme: {
-      label: '테마',
-      light: '라이트',
-      dark: '다크',
-      system: '시스템',
-    },
   },
   status: {
     noRepo: '열린 저장소 없음',
@@ -2442,6 +2435,10 @@ export const ko = {
     languageSystem: '시스템 언어 따름',
     languageKo: LANGUAGE_NAMES.ko,
     languageEn: LANGUAGE_NAMES.en,
+    theme: '테마',
+    themeSystem: '시스템',
+    themeLight: '라이트',
+    themeDark: '다크',
     // 터미널이 열려 있을 때만 보이는 안내 (언어를 바꾸면 화면을 다시 그린다)
     languageRestartsTerminals: '언어를 바꾸면 화면을 다시 그리면서 열린 터미널이 새로 시작됩니다.',
     // 자동 fetch 간격 (RM-02, 앱 전체 값 하나 — 저장소 탭·폴더 탭 공용)
@@ -2594,7 +2591,7 @@ export const ko = {
   panel: {
     sidebar: '브랜치·태그',
     detail: '상세',
-    graphEmpty: '툴바의 "저장소 열기"로 Git 저장소를 선택하세요.',
+    graphEmpty: '툴바의 "열기"로 Git 저장소를 선택하세요.',
     graphLoading: '그래프 불러오는 중…',
     graphNoCommits: '커밋이 없습니다.',
     graphNoMatch: '이 조건에 맞는 커밋이 없습니다. 필터를 바꾸거나 해제하세요.',

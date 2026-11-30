@@ -1,5 +1,5 @@
 import type { StatusEntry } from '@mgit/ipc';
-import { S } from '@mgit/ui';
+import { Icon, S } from '@mgit/ui';
 import { type MouseEvent, useMemo, useState } from 'react';
 import { useRovingToolbar } from '../../components/roving';
 import styles from './FileList.module.css';
@@ -144,7 +144,10 @@ export function FileList({
             }
             aria-expanded={!isCollapsed}
           >
-            {isCollapsed ? '▸' : '▾'} {n.name}
+            <span className={styles.twisty}>
+              <Icon name={isCollapsed ? 'chevronRight' : 'chevronDown'} />
+            </span>
+            {n.name}
           </button>
         </li>,
         ...(isCollapsed ? [] : renderNodes(n.children, depth + 1)),

@@ -11,7 +11,16 @@ import {
 } from '@codemirror/view';
 import { codeHighlighter, loadLanguage } from '@mgit/diff-view';
 import type { FsEncoding, HeadState, SessionId } from '@mgit/ipc';
-import { Button, ConfirmDialog, S, ToolGroup } from '@mgit/ui';
+import {
+  Button,
+  ConfirmDialog,
+  formatShortcut,
+  Icon,
+  type IconName,
+  S,
+  ToolButton,
+  ToolGroup,
+} from '@mgit/ui';
 import { type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { registerCommand } from '../../command-registry';
@@ -68,6 +77,13 @@ export function headKeyOf(head: HeadState | null | undefined): string {
 function savedPlace(doc: EditorFile): ScrollPlace {
   return { top: doc.scrollTop, left: doc.scrollLeft };
 }
+
+/** Markdown 보기 모드 단추의 아이콘 */
+const MODE_ICON: Record<MarkdownMode, IconName> = {
+  edit: 'edit',
+  preview: 'preview',
+  split: 'splitView',
+};
 
 /** 위 줄에 보일 들여쓰기 이름 (`탭`·`공백 2칸`) */
 function indentLabel(unit: string): string {
@@ -710,21 +726,29 @@ export function FileEditor({
         <div {...editTools} className={styles.tools} role="toolbar" aria-label={S.fileEditor.title}>
           <EditorZoomControls />
           <ToolGroup>
-            <Button
+            {/* 저장·찾기의 키는 편집기가 직접 받는 고정 키다 (재지정 대상인 명령이 아니다) */}
+            <ToolButton
+              icon="save"
+              label={S.fileEditor.save}
+              title={`${S.fileEditor.save} (${formatShortcut('mod+s')})`}
               onClick={() => {
                 void (doc.explicitSave?.() ?? fileEditors.save(doc));
               }}
               disabled={!doc.dirty || doc.status === 'conflict' || doc.status === 'saving'}
-            >
-              {S.fileEditor.save}
-            </Button>
+            />
             <Button
+              size="compact"
               onClick={() => void format()}
               disabled={!canFormat || formatting || doc.composing || doc.mutationLocked}
             >
               {formatting ? S.fileEditor.formatting : S.fileEditor.format}
             </Button>
-            <Button onClick={find}>{S.fileEditor.findReplace}</Button>
+            <ToolButton
+              icon="search"
+              label={S.fileEditor.findReplace}
+              title={`${S.fileEditor.findReplace} (${formatShortcut('mod+f')})`}
+              onClick={find}
+            />
           </ToolGroup>
         </div>
         {/* 보기 묶음: 줄바꿈은 단독, Markdown 보기 모드는 붙인 세그먼트 */}
@@ -735,18 +759,24 @@ export function FileEditor({
           aria-label={S.fileEditor.viewTools}
         >
           <ToolGroup>
-            <Button aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
-              {S.fileEditor.wrap}
-            </Button>
+            <ToolButton
+              icon="wordWrap"
+              label={S.fileEditor.wrap}
+              pressed={wrap}
+              onClick={() => setWrap(!wrap)}
+            />
             {markdown && source ? (
               <ToolGroup segmented label={S.markdown.viewMode}>
                 {(['edit', 'preview', 'split'] as const).map((value) => (
                   <Button
                     key={value}
+                    size="compact"
+                    aria-label={S.markdown[value]}
+                    title={S.markdown[value]}
                     aria-pressed={mode === value}
                     onClick={() => switchMode(value)}
                   >
-                    {S.markdown[value]}
+                    <Icon name={MODE_ICON[value]} />
                   </Button>
                 ))}
               </ToolGroup>
@@ -761,8 +791,14 @@ export function FileEditor({
             aria-label={S.fileEditor.history}
           >
             <ToolGroup>
-              <Button onClick={repoTools.onHistory}>{S.fileEditor.history}</Button>
-              <Button onClick={repoTools.onBlame}>{S.fileView.blame}</Button>
+              <ToolButton
+                icon="history"
+                label={S.fileEditor.history}
+                onClick={repoTools.onHistory}
+              />
+              <Button size="compact" onClick={repoTools.onBlame}>
+                {S.fileView.blame}
+              </Button>
             </ToolGroup>
           </div>
         ) : null}

@@ -267,7 +267,7 @@ describe('DiffPaneView (ED-03)', () => {
     const props = setup();
     fireEvent.click(screen.getByLabelText(S.diff.ignoreWhitespace));
     expect(props.onOptionsChange).toHaveBeenCalledWith({ ignoreWhitespace: true });
-    fireEvent.click(screen.getByText(S.diff.split));
+    fireEvent.click(screen.getByRole('button', { name: S.diff.split }));
     expect(props.onModeChange).toHaveBeenCalledWith('split');
   });
 

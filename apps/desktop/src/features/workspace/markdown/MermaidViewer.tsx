@@ -1,4 +1,4 @@
-import { Button, isImeKey, matchShortcut, S, ToolGroup } from '@mgit/ui';
+import { Button, isImeKey, matchShortcut, S, ToolButton, ToolGroup } from '@mgit/ui';
 import {
   type KeyboardEvent,
   type PointerEvent,
@@ -289,9 +289,12 @@ export function MermaidViewer({ url, onClose }: { url: string; onClose: () => vo
         <Button size="compact" title={`${S.markdown.viewerFit} (0)`} onClick={fitView}>
           {S.markdown.viewerFit}
         </Button>
-        <Button size="compact" title={closeTitle} onClick={onClose}>
-          {S.markdown.viewerClose}
-        </Button>
+        <ToolButton
+          icon="close"
+          label={S.markdown.viewerClose}
+          title={closeTitle}
+          onClick={onClose}
+        />
       </header>
       <section
         ref={viewport}

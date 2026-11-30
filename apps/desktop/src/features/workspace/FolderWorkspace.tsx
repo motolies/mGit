@@ -11,7 +11,6 @@ import {
   useShownLeftTool,
   useWorkspace,
 } from '../../store';
-import { markExplicitRefresh } from '../../store/explicit-refresh';
 import { fileEditors } from '../../store/file-editor-store';
 import { parseNoteRowId } from '../../store/file-tree';
 import { baseName, childPath, innermostRepo, relativeTo, rootToRepoIn } from '../../store/fs-path';
@@ -129,7 +128,6 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
     summaries: st.summaries,
     changes: st.changes,
     loading: st.loading,
-    refresh: st.refresh,
     rescan: st.rescan,
     startAutoRefresh: st.startAutoRefresh,
     ensureChanges: st.ensureChanges,
@@ -168,6 +166,7 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
   const leftTool = useShownLeftTool();
   const setLeftTool = useAppStore((s) => s.setLeftTool);
   const openRepositoryAt = useAppStore((s) => s.openRepositoryAt);
+  const refreshTab = useAppStore((s) => s.refreshTab);
   // 저장소 세션 기능 (W13): 파일 히스토리·blame. 세션은 요청할 때만 열린다
   const repoActions = useRepoSessionActions();
 
@@ -333,12 +332,8 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
     openDocument(path, mode);
   };
 
-  /** 새로고침: 요약·브랜치·변경과 펼친 디렉터리를 다시 읽고, 편집기의 Blame·HEAD 원문도 다시 묻게 한다 (G1) */
-  const refresh = () => {
-    markExplicitRefresh(f.id);
-    void f.refresh();
-    void tree.reload();
-  };
+  /** 새로고침: ⌘R 과 같은 일을 이 탭에 한다 — 파일 작업이 끝날 때 다른 탭을 보고 있어도 작업한 탭을 다시 읽는다 */
+  const refresh = () => void refreshTab(f.id);
 
   /** 루트 기준 상대 경로가 저장소 디렉터리면 그 저장소 */
   const repoAt = (rel: string) => {

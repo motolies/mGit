@@ -15,6 +15,7 @@ import {
 } from '../../store/code-font';
 import { getEditorPreferences, setEditorPreferences } from '../../store/editor-preferences';
 import type { LanguagePreference } from '../../store/language';
+import { parseThemePreference } from '../../store/theme';
 import { CliToolField } from './CliToolField';
 import {
   draftActions,
@@ -203,6 +204,8 @@ function SettingsForm({
   const setCodeFont = useAppStore((s) => s.setCodeFont);
   const initialLanguage = useAppStore((s) => s.language);
   const setLanguage = useAppStore((s) => s.setLanguage);
+  const initialTheme = useAppStore((s) => s.theme);
+  const setTheme = useAppStore((s) => s.setTheme);
   const hasTerminals = useAppStore((s) => s.terminals.length > 0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -259,6 +262,17 @@ function SettingsForm({
         { value: 'en', label: S.settings.languageEn },
         { value: 'ko', label: S.settings.languageKo },
         { value: 'system', label: S.settings.languageSystem },
+      ],
+    },
+    {
+      key: 'theme',
+      label: S.settings.theme,
+      type: 'select',
+      initial: initialTheme,
+      options: [
+        { value: 'system', label: S.settings.themeSystem },
+        { value: 'light', label: S.settings.themeLight },
+        { value: 'dark', label: S.settings.themeDark },
       ],
     },
     {
@@ -350,6 +364,8 @@ function SettingsForm({
       // 글꼴은 파일을 읽어야 해서 적용을 기다리지 않는다 (읽지 못하면 알림으로 알린다)
       const nextCodeFont = parseCodeFontPreference(str(values, 'codeFont'));
       if (nextCodeFont !== initial.codeFont) setCodeFont(nextCodeFont);
+      const nextTheme = parseThemePreference(str(values, 'theme'));
+      if (nextTheme !== initialTheme) setTheme(nextTheme);
       setOpen(false);
       const nextLanguage = languageOf(values);
       if (nextLanguage !== initialLanguage) await setLanguage(nextLanguage);

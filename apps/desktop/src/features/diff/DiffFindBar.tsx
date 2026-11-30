@@ -1,4 +1,4 @@
-import { Button, Icon, isImeKey, S } from '@mgit/ui';
+import { formatShortcut, isImeKey, S, ToolButton } from '@mgit/ui';
 import { type Ref, useEffect, useState } from 'react';
 import styles from './DiffFindBar.module.css';
 import type { DiffFindState } from './use-diff-find';
@@ -62,25 +62,33 @@ export function DiffFindBar({
       <span role="status" className={styles.srOnly}>
         {announced}
       </span>
-      <Button size="compact" disabled={total === 0} onClick={() => onStep(-1)}>
-        {S.search.prev}
-      </Button>
-      <Button size="compact" disabled={total === 0} onClick={() => onStep(1)}>
-        {S.search.next}
-      </Button>
-      <Button
-        size="compact"
-        variant={state.caseSensitive ? 'primary' : undefined}
-        aria-label={S.find.matchCase}
-        title={S.find.matchCase}
-        aria-pressed={state.caseSensitive}
+      {/* 찾기 키는 diff 칸이 직접 받는 고정 키다 (`DiffPaneView.handleFindKey`) */}
+      <ToolButton
+        icon="arrowUp"
+        label={S.search.prev}
+        title={`${S.search.prev} (${formatShortcut('mod+shift+g')})`}
+        disabled={total === 0}
+        onClick={() => onStep(-1)}
+      />
+      <ToolButton
+        icon="arrowDown"
+        label={S.search.next}
+        title={`${S.search.next} (${formatShortcut('mod+g')})`}
+        disabled={total === 0}
+        onClick={() => onStep(1)}
+      />
+      <ToolButton
+        icon="caseSensitive"
+        label={S.find.matchCase}
+        pressed={state.caseSensitive}
         onClick={() => onChange({ caseSensitive: !state.caseSensitive })}
-      >
-        <Icon name="caseSensitive" />
-      </Button>
-      <Button size="compact" onClick={onClose}>
-        {S.search.close}
-      </Button>
+      />
+      <ToolButton
+        icon="close"
+        label={S.search.close}
+        title={`${S.search.close} (${formatShortcut('escape')})`}
+        onClick={onClose}
+      />
     </search>
   );
 }

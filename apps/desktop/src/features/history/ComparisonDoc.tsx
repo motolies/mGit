@@ -1,7 +1,7 @@
 import type { DiffArrival } from '@mgit/diff-view';
 import type { ChangedFile, DiffDocument } from '@mgit/ipc';
 import { settingsStorage } from '@mgit/storage';
-import { Button, S } from '@mgit/ui';
+import { Button, S, ToolButton } from '@mgit/ui';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
 import {
@@ -765,12 +765,12 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
             verify={verify}
             onCommit={commitB}
           />
-          <Button
+          <ToolButton
+            icon="swap"
+            label={S.comparison.swap}
             onClick={() => setRequest((r) => ({ ...r, a: r.b, b: r.a, attempt: r.attempt + 1 }))}
             disabled={request.b === LOCAL}
-          >
-            {S.comparison.swap}
-          </Button>
+          />
         </div>
         <label className={styles.check}>
           <input
@@ -785,9 +785,11 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
           {S.history.threeDot}
         </label>
         {/* 같은 ref 를 다시 해석한다 (브랜치가 옮겨 갔으면 새 커밋으로) */}
-        <Button onClick={() => setRequest((r) => ({ ...r, attempt: r.attempt + 1 }))}>
-          {S.comparison.refresh}
-        </Button>
+        <ToolButton
+          icon="refresh"
+          label={S.comparison.refresh}
+          onClick={() => setRequest((r) => ({ ...r, attempt: r.attempt + 1 }))}
+        />
         <Button
           disabled={repo.busy || session === null}
           onClick={() =>

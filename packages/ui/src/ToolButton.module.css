@@ -33,6 +33,14 @@
   color: var(--fg-muted);
 }
 
+/* 강제 색 모드는 배경·그림자를 지우므로 켜짐을 테두리로 알린다 (포커스 표시가 이기도록 앞에 둔다) */
+@media (forced-colors: active) {
+  .button[aria-pressed="true"] {
+    outline: 1px solid;
+    outline-offset: -1px;
+  }
+}
+
 /* all: unset 이 포커스 표시까지 지우므로 다시 그린다 */
 .button:focus-visible {
   outline: 2px solid var(--accent);

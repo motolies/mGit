@@ -1,5 +1,5 @@
 import type { ChangedFile } from '@mgit/ipc';
-import { Button, Icon, repositoryColor, S } from '@mgit/ui';
+import { Icon, repositoryColor, S } from '@mgit/ui';
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -17,6 +17,7 @@ import { useRovingToolbar } from '../../components/roving';
 import { openContextMenuAt, treeKeyCommand } from '../../components/tree-keys';
 import { useTreeContentWidth } from '../../components/tree-width';
 import { useVirtualTree } from '../../components/use-virtual-tree';
+import { ToolButton } from '../../layout/ToolButton';
 import styles from './ChangedFilesTree.module.css';
 import { changeLetter } from './change-letter';
 import {
@@ -236,11 +237,14 @@ export function ChangedFilesTree({
           aria-label={S.detail.changedFiles}
         >
           <span>{S.detail.fileCount(files.length)}</span>
-          <Button size="compact" onClick={() => setCollapsed(() => new Set())}>
-            {S.commitTool.expandAll}
-          </Button>
-          <Button
-            size="compact"
+          <ToolButton
+            icon="expandAll"
+            label={S.commitTool.expandAll}
+            onClick={() => setCollapsed(() => new Set())}
+          />
+          <ToolButton
+            icon="collapseAll"
+            label={S.commitTool.collapseAll}
             onClick={() => {
               setSelectedId('root');
               setCollapsed(
@@ -252,9 +256,7 @@ export function ChangedFilesTree({
                   ),
               );
             }}
-          >
-            {S.commitTool.collapseAll}
-          </Button>
+          />
         </div>
       )}
       <ContextMenuArea<ChangedFile>

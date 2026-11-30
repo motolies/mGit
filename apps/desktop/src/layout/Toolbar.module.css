@@ -75,18 +75,6 @@
   text-overflow: ellipsis;
 }
 
-.theme {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
-
-.themeLabel {
-  color: var(--fg-muted);
-  font-size: 12px;
-}
-
 .select {
   height: var(--control-h);
   border: 1px solid var(--control-border);
@@ -113,10 +101,6 @@
   background: var(--bg-selected);
   font-size: 12px;
   white-space: nowrap;
-}
-
-.theme {
-  margin-left: 0;
 }
 
 .sync {

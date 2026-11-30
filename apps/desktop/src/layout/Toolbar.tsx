@@ -1,5 +1,5 @@
 import type { PullMode } from '@mgit/ipc';
-import { Button, S } from '@mgit/ui';
+import { Button, S, ToolButton } from '@mgit/ui';
 import { type ReactNode, useState } from 'react';
 import { type DropdownItem, DropdownMenu } from '../components/DropdownMenu';
 import { useRovingToolbar } from '../components/roving';
@@ -8,7 +8,6 @@ import { useBatchReport } from '../features/folder/batch-report';
 import { useBatchScope, useFolderBatchFlows } from '../features/folder/FolderBatchBar';
 import { RemotesDialog } from '../features/remote/RemotesDialog';
 import { useActiveTab, useAppStore, useFolder, useIsRepoTab, useSession } from '../store';
-import type { ThemePreference } from '../store/theme';
 import styles from './Toolbar.module.css';
 
 /**
@@ -40,15 +39,6 @@ function ActionGroup({
       </div>
     </>
   );
-}
-
-/** 테마 선택지. 문구는 지금 언어의 사전에서 그릴 때마다 읽는다 */
-function themeOptions(): { value: ThemePreference; label: string }[] {
-  return [
-    { value: 'system', label: S.toolbar.theme.system },
-    { value: 'light', label: S.toolbar.theme.light },
-    { value: 'dark', label: S.toolbar.theme.dark },
-  ];
 }
 
 const PULL_MODES: PullMode[] = ['default', 'merge', 'rebase', 'ffOnly'];
@@ -329,40 +319,32 @@ function FolderSyncButtons() {
 }
 
 /**
- * 상단 툴바: 저장소 열기, 새로고침, 동기화, Git 콘솔(⌘J), 테마 선택. 열린 탭은 아래의 `SessionTabs` 가 그린다. 세션
+ * 상단 툴바: 저장소 열기, 동기화, 설정(⌘,). 열린 탭은 아래의 `SessionTabs` 가 그린다. 세션
  * 버튼(동기화·undo·진행 중인 명령·원격 관리)은 저장소 탭일 때만 보인다 — 폴더 탭의 숨은 세션에 대고 동작하지 않는다 (W13)
  */
 export function Toolbar() {
   const isOpening = useAppStore((s) => s.isOpening);
-  const theme = useAppStore((s) => s.theme);
   const openRepository = useAppStore((s) => s.showHome);
-  const setTheme = useAppStore((s) => s.setTheme);
   const lastError = useAppStore((s) => s.lastError);
   const clearError = useAppStore((s) => s.clearError);
-  const consoleOpen = useAppStore((s) => s.dock.tool === 'git' && s.dock.gitTab === 'console');
-  const toggleDock = useAppStore((s) => s.toggleDock);
-  const refreshActive = useAppStore((s) => s.refreshActive);
   const repoTab = useIsRepoTab();
   const folderTab = useActiveTab()?.kind === 'folder';
   const [showRemotes, setShowRemotes] = useState(false);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const settingsTitle = useCommandTitle('app.settings', S.actions.settings);
-  const refreshTitle = useCommandTitle('view.refresh', S.toolbar.refresh);
-  const logTitle = useCommandTitle('view.log', S.toolbar.log);
 
   return (
     <header className={styles.toolbar}>
       <span className={styles.brand}>{S.app.title}</span>
       <ActionGroup label={S.toolbar.groupWorkspace}>
-        <Button variant="primary" onClick={() => void openRepository()} disabled={isOpening}>
-          {isOpening ? S.toolbar.opening : S.toolbar.openRepo}
-        </Button>
+        {/* 시작 화면을 연다 — 고르는 창을 바로 띄우는 ⌘O 와 다른 동작이라 단축키를 붙이지 않는다 */}
         <Button
-          onClick={() => void refreshActive()}
-          disabled={!repoTab && !folderTab}
-          title={refreshTitle}
+          variant="primary"
+          title={S.toolbar.openRepo}
+          onClick={() => void openRepository()}
+          disabled={isOpening}
         >
-          {S.toolbar.refresh}
+          {isOpening ? S.toolbar.opening : S.toolbar.open}
         </Button>
       </ActionGroup>
       {repoTab ? <SyncButtons onRemotes={() => setShowRemotes(true)} /> : null}
@@ -382,33 +364,13 @@ export function Toolbar() {
           </span>
         ) : null}
 
-        {/* 앱 도구: 테마 선택도 같은 묶음이다 (선택창은 방향키 이동에서 빠지고 자기 키 동작을 쓴다) */}
-        <ActionGroup label={S.toolbar.groupApp} divided>
-          <Button
-            onClick={() => toggleDock('git', 'console')}
-            aria-pressed={consoleOpen}
-            title={logTitle}
-          >
-            {S.toolbar.log}
-          </Button>
-
-          <Button onClick={() => setSettingsOpen(true)} title={settingsTitle}>
-            {S.actions.settings}
-          </Button>
-          <label className={styles.theme}>
-            <span className={styles.themeLabel}>{S.toolbar.theme.label}</span>
-            <select
-              className={styles.select}
-              value={theme}
-              onChange={(e) => setTheme(e.target.value as ThemePreference)}
-            >
-              {themeOptions().map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </label>
+        <ActionGroup label={S.toolbar.groupApp}>
+          <ToolButton
+            icon="settings"
+            label={S.actions.settings}
+            title={settingsTitle}
+            onClick={() => setSettingsOpen(true)}
+          />
         </ActionGroup>
       </div>
       {showRemotes && repoTab ? <RemotesDialog onClose={() => setShowRemotes(false)} /> : null}

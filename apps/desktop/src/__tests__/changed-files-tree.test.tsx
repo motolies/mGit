@@ -113,9 +113,12 @@ describe('FileList 트리 보기 (공용 함수로 바꾼 뒤에도 그대로)',
       />,
     );
     const rows = () => screen.getAllByRole('listitem').map((li) => li.textContent?.trim());
-    expect(rows()).toEqual(['▾ src', '▾ x', 'My.ts', 'Ma.txt', 'Mb.txt']);
-    fireEvent.click(screen.getByRole('button', { name: '▾ src' }));
-    expect(rows()).toEqual(['▸ src', 'Ma.txt', 'Mb.txt']);
+    expect(rows()).toEqual(['src', 'x', 'My.ts', 'Ma.txt', 'Mb.txt']);
+    const dir = () => screen.getByRole('button', { name: 'src' });
+    expect(dir().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(dir());
+    expect(dir().getAttribute('aria-expanded')).toBe('false');
+    expect(rows()).toEqual(['src', 'Ma.txt', 'Mb.txt']);
   });
 });
 
@@ -277,6 +280,25 @@ describe('ChangedFilesTree (CD-01·04)', () => {
     expect(screen.queryByText('one.ts')).toBeNull();
     expect(item('a').getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(item('a'));
+    expect(screen.getByText('one.ts')).toBeTruthy();
+  });
+
+  it('도구 막대의 모두 접기는 루트만 남기고 루트를 고르며, 모두 펼치기는 되돌린다. 단추는 이름과 툴팁이 있다', () => {
+    setup();
+    const all = items().length;
+    const tools = within(screen.getByRole('toolbar', { name: S.detail.changedFiles }));
+    const expand = tools.getByRole('button', { name: S.commitTool.expandAll });
+    const collapse = tools.getByRole('button', { name: S.commitTool.collapseAll });
+    expect([expand.title, collapse.title]).toEqual([
+      S.commitTool.expandAll,
+      S.commitTool.collapseAll,
+    ]);
+    fireEvent.click(collapse);
+    expect(items()).toHaveLength(1);
+    expect(items()[0]?.getAttribute('aria-expanded')).toBe('false');
+    expect(selectedName()).toContain('api');
+    fireEvent.click(expand);
+    expect(items()).toHaveLength(all);
     expect(screen.getByText('one.ts')).toBeTruthy();
   });
 

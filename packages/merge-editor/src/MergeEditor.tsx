@@ -1,7 +1,7 @@
 import { StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import type { AutoSuggestion, BlockClass, ConflictDoc, SideLabels } from '@mgit/ipc';
-import { Button, S } from '@mgit/ui';
+import { Button, formatShortcut, S, ToolButton } from '@mgit/ui';
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   applyCustom,
@@ -381,27 +381,28 @@ export function MergeEditor({
         <span className={styles.remaining} data-done={remaining === 0 ? 'true' : 'false'}>
           {S.conflict.remaining(remaining)}
         </span>
-        <Button
+        {/* F8 은 결과 칸이 직접 받는 고정 키다 */}
+        <ToolButton
+          icon="arrowUp"
+          label={S.conflict.prev}
+          title={`${S.conflict.prev} (${formatShortcut('shift+f8')})`}
           onClick={() => views.current.result && gotoConflict(views.current.result, -1)}
-          title="Shift+F8"
-        >
-          {S.conflict.prev}
-        </Button>
-        <Button
+        />
+        <ToolButton
+          icon="arrowDown"
+          label={S.conflict.next}
+          title={`${S.conflict.next} (${formatShortcut('f8')})`}
           onClick={() => views.current.result && gotoConflict(views.current.result, 1)}
-          title="F8"
-        >
-          {S.conflict.next}
-        </Button>
+        />
         <span className={styles.sep} />
-        <Button onClick={() => pickAll('ours')} disabled={textMode}>
+        <Button size="compact" onClick={() => pickAll('ours')} disabled={textMode}>
           {S.conflict.allOurs}
         </Button>
-        <Button onClick={() => pickAll('theirs')} disabled={textMode}>
+        <Button size="compact" onClick={() => pickAll('theirs')} disabled={textMode}>
           {S.conflict.allTheirs}
         </Button>
         {autoCount > 0 ? (
-          <Button onClick={applyAuto} disabled={textMode} variant="primary">
+          <Button size="compact" onClick={applyAuto} disabled={textMode} variant="primary">
             {S.assist.autoApply(autoCount)}
           </Button>
         ) : null}
@@ -418,19 +419,27 @@ export function MergeEditor({
           <span className={styles.restored}>
             {S.conflict.draftRestored}
             {onDiscardDraft ? (
-              <Button onClick={onDiscardDraft}>{S.conflict.discardDraft}</Button>
+              <Button size="compact" onClick={onDiscardDraft}>
+                {S.conflict.discardDraft}
+              </Button>
             ) : null}
           </span>
         ) : null}
         {markerLeft.length > 0 ? (
           <>
             <span className={styles.warn}>{S.conflict.markersLeft(markerLeft)}</span>
-            <Button disabled={saving} onClick={() => void save(true)}>
+            <Button size="compact" disabled={saving} onClick={() => void save(true)}>
               {S.conflict.saveAnyway}
             </Button>
           </>
         ) : null}
-        <Button variant="primary" disabled={saving} onClick={() => void save()} title="⌘S">
+        <Button
+          size="compact"
+          variant="primary"
+          disabled={saving}
+          onClick={() => void save()}
+          title="⌘S"
+        >
           {dirty ? S.conflict.saveDirty : S.conflict.save}
         </Button>
       </div>

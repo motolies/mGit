@@ -12,6 +12,7 @@ import {
 } from '../store/code-font';
 import { getEditorPreferences, setEditorPreferences } from '../store/editor-preferences';
 import type { LanguagePreference } from '../store/language';
+import type { ThemePreference } from '../store/theme';
 import { installDialogStub, removeDialogStub, tick } from './dialog-stub';
 
 const h = vi.hoisted(() => ({ mounts: 0 }));
@@ -34,9 +35,13 @@ const APPS: ExternalApps = { editor: 'vscode', editorCustom: '', terminal: '', t
 
 /**
  * 설정 대화상자를 연 상태로 스토어를 채운다. 저장·자동 fetch 간격 저장·닫기·언어 바꾸기를 부른 차례를 `order` 에
- * 적는다. `autoFetch` 는 저장돼 있는 자동 fetch 간격(분)이다
+ * 적는다. `autoFetch` 는 저장돼 있는 자동 fetch 간격(분), `theme` 은 지금 테마 선호다
  */
-function openSettings(language: LanguagePreference, autoFetch = 5) {
+function openSettings(
+  language: LanguagePreference,
+  autoFetch = 5,
+  theme: ThemePreference = 'system',
+) {
   const order: string[] = [];
   const externalAppsSet = vi.fn(async (_apps: ExternalApps) => {
     order.push('save');
@@ -54,10 +59,15 @@ function openSettings(language: LanguagePreference, autoFetch = 5) {
   const setCodeFont = vi.fn((pref: CodeFontPreference) => {
     order.push(`codeFont:${pref}`);
   });
+  const setTheme = vi.fn((pref: ThemePreference) => {
+    order.push(`theme:${pref}`);
+  });
   act(() => {
     useAppStore.setState({
       settingsOpen: true,
       language,
+      theme,
+      setTheme,
       externalAppsGet: async () => APPS,
       externalAppsSet,
       autoFetchGet: async () => autoFetch,
@@ -68,7 +78,7 @@ function openSettings(language: LanguagePreference, autoFetch = 5) {
       setCodeFont,
     });
   });
-  return { order, externalAppsSet, autoFetchSet, setLanguage, setCodeFont };
+  return { order, externalAppsSet, autoFetchSet, setLanguage, setCodeFont, setTheme };
 }
 
 /** 대화상자의 자동 fetch 간격 select */
@@ -189,8 +199,9 @@ describe('설정 대화상자 (⌘,)', () => {
       ['system', S.settings.languageSystem],
     ]);
     expect(within(dialog).getByLabelText('언어 (Language)')).toBe(language);
-    expect(within(dialog).getByLabelText(S.external.editor)).toBe(selects[1]);
-    expect(within(dialog).getByLabelText(S.external.terminal)).toBe(selects[2]);
+    expect(within(dialog).getByLabelText(S.settings.theme)).toBe(selects[1]);
+    expect(within(dialog).getByLabelText(S.external.editor)).toBe(selects[2]);
+    expect(within(dialog).getByLabelText(S.external.terminal)).toBe(selects[3]);
     expect(within(dialog).getByLabelText(S.external.customEditor)).toBeTruthy();
     expect(within(dialog).getByLabelText(S.external.customTerminal)).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: '저장' })).toBeTruthy();
@@ -230,7 +241,7 @@ describe('설정 대화상자 (⌘,)', () => {
     render(<SettingsDialog />);
     await tick();
     const { dialog, selects } = languageSelect();
-    const [editor, terminal] = [selects[1], selects[2]] as HTMLSelectElement[];
+    const [editor, terminal] = [selects[2], selects[3]] as HTMLSelectElement[];
     // 편집기의 자동 설명(code → idea)을 터미널에 쓰지 않는다
     expect(editor?.options[0]?.textContent).toBe(S.external.autoEditor);
     expect(terminal?.options[0]?.textContent).not.toBe(S.external.autoEditor);
@@ -301,6 +312,66 @@ describe('설정 대화상자 (⌘,)', () => {
   });
 });
 
+describe('설정 대화상자의 테마', () => {
+  /** 테마 select */
+  const themeSelect = () => screen.getByLabelText(S.settings.theme) as HTMLSelectElement;
+
+  it('언어 아래에 있고 지금 테마가 처음 값이다', async () => {
+    openSettings('ko', 5, 'dark');
+    render(<SettingsDialog />);
+    await tick();
+    expect(themeSelect().value).toBe('dark');
+    expect([...themeSelect().options].map((o) => [o.value, o.textContent])).toEqual([
+      ['system', S.settings.themeSystem],
+      ['light', S.settings.themeLight],
+      ['dark', S.settings.themeDark],
+    ]);
+  });
+
+  it('저장할 때 적용한다. 고르기만 하거나 취소하면 바뀌지 않는다', async () => {
+    const cancelled = openSettings('ko', 5, 'system');
+    render(<SettingsDialog />);
+    await tick();
+    fireEvent.change(themeSelect(), { target: { value: 'light' } });
+    fireEvent.click(screen.getByRole('button', { name: S.confirm.cancel }));
+    await tick();
+    expect(cancelled.order).toEqual(['open:false']);
+
+    // 다시 열면 취소한 초안이 남지 않는다
+    const saved = openSettings('ko', 5, 'system');
+    await tick();
+    expect(themeSelect().value).toBe('system');
+    fireEvent.change(themeSelect(), { target: { value: 'dark' } });
+    submit();
+    await tick();
+    expect(saved.order).toEqual(['save', 'theme:dark', 'open:false']);
+  });
+
+  it('그대로 두고 저장하거나 저장이 실패하면 테마를 건드리지 않는다', async () => {
+    const { setTheme } = openSettings('ko', 5, 'light');
+    render(<SettingsDialog />);
+    await tick();
+    submit();
+    await tick();
+    expect(setTheme).not.toHaveBeenCalled();
+
+    const failing = openSettings('ko', 5, 'light');
+    act(() =>
+      useAppStore.setState({
+        externalAppsSet: async () => {
+          throw new Error('x');
+        },
+      }),
+    );
+    await tick();
+    fireEvent.change(themeSelect(), { target: { value: 'dark' } });
+    submit();
+    await tick();
+    expect(failing.setTheme).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toBeTruthy();
+  });
+});
+
 describe('설정 대화상자의 자동 fetch 간격', () => {
   it('외부 앱 필드 뒤 맨 아래에 있고, 끔·5·10·15·30·60분 중 저장된 값이 골라져 있다', async () => {
     openSettings('ko', 10);
@@ -308,7 +379,7 @@ describe('설정 대화상자의 자동 fetch 간격', () => {
     await tick();
     const { selects } = languageSelect();
     const select = autoFetchSelect();
-    expect(selects.indexOf(select)).toBe(3);
+    expect(selects.indexOf(select)).toBe(4);
     expect(select.value).toBe('10');
     expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
       ['0', '끔'],
@@ -405,7 +476,7 @@ describe('설정 대화상자의 코드 글꼴', () => {
     await tick();
     const { selects } = languageSelect();
     const select = codeFontSelect();
-    expect(selects.indexOf(select)).toBe(4);
+    expect(selects.indexOf(select)).toBe(5);
     expect(select.value).toBe('builtin');
     expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
       ['builtin', S.settings.codeFontBuiltin],

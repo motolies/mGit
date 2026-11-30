@@ -10,10 +10,11 @@ import {
   type RepoSummary,
   type StatusEntry,
 } from '@mgit/ipc';
-import { formatTime, S } from '@mgit/ui';
+import { formatShortcut, formatTime, S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBody } from '../App';
+import { defaultShortcut } from '../command-keymap';
 import { commandSourceOf } from '../features/workspace/editor-hints';
 import { Toolbar } from '../layout/Toolbar';
 import { getFolderStore, getWorkspaceStore, useAppStore } from '../store';
@@ -733,8 +734,34 @@ describe('폴더 설정 대화상자 (W12)', () => {
   });
 });
 
-describe('앱 툴바 새로고침·재스캔 (W12 추가)', () => {
-  it('폴더 탭에서 툴바의 새로고침은 켜져 있고, 요약과 함께 펼친 파일 트리를 다시 읽는다', async () => {
+describe('앱 툴바', () => {
+  it('열기 단추는 짧은 글자로 보이고 툴팁이 풀어 말한다. 새로고침은 없다 (Project 머리와 ⌘R 이 맡는다)', async () => {
+    await mount();
+    const open = toolbar().getByRole('button', { name: S.toolbar.open });
+    expect(open.textContent).toBe(S.toolbar.open);
+    expect(open.title).toBe(S.toolbar.openRepo);
+    expect(open.hasAttribute('aria-label')).toBe(false);
+    expect(toolbar().queryByRole('button', { name: S.folder.refresh })).toBeNull();
+  });
+
+  it('앱 도구는 설정 아이콘 하나다. Git 콘솔 단추(⌘J·콘솔 탭)와 테마 선택(설정 대화상자)은 없다', async () => {
+    await mount();
+    const tools = within(toolbar().getByRole('toolbar', { name: S.toolbar.groupApp }));
+    const buttons = tools.getAllByRole('button');
+    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([S.actions.settings]);
+    expect(buttons[0]?.title).toBe(
+      `${S.actions.settings} (${formatShortcut(defaultShortcut('app.settings') ?? '')})`,
+    );
+    expect(buttons[0]?.textContent).toBe('');
+    expect(tools.queryByRole('combobox')).toBeNull();
+    act(() => fireEvent.click(buttons[0] as HTMLElement));
+    expect(useAppStore.getState().settingsOpen).toBe(true);
+    act(() => useAppStore.getState().setSettingsOpen(false));
+  });
+});
+
+describe('Project 새로고침·재스캔 (W12 추가)', () => {
+  it('폴더 탭에서 Project 의 새로고침은 켜져 있고, 요약과 함께 펼친 파일 트리를 다시 읽는다', async () => {
     const fsListDir = vi.fn(
       async (_session: number, dir: string): Promise<FsDirListing> => ({
         kind: 'listed',
@@ -744,14 +771,20 @@ describe('앱 툴바 새로고침·재스캔 (W12 추가)', () => {
         nonUtf8Names: 0,
       }),
     );
-    await mount({ fsListDir });
+    const folderSummaries = vi.fn(async () => SUMMARIES);
+    await mount({ fsListDir, folderSummaries });
     fireEvent.click(row('api'));
     await tick();
     fsListDir.mockClear();
-    const refresh = toolbar().getByRole<HTMLButtonElement>('button', { name: S.toolbar.refresh });
+    const refresh = area('project').getByRole<HTMLButtonElement>('button', {
+      name: S.folder.refresh,
+    });
     expect(refresh.disabled).toBe(false);
+    expect(refresh.title).toBe(`${S.folder.refresh} (${formatShortcut('mod+r')})`);
+    folderSummaries.mockClear();
     act(() => fireEvent.click(refresh));
     await tick();
+    expect(folderSummaries).toHaveBeenCalled();
     expect(fsListDir.mock.calls.map((c) => c[1])).toEqual(['', 'api']);
   });
 

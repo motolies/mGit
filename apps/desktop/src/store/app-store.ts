@@ -695,6 +695,11 @@ export interface AppStore {
   clearTerminalInput(id: number): void;
   /** 활성 세션을 새로고침한다 (Cmd+R) */
   refreshActive(): Promise<void>;
+  /**
+   * 그 탭을 새로고침한다 (`refreshActive` 와 같은 일). 끝나기를 기다리는 동안 탭을 옮길 수 있는 자리(Project 의 파일 작업
+   * 뒤)가 처음 정한 탭을 다시 읽게 하려고 id 를 받는다
+   */
+  refreshTab(id: SessionId): Promise<void>;
   loadRecent(): Promise<void>;
   pinRecent(path: string, pinned: boolean): Promise<void>;
   removeRecent(path: string): Promise<void>;
@@ -2959,9 +2964,12 @@ export function createAppStore(deps: AppStoreDeps) {
 
       async refreshActive() {
         const id = get().activeSessionId;
-        if (id === null) {
-          return;
+        if (id !== null) {
+          await get().refreshTab(id);
         }
+      },
+
+      async refreshTab(id) {
         // 사용자가 고른 새로고침이다: 편집기의 Blame·HEAD 원문도 다시 묻는다 (G1)
         markExplicitRefresh(id);
         // 저장소 탭은 상태와 함께 Project 도구 창의 펼친 파일 트리도 다시 읽는다 (W21). 트리를 아직 열지 않았으면 읽지 않는다

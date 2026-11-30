@@ -14,7 +14,6 @@ import {
   useShownLeftTool,
   useWorkspace,
 } from '../../store';
-import { markExplicitRefresh } from '../../store/explicit-refresh';
 import { fileEditors } from '../../store/file-editor-store';
 import { FocusTier, onFocusRefresh } from '../../store/focus-refresh';
 import { baseName, innermostRepo, joinRoot, relativeTo, rootToRepo } from '../../store/fs-path';
@@ -76,7 +75,6 @@ function pickRepo(st: SessionState) {
     entries: st.status.entries,
     op: st.op,
     nestedRepos: st.nestedRepos,
-    refresh: st.refresh,
     reloadFiles: st.reloadFiles,
     openFileHistory: st.openFileHistory,
     openBlame: st.openBlame,
@@ -175,6 +173,7 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
   // 저장된 값이 아니라 지금 보이는 것이다 — 원격 프로젝트가 없으면 저장된 Pull Requests 대신 Project (W24)
   const leftTool = useShownLeftTool();
   const setLeftTool = useAppStore((st) => st.setLeftTool);
+  const refreshTab = useAppStore((st) => st.refreshTab);
 
   // 모듈·서브모듈·하위 저장소 (W25): 머리 메뉴에서 고르면 트리에서 그 디렉터리를 드러낸다
   const revealInTree = tree?.reveal;
@@ -301,12 +300,8 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
     openDocument(path, mode);
   };
 
-  /** 새로고침: 세션 상태와 펼친 디렉터리를 다시 읽고, 편집기의 Blame·HEAD 원문도 다시 묻게 한다 (G1) */
-  const refresh = () => {
-    if (tabId !== null) markExplicitRefresh(tabId);
-    void s.refresh();
-    void tree.reload();
-  };
+  /** 새로고침: ⌘R 과 같은 일을 이 탭에 한다 — 파일 작업이 끝날 때 다른 탭을 보고 있어도 작업한 탭을 다시 읽는다 */
+  const refresh = () => void refreshTab(tabId);
 
   /**
    * 파일 보기 탭 머리줄의 히스토리·Blame (ED-04): 이 저장소의 파일일 때만. 중첩 저장소·서브모듈 안 파일은 그 저장소의

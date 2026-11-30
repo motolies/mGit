@@ -232,6 +232,7 @@ export const enWorkspace: Pick<
     closeTabsChanged: 'The targets or edits changed. Please review them again.',
     closeTabDraft: (repo: string, path: string) => `${repo}: unsaved conflict edits in ${path}`,
 
+    open: 'Open',
     openRepo: 'Open repository',
     opening: 'Opening…',
     pinTab: 'Pin tab',
@@ -258,15 +259,7 @@ export const enWorkspace: Pick<
     groupWorkspace: 'Workspace',
     groupSync: 'Remote sync',
     groupApp: 'App tools',
-    refresh: 'Refresh',
-    log: 'Git console',
     cancel: 'Cancel',
-    theme: {
-      label: 'Theme',
-      light: 'Light',
-      dark: 'Dark',
-      system: 'System',
-    },
   },
   status: {
     noRepo: 'No repository open',

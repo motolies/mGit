@@ -29,17 +29,19 @@ export function applyTheme(resolved: ResolvedTheme): void {
   document.documentElement.dataset.theme = resolved;
 }
 
+/** 저장·입력된 값을 선호로 읽는다. 모르는 값이면 system */
+export function parseThemePreference(raw: string | null): ThemePreference {
+  return raw === 'light' || raw === 'dark' ? raw : 'system';
+}
+
 /** 저장된 선호를 읽는다. 저장소 접근이 막혀 있거나 값이 이상하면 system */
 export function loadThemePreference(): ThemePreference {
   try {
-    const raw = settingsStorage.getItem(THEME_STORAGE_KEY);
-    if (raw === 'light' || raw === 'dark' || raw === 'system') {
-      return raw;
-    }
+    return parseThemePreference(settingsStorage.getItem(THEME_STORAGE_KEY));
   } catch {
     // private 모드 등에서는 localStorage 가 throw 할 수 있다
+    return 'system';
   }
-  return 'system';
 }
 
 /** 선호를 저장한다. 실패해도 앱 동작에는 영향이 없으므로 무시한다 */

@@ -75,6 +75,24 @@ export const ICON_GLYPHS = {
   more: 'kebab-vertical',
   settings: 'settings-gear',
 
+  // 도구 단추 (편집기·diff·비교·찾기 줄·Project 머리). 고르는 기준: chevron* 은 펼침·드롭다운에만, file·folder 는 행의
+  // 종류 표시에만 쓰고 만들기는 newFile·newFolder 다. 미리보기(preview)는 보기 옵션(eye)과 다른 글리프다
+  newFile: 'new-file',
+  newFolder: 'new-folder',
+  save: 'save',
+  edit: 'edit',
+  preview: 'open-preview',
+  splitView: 'split-horizontal',
+  wordWrap: 'word-wrap',
+  history: 'history',
+  swap: 'arrow-swap',
+  diffSplit: 'diff-sidebyside',
+  diffUnified: 'diff-single',
+  arrowUp: 'arrow-up',
+  arrowDown: 'arrow-down',
+  arrowLeft: 'arrow-left',
+  arrowRight: 'arrow-right',
+
   // 세 상태 체크박스 (Commit 도구 창): 체크 / 일부만
   checkMark: 'check',
   checkMixed: 'dash',

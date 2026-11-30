@@ -10,6 +10,7 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useMemo, useRef, useS
 import { registerCommand } from '../../command-registry';
 import type { MenuItem } from '../../components/ContextMenu';
 import { TextContextMenu } from '../../components/TextContextMenu';
+import { useCommandTitle } from '../../components/use-command-shortcut';
 import { ToolButton } from '../../layout/ToolButton';
 import { getFolderStore, useAppStore } from '../../store';
 import { FocusTier, onFocusRefresh } from '../../store/focus-refresh';
@@ -115,6 +116,8 @@ export function ManagedProjectTree({
   const space = useMemo(() => givenSpace ?? dirSpace(rootDir), [givenSpace, rootDir]);
   const client = useAppStore((state) => state.client);
   const t = projectEditStrings();
+  const newFileTitle = useCommandTitle('project.newFile', t.newFile);
+  const newFolderTitle = useCommandTitle('project.newFolder', t.newFolder);
   const host = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [edit, setEdit] = useState<InlineEdit | null>(null);
@@ -841,37 +844,30 @@ export function ManagedProjectTree({
         busy={props.busy || busy}
         createTools={
           <>
-            <Button
-              size="compact"
-              title={t.newFile}
-              aria-label={t.newFile}
+            <ToolButton
+              icon="newFile"
+              label={t.newFile}
+              title={newFileTitle}
               disabled={busy}
               onClick={() => begin('createFile')}
-            >
-              <Icon name="file" />
-            </Button>
-            <Button
-              size="compact"
-              title={t.newFolder}
-              aria-label={t.newFolder}
+            />
+            <ToolButton
+              icon="newFolder"
+              label={t.newFolder}
+              title={newFolderTitle}
               disabled={busy}
               onClick={() => begin('createDirectory')}
-            >
-              <Icon name="folder" />
-            </Button>
-            <Button
-              size="compact"
-              title={t.collapse}
-              aria-label={t.collapse}
+            />
+            <ToolButton
+              icon="collapseAll"
+              label={t.collapse}
               // 거른 보기의 폴더는 늘 펼쳐 보인다 (접을 실제 펼침이 아니다)
               disabled={filtering}
               onClick={() => {
                 for (const row of [...rows].reverse())
                   if (row.kind === 'entry' && row.expanded) toggle(row.path);
               }}
-            >
-              −
-            </Button>
+            />
           </>
         }
         banner={

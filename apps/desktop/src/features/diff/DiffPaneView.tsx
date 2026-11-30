@@ -17,6 +17,7 @@ import {
   Popover,
   S,
   shortHash,
+  ToolButton,
   ToolGroup,
 } from '@mgit/ui';
 import {
@@ -306,32 +307,47 @@ export function DiffPaneView({
       </header>
       <div {...tools} className={styles.options} role="toolbar" aria-label={S.diff.viewToolbar}>
         <EditorZoomControls />
-        {onEditCurrent ? <Button onClick={onEditCurrent}>{S.fileView.editCurrent}</Button> : null}
-        <Button
-          aria-label={S.diff.find}
-          aria-pressed={find.open}
+        {onEditCurrent ? (
+          <ToolButton icon="edit" label={S.fileView.editCurrent} onClick={onEditCurrent} />
+        ) : null}
+        <ToolButton
+          icon="search"
+          label={S.diff.find}
           title={`${S.diff.find} (${formatShortcut('mod+f')})`}
+          pressed={find.open}
           onClick={() => (find.open ? closeFind() : openFind())}
-        >
-          <Icon name="search" />
-        </Button>
+        />
         {/* 하나의 선택으로 읽히는 짝(나란히·한 줄, 전체·문맥)은 붙인 세그먼트다 */}
         <ToolGroup segmented>
-          <Button aria-pressed={mode === 'split'} onClick={() => onModeChange('split')}>
-            {S.diff.split}
+          <Button
+            size="compact"
+            aria-label={S.diff.split}
+            title={S.diff.split}
+            aria-pressed={mode === 'split'}
+            onClick={() => onModeChange('split')}
+          >
+            <Icon name="diffSplit" />
           </Button>
-          <Button aria-pressed={mode === 'unified'} onClick={() => onModeChange('unified')}>
-            {S.diff.unified}
+          <Button
+            size="compact"
+            aria-label={S.diff.unified}
+            title={S.diff.unified}
+            aria-pressed={mode === 'unified'}
+            onClick={() => onModeChange('unified')}
+          >
+            <Icon name="diffUnified" />
           </Button>
         </ToolGroup>
         <ToolGroup segmented>
           <Button
+            size="compact"
             aria-pressed={options.fullFile}
             onClick={() => onOptionsChange({ fullFile: true })}
           >
             {S.diff.fullFile}
           </Button>
           <Button
+            size="compact"
             aria-pressed={!options.fullFile}
             onClick={() => onOptionsChange({ fullFile: false })}
           >
@@ -349,45 +365,49 @@ export function DiffPaneView({
         {/* 이전·다음 이동은 서로 다른 명령이라 붙이지 않고 묶기만 한다 */}
         {fileNavigation && (
           <ToolGroup>
-            <Button
+            <ToolButton
+              icon="arrowLeft"
+              label={S.diff.previousFile}
               title={previousFileTitle}
               disabled={loading || !hasFile(-1)}
               onClick={() => moveFile(-1)}
-            >
-              ← {S.diff.previousFile}
-            </Button>
-            <Button
+            />
+            <ToolButton
+              icon="arrowRight"
+              label={S.diff.nextFile}
               title={nextFileTitle}
               disabled={loading || !hasFile(1)}
               onClick={() => moveFile(1)}
-            >
-              {S.diff.nextFile} →
-            </Button>
+            />
           </ToolGroup>
         )}
         <ToolGroup>
-          <Button title={previousTitle} disabled={!canMove(-1)} onClick={() => move(-1)}>
-            ↑ {S.diff.previousChange}
-          </Button>
+          <ToolButton
+            icon="arrowUp"
+            label={S.diff.previousChange}
+            title={previousTitle}
+            disabled={!canMove(-1)}
+            onClick={() => move(-1)}
+          />
           <span aria-live="polite">
             {!diff ? 0 : (navigation?.current ?? 0)} / {!diff ? 0 : (navigation?.total ?? 0)}
           </span>
-          <Button
+          <ToolButton
+            icon="arrowDown"
+            label={S.diff.nextChange}
             title={diff?.truncated && !navigation?.canMove(1) ? S.diff.loadFullFile : nextTitle}
             disabled={!canMove(1)}
             onClick={() => move(1)}
-          >
-            ↓ {S.diff.nextChange}
-          </Button>
+          />
         </ToolGroup>
-        <Button
+        <ToolButton
           ref={setOptionsButton}
+          icon="viewOptions"
+          label={S.diff.viewOptions}
           aria-haspopup="dialog"
           aria-expanded={optionsOpen}
           onClick={() => setOptionsOpen((open) => !open)}
-        >
-          {S.diff.viewOptions}
-        </Button>
+        />
       </div>
       {/* 도구 모음 밖에 둔다 — 안에 두면 포털을 지나온 화살표 키를 도구 모음의 단추 이동이 가로챈다 */}
       <Popover

@@ -338,7 +338,7 @@ it.each(['keyboard', 'button'])(
         fireEvent.click(screen.getByRole('button', { name: S.comparison.refresh }));
         await waitFor(() =>
           expect(
-            screen.getByRole('button', { name: `↓ ${S.diff.nextChange}` }).hasAttribute('disabled'),
+            screen.getByRole('button', { name: S.diff.nextChange }).hasAttribute('disabled'),
           ).toBe(true),
         );
         expect(screen.getByRole('grid', { name: 'b.txt' })).toBe(grid);
@@ -348,7 +348,7 @@ it.each(['keyboard', 'button'])(
         });
         await waitFor(() =>
           expect(
-            screen.getByRole('button', { name: `↓ ${S.diff.nextChange}` }).hasAttribute('disabled'),
+            screen.getByRole('button', { name: S.diff.nextChange }).hasAttribute('disabled'),
           ).toBe(false),
         );
         expect(screen.getByRole('grid', { name: 'b.txt' })).toBe(grid);
@@ -357,7 +357,7 @@ it.each(['keyboard', 'button'])(
       const first = await screen.findByRole('grid', { name: 'a.txt' });
       act(() => first.focus());
       if (start === 'keyboard') fireEvent.keyDown(document.activeElement ?? first, { key: 'F7' });
-      else fireEvent.click(screen.getByRole('button', { name: `↓ ${S.diff.nextChange}` }));
+      else fireEvent.click(screen.getByRole('button', { name: S.diff.nextChange }));
       expect(document.activeElement?.hasAttribute('data-diff-pane')).toBe(true);
       expect(screen.queryByRole('grid', { name: 'a.txt' })).toBeNull();
       const repeated = new KeyboardEvent('keydown', {
@@ -667,7 +667,7 @@ describe('로컬 비교의 재조회와 깜빡임 (F2)', () => {
     const target = local();
     const view = render(<ComparisonDoc doc={target} />);
     await screen.findByRole('grid', { name: 'a.txt' });
-    const next = () => screen.getByRole('button', { name: `${S.diff.nextFile} →` });
+    const next = () => screen.getByRole('button', { name: S.diff.nextFile });
     expect(next().hasAttribute('disabled')).toBe(false);
     const changes: boolean[] = [];
     const observer = new MutationObserver(() => changes.push(next().hasAttribute('disabled')));

@@ -56,14 +56,14 @@ describe('변경과 파일 경계', () => {
   it('마지막 변경 다음은 다음 파일이고 전체 첫 파일 이전은 꺼져 있다', async () => {
     const { move } = setup();
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: `↓ ${S.diff.nextChange}` })).not.toHaveProperty(
+      expect(screen.getByRole('button', { name: S.diff.nextChange })).not.toHaveProperty(
         'disabled',
         true,
       ),
     );
-    fireEvent.click(screen.getByRole('button', { name: `↓ ${S.diff.nextChange}` }));
+    fireEvent.click(screen.getByRole('button', { name: S.diff.nextChange }));
     expect(move).toHaveBeenCalledWith(1);
-    expect(screen.getByRole('button', { name: `↑ ${S.diff.previousChange}` })).toHaveProperty(
+    expect(screen.getByRole('button', { name: S.diff.previousChange })).toHaveProperty(
       'disabled',
       true,
     );
@@ -71,22 +71,22 @@ describe('변경과 파일 경계', () => {
   it('잘린 마지막 변경은 자동으로 전체를 읽거나 다음 파일을 건너뛰지 않는다', async () => {
     const { move, load } = setup({ diff: { ...diff, truncated: true } });
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: `↓ ${S.diff.nextChange}` })).toHaveProperty(
+      expect(screen.getByRole('button', { name: S.diff.nextChange })).toHaveProperty(
         'disabled',
         true,
       ),
     );
     expect(load).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: `${S.diff.nextFile} →` }));
+    fireEvent.click(screen.getByRole('button', { name: S.diff.nextFile }));
     expect(move).toHaveBeenCalledWith(1);
   });
   it('오류에서는 변경 이동이 꺼져도 명시적 파일 이동은 가능하다', () => {
     const { move } = setup({ diff: null, error: 'failed' });
-    expect(screen.getByRole('button', { name: `↓ ${S.diff.nextChange}` })).toHaveProperty(
+    expect(screen.getByRole('button', { name: S.diff.nextChange })).toHaveProperty(
       'disabled',
       true,
     );
-    fireEvent.click(screen.getByRole('button', { name: `${S.diff.nextFile} →` }));
+    fireEvent.click(screen.getByRole('button', { name: S.diff.nextFile }));
     expect(move).toHaveBeenCalledWith(1);
   });
 });

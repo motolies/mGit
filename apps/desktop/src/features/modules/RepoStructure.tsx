@@ -4,7 +4,7 @@ import { type ReactNode, useMemo } from 'react';
 import type { MenuItem } from '../../components/ContextMenu';
 import { type DropdownItem, DropdownMenu } from '../../components/DropdownMenu';
 import { useDialogs } from '../../components/use-dialogs';
-import toolStyles from '../../layout/ToolButton.module.css';
+import { ToolButton } from '../../layout/ToolButton';
 import { getSessionStore, repoNameOf, useAppStore, useSession } from '../../store';
 import type { RowDecoration } from '../project/project-rows';
 import styles from './RepoStructure.module.css';
@@ -77,15 +77,7 @@ export function RepoTreeBanner({
           </span>
           <span className={styles.scopeName}>{S.project.structure.scope(scope.name)}</span>
           <span className={styles.scopePath}>{scope.path}</span>
-          <button
-            type="button"
-            className={toolStyles.button}
-            aria-label={S.modules.clearScope}
-            title={S.modules.clearScope}
-            onClick={onClearScope}
-          >
-            <Icon name="close" />
-          </button>
+          <ToolButton icon="close" label={S.modules.clearScope} onClick={onClearScope} />
         </div>
       ) : null}
     </div>
@@ -141,16 +133,7 @@ function StructureMenuButton({
   return (
     <DropdownMenu
       items={items(busy)}
-      trigger={
-        <button
-          type="button"
-          className={toolStyles.button}
-          aria-label={S.project.structure.menu}
-          title={title}
-        >
-          <Icon name="more" />
-        </button>
-      }
+      trigger={<ToolButton icon="more" label={S.project.structure.menu} title={title} />}
     />
   );
 }

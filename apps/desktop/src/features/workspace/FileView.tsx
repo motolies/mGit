@@ -1,6 +1,6 @@
 import { parserFor, type Span, tokenize } from '@mgit/diff-view';
 import type { FsFile } from '@mgit/ipc';
-import { Button, formatBytes, Icon, type IconName, S } from '@mgit/ui';
+import { Button, formatBytes, Icon, type IconName, S, ToolButton } from '@mgit/ui';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import styles from './FileView.module.css';
@@ -334,13 +334,14 @@ export function FileView({
         {size !== null ? <span className={styles.size}>{formatBytes(size)}</span> : null}
         {repoTools ? (
           <span className={styles.tools}>
-            <Button
-              onClick={repoTools.onHistory}
+            <ToolButton
+              icon="history"
+              label={S.fileView.history}
               title={S.fileView.historyTip(repoTools.repoName, repoTools.path)}
-            >
-              {S.fileView.history}
-            </Button>
+              onClick={repoTools.onHistory}
+            />
             <Button
+              size="compact"
               onClick={repoTools.onBlame}
               title={S.fileView.blameTip(repoTools.repoName, repoTools.path)}
             >

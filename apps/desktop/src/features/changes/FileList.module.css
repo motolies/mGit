@@ -108,6 +108,16 @@
 
 .toggle {
   all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   cursor: pointer;
   color: var(--fg-muted);
+}
+
+/* 펼침 화살표 자리: 다른 트리와 같은 폭. 화살표(16)+간격(4)이 파일 행의 상태 글자(14)+간격(6)과 같아 이름 줄이 맞는다 */
+.twisty {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: var(--icon-size);
 }

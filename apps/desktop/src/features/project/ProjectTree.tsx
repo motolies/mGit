@@ -16,6 +16,7 @@ import { MatchedText } from '../../components/MatchedText';
 import { useRovingToolbar } from '../../components/roving';
 import { openContextMenuAt, treeKeyCommand } from '../../components/tree-keys';
 import { type TreeWidthRow, useTreeContentWidth } from '../../components/tree-width';
+import { useCommandTitle } from '../../components/use-command-shortcut';
 import { useVirtualTree } from '../../components/use-virtual-tree';
 import { ToolButton } from '../../layout/ToolButton';
 import styles from './ProjectTree.module.css';
@@ -235,6 +236,7 @@ export function ProjectTree({
 }: ProjectTreeProps) {
   const baseId = useId();
   const toolsRoving = useRovingToolbar<HTMLElement>('horizontal');
+  const refreshTitle = useCommandTitle('view.refresh', S.folder.refresh);
   const treeRef = useRef<HTMLDivElement>(null);
   // 행이 그대로면 같은 함수를 넘겨 virtualizer 가 행 위치를 다시 계산하지 않게 한다
   const keyOf = useCallback((index: number) => rows[index]?.id ?? index, [rows]);
@@ -585,7 +587,6 @@ export function ProjectTree({
         aria-label={S.project.title}
       >
         <span className={styles.title}>{S.project.title}</span>
-        <span className={styles.spacer} />
         {createTools}
         {onLocate ? (
           <ToolButton
@@ -595,7 +596,13 @@ export function ProjectTree({
             onClick={onLocate}
           />
         ) : null}
-        <ToolButton icon="refresh" label={S.folder.refresh} disabled={busy} onClick={onRefresh} />
+        <ToolButton
+          icon="refresh"
+          label={S.folder.refresh}
+          title={refreshTitle}
+          disabled={busy}
+          onClick={onRefresh}
+        />
         {onRescan ? (
           <ToolButton icon="rescan" label={S.folder.rescan} disabled={busy} onClick={onRescan} />
         ) : null}

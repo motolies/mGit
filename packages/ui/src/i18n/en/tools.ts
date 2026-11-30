@@ -158,6 +158,10 @@ export const enTools: Pick<
     languageSystem: 'System default',
     languageKo: LANGUAGE_NAMES.ko,
     languageEn: LANGUAGE_NAMES.en,
+    theme: 'Theme',
+    themeSystem: 'System',
+    themeLight: 'Light',
+    themeDark: 'Dark',
     languageRestartsTerminals:
       'Changing the language redraws the window and restarts open terminals',
     autoFetch: 'Auto fetch interval',
@@ -309,7 +313,7 @@ export const enTools: Pick<
   panel: {
     sidebar: 'Branches & tags',
     detail: 'Details',
-    graphEmpty: 'Select a Git repository with "Open repository" in the toolbar',
+    graphEmpty: 'Select a Git repository with "Open" in the toolbar',
     graphLoading: 'Loading graph…',
     graphNoCommits: 'No commits',
     graphNoMatch: 'No commits match these filters. Change or clear the filters',

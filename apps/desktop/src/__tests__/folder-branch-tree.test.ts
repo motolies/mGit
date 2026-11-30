@@ -12,9 +12,9 @@ import {
   headRevs,
   isHeadRevs,
   remoteBranchParts,
-  revsAfterActivate,
   revsAfterDelete,
   revsAfterRename,
+  revsAfterToggle,
   revsOfBranchNames,
   sameRevs,
   selectedBranchNodeIds,
@@ -289,20 +289,14 @@ describe('브랜치 트리와 로그 범위 (BT-03)', () => {
   });
 
   it('HEAD 범위에서 ⌘/Ctrl 클릭하면 그 브랜치만 남는다', () => {
-    expect(revsAfterActivate(HEAD, 'main', true)).toEqual(solo('main'));
-    expect(revsAfterActivate(HEAD, 'main', false)).toEqual(solo('main'));
-  });
-
-  it('그냥 누르면 그 브랜치만 본다', () => {
-    expect(revsAfterActivate(ALL, 'main', false)).toEqual(solo('main'));
-    expect(revsAfterActivate(many('a', 'b'), 'origin/main', false)).toEqual(solo('origin/main'));
+    expect(revsAfterToggle(HEAD, 'main')).toEqual(solo('main'));
   });
 
   it('⌘/Ctrl 클릭은 고른 브랜치에 더하거나 빼고, 다 빼면 전체로 돌아간다', () => {
-    expect(revsAfterActivate(ALL, 'main', true)).toEqual(solo('main'));
-    expect(revsAfterActivate(solo('main'), 'hotfix', true)).toEqual(many('main', 'hotfix'));
-    expect(revsAfterActivate(many('main', 'hotfix'), 'main', true)).toEqual(solo('hotfix'));
-    expect(revsAfterActivate(solo('hotfix'), 'hotfix', true)).toEqual(ALL);
+    expect(revsAfterToggle(ALL, 'main')).toEqual(solo('main'));
+    expect(revsAfterToggle(solo('main'), 'hotfix')).toEqual(many('main', 'hotfix'));
+    expect(revsAfterToggle(many('main', 'hotfix'), 'main')).toEqual(solo('hotfix'));
+    expect(revsAfterToggle(solo('hotfix'), 'hotfix')).toEqual(ALL);
   });
 
   it('범위에 맞춰 선택할 노드 id 를 고른다', () => {

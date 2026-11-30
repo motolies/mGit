@@ -1,7 +1,8 @@
 import { LOCAL } from '../history/comparison';
 // 저장소 탭 브랜치 트리의 메뉴와 동작 (BT-11, W22). 옛 사이드바(`Sidebar.tsx`)의 다섯 섹션 메뉴·더블클릭·머리 버튼을
 // 옮겼다 — 메뉴의 항목·순서·구분선·하위 메뉴·비활성 조건·확인창 문구가 옛 것과 같다. 다만 branch 더블클릭·Enter 는
-// checkout 대신 그래프 거르기다 (2026-11-23 사용자 결정, checkout 은 메뉴). 구조는 순수 함수가 만들고,
+// checkout 대신 그 branch 만 그래프에 보이고 최신 커밋으로 옮기기다 (2026-11-23·11-30 사용자 결정, checkout 은 메뉴). 구조는
+// 순수 함수가 만들고,
 // 실행은 컨테이너가 주입한 동작 묶음(`RepoBranchDeps`: 세션 동작·대화상자·탭 열기·복사)을 부른다.
 
 import {
@@ -21,8 +22,6 @@ import { tagWriteItems } from '../tags/tag-flows';
 import { isChecked, type TagReports, tagGroupSync } from '../tags/tag-sync';
 import { createWorktreeFlow } from '../worktree/create-worktree';
 import type { BranchRowAction } from './BranchTree';
-import { branchFocusRevs, defaultBranchRefs, labelRefLookup } from './branch-focus';
-import { sameRevs } from './folder-branch-tree';
 import { REPO_GROUP_IDS, type RepoBranchTarget } from './repo-branch-tree';
 
 /** 메뉴의 비활성 조건과 기본값이 보는 세션 상태 */
@@ -55,6 +54,7 @@ export type RepoBranchSession = Pick<
   SessionState,
   | 'checkout'
   | 'setGraphQuery'
+  | 'focusGraphBranch'
   | 'openCompare'
   | 'merge'
   | 'openMergePreview'
@@ -649,34 +649,18 @@ export function repoBranchRowActions(nodeId: string, deps: RepoBranchDeps): Bran
 }
 
 /**
- * branch 더블클릭·Enter 의 그래프 범위: 그 branch 와 기본 branch(master 우선, 없으면 main)의 로컬·원격 (`branchFocusRevs`).
- * 이름은 ref 라벨의 짧은 이름이다 (원격은 `origin/x`)
+ * 더블클릭·Enter: 로컬·원격 branch 는 checkout 하지 않고 그래프를 그 branch 만으로 거르고 최신 커밋(라벨의 커밋)으로
+ * 옮긴다 (`focusGraphBranch` — checkout 은 우클릭 메뉴). 이름은 ref 라벨의 짧은 이름이다 (원격은 `origin/x`). 태그는 그
+ * 커밋으로 분리 checkout(쓰기를 막는 상태면 아무것도 안 함), 워크트리는 그 워크트리를 탭으로 연다(지금 연 워크트리면 아무것도
+ * 안 함). HEAD 행·백업은 아무것도 하지 않는다
  */
-export function repoFocusRevs(name: string, labels: readonly RefLabel[]) {
-  return branchFocusRevs(name, defaultBranchRefs(labelRefLookup(labels)));
-}
-
-/**
- * 더블클릭·Enter: 로컬·원격 branch 는 checkout 하지 않고 그래프를 그 branch 와 기본 branch 로 거른다 (`repoFocusRevs`,
- * 범위가 이미 같으면 다시 읽지 않는다 — checkout 은 우클릭 메뉴). 태그는 그 커밋으로 분리 checkout(쓰기를 막는 상태면
- * 아무것도 안 함), 워크트리는 그 워크트리를 탭으로 연다(지금 연 워크트리면 아무것도 안 함). HEAD 행·백업은 아무것도
- * 하지 않는다. `labels` 는 기본 branch 를 찾을 ref 라벨이다
- */
-export function openRepoBranch(
-  target: RepoBranchTarget,
-  deps: RepoBranchDeps,
-  labels: readonly RefLabel[],
-): void {
+export function openRepoBranch(target: RepoBranchTarget, deps: RepoBranchDeps): void {
   const { state, session: s } = deps;
   switch (target.kind) {
     case 'local':
-    case 'remote': {
-      const revs = repoFocusRevs(target.label.shortName, labels);
-      if (!sameRevs(state.graphQuery.revs, revs)) {
-        void s.setGraphQuery({ ...state.graphQuery, revs });
-      }
+    case 'remote':
+      void s.focusGraphBranch(target.label.shortName, target.label.target);
       return;
-    }
     case 'tag':
       if (!writeBlocked(state) && !target.label.isCurrent) {
         void s.checkout({ kind: 'commit', oid: target.label.target });

@@ -54,10 +54,10 @@ function copyText(text: string): void {
 }
 
 /**
- * 저장소 탭 브랜치 트리의 상태와 동작 (BT-11). 클릭·Space = 그 커밋으로 이동(로그 탭이 열리고 그 행으로, 결정 16번),
- * 더블클릭·Enter = branch 는 그래프를 그 branch 와 기본 branch(master·origin/master, 없으면 main)로 거르기, 태그는 분리
- * checkout, 워크트리는 탭 열기(`openRepoBranch`), 우클릭 = 옛 사이드바 메뉴(checkout 포함, `repoBranchMenu`), Worktrees 그룹 끝 단추 =
- * 정리·만들기. 세로 툴바(BT-05): 접기, 새 branch(팔레트의 "브랜치 만들기…" 와 같은 흐름), Fetch(툴바 Fetch 와 같다), 즐겨찾기, 모두 펼치기·접기
+ * 저장소 탭 브랜치 트리의 상태와 동작 (BT-11). 클릭·Space = 행 고르기 — branch·워크트리는 그것뿐이고(로그는 그대로),
+ * HEAD·태그·백업은 그 커밋으로도 이동한다(로그 탭이 열리고 그 행으로, 결정 16번). 더블클릭·Enter = branch 는 그 branch 만
+ * 그래프에 보이고 최신 커밋으로 옮기기, 태그는 분리 checkout, 워크트리는 탭 열기(`openRepoBranch`), 우클릭 = 옛 사이드바 메뉴(checkout 포함,
+ * `repoBranchMenu`), Worktrees 그룹 끝 단추 = 정리·만들기. 세로 툴바(BT-05): 접기, 새 branch(팔레트의 "브랜치 만들기…" 와 같은 흐름), Fetch(툴바 Fetch 와 같다), 즐겨찾기, 모두 펼치기·접기
  */
 export function useRepoBranchTree(side: GitLogSide): RepoBranchTreeParts {
   const s = useSession((st) => ({
@@ -86,6 +86,7 @@ export function useRepoBranchTree(side: GitLogSide): RepoBranchTreeParts {
     createBranch: st.createBranch,
     checkout: st.checkout,
     setGraphQuery: st.setGraphQuery,
+    focusGraphBranch: st.focusGraphBranch,
     openCompare: st.openCompare,
     merge: st.merge,
     openMergePreview: st.openMergePreview,
@@ -206,7 +207,10 @@ export function useRepoBranchTree(side: GitLogSide): RepoBranchTreeParts {
   );
 
   const jumpToCommit = s.jumpToCommit;
-  /** 잎을 누르면(클릭·Space) 그 행을 고르고 그 커밋으로 이동한다. 워크트리 행은 고르기만 한다 (옛 사이드바에 클릭 동작 없음) */
+  /**
+   * 잎을 누르면(클릭·Space) 그 행을 고른다. HEAD·태그·백업은 그 커밋으로도 이동하고, branch 와 워크트리 행은 고르기만 한다
+   * (`repoTargetCommit`)
+   */
   const onActivate = useCallback(
     (node: BranchTreeNode) => {
       setView?.({ selected: [node.id] });
@@ -218,12 +222,12 @@ export function useRepoBranchTree(side: GitLogSide): RepoBranchTreeParts {
     },
     [setView, source, jumpToCommit],
   );
-  /** 더블클릭·Enter: branch 는 그래프를 그 branch 와 기본 branch 로 거르기, 태그·워크트리는 지금까지대로 (`openRepoBranch`) */
+  /** 더블클릭·Enter: branch 는 그 branch 만 보이고 최신 커밋으로, 태그는 분리 checkout, 워크트리는 탭 열기 (`openRepoBranch`) */
   const onOpen = useCallback(
     (node: BranchTreeNode) => {
       const target = repoBranchTarget(node.id, source);
       if (target) {
-        openRepoBranch(target, deps, source.labels);
+        openRepoBranch(target, deps);
       }
     },
     [source, deps],

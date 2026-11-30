@@ -159,9 +159,14 @@ afterEach(() => {
 });
 
 describe('브랜치 트리 ↔ branch 드롭다운 (같은 상태: 질의의 ref 범위)', () => {
-  it('트리에서 고르면 단추가 바뀌고, 드롭다운에서 고르면 트리 선택이 바뀌며, 단추의 × 로 지우면 트리 선택도 풀린다', async () => {
+  it('트리에서 더블클릭하면(클릭은 고르기만) 단추가 바뀌고, 드롭다운에서 고르면 트리 선택이 바뀌며, 단추의 × 로 지우면 트리 선택도 풀린다', async () => {
     const { store } = await setup();
     act(() => fireEvent.click(treeRow('ref:refs/heads/main')));
+    await tick();
+    expect(treeSelected()).toEqual(['ref:refs/heads/main']);
+    expect(dropButton(S.filterBar.branch).textContent).toBe(S.filterBar.branch);
+    expect(store.getState().timeline.query.revs).toEqual({ kind: 'all' });
+    act(() => fireEvent.doubleClick(treeRow('ref:refs/heads/main')));
     await tick();
     expect(dropButton(S.filterBar.branch).textContent).toBe('브랜치: main');
 

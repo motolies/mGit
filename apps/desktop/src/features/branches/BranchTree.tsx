@@ -156,7 +156,7 @@ function cursorIndexOf(
 
 /**
  * 브랜치 트리 (BT-01·02·12): 맨 위 검색 입력과 그 아래 트리. 노드와 동작을 모두 props 로 받는다 —
- * 어느 스토어의 데이터인지, 클릭·더블클릭·메뉴가 무슨 뜻인지 모른다 (폴더는 로그 필터, 저장소는 W22 가 정한다).
+ * 어느 스토어의 데이터인지, 클릭·더블클릭·메뉴가 무슨 뜻인지 모른다 (폴더는 `FolderTimeline`, 저장소는 W22 가 정한다).
  * 포커스는 트리 자체가 받고 키보드 커서를 `aria-activedescendant` 로 알린다. 커서(↑↓)와 선택은 따로다:
  * 커서를 옮기는 것만으로는 `onActivate` 를 부르지 않는다 (Space 가 부른다).
  * memo 로 감쌌다: 로그 행을 고르는 등 컨테이너가 다시 그려져도 받은 값이 같으면 트리를 다시 그리지 않는다 (W18 ②·W22 —
@@ -280,8 +280,8 @@ export const BranchTree = memo(function BranchTree({
 
   /**
    * 트리의 키보드 조작 (공용 규칙 `treeKeyCommand`): ↑↓·Home·End 이동, ←→ 접기·펼치기와 부모·자식 이동(검색 중에는
-   * 모두 펼쳐 보이므로 ← 는 부모로만), Enter 열기(더블클릭과 같은 `onOpen` — branch 는 기본 branch 와 함께 그래프 거르기),
-   * Space 누르기(클릭과 같은 `onActivate`), ⇧F10·메뉴 키 우클릭 메뉴.
+   * 모두 펼쳐 보이므로 ← 는 부모로만), Enter 열기(더블클릭과 같은 `onOpen` — branch 는 그 branch 만 그래프에 보이기),
+   * Space 누르기(클릭과 같은 `onActivate` — branch 는 고르기), ⇧F10·메뉴 키 우클릭 메뉴.
    * 그룹·폴더 행의 Enter·Space 는 펼침을 뒤집는다. ⌘Space 는 선택에 더한다 (클릭의 ⌘ 와 같다)
    */
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {

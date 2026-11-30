@@ -1,8 +1,9 @@
 // W22: 저장소 탭 Git 도구 창 왼쪽 칸의 브랜치 트리 (BT-11). 앱 전체를 그려 확인한다:
 // - 조립: 검색 + 브랜치 트리뿐이다. 옛 사이드바의 섹션은 모두 옮겼다 (다섯 = 여기, 스태시 = W23, PR = W24, superproject·
 //   모듈·서브모듈·하위 저장소 = W25 의 Project 도구 창).
-// - 클릭 = 그 커밋으로 이동, 더블클릭·Enter = branch 는 그 branch 와 기본 branch 로 그래프 거르기(태그·워크트리는 그대로),
-//   Space = 클릭과 같다 (결정 16번, 2026-11-23 사용자 결정으로 더블클릭 checkout 을 거르기로 바꿈).
+// - 클릭 = branch 는 고르기만(로그는 그대로), HEAD·태그·백업은 그 커밋으로 이동, 더블클릭·Enter = branch 는 그 branch 만
+//   그래프에 보이고 최신 커밋으로 이동(태그·워크트리는 그대로), Space = 클릭과 같다 (결정 16번, 2026-11-23 사용자 결정으로 더블클릭 checkout 을
+//   거르기로, 2026-11-30 사용자 결정으로 branch 클릭은 고르기만·더블클릭은 그 branch 만으로 바꿈).
 // - Worktrees 머리 단추(정리·만들기), 세로 툴바 여섯 단추, 우클릭 메뉴(앱에서 열기).
 // - 펼침·검색어·고른 행이 로그 탭을 내렸다 올려도 남는다 (W21 이 남긴 문제).
 
@@ -212,21 +213,54 @@ describe('저장소 탭 Git 도구 창의 왼쪽 칸 (W22 조립)', () => {
   });
 });
 
-describe('클릭·더블클릭·Enter·Space (저장소 탭은 클릭 이동, 더블클릭은 그래프 거르기)', () => {
-  it('잎을 누르면 고르고 그 커밋으로 이동한다 (로그의 행을 고른다). HEAD 행은 HEAD 커밋, 백업은 백업 커밋', async () => {
-    const { st } = await mountRepo();
+describe('클릭·더블클릭·Enter·Space (branch 는 클릭이 고르기, 더블클릭이 그래프 거르기)', () => {
+  it('branch 를 누르면 행만 고르고 로그는 그대로다 (질의·고른 커밋·이동 요청 없음)', async () => {
+    const { mock, store, st } = await mountRepo();
+    const query = vi.spyOn(mock, 'setGraphQuery');
+    // 로그에서 다른 커밋을 골라 둔다 (아래 두 branch 가 가리키는 커밋이 아니다)
     const target = (name: string) => st().refs.labels.find((l) => l.shortName === name)?.target;
+    const chosen = target('staging') ?? '';
+    expect(chosen).not.toBe('');
+    expect([target('development'), target('upstream/main')]).not.toContain(chosen);
+    act(() => st().selectCommit(chosen));
+    await tick();
+    const before = st();
+    for (const id of ['ref:refs/heads/development', 'ref:refs/remotes/upstream/main']) {
+      fireEvent.click(row(id));
+      fireEvent.click(row(id));
+      await tick();
+      expect(row(id).getAttribute('aria-selected')).toBe('true');
+      expect(st().selectedCommit).toBe(chosen);
+    }
+    expect(query).not.toHaveBeenCalled();
+    expect(st().graphQuery).toBe(before.graphQuery);
+    expect(st().followTop).toBe(false);
+    // 이동 함수도 부르지 않는다
+    const jump = vi.fn(async () => 'found' as const);
+    act(() => store.setState({ jumpToCommit: jump }));
     fireEvent.click(row('ref:refs/heads/development'));
+    act(() => tree().focus());
+    fireEvent.keyDown(tree(), { key: ' ' });
     await tick();
-    expect(st().selectedCommit).toBe(target('development'));
-    expect(row('ref:refs/heads/development').getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(row('ref:refs/remotes/upstream/main'));
-    await tick();
-    expect(st().selectedCommit).toBe(target('upstream/main'));
+    expect(jump).not.toHaveBeenCalled();
+    fireEvent.click(row('head'));
+    expect(jump).toHaveBeenCalledTimes(1);
+  });
+
+  it('HEAD 행을 누르면 HEAD 커밋, 태그는 태그의 커밋, 백업은 백업 커밋으로 이동한다 (로그의 행을 고른다)', async () => {
+    const { st } = await mountRepo();
     fireEvent.click(row('head'));
     await tick();
     const head = st().refs.head;
     expect(st().selectedCommit).toBe(head.state === 'attached' ? head.oid : 'no-head');
+    expect(row('head').getAttribute('aria-selected')).toBe('true');
+    // 태그 그룹도 접혀서 시작한다 → 펴고 누른다
+    fireEvent.click(row(REPO_GROUP_IDS.tags));
+    fireEvent.click(row('ref:refs/tags/v2.4.0'));
+    await tick();
+    const tag = st().refs.labels.find((l) => l.fullName === 'refs/tags/v2.4.0');
+    expect(tag).toBeTruthy();
+    expect(st().selectedCommit).toBe(tag?.target);
     // 백업 그룹은 접혀서 시작한다 → 펴고 누른다
     fireEvent.click(row(REPO_GROUP_IDS.backups));
     const b = st().backups[1];
@@ -239,36 +273,85 @@ describe('클릭·더블클릭·Enter·Space (저장소 탭은 클릭 이동, �
     expect(st().selectedCommit).toBe(b?.oid);
   });
 
-  it('branch 더블클릭은 checkout 하지 않고 그래프를 [그 branch, main, origin/main] 으로 거른다 (원격 행·현재 branch 도)', async () => {
+  it('branch 더블클릭은 checkout 하지 않고 기본 branch 없이 그 branch 만 그래프에 보인다 (원격 행·현재 branch 도)', async () => {
     const { mock, id, st } = await mountRepo();
     const checkout = vi.spyOn(mock, 'checkout');
     const query = vi.spyOn(mock, 'setGraphQuery');
+    fireEvent.click(row('ref:refs/heads/staging'));
+    fireEvent.click(row('ref:refs/heads/staging'));
     fireEvent.doubleClick(row('ref:refs/heads/staging'));
     await tick();
+    expect(query).toHaveBeenCalledTimes(1);
     expect(query).toHaveBeenLastCalledWith(id, {
       ...st().graphQuery,
-      revs: { kind: 'branches', names: ['staging', 'main', 'origin/main'] },
+      revs: { kind: 'solo', name: 'staging' },
     });
-    expect(st().graphQuery.revs).toEqual({
-      kind: 'branches',
-      names: ['staging', 'main', 'origin/main'],
-    });
+    expect(st().graphQuery.revs).toEqual({ kind: 'solo', name: 'staging' });
     fireEvent.doubleClick(row('ref:refs/remotes/origin/feature/checkout-redesign'));
     await tick();
     expect(st().graphQuery.revs).toEqual({
-      kind: 'branches',
-      names: ['origin/feature/checkout-redesign', 'main', 'origin/main'],
+      kind: 'solo',
+      name: 'origin/feature/checkout-redesign',
     });
-    // 기본 branch 자신 (현재 branch): main 과 그 원격 짝만
+    // 기본 branch 자신 (현재 branch)
     fireEvent.doubleClick(row('ref:refs/heads/main'));
     await tick();
-    expect(st().graphQuery.revs).toEqual({ kind: 'branches', names: ['main', 'origin/main'] });
+    expect(st().graphQuery.revs).toEqual({ kind: 'solo', name: 'main' });
     // 같은 범위면 다시 읽지 않는다
     const calls = query.mock.calls.length;
     fireEvent.doubleClick(row('ref:refs/heads/main'));
     await tick();
     expect(query.mock.calls.length).toBe(calls);
     expect(checkout).not.toHaveBeenCalled();
+  });
+
+  it('branch 더블클릭·Enter 는 다시 읽힌 로그의 맨 위로 가서 그 branch 의 최신 커밋을 고른다. 클릭·Space 는 하지 않는다', async () => {
+    const { id, st } = await mountRepo();
+    const target = (fullName: string) =>
+      st().refs.labels.find((l) => l.fullName === fullName)?.target ?? 'none';
+    /** 걸어 둔 범위의 데이터가 왔다 (이 테스트의 세션은 목의 이벤트를 받지 않는다) */
+    const reloaded = async () => {
+      act(() =>
+        st().applyEvent({
+          type: 'graphReloaded',
+          session: id,
+          generation: st().generation + 1,
+          rows: 60,
+          laneCount: 1,
+        }),
+      );
+      await tick();
+    };
+    fireEvent.click(row('ref:refs/heads/staging'));
+    await reloaded();
+    expect([st().followTop, st().selectedCommit]).toEqual([false, null]);
+
+    fireEvent.click(row('ref:refs/heads/staging'));
+    fireEvent.doubleClick(row('ref:refs/heads/staging'));
+    await tick();
+    expect(st().selectedCommit).toBeNull();
+    await reloaded();
+    expect(st().followTop).toBe(true);
+    expect(st().selectedCommit).toBe(target('refs/heads/staging'));
+    expect(st().wipSelected).toBe(false);
+
+    // 원격 행, 그리고 같은 범위를 다시 Enter (다시 읽지 않는다)
+    const remote = 'refs/remotes/origin/feature/checkout-redesign';
+    fireEvent.click(row(`ref:${remote}`));
+    act(() => tree().focus());
+    fireEvent.keyDown(tree(), { key: 'Enter' });
+    await tick();
+    await reloaded();
+    expect(st().selectedCommit).toBe(target(remote));
+    act(() => st().selectWip());
+    act(() => st().endFollowTop());
+    fireEvent.keyDown(tree(), { key: ' ' });
+    await tick();
+    expect([st().followTop, st().wipSelected]).toEqual([false, true]);
+    fireEvent.keyDown(tree(), { key: 'Enter' });
+    await tick();
+    expect(st().followTop).toBe(true);
+    expect(st().selectedCommit).toBe(target(remote));
   });
 
   it('태그 더블클릭은 그 커밋으로 분리 checkout, 워크트리는 탭으로 연다 (지금까지대로)', async () => {
@@ -287,9 +370,11 @@ describe('클릭·더블클릭·Enter·Space (저장소 탭은 클릭 이동, �
     expect(openRepositoryAt).toHaveBeenCalledTimes(1);
   });
 
-  it('Enter 는 더블클릭(그래프 거르기), Space 는 클릭(이동)과 같다. checkout 은 우클릭 메뉴로 한다', async () => {
+  it('Enter 는 더블클릭(그래프 거르기), Space 는 클릭(고르기)과 같다. checkout 은 우클릭 메뉴로 한다', async () => {
     const { mock, id, st } = await mountRepo();
     const checkout = vi.spyOn(mock, 'checkout');
+    const query = vi.spyOn(mock, 'setGraphQuery');
+    const selectedBefore = st().selectedCommit;
     const t = tree();
     act(() => t.focus());
     // 커서 없음 → HEAD → 로컬 그룹 → main → development (현재 > 즐겨찾기 > 이름)
@@ -303,15 +388,12 @@ describe('클릭·더블클릭·Enter·Space (저장소 탭은 클릭 이동, �
     ).toBe('ref:refs/heads/development');
     fireEvent.keyDown(t, { key: ' ' });
     await tick();
-    expect(st().selectedCommit).toBe(
-      st().refs.labels.find((l) => l.shortName === 'development')?.target,
-    );
+    expect(row('ref:refs/heads/development').getAttribute('aria-selected')).toBe('true');
+    expect(st().selectedCommit).toBe(selectedBefore);
+    expect(query).not.toHaveBeenCalled();
     fireEvent.keyDown(t, { key: 'Enter' });
     await tick();
-    expect(st().graphQuery.revs).toEqual({
-      kind: 'branches',
-      names: ['development', 'main', 'origin/main'],
-    });
+    expect(st().graphQuery.revs).toEqual({ kind: 'solo', name: 'development' });
     expect(checkout).not.toHaveBeenCalled();
     // checkout 은 우클릭 메뉴
     fireEvent.contextMenu(row('ref:refs/heads/development'));

@@ -22,6 +22,7 @@ import {
   type GraphQuery,
   GraphRangeCache,
   type GraphRevs,
+  type GraphRow,
   type GroupInfo,
   type IndexTarget,
   type IndexWriteResult,
@@ -293,6 +294,14 @@ interface BranchFocusScope {
 }
 
 /**
+ * branch·HEAD 더블클릭의 최신 커밋 이동 대기. `isTip` 은 로그의 첫 행이 그 범위의 최신 커밋인지다 — branch 목록에는 커밋이
+ * 없어 행의 라벨로 안다. 어느 더블클릭의 것인지는 객체의 동일성으로 본다
+ */
+interface LatestWait {
+  isTip: (row: GraphRow) => boolean;
+}
+
+/**
  * 타임라인에서 고른 커밋. 저장소는 경로로 가리킨다 — 타임라인 행의 저장소 번호는 재스캔으로 저장소
  * 집합이 바뀌면 밀리지만 경로는 그대로라, 다시 읽힌 뒤에도 같은 커밋을 가리킨다. 커밋 상세·diff
  * (`folderCommitDetail`·`folderCommitFileDiff`)도 이 경로로 묻는다
@@ -390,8 +399,9 @@ export interface TimelineState {
    */
   scrollReset: number;
   /**
-   * 로그가 맨 위를 따라가는 중인지. 일괄 커밋에서 하나라도 커밋되면 켜져 새 커밋을 보이고, 사용자가 맨 위를 벗어나거나
-   * (`endTimelineFollowTop`) 질의·범위를 바꾸면 꺼진다. 다시 읽기는 커밋 응답보다 앞서거나 여러 번 올 수 있어 끄지 않는다
+   * 로그가 맨 위를 따라가는 중인지. 일괄 커밋에서 하나라도 커밋되거나 branch·HEAD 행을 더블클릭하면 켜져 새 커밋·최신
+   * 커밋을 보이고, 사용자가 맨 위를 벗어나거나(`endTimelineFollowTop`) 질의·범위를 바꾸면 꺼진다. 다시 읽기는 커밋 응답보다
+   * 앞서거나 여러 번 올 수 있어 끄지 않는다
    */
   followTop: boolean;
   /** 레이아웃 설정 (보기 옵션의 "긴 엣지 접기") */
@@ -618,12 +628,18 @@ export interface FolderState {
    */
   setTimelineScope(repos: readonly string[]): Promise<void>;
   /**
-   * 브랜치 더블클릭·Enter: ref 범위와 저장소 범위를 함께 건다 (그 branch 와 기본 branch, 그 branch 가 있는 저장소). 걸기
-   * 전의 저장소 범위를 기억했다가, 뒤에 ref 범위가 다른 것으로 바뀌면(클릭·HEAD 행·다른 더블클릭·branch 필터 해제)
+   * 브랜치 더블클릭·Enter: ref 범위와 저장소 범위를 함께 건다 (그 branch 만, 그 branch 가 있는 저장소). 걸기 전의 저장소
+   * 범위를 기억했다가, 뒤에 ref 범위가 다른 것으로 바뀌면(⌘ 클릭·HEAD 행이나 다른 branch 더블클릭·branch 필터 변경과 해제)
    * 그 범위로 되돌린다. 그 사이 사용자가 저장소 범위를 직접 바꿨으면 되돌리지 않는다. 더블클릭이 이어지면 처음 걸기
-   * 전의 범위를 계속 기억한다
+   * 전의 범위를 계속 기억한다.
+   * 이어서 로그를 맨 위로 올리고 그 범위의 최신 커밋을 고른다 (이미 그 범위여도). 최신 커밋은 첫 행이고, 그 행에 branch 의
+   * 전체 ref 이름 `tip` 이 붙어 있어야 고른다 — 다시 읽기가 여러 번 오고 첫 데이터가 옛 범위일 수 있어 그럴 때까지 기다린다.
+   * 다른 질의·범위, 로그에서 다른 것을 고름, 맨 위를 벗어남, 요청·다시 읽기 실패면 기다림을 버린다. 다른 조건이 최신 커밋을
+   * 숨기면 맨 위로만 간다
    */
-  focusTimelineBranch(revs: GraphRevs, repos: readonly string[]): Promise<void>;
+  focusTimelineBranch(revs: GraphRevs, repos: readonly string[], tip: string): Promise<void>;
+  /** HEAD 행 더블클릭·Enter: HEAD 범위를 걸고 branch 더블클릭처럼 맨 위로 가서 최신 HEAD 커밋을 고른다 */
+  focusTimelineHead(): Promise<void>;
   /** 타임라인 레이아웃 설정을 바꾼다 (보기 옵션의 긴 엣지 접기). 실패하면 이전 값으로 되돌린다 */
   setTimelinePrefs(prefs: GraphLayoutPrefs): Promise<void>;
   /** 필터 오류 표시를 지운다 (입력을 고쳤을 때) */
@@ -1037,6 +1053,9 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
   let scopeAwaitingData = false;
   // 브랜치 더블클릭이 건 저장소 범위의 기억 (없으면 null). 화면이 그릴 값이 아니라 스토어 상태에 넣지 않는다
   let branchFocus: BranchFocusScope | null = null;
+  // 더블클릭의 최신 커밋 이동 대기 (없으면 null)와 첫 행 읽기의 차례 (늦게 온 옛 데이터의 응답을 버린다)
+  let latestWait: LatestWait | null = null;
+  let latestSeq = 0;
   // 작성자 후보 요청 차례. 새 요청·범위 변경마다 올려 늦게 온 옛 응답을 버린다
   let authorsSeq = 0;
   // 질의·범위를 바꿀 때마다 오르는 값과, 마지막으로 그린 데이터가 어느 값의 것인지 (바뀐 뒤 처음 온 데이터에서
@@ -1471,6 +1490,60 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       });
     };
 
+    /**
+     * 최신 커밋 이동을 기다리면 지금 로그의 첫 행을 읽어, 그 범위의 최신 커밋이면 고른다. 아니면(옛 범위의 데이터이거나 다른
+     * 조건이 숨김) 고르지 않는다. 골라도 기다림은 남긴다 — 옛 범위의 첫 행이 마침 그 branch 의 끝이었을 수 있고(다른 저장소의
+     * 끝이 더 최신), 데이터만 보고는 새 범위의 것인지 알 수 없다. 새 데이터가 오면 다시 보고, 더블클릭과 무관한 다시
+     * 읽기에서 끝낸다 (`endSettledLatest`)
+     */
+    const settleLatest = async () => {
+      const wait = latestWait;
+      if (wait === null) {
+        return;
+      }
+      const seq = ++latestSeq;
+      const row = await client.folderTimelineWindow(id, 0, 1).then(
+        (window) => window.rows[0],
+        () => undefined,
+      );
+      if (disposed || wait !== latestWait || seq !== latestSeq || !row || !wait.isTip(row)) {
+        return;
+      }
+      const repoPath = timelineRepoPath(get().timeline.info, row.repo);
+      if (repoPath !== null) {
+        selectRow(repoPath, row.oid);
+      }
+    };
+
+    /**
+     * 더블클릭과 무관한 다시 읽기(ref 변경·새로고침·재스캔·보기 옵션)가 시작된다: 기다리던 데이터를 이미 받았으면 이동은
+     * 끝났다 — 그 다시 읽기가 선택을 옮기지 않게 한다. 아직 읽는 중이면 그 데이터에서 이동한다
+     */
+    const endSettledLatest = () => {
+      if (get().timeline.loadState === 'complete') {
+        latestWait = null;
+      }
+    };
+
+    /**
+     * 더블클릭의 요청들을 낸 뒤의 최신 커밋 이동: 낸 것이 없으면(이미 그 범위) 다시 읽지 않고 지금 로그에서 옮기고, 하나라도
+     * 실패하면 기다림을 버린다 (더 나중 더블클릭의 것은 두고)
+     */
+    const followLatest = async (wait: LatestWait, requests: Promise<boolean>[]) => {
+      if (requests.length > 0) {
+        const accepted = await Promise.all(requests);
+        if (accepted.includes(false) && latestWait === wait) {
+          latestWait = null;
+        }
+        return;
+      }
+      latestWait = wait;
+      if (get().timeline.loadState === 'complete') {
+        patchTimeline({ followTop: true });
+        await settleLatest();
+      }
+    };
+
     /** 타임라인 데이터가 왔다 (첫 로드 완료·다시 읽힘): 행 수를 바꾸고, 질의가 바뀐 뒤 처음이면 스크롤 기준을 맞춘다 */
     const timelineLoaded = (generation: number, rows: number) => {
       timelineCache.setTotalRows(rows, true);
@@ -1484,6 +1557,8 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
         totalRows: rows,
         error: null,
         ...(changed ? {} : { listMode }),
+        // 새 데이터를 알리는 이 변경에서 켠다 (먼저 켜면 옛 로그가 위로 튄다)
+        ...(latestWait === null ? {} : { followTop: true }),
       });
       // ref 이동·삭제로 그래프가 바뀌면 같은 선택의 상세도 새 타임라인에서 읽는다.
       // loadDetail의 차례가 이전 세대에서 읽던 상세 응답을 폐기한다.
@@ -1491,7 +1566,10 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       // 정보(저장소 번호·범위)를 받은 뒤에 찾는다 — 처음 열 때는 정보가 이 데이터와 함께 온다
       void get()
         .refreshTimelineInfo()
-        .then(() => findReveal());
+        .then(() => {
+          void findReveal();
+          void settleLatest();
+        });
       if (changed) {
         // 스크롤 기준을 맞춘 뒤에 다시 고른다 ("필터 지우고 보기": 맨 위로 가는 것보다 그 커밋으로 가는 것이 나중이다)
         void settleAnchor(listMode).then(() => {
@@ -1520,6 +1598,145 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           });
         }
       }
+    };
+
+    /**
+     * 질의를 바꾼다 (`setTimelineQuery`·더블클릭). 앞선 최신 커밋 이동 대기는 `latest` 로 바뀐다 — 데이터가 응답보다 먼저 올 수
+     * 있어 요청을 보내기 전에 바꾼다. 받아들여졌는지를 돌려준다
+     */
+    const applyQuery = async (query: GraphQuery, latest: LatestWait | null): Promise<boolean> => {
+      latestWait = latest;
+      // 더블클릭이 건 범위에서 ref 범위가 바뀌면 저장소 범위를 걸기 전으로 (사용자가 그 사이 바꿨으면 그대로)
+      const focus = branchFocus;
+      if (focus !== null && !sameRevsValue(query.revs, focus.revs)) {
+        branchFocus = null;
+        const now = get().timeline.scope;
+        if (samePaths(now, focus.scope) && !samePaths(now, focus.before)) {
+          void applyScope(focus.before, latest);
+        }
+      }
+      const seq = ++querySeq;
+      const before = get().timeline;
+      queryEpoch += 1;
+      // 선택이 비므로 읽는 중인 상세도 버린다
+      detailSeq += 1;
+      patchTimeline({
+        query,
+        selected: null,
+        reveal: null,
+        detail: null,
+        filterError: null,
+        followTop: false,
+        ...(before.opened ? { loadState: 'loading' as const } : {}),
+      });
+      try {
+        await client.folderTimelineQuerySet(id, query);
+        if (seq > confirmedSeq) {
+          confirmedSeq = seq;
+          confirmedQuery = query;
+        }
+        return true;
+      } catch (e) {
+        // 더 나중 요청이 있으면 그 요청의 결과가 정한다
+        if (disposed || seq !== querySeq) {
+          return false;
+        }
+        if (toIpcError(e).kind !== 'invalidFilter') {
+          patchTimeline({ loadState: 'error', error: describeError(e) });
+          return false;
+        }
+        // 코어는 질의를 바꾸지 않았고 다시 읽지도 않는다: 받아들여진 질의와 그때의 선택·상세로 되돌린다
+        const restore = before.query === confirmedQuery ? before.selected : null;
+        patchTimeline({
+          query: confirmedQuery,
+          filterError: describeError(e),
+          loadState: before.loadState,
+          selected: restore,
+          detail: restore !== null && before.detail?.state === 'ready' ? before.detail : null,
+        });
+        if (restore !== null && before.detail?.state !== 'ready') {
+          void loadDetail(restore);
+        }
+        return false;
+      }
+    };
+
+    /** 저장소 범위를 바꾼다 (`setTimelineScope`·더블클릭). `latest` 와 돌려주는 값은 질의(`applyQuery`)와 같다 */
+    const applyScope = async (
+      repos: readonly string[],
+      latest: LatestWait | null,
+    ): Promise<boolean> => {
+      latestWait = latest;
+      const seq = ++scopeSeq;
+      const before = get().timeline;
+      const scope = [...repos];
+      // 사용자가 더블클릭이 건 저장소 범위를 바꿨다: 그 값을 존중해 뒤에 되돌리지 않는다
+      if (branchFocus !== null && !samePaths(scope, branchFocus.scope)) {
+        branchFocus = null;
+      }
+      queryEpoch += 1;
+      const keep = selectionInScope(before.selected, scope);
+      if (!keep) {
+        detailSeq += 1;
+      }
+      // 범위에 든 저장소가 바뀌면 작성자 후보도 바뀐다
+      invalidateAuthors();
+      // 고른 커밋을 남기면 보이기 요청은 새 범위의 로그에서 다시 찾는다 (다 읽은 뒤). 차례를 올려 옛 범위의 찾기 응답을 버린다
+      const reveal = before.reveal === null ? null : { ...before.reveal, seq: ++revealSeq };
+      patchTimeline({
+        scope,
+        ...(keep ? {} : { selected: null, detail: null }),
+        reveal: keep && reveal !== null ? { ...reveal, state: 'finding', row: null } : null,
+        followTop: false,
+        ...(before.opened ? { loadState: 'loading' as const } : {}),
+      });
+      scopeInflight += 1;
+      scopeAwaitingData = true;
+      const previous = scopeRequest;
+      // 연속 체크는 직렬화하고 아직 보내지 않은 중간 선택은 건너뛴다.
+      const request = (async () => {
+        if (previous) await previous;
+        if (disposed || seq !== scopeSeq) return;
+        await client.folderTimelineScopeSet(id, scope);
+        confirmedScope = scope;
+      })();
+      scopeRequest = request.catch(() => {});
+      try {
+        await request;
+        return true;
+      } catch (e) {
+        if (!disposed && seq === scopeSeq) {
+          scopeAwaitingData = false;
+          patchTimeline({
+            scope: confirmedScope,
+            loadState:
+              get().timeline.info?.finished &&
+              !timelineScopePending(get().timeline.info, confirmedScope)
+                ? 'complete'
+                : 'error',
+            error: describeError(e),
+          });
+        }
+        return false;
+      } finally {
+        scopeInflight -= 1;
+      }
+    };
+
+    /** 커밋을 고르고 상세를 읽는다 (`selectTimelineRow` 의 본체). 최신 커밋 이동도 이것으로 고른다 */
+    const selectRow = (repoPath: string, oid: string) => {
+      const next: TimelineSelection = { repoPath, oid };
+      const { selected, detail, reveal } = get().timeline;
+      // 다른 커밋을 고르면 그 전 보이기 요청(과 "필터에 없는 커밋" 안내)은 끝난다
+      if (reveal !== null && !sameSelection(reveal.of, next)) {
+        revealSeq += 1;
+        patchTimeline({ reveal: null });
+      }
+      if (sameSelection(selected, next) && detail !== null && detail.state !== 'error') {
+        return;
+      }
+      patchTimeline({ selected: next });
+      void loadDetail(next);
     };
 
     return {
@@ -1590,6 +1807,8 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           containing.invalidate();
           invalidateAuthors();
           dropAmendPreviews(() => true);
+          // 코어가 바뀐 저장소로 타임라인을 다시 읽는다
+          endSettledLatest();
           set({ repos: event.repos });
           // 폴더 루트 감시가 알린 배경 재스캔이다 (바쁨 표시를 켜지 않는다)
           void refreshAll(false);
@@ -1628,6 +1847,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           return;
         }
         if (event.type === 'graphLoadFailed' || event.type === 'graphReloadFailed') {
+          latestWait = null;
           patchTimeline({ loadState: 'error', error: event.message });
           return;
         }
@@ -2032,6 +2252,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       },
 
       async reloadTimeline() {
+        endSettledLatest();
         // 다시 읽는 동안은 읽는 중으로 보인다 (코어는 다시 읽기에 시작 이벤트를 보내지 않는다)
         if (get().timeline.opened) {
           patchTimeline({ loadState: 'loading' });
@@ -2071,115 +2292,14 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       },
 
       async setTimelineQuery(query) {
-        // 더블클릭이 건 범위에서 ref 범위가 바뀌면 저장소 범위를 걸기 전으로 (사용자가 그 사이 바꿨으면 그대로)
-        const focus = branchFocus;
-        if (focus !== null && !sameRevsValue(query.revs, focus.revs)) {
-          branchFocus = null;
-          const now = get().timeline.scope;
-          if (samePaths(now, focus.scope) && !samePaths(now, focus.before)) {
-            void get().setTimelineScope(focus.before);
-          }
-        }
-        const seq = ++querySeq;
-        const before = get().timeline;
-        queryEpoch += 1;
-        // 선택이 비므로 읽는 중인 상세도 버린다
-        detailSeq += 1;
-        patchTimeline({
-          query,
-          selected: null,
-          reveal: null,
-          detail: null,
-          filterError: null,
-          followTop: false,
-          ...(before.opened ? { loadState: 'loading' as const } : {}),
-        });
-        try {
-          await client.folderTimelineQuerySet(id, query);
-          if (seq > confirmedSeq) {
-            confirmedSeq = seq;
-            confirmedQuery = query;
-          }
-        } catch (e) {
-          // 더 나중 요청이 있으면 그 요청의 결과가 정한다
-          if (disposed || seq !== querySeq) {
-            return;
-          }
-          if (toIpcError(e).kind !== 'invalidFilter') {
-            patchTimeline({ loadState: 'error', error: describeError(e) });
-            return;
-          }
-          // 코어는 질의를 바꾸지 않았고 다시 읽지도 않는다: 받아들여진 질의와 그때의 선택·상세로 되돌린다
-          const restore = before.query === confirmedQuery ? before.selected : null;
-          patchTimeline({
-            query: confirmedQuery,
-            filterError: describeError(e),
-            loadState: before.loadState,
-            selected: restore,
-            detail: restore !== null && before.detail?.state === 'ready' ? before.detail : null,
-          });
-          if (restore !== null && before.detail?.state !== 'ready') {
-            void loadDetail(restore);
-          }
-        }
+        await applyQuery(query, null);
       },
 
       async setTimelineScope(repos) {
-        const seq = ++scopeSeq;
-        const before = get().timeline;
-        const scope = [...repos];
-        // 사용자가 더블클릭이 건 저장소 범위를 바꿨다: 그 값을 존중해 뒤에 되돌리지 않는다
-        if (branchFocus !== null && !samePaths(scope, branchFocus.scope)) {
-          branchFocus = null;
-        }
-        queryEpoch += 1;
-        const keep = selectionInScope(before.selected, scope);
-        if (!keep) {
-          detailSeq += 1;
-        }
-        // 범위에 든 저장소가 바뀌면 작성자 후보도 바뀐다
-        invalidateAuthors();
-        // 고른 커밋을 남기면 보이기 요청은 새 범위의 로그에서 다시 찾는다 (다 읽은 뒤). 차례를 올려 옛 범위의 찾기 응답을 버린다
-        const reveal = before.reveal === null ? null : { ...before.reveal, seq: ++revealSeq };
-        patchTimeline({
-          scope,
-          ...(keep ? {} : { selected: null, detail: null }),
-          reveal: keep && reveal !== null ? { ...reveal, state: 'finding', row: null } : null,
-          followTop: false,
-          ...(before.opened ? { loadState: 'loading' as const } : {}),
-        });
-        scopeInflight += 1;
-        scopeAwaitingData = true;
-        const previous = scopeRequest;
-        // 연속 체크는 직렬화하고 아직 보내지 않은 중간 선택은 건너뛴다.
-        const request = (async () => {
-          if (previous) await previous;
-          if (disposed || seq !== scopeSeq) return;
-          await client.folderTimelineScopeSet(id, scope);
-          confirmedScope = scope;
-        })();
-        scopeRequest = request.catch(() => {});
-        try {
-          await request;
-        } catch (e) {
-          if (!disposed && seq === scopeSeq) {
-            scopeAwaitingData = false;
-            patchTimeline({
-              scope: confirmedScope,
-              loadState:
-                get().timeline.info?.finished &&
-                !timelineScopePending(get().timeline.info, confirmedScope)
-                  ? 'complete'
-                  : 'error',
-              error: describeError(e),
-            });
-          }
-        } finally {
-          scopeInflight -= 1;
-        }
+        await applyScope(repos, null);
       },
 
-      async focusTimelineBranch(revs, repos) {
+      async focusTimelineBranch(revs, repos, tip) {
         const tl = get().timeline;
         // 더블클릭이 이어지면(앞 더블클릭의 저장소 범위 그대로) 처음 걸기 전의 범위를 계속 기억한다
         const before =
@@ -2187,20 +2307,37 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
             ? branchFocus.before
             : [...tl.scope];
         const scope = [...repos];
+        const wait: LatestWait = {
+          isTip: (row) => row.refs.some((label) => label.fullName === tip),
+        };
+        // 앞서 미뤄 둔 커밋 보이기보다 나중의 더블클릭이 이긴다
+        pendingReveal = null;
         // 아래 두 요청이 기억을 지우거나 되돌리지 않게 비워 두고, 요청을 낸 뒤에 새로 기억한다
         branchFocus = null;
-        const work: Promise<void>[] = [];
+        const work: Promise<boolean>[] = [];
         if (!samePaths(tl.scope, scope)) {
-          work.push(get().setTimelineScope(scope));
+          work.push(applyScope(scope, wait));
         }
         if (!sameRevsValue(tl.query.revs, revs)) {
-          work.push(get().setTimelineQuery({ ...tl.query, revs }));
+          work.push(applyQuery({ ...tl.query, revs }, wait));
         }
         branchFocus = { revs, scope, before };
-        await Promise.all(work);
+        await followLatest(wait, work);
+      },
+
+      async focusTimelineHead() {
+        const { query } = get().timeline;
+        const revs: GraphRevs = { kind: 'head' };
+        const wait: LatestWait = { isTip: (row) => row.isHead };
+        pendingReveal = null;
+        await followLatest(
+          wait,
+          sameRevsValue(query.revs, revs) ? [] : [applyQuery({ ...query, revs }, wait)],
+        );
       },
 
       async setTimelinePrefs(prefs) {
+        endSettledLatest();
         const before = get().timeline;
         patchTimeline({ prefs, ...(before.opened ? { loadState: 'loading' as const } : {}) });
         try {
@@ -2252,18 +2389,9 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       },
 
       selectTimelineRow(repoPath, oid) {
-        const next: TimelineSelection = { repoPath, oid };
-        const { selected, detail, reveal } = get().timeline;
-        // 다른 커밋을 고르면 그 전 보이기 요청(과 "필터에 없는 커밋" 안내)은 끝난다
-        if (reveal !== null && !sameSelection(reveal.of, next)) {
-          revealSeq += 1;
-          patchTimeline({ reveal: null });
-        }
-        if (sameSelection(selected, next) && detail !== null && detail.state !== 'error') {
-          return;
-        }
-        patchTimeline({ selected: next });
-        void loadDetail(next);
+        // 사용자가 다른 것을 골랐다 (다른 이동 포함)
+        latestWait = null;
+        selectRow(repoPath, oid);
       },
 
       revealTimelineCommit(repoPath, oid) {
@@ -2336,6 +2464,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       endTimelineFollowTop() {
         // 스크롤 이벤트마다 불릴 수 있으므로 바뀔 때만 알린다
         if (get().timeline.followTop) {
+          latestWait = null;
           patchTimeline({ followTop: false });
         }
       },

@@ -356,15 +356,14 @@ export function repoBranchTarget(
 }
 
 /**
- * 클릭(Space)하면 이동할 커밋 (결정 16번 — 저장소 탭은 그 커밋으로 이동, 옛 사이드바 그대로): ref 는 가리키는 커밋,
- * 백업은 백업 커밋, HEAD 행은 HEAD 커밋. 워크트리 행은 옛 사이드바에 클릭 동작이 없었으므로 null
+ * 클릭(Space)하면 이동할 커밋 (결정 16번 — 저장소 탭은 그 커밋으로 이동, 옛 사이드바 그대로): 태그는 가리키는 커밋,
+ * 백업은 백업 커밋, HEAD 행은 HEAD 커밋. 로컬·원격 branch 는 고르기만 하고 로그를 움직이지 않으며(2026-11-30 사용자 결정 —
+ * 더블클릭이 그 branch 만 보이기), 워크트리 행은 옛 사이드바에 클릭 동작이 없었으므로 null
  */
 export function repoTargetCommit(target: RepoBranchTarget): string | null {
   switch (target.kind) {
     case 'head':
       return target.oid;
-    case 'local':
-    case 'remote':
     case 'tag':
       return target.label.target;
     case 'backup':

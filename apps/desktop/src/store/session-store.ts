@@ -477,8 +477,9 @@ export interface SessionState {
   /** 그래프가 스크롤해야 할 행 (소비하면 null) */
   scrollToRow: number | null;
   /**
-   * 로그가 맨 위를 따라가는 중인지. 커밋하면 켜져 새 커밋을 보이고, 사용자가 맨 위를 벗어나거나(`endFollowTop`) 질의를
-   * 바꾸면 꺼진다. 커밋 응답과 그래프 재로드(여러 번일 수 있다)의 순서는 정해져 있지 않아 재로드로는 끄지 않는다
+   * 로그가 맨 위를 따라가는 중인지. 커밋하거나 branch 를 더블클릭하면(`focusGraphBranch`) 켜져 새 커밋·최신 커밋을 보이고,
+   * 사용자가 맨 위를 벗어나거나(`endFollowTop`) 질의를 바꾸면 꺼진다. 커밋 응답과 그래프 재로드(여러 번일 수 있다)의 순서는
+   * 정해져 있지 않아 재로드로는 끄지 않는다
    */
   followTop: boolean;
   /** 로드가 끝나면 이동할 커밋 */
@@ -704,6 +705,13 @@ export interface SessionState {
    * 경로 범위가 모듈 범위와 어긋나면 모듈 범위를 푼다 (범위의 두 출처 맞추기)
    */
   setGraphQuery(query: GraphQuery): Promise<void>;
+  /**
+   * branch 더블클릭·Enter: 그래프를 그 branch 만으로 거르고(이미 그 범위면 다시 읽지 않는다) 로그를 맨 위로 올려 최신 커밋
+   * (`oid` — ref 라벨의 커밋)을 고른다. 다시 읽기는 응답보다 먼저 오거나 여러 번 올 수 있고 첫 데이터가 옛 범위일 수 있어,
+   * 그 커밋이 로그에 있는 데이터가 올 때까지 기다린다. 다른 질의, 로그에서 다른 것을 고름·다른 이동, 맨 위를 벗어남, 요청·
+   * 다시 읽기 실패면 기다림을 버린다. 다른 조건이 그 커밋을 숨기면 맨 위로만 간다
+   */
+  focusGraphBranch(name: string, oid: string): Promise<void>;
   /** 텍스트 필터 오류를 지운다 (입력을 고쳤다) */
   clearFilterError(): void;
   /** 작성자 후보를 읽게 한다. `force` 가 아니면 이미 읽었거나 읽는 중인 후보를 그대로 쓴다. 가벼운 세션은 읽지 않는다 */
@@ -1223,6 +1231,11 @@ const STARTUP_LOADS: readonly { load: (st: SessionState) => Promise<void>; light
   { load: (st) => st.loadStashes(), light: false },
 ];
 
+/** branch 더블클릭의 최신 커밋 이동 대기 (`focusGraphBranch`): 로그에 나타나면 고를 커밋 */
+interface LatestWait {
+  oid: string;
+}
+
 /**
  * 세션 스토어를 만든다. `open_repo`·`folder_open_repo_session` 응답으로 초기 상태를 채운다. 가벼운 프로필은
  * 그래프 API 를 부르지 않는다 (그래프 이벤트도 오지 않는다)
@@ -1336,6 +1349,11 @@ export function createSessionStore(
 
     // 그래프 질의 요청 차례 (W26): 가장 나중에 보낸 요청의 `invalidFilter` 만 오류로 보인다
     let querySeq = 0;
+    // 응답을 기다리는 질의 요청 수. 있으면 `graphQuery` 는 곧 바뀔 옛 값이다
+    let queriesInFlight = 0;
+    // branch 더블클릭의 최신 커밋 이동 대기 (없으면 null). 화면이 그릴 값이 아니라 스토어 상태에 넣지 않는다. 어느 더블클릭의
+    // 것인지는 객체의 동일성으로 본다
+    let latestWait: LatestWait | null = null;
     // 작성자 후보 요청 차례: 새 요청·ref 변경마다 올려 늦게 온 옛 응답을 버린다
     let authorsSeq = 0;
     // 모듈 범위를 바꾸는 중인 흐름 수 (`selectModule`·`loadModules`). 그사이 받아들여진 다른 질의로 모듈 범위를 풀지 않는다
@@ -1563,6 +1581,9 @@ export function createSessionStore(
     ) => {
       retryUserSearch = null;
       const first = r.rows[0];
+      if (!keep && first !== undefined) {
+        latestWait = null;
+      }
       set({
         search: {
           open: true,
@@ -1801,6 +1822,86 @@ export function createSessionStore(
       return found.info.index;
     };
 
+    /**
+     * 그래프 질의를 바꾼다 (`setGraphQuery`·`focusGraphBranch`). 앞선 최신 커밋 이동 대기는 `latest` 로 바뀐다 — 데이터가 응답보다
+     * 먼저 올 수 있어 요청을 보내기 전에 바꾼다. 받아들여졌는지를 돌려준다
+     */
+    const applyQuery = async (query: GraphQuery, latest: LatestWait | null): Promise<boolean> => {
+      const seq = ++querySeq;
+      // 질의를 바꾸면 보던 커밋을 따라간다 (LG-10). 재로드가 응답보다 먼저 올 수 있어 요청할 때 끈다
+      get().endFollowTop();
+      latestWait = latest;
+      queriesInFlight += 1;
+      // 잘못된 정규식은 `run` 의 알림(`actionError`)이 아니라 필터 바의 안내로: 표식으로 돌려받는다
+      const result = await run(async (): Promise<{ invalid: string | null }> => {
+        try {
+          await client.setGraphQuery(id, query);
+          return { invalid: null };
+        } catch (e) {
+          if (toIpcError(e).kind === 'invalidFilter') {
+            return { invalid: describeError(e) };
+          }
+          throw e;
+        }
+      });
+      queriesInFlight -= 1;
+      if (result === undefined) {
+        return false;
+      }
+      if (result.invalid !== null) {
+        // 코어는 질의를 바꾸지 않았고 다시 읽지도 않는다: 받아들여진 질의(`graphQuery`)가 그대로다. 더 나중 요청이 있으면
+        // 그 요청의 결과가 정한다
+        if (seq === querySeq) {
+          set({ filterError: result.invalid });
+        }
+        return false;
+      }
+      set({
+        graphQuery: query,
+        range: null,
+        ...(seq === querySeq ? { filterError: null } : {}),
+      });
+      syncModuleScope();
+      return true;
+    };
+
+    /** 커밋을 고르고 상세를 읽는다 (`selectCommit` 의 본체). 최신 커밋 이동도 이것으로 고른다 */
+    const chooseCommit = (oid: string) => {
+      rangeSeq += 1;
+      if (get().selectedCommit === oid) {
+        // 범위의 기준 커밋을 다시 고르면 단일 커밋 선택으로 돌아온다 (상세는 이미 있다)
+        if (get().range) {
+          set(rangeCleared());
+        }
+        return;
+      }
+      // 스태시 보기는 건드리지 않는다 (W23 — 스태시 상세가 Commit 도구 창으로 옮겨 가 로그 선택과 독립이다)
+      set({
+        selectedCommit: oid,
+        wipSelected: false,
+        detail: null,
+        detailSignature: null,
+        ...rangeCleared(),
+      });
+      void loadDetail(oid);
+    };
+
+    /**
+     * 기다리는 최신 커밋이 지금 로그에 있으면 고르고 기다림을 끝낸다. 없으면(옛 범위의 데이터이거나 다른 조건이 숨김) 그대로
+     * 둔다 — 로그에 없는 커밋은 고르지 않는다
+     */
+    const settleLatest = async () => {
+      const wait = latestWait;
+      if (wait === null) {
+        return;
+      }
+      const row = await get().resolveRow(wait.oid);
+      if (row !== null && latestWait === wait) {
+        latestWait = null;
+        chooseCommit(wait.oid);
+      }
+    };
+
     /** 커밋 상세를 읽는다 */
     const loadDetail = async (oid: string) => {
       set({ detailLoading: true });
@@ -1956,6 +2057,8 @@ export function createSessionStore(
 
       applyEvent(event) {
         const s = get();
+        /** 최신 커밋 이동을 기다리면 새 데이터를 알리는 그 변경에서 맨 위를 따라간다 (먼저 켜면 옛 로그가 위로 튄다) */
+        const followLatest = () => (latestWait === null ? {} : { followTop: true });
         /** 보관해 둔 커밋 이동을 실행한다 (로드·재로드 완료 시) */
         const runPendingJump = () => {
           const oid = get().pendingJump;
@@ -2001,13 +2104,16 @@ export function createSessionStore(
               totalRows: event.rows,
               loadState: 'complete',
               commitGraphSuggested: event.commitGraphSuggested,
+              ...followLatest(),
             });
             runPendingJump();
+            void settleLatest();
             return;
           case 'graphLoadFailed':
             if (event.generation < s.generation) {
               return;
             }
+            latestWait = null;
             set({ generation: event.generation, loadState: 'error', error: event.message });
             return;
           case 'graphReloaded':
@@ -2021,8 +2127,10 @@ export function createSessionStore(
               reloading: false,
               reloadError: null,
               range: null,
+              ...followLatest(),
             });
             runPendingJump();
+            void settleLatest();
             // 사용자 검색이 도는 중이면 그 요청을 잇고, 아니면 결과만 새로 받는다.
             // 재로드는 사용자가 시킨 일이 아니므로 보던 위치를 첫 결과로 옮기지 않는다
             if (retryUserSearch) {
@@ -2037,9 +2145,11 @@ export function createSessionStore(
             }
             return;
           case 'graphReloadFailed':
+            latestWait = null;
             set({ reloading: false, reloadError: S.error.reloadFailed(event.message) });
             return;
           case 'graphQueryAdjusted':
+            latestWait = null;
             set({ graphQuery: event.query });
             notifyHub.notify({
               kind: 'info',
@@ -2267,6 +2377,7 @@ export function createSessionStore(
 
       selectWip() {
         // 스태시 보기(Commit 도구 창 Stash 탭)는 건드리지 않는다 — 로그 선택과 독립이다 (W23)
+        latestWait = null;
         rangeSeq += 1;
         set({
           wipSelected: true,
@@ -2285,23 +2396,9 @@ export function createSessionStore(
       },
 
       selectCommit(oid) {
-        rangeSeq += 1;
-        if (get().selectedCommit === oid) {
-          // 범위의 기준 커밋을 다시 고르면 단일 커밋 선택으로 돌아온다 (상세는 이미 있다)
-          if (get().range) {
-            set(rangeCleared());
-          }
-          return;
-        }
-        // 스태시 보기는 건드리지 않는다 (W23 — 스태시 상세가 Commit 도구 창으로 옮겨 가 로그 선택과 독립이다)
-        set({
-          selectedCommit: oid,
-          wipSelected: false,
-          detail: null,
-          detailSignature: null,
-          ...rangeCleared(),
-        });
-        void loadDetail(oid);
+        // 사용자가 다른 것을 골랐다 (다른 이동 포함)
+        latestWait = null;
+        chooseCommit(oid);
       },
 
       async openDiffTarget(target) {
@@ -2394,6 +2491,7 @@ export function createSessionStore(
       endFollowTop() {
         // 스크롤 이벤트마다 불릴 수 있으므로 바뀔 때만 알린다
         if (get().followTop) {
+          latestWait = null;
           set({ followTop: false });
         }
       },
@@ -2402,6 +2500,7 @@ export function createSessionStore(
         if (get().loadState === 'complete') {
           void get().jumpToCommit(oid);
         } else {
+          latestWait = null;
           set({ pendingJump: oid });
         }
       },
@@ -2643,6 +2742,9 @@ export function createSessionStore(
         }
         const cursor = (s.cursor + delta + s.rows.length) % s.rows.length;
         const row = s.rows[cursor];
+        if (row !== undefined) {
+          latestWait = null;
+        }
         set({ search: { ...s, cursor }, ...(row !== undefined ? { scrollToRow: row } : {}) });
       },
 
@@ -2689,38 +2791,29 @@ export function createSessionStore(
       },
 
       async setGraphQuery(query) {
-        const seq = ++querySeq;
-        // 질의를 바꾸면 보던 커밋을 따라간다 (LG-10). 재로드가 응답보다 먼저 올 수 있어 요청할 때 끈다
-        get().endFollowTop();
-        // 잘못된 정규식은 `run` 의 알림(`actionError`)이 아니라 필터 바의 안내로: 표식으로 돌려받는다
-        const result = await run(async (): Promise<{ invalid: string | null }> => {
-          try {
-            await client.setGraphQuery(id, query);
-            return { invalid: null };
-          } catch (e) {
-            if (toIpcError(e).kind === 'invalidFilter') {
-              return { invalid: describeError(e) };
-            }
-            throw e;
-          }
-        });
-        if (result === undefined) {
-          return;
-        }
-        if (result.invalid !== null) {
-          // 코어는 질의를 바꾸지 않았고 다시 읽지도 않는다: 받아들여진 질의(`graphQuery`)가 그대로다. 더 나중 요청이 있으면
-          // 그 요청의 결과가 정한다
-          if (seq === querySeq) {
-            set({ filterError: result.invalid });
+        await applyQuery(query, null);
+      },
+
+      async focusGraphBranch(name, oid) {
+        const { graphQuery, loadState } = get();
+        const { revs } = graphQuery;
+        const wait: LatestWait = { oid };
+        // 앞서 미뤄 둔 커밋 이동보다 나중의 더블클릭이 이긴다
+        set({ pendingJump: null });
+        // 응답 전인 질의가 있으면 `graphQuery` 는 곧 바뀔 옛 값이라 같은 범위인지 알 수 없다 (다시 보낸다)
+        if (queriesInFlight > 0 || revs.kind !== 'solo' || revs.name !== name) {
+          const accepted = await applyQuery({ ...graphQuery, revs: { kind: 'solo', name } }, wait);
+          if (!accepted && latestWait === wait) {
+            latestWait = null;
           }
           return;
         }
-        set({
-          graphQuery: query,
-          range: null,
-          ...(seq === querySeq ? { filterError: null } : {}),
-        });
-        syncModuleScope();
+        // 이미 그 범위다: 다시 읽지 않고 지금 로그에서 옮긴다. 로그가 아직 옛 데이터면 다음 데이터에서 옮긴다
+        latestWait = wait;
+        if (loadState === 'complete') {
+          set({ followTop: true });
+          await settleLatest();
+        }
       },
 
       clearFilterError() {
@@ -2876,6 +2969,7 @@ export function createSessionStore(
           get().selectCommit(row.oid);
           return;
         }
+        latestWait = null;
         rangeSeq += 1;
         const seq = rangeSeq;
         const anchorRow = await get().resolveRow(anchor);

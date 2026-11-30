@@ -340,19 +340,19 @@ describe('저장소 범위 (W17, folderTimelineScopeSet)', () => {
 });
 
 describe('브랜치 더블클릭의 저장소 범위와 되돌리기 (focusTimelineBranch)', () => {
-  const FOCUS = { kind: 'branches' as const, names: ['feature/x', 'main', 'origin/main'] };
+  const FOCUS = { kind: 'solo' as const, name: 'feature/x' };
   const scope = (store: Awaited<ReturnType<typeof opened>>) => store.getState().timeline.scope;
   const revs = (store: Awaited<ReturnType<typeof opened>>) => store.getState().timeline.query.revs;
 
   it('ref 범위와 저장소 범위를 함께 걸고, ref 범위가 다른 것으로 바뀌면 저장소 범위를 걸기 전으로 되돌린다', async () => {
     const c = client();
     const store = await opened(c);
-    await store.getState().focusTimelineBranch(FOCUS, [API]);
+    await store.getState().focusTimelineBranch(FOCUS, [API], 'refs/heads/feature/x');
     expect(revs(store)).toEqual(FOCUS);
     expect(scope(store)).toEqual([API]);
     expect(c.folderTimelineScopeSet).toHaveBeenLastCalledWith(9, [API]);
     expect(c.folderTimelineQuerySet).toHaveBeenLastCalledWith(9, { ...Q, revs: FOCUS });
-    // 다른 branch 클릭: 걸기 전(전부)으로
+    // 다른 범위(우클릭 "이 branch 만 보기" 등): 걸기 전(전부)으로
     await store.getState().setTimelineQuery({ ...Q, revs: { kind: 'solo', name: 'main' } });
     expect(scope(store)).toEqual([]);
     expect(c.folderTimelineScopeSet).toHaveBeenLastCalledWith(9, []);
@@ -362,7 +362,7 @@ describe('브랜치 더블클릭의 저장소 범위와 되돌리기 (focusTimel
     const c = client();
     const store = await opened(c);
     await store.getState().setTimelineScope([WEB]);
-    await store.getState().focusTimelineBranch(FOCUS, [API]);
+    await store.getState().focusTimelineBranch(FOCUS, [API], 'refs/heads/feature/x');
     expect(scope(store)).toEqual([API]);
     await store.getState().setTimelineQuery({ ...Q, revs: { kind: 'all' } });
     expect(scope(store)).toEqual([WEB]);
@@ -371,7 +371,7 @@ describe('브랜치 더블클릭의 저장소 범위와 되돌리기 (focusTimel
   it('ref 범위가 그대로인 다른 필터 변경(텍스트 등)에서는 되돌리지 않는다', async () => {
     const c = client();
     const store = await opened(c);
-    await store.getState().focusTimelineBranch(FOCUS, [API]);
+    await store.getState().focusTimelineBranch(FOCUS, [API], 'refs/heads/feature/x');
     await store
       .getState()
       .setTimelineQuery(
@@ -386,7 +386,7 @@ describe('브랜치 더블클릭의 저장소 범위와 되돌리기 (focusTimel
   it('그 사이 사용자가 저장소 범위를 바꿨으면 그 값을 존중해 되돌리지 않는다', async () => {
     const c = client();
     const store = await opened(c);
-    await store.getState().focusTimelineBranch(FOCUS, [API]);
+    await store.getState().focusTimelineBranch(FOCUS, [API], 'refs/heads/feature/x');
     await store.getState().setTimelineScope([API, WEB]);
     await store.getState().setTimelineQuery({ ...Q, revs: { kind: 'all' } });
     expect(scope(store)).toEqual([API, WEB]);
@@ -396,9 +396,9 @@ describe('브랜치 더블클릭의 저장소 범위와 되돌리기 (focusTimel
     const c = client();
     const store = await opened(c);
     await store.getState().setTimelineScope([WEB]);
-    await store.getState().focusTimelineBranch(FOCUS, [API]);
-    const other = { kind: 'branches' as const, names: ['hotfix', 'main'] };
-    await store.getState().focusTimelineBranch(other, [API, WEB]);
+    await store.getState().focusTimelineBranch(FOCUS, [API], 'refs/heads/feature/x');
+    const other = { kind: 'solo' as const, name: 'hotfix' };
+    await store.getState().focusTimelineBranch(other, [API, WEB], 'refs/heads/hotfix');
     expect(scope(store)).toEqual([API, WEB]);
     expect(revs(store)).toEqual(other);
     await store.getState().setTimelineQuery({ ...Q, revs: { kind: 'solo', name: 'main' } });
@@ -413,7 +413,7 @@ describe('브랜치 더블클릭의 저장소 범위와 되돌리기 (focusTimel
     const c = client();
     const store = await opened(c);
     const calls = c.folderTimelineScopeSet.mock.calls.length;
-    await store.getState().focusTimelineBranch(FOCUS, []);
+    await store.getState().focusTimelineBranch(FOCUS, [], 'refs/heads/feature/x');
     await store.getState().setTimelineQuery({ ...Q, revs: { kind: 'all' } });
     expect(c.folderTimelineScopeSet.mock.calls.length).toBe(calls);
     expect(scope(store)).toEqual([]);

@@ -393,13 +393,13 @@ describe('repoBranchTarget · repoTargetCommit (노드 → 대상 → 이동할 
     ).toBeNull();
   });
 
-  it('클릭하면 이동할 커밋: ref 는 가리키는 커밋, 백업은 백업 커밋, HEAD 는 HEAD. 워크트리·그룹은 없다', () => {
+  it('클릭하면 이동할 커밋: 태그는 가리키는 커밋, 백업은 백업 커밋, HEAD 는 HEAD. branch(고르기만)·워크트리·그룹은 없다', () => {
     const commit = (id: string) => {
       const t = repoBranchTarget(id, source);
       return t ? repoTargetCommit(t) : 'no-target';
     };
-    expect(commit('ref:refs/heads/staging')).toBe(LABELS[0]?.target);
-    expect(commit('ref:refs/remotes/origin/main')).toBe(LABELS[7]?.target);
+    expect(commit('ref:refs/heads/staging')).toBeNull();
+    expect(commit('ref:refs/remotes/origin/main')).toBeNull();
     expect(commit('ref:refs/tags/v1.0.0')).toBe(LABELS[8]?.target);
     expect(commit(backupNodeId(BACKUPS[0]?.name ?? ''))).toBe(oid(50));
     expect(commit('head')).toBe(oid(1));

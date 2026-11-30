@@ -9,13 +9,16 @@ import {
   type FolderBranchIn,
   GraphRangeCache,
   type GraphRevs,
+  type GraphRow,
   type IpcClient,
+  type RefLabel,
   type TimelineInfo,
 } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PREF_BRANCH_FAVORITES } from '../features/branches/branch-favorites';
+import { withText } from '../features/filter-bar/filter-model';
 import { batchNotice, batchSummary, repoResultState } from '../features/folder/batch-report';
 import { FolderTimeline } from '../features/folder/FolderTimeline';
 import { TaskHistoryPanel } from '../features/folder/TaskHistoryPanel';
@@ -32,13 +35,17 @@ import {
 import { createSessionStore } from '../store/session-store';
 import { installDialogStub, removeDialogStub, tick } from './dialog-stub';
 
-// 그래프 뷰는 jsdom 에서 그리지 못한다. 여기서 보는 것은 브랜치 트리와 로그 머리다
+// 그래프 뷰는 jsdom 에서 그리지 못한다. 여기서 보는 것은 브랜치 트리와 로그 머리, 뷰에 넘긴 맨 위 따라가기다
 vi.mock('@mgit/graph-view', async (orig) => ({
   ...(await orig<typeof import('@mgit/graph-view')>()),
-  GraphView: (_props: GraphViewProps) => <div data-testid="graph-view" />,
+  GraphView: (props: GraphViewProps) => (
+    <div data-testid="graph-view" data-follow-top={String(props.followTop)} />
+  ),
 }));
 
 const FOLDER_ID = 31;
+/** 폴더 전환 테스트의 둘째 폴더 탭 */
+const OTHER_FOLDER_ID = 32;
 const ROOT = '/work/acme';
 const REPOS = ['api', 'web', 'docs'];
 const pathOf = (name: string) => `${ROOT}/${name}`;
@@ -249,6 +256,7 @@ afterEach(() => {
     useAppStore.setState({ sessions: {}, sessionOrder: [], activeSessionId: null, toasts: [] });
   });
   disposeFolder(FOLDER_ID);
+  disposeFolder(OTHER_FOLDER_ID);
   clearSessionRegistry();
 });
 
@@ -315,9 +323,51 @@ describe('폴더 로그 탭의 구조 (BT-01·02·05)', () => {
 });
 
 describe('브랜치 클릭과 로그 범위 (BT-03)', () => {
-  it('잎을 누르면 로그가 그 브랜치로 걸러지고 필터 바의 branch 단추가 바뀌며, 단추의 × 로 해제한다', async () => {
-    const { querySet, lastRevs } = await setup();
+  it('잎을 누르면 그 행만 고르고 로그는 그대로다 (질의·저장소 범위·고른 커밋·스크롤). 더블클릭의 앞 두 클릭도 같다', async () => {
+    const scopeSet = vi.fn<IpcClient['folderTimelineScopeSet']>(async () => {});
+    const { store, querySet } = await setup(undefined, { folderTimelineScopeSet: scopeSet });
+    act(() => store.getState().selectTimelineRow(pathOf('api'), 'a'.repeat(40)));
+    await tick();
+    const before = store.getState().timeline;
+    for (const id of [LOCAL('hotfix'), LOCAL('hotfix'), REMOTE('origin/main'), 'head']) {
+      act(() => fireEvent.click(row(id)));
+      await tick();
+      expect(selected()).toEqual([id]);
+    }
+    expect(querySet).not.toHaveBeenCalled();
+    expect(scopeSet).not.toHaveBeenCalled();
+    const after = store.getState().timeline;
+    expect(after.query).toBe(before.query);
+    expect(after.scope).toEqual([]);
+    expect(after.selected).toEqual({ repoPath: pathOf('api'), oid: 'a'.repeat(40) });
+    expect(after.scrollReset).toBe(before.scrollReset);
+    expect(after.loadState).toBe(before.loadState);
+    expect(after.followTop).toBe(false);
+    expect(chipClear()).toBeUndefined();
+  });
+
+  it('Space 도 클릭과 같이 커서 행만 고른다', async () => {
+    const { querySet } = await setup();
+    const tree = within(branchPanel() as HTMLElement).getByRole('tree');
     act(() => fireEvent.click(row(LOCAL('hotfix'))));
+    // 커서를 옮기는 것만으로는 고른 행이 바뀌지 않는다
+    act(() => fireEvent.keyDown(tree, { key: 'ArrowDown' }));
+    expect(selected()).toEqual([LOCAL('hotfix')]);
+    act(() => fireEvent.keyDown(tree, { key: ' ' }));
+    await tick();
+    expect(selected()).toEqual([LOCAL('release')]);
+    expect(querySet).not.toHaveBeenCalled();
+  });
+
+  it('더블클릭하면 필터 바의 branch 단추가 바뀌고, 단추의 × 로 풀면 고른 행도 빈다 (앞서 고른 행이 되살아나지 않는다)', async () => {
+    const { querySet, lastRevs } = await setup();
+    act(() => fireEvent.click(row(LOCAL('release'))));
+    expect(selected()).toEqual([LOCAL('release')]);
+    act(() => fireEvent.click(row(LOCAL('hotfix'))));
+    act(() => fireEvent.click(row(LOCAL('hotfix'))));
+    act(() => fireEvent.doubleClick(row(LOCAL('hotfix'))));
+    await tick();
+    expect(querySet).toHaveBeenCalledTimes(1);
     expect(querySet).toHaveBeenLastCalledWith(FOLDER_ID, {
       ...DEFAULT_TIMELINE_QUERY,
       revs: { kind: 'solo', name: 'hotfix' },
@@ -329,19 +379,81 @@ describe('브랜치 클릭과 로그 범위 (BT-03)', () => {
     );
     expect(clear.parentElement?.textContent).toBe(branchLabel('hotfix'));
 
-    // 같은 브랜치를 다시 눌러도 다시 읽지 않는다 (더블클릭의 두 번째 클릭)
-    act(() => fireEvent.click(row(LOCAL('hotfix'))));
-    expect(querySet).toHaveBeenCalledTimes(1);
-
     act(() => fireEvent.click(clear));
     expect(lastRevs()).toEqual({ kind: 'all' });
     expect(selected()).toEqual([]);
     expect(chipClear()).toBeUndefined();
   });
 
-  it('⌘/Ctrl 클릭은 여러 브랜치를 함께 고르고 다시 누르면 뺀다', async () => {
-    const { lastRevs } = await setup();
+  it('로그의 범위가 바뀌면 고른 행을 비우고, 텍스트 조건처럼 범위가 그대로인 변경에는 남긴다', async () => {
+    const { store } = await setup();
+    act(() => fireEvent.click(row(LOCAL('release'))));
+    const query = () => store.getState().timeline.query;
+    await act(async () => {
+      await store
+        .getState()
+        .setTimelineQuery(withText(query(), { pattern: 'fix', regex: false, matchCase: false }));
+    });
+    expect(selected()).toEqual([LOCAL('release')]);
+    // 값이 같은 새 범위 객체도 범위가 바뀐 것이 아니다
+    await act(async () => {
+      await store.getState().setTimelineQuery({ ...query(), revs: { kind: 'all' } });
+    });
+    expect(selected()).toEqual([LOCAL('release')]);
+    // 필터 바 드롭다운·우클릭 "이 branch 만 보기" 등이 바꾼 범위
+    await act(async () => {
+      await store
+        .getState()
+        .setTimelineQuery({ ...query(), revs: { kind: 'solo', name: 'hotfix' } });
+    });
+    expect(selected()).toEqual([LOCAL('hotfix')]);
+    await act(async () => {
+      await store.getState().setTimelineQuery({ ...query(), revs: { kind: 'all' } });
+    });
+    expect(selected()).toEqual([]);
+  });
+
+  it('폴더가 바뀌면 고른 행을 비운다 (로그 칸은 다시 마운트되지 않는다). 돌아와도 되살아나지 않는다', async () => {
+    const { client } = await setup();
     act(() => fireEvent.click(row(LOCAL('hotfix'))));
+    expect(selected()).toEqual([LOCAL('hotfix')]);
+    const panel = logPanel();
+    // 같은 이름의 branch 가 있는 다른 폴더 탭
+    registerFolder(
+      OTHER_FOLDER_ID,
+      createFolderStore({ session: OTHER_FOLDER_ID, path: '/work/other', repos: [] }, client),
+    );
+    const activate = async (id: number) => {
+      act(() =>
+        useAppStore.setState((st) => ({
+          sessions: {
+            ...st.sessions,
+            [OTHER_FOLDER_ID]: {
+              id: OTHER_FOLDER_ID,
+              kind: 'folder',
+              path: '/work/other',
+              name: 'other',
+              parent: null,
+            },
+          },
+          sessionOrder: [FOLDER_ID, OTHER_FOLDER_ID],
+          activeSessionId: id,
+        })),
+      );
+      await tick();
+    };
+    await activate(OTHER_FOLDER_ID);
+    expect(logPanel()).toBe(panel);
+    expect(ids()).toContain(LOCAL('hotfix'));
+    expect(selected()).toEqual([]);
+    await activate(FOLDER_ID);
+    expect(selected()).toEqual([]);
+  });
+
+  it('⌘/Ctrl 클릭·⌘Space 는 여러 브랜치를 함께 보고 다시 누르면 뺀다. HEAD 행은 ⌘ 클릭해도 고르기만 한다', async () => {
+    const { querySet, lastRevs } = await setup();
+    act(() => fireEvent.doubleClick(row(LOCAL('hotfix'))));
+    await tick();
     act(() => fireEvent.click(row(REMOTE('origin/main')), { metaKey: true }));
     expect(lastRevs()).toEqual({ kind: 'branches', names: ['hotfix', 'origin/main'] });
     expect(selected()).toEqual([LOCAL('hotfix'), REMOTE('origin/main')]);
@@ -350,16 +462,32 @@ describe('브랜치 클릭과 로그 범위 (BT-03)', () => {
     );
     expect(branchButton()?.getAttribute('title')).toBe(branchLabel('hotfix, origin/main'));
 
+    const calls = querySet.mock.calls.length;
+    act(() => fireEvent.click(row('head'), { metaKey: true }));
+    expect(selected()).toEqual(['head']);
+    expect(querySet.mock.calls.length).toBe(calls);
+
     act(() => fireEvent.click(row(LOCAL('hotfix')), { ctrlKey: true }));
     expect(lastRevs()).toEqual({ kind: 'solo', name: 'origin/main' });
+    expect(selected()).toEqual([REMOTE('origin/main')]);
+    const tree = within(branchPanel() as HTMLElement).getByRole('tree');
+    act(() => fireEvent.keyDown(tree, { key: ' ', metaKey: true }));
+    expect(lastRevs()).toEqual({ kind: 'branches', names: ['origin/main', 'hotfix'] });
+    act(() => fireEvent.keyDown(tree, { key: ' ', metaKey: true }));
     act(() => fireEvent.click(row(REMOTE('origin/main')), { metaKey: true }));
     expect(lastRevs()).toEqual({ kind: 'all' });
+    expect(selected()).toEqual([]);
   });
 
-  it('HEAD 행을 누르면 저장소마다 자기 HEAD 의 이력을 보고 HEAD 행이 선택된다', async () => {
-    const { lastRevs } = await setup();
+  it('HEAD 행은 누르면 고르기만 하고, 더블클릭·Enter 하면 저장소마다 자기 HEAD 의 이력을 본다', async () => {
+    const { querySet, lastRevs } = await setup();
     act(() => fireEvent.click(row('head')));
+    expect(selected()).toEqual(['head']);
+    expect(querySet).not.toHaveBeenCalled();
+    expect(chipClear()).toBeUndefined();
+    act(() => fireEvent.doubleClick(row('head')));
     // 현재 브랜치 이름의 모음이 아니라 HEAD 범위다: 분리 HEAD 저장소도 들고 같은 이름의 다른 브랜치가 섞이지 않는다
+    expect(querySet).toHaveBeenCalledTimes(1);
     expect(lastRevs()).toEqual({ kind: 'head' });
     expect(selected()).toEqual(['head']);
     expect(chipClear()?.getAttribute('aria-label')).toBe(
@@ -374,10 +502,19 @@ describe('브랜치 클릭과 로그 범위 (BT-03)', () => {
         S.branches.headOf('docs', 'main'),
       ].join('\n'),
     );
-    // 다시 눌러도 다시 읽지 않고, 브랜치를 ⌘ 클릭하면 그 브랜치만 남는다
+    // 다시 눌러도·더블클릭해도 다시 읽지 않고, 브랜치를 ⌘ 클릭하면 그 브랜치만 남는다
     act(() => fireEvent.click(row('head')));
+    act(() => fireEvent.doubleClick(row('head')));
+    expect(querySet).toHaveBeenCalledTimes(1);
     act(() => fireEvent.click(row(LOCAL('hotfix')), { metaKey: true }));
     expect(lastRevs()).toEqual({ kind: 'solo', name: 'hotfix' });
+    // Enter 도 더블클릭과 같다
+    act(() => fireEvent.click(row('head')));
+    act(() =>
+      fireEvent.keyDown(within(branchPanel() as HTMLElement).getByRole('tree'), { key: 'Enter' }),
+    );
+    expect(lastRevs()).toEqual({ kind: 'head' });
+    expect(selected()).toEqual(['head']);
   });
 
   it('브랜치 트리는 타임라인 로드가 끝나기 전에 채워진다 (BT-06)', async () => {
@@ -398,18 +535,18 @@ describe('브랜치 클릭과 로그 범위 (BT-03)', () => {
   });
 });
 
-describe('브랜치 더블클릭·Enter = 그 branch 와 기본 branch 로 거르기 (checkout 하지 않는다)', () => {
-  it('로컬 branch 를 더블클릭하면 [그 branch, main, origin/main] 으로 거르고 세 행이 선택으로 보인다. 확인창은 없다', async () => {
+describe('브랜치 더블클릭·Enter = 그 branch 만 보기 (checkout 하지 않는다)', () => {
+  it('로컬 branch 를 더블클릭하면 기본 branch 없이 그 branch 로만 거르고 그 행만 선택으로 보인다. 확인창은 없다', async () => {
     const { batch, lastRevs } = await setup();
     act(() => fireEvent.doubleClick(row(LOCAL('hotfix'))));
     await tick();
-    expect(lastRevs()).toEqual({ kind: 'branches', names: ['hotfix', 'main', 'origin/main'] });
-    expect(selected()).toEqual([LOCAL('main'), LOCAL('hotfix'), REMOTE('origin/main')]);
+    expect(lastRevs()).toEqual({ kind: 'solo', name: 'hotfix' });
+    expect(selected()).toEqual([LOCAL('hotfix')]);
     expect(dialog()).toBeNull();
     expect(batch).not.toHaveBeenCalled();
   });
 
-  it('저장소 범위도 그 branch 가 있는 저장소로 좁혀 필터 바에 보이고, 다른 branch 를 누르면 걸기 전으로 돌아간다', async () => {
+  it('저장소 범위도 그 branch 가 있는 저장소로 좁혀 필터 바에 보이고, 범위를 바꾸면 걸기 전으로 돌아간다 (클릭은 바꾸지 않는다)', async () => {
     const scopeSet = vi.fn<IpcClient['folderTimelineScopeSet']>(async () => {});
     const { store } = await setup(undefined, { folderTimelineScopeSet: scopeSet });
     const repoButton = () =>
@@ -422,14 +559,32 @@ describe('브랜치 더블클릭·Enter = 그 branch 와 기본 branch 로 거�
     expect(store.getState().timeline.scope).toEqual([pathOf('api'), pathOf('docs')]);
     expect(scopeSet).toHaveBeenLastCalledWith(FOLDER_ID, [pathOf('api'), pathOf('docs')]);
     expect(repoButton()?.textContent).toBe(S.filterBar.summary(S.filterBar.repo, 'api +1'));
-    // 한 번 클릭(다른 범위): 걸기 전(전부)으로
+    // 다른 branch 를 한 번 눌러도 저장소 범위는 그대로다
+    const calls = scopeSet.mock.calls.length;
     act(() => fireEvent.click(row(LOCAL('release'))));
     await tick();
+    expect(store.getState().timeline.scope).toEqual([pathOf('api'), pathOf('docs')]);
+    expect(scopeSet.mock.calls.length).toBe(calls);
+    // ⌘ 클릭(다른 범위): 걸기 전(전부)으로
+    act(() => fireEvent.click(row(LOCAL('release')), { metaKey: true }));
+    await tick();
+    expect(store.getState().timeline.query.revs).toEqual({
+      kind: 'branches',
+      names: ['hotfix', 'release'],
+    });
     expect(store.getState().timeline.scope).toEqual([]);
     expect(scopeSet).toHaveBeenLastCalledWith(FOLDER_ID, []);
     // 모든 저장소에 있는 main 은 좁히지 않는다
     act(() => fireEvent.doubleClick(row(LOCAL('main'))));
     await tick();
+    expect(store.getState().timeline.scope).toEqual([]);
+    // HEAD 행 더블클릭도 되돌린다
+    act(() => fireEvent.doubleClick(row(LOCAL('release'))));
+    await tick();
+    expect(store.getState().timeline.scope).toEqual([pathOf('web')]);
+    act(() => fireEvent.doubleClick(row('head')));
+    await tick();
+    expect(store.getState().timeline.query.revs).toEqual({ kind: 'head' });
     expect(store.getState().timeline.scope).toEqual([]);
     // branch 필터 해제(필터 바의 ×)도 되돌린다
     act(() => fireEvent.doubleClick(row(LOCAL('feature/login'))));
@@ -445,49 +600,139 @@ describe('브랜치 더블클릭·Enter = 그 branch 와 기본 branch 로 거�
     const { lastRevs } = await setup();
     act(() => fireEvent.doubleClick(row(REMOTE('origin/hotfix'))));
     await tick();
-    expect(lastRevs()).toEqual({
-      kind: 'branches',
-      names: ['origin/hotfix', 'main', 'origin/main'],
-    });
+    expect(lastRevs()).toEqual({ kind: 'solo', name: 'origin/hotfix' });
     act(() => fireEvent.doubleClick(row(LOCAL('main'))));
     await tick();
-    expect(lastRevs()).toEqual({ kind: 'branches', names: ['main', 'origin/main'] });
+    expect(lastRevs()).toEqual({ kind: 'solo', name: 'main' });
     // feature/login 은 web 에만 있고 거기서 현재 branch 다 (예전에는 checkout 할 것이 없어 아무 일도 없었다)
     act(() => fireEvent.doubleClick(row(LOCAL('feature/login'))));
     await tick();
-    expect(lastRevs()).toEqual({
-      kind: 'branches',
-      names: ['feature/login', 'main', 'origin/main'],
-    });
+    expect(lastRevs()).toEqual({ kind: 'solo', name: 'feature/login' });
     expect(dialog()).toBeNull();
   });
 
-  it('Enter 도 같다. 클릭 뒤 더블클릭이면 마지막 범위는 더블클릭의 것이다', async () => {
-    const { lastRevs } = await setup();
+  it('Enter 도 같다. 같은 범위를 다시 열면 다시 읽지 않고, 다른 행을 골라 두었어도 연 branch 가 고른 행이 된다', async () => {
+    const { querySet, lastRevs } = await setup();
     const tree = within(branchPanel() as HTMLElement).getByRole('tree');
     act(() => fireEvent.click(row(LOCAL('development'))));
     await tick();
-    expect(lastRevs()).toEqual({ kind: 'solo', name: 'development' });
+    expect(querySet).not.toHaveBeenCalled();
     act(() => fireEvent.keyDown(tree, { key: 'Enter' }));
     await tick();
-    expect(lastRevs()).toEqual({
-      kind: 'branches',
-      names: ['development', 'main', 'origin/main'],
-    });
+    expect(lastRevs()).toEqual({ kind: 'solo', name: 'development' });
+    // 사이에 다른 행(release)을 고르고, 커서를 hotfix 로 옮겨 Enter → 다시 Enter
     act(() => fireEvent.click(row(LOCAL('release'))));
-    act(() => fireEvent.doubleClick(row(LOCAL('release'))));
+    act(() => fireEvent.doubleClick(row(LOCAL('hotfix'))));
     await tick();
-    expect(lastRevs()).toEqual({ kind: 'branches', names: ['release', 'main', 'origin/main'] });
+    expect(lastRevs()).toEqual({ kind: 'solo', name: 'hotfix' });
+    const calls = querySet.mock.calls.length;
+    act(() => fireEvent.click(row(LOCAL('release'))));
+    expect(selected()).toEqual([LOCAL('release')]);
+    act(() => fireEvent.keyDown(tree, { key: 'ArrowUp' }));
+    act(() => fireEvent.keyDown(tree, { key: 'Enter' }));
+    await tick();
+    expect(querySet.mock.calls.length).toBe(calls);
+    expect(selected()).toEqual([LOCAL('hotfix')]);
   });
 
-  it('HEAD 행·그룹의 더블클릭은 범위를 바꾸지 않는다', async () => {
-    const { querySet } = await setup();
-    const before = querySet.mock.calls.length;
+  it('다시 읽힌 로그의 맨 위로 가서 첫 행(그 branch 의 최신 커밋)을 고른다. HEAD 행도 같고, 클릭·⌘ 클릭은 하지 않는다', async () => {
+    let top: GraphRow | null = null;
+    // 코어처럼 받아들인 저장소 범위를 정보에 싣는다 (싣지 않으면 로그 자리가 읽는 중으로 남는다)
+    let scope: readonly string[] = [];
+    const { store } = await setup(undefined, {
+      folderTimelineScopeSet: async (_s, repos) => {
+        scope = repos;
+      },
+      folderTimelineInfo: async () => ({
+        ...INFO,
+        repos: INFO.repos.map((r) => ({
+          ...r,
+          inScope: scope.length === 0 || scope.includes(r.path),
+        })),
+        scoped: scope.length > 0,
+      }),
+      folderTimelineWindow: async (_s, start) => ({
+        generation: 1,
+        start,
+        totalRows: 120,
+        finished: true,
+        laneCount: 1,
+        rows: top ? [top] : [],
+        segments: [],
+        edges: [],
+        stubs: [],
+      }),
+    });
+    const tl = () => store.getState().timeline;
+    const followTop = () => screen.getByTestId('graph-view').getAttribute('data-follow-top');
+    /** 다시 읽힌 데이터가 왔다: 첫 행은 docs 의 커밋이고 `refs` 가 가리킨다 */
+    const reloaded = async (c: string, refs: string[], isHead = false) => {
+      // 저장소 범위 요청은 앞 요청을 기다려 나간다
+      await tick();
+      top = {
+        row: 0,
+        oid: c.repeat(40),
+        parents: [],
+        authorName: '',
+        authorEmail: '',
+        authorTime: 0,
+        commitTime: 0,
+        subject: '',
+        lane: 0,
+        color: 0,
+        refs: refs.map((fullName) => ({ fullName }) as RefLabel),
+        isHead,
+        inHead: true,
+        repo: REPOS.indexOf('docs'),
+      };
+      act(() =>
+        store.getState().applyEvent({
+          type: 'graphReloaded',
+          session: FOLDER_ID,
+          generation: tl().generation + 1,
+          rows: 120,
+          laneCount: 1,
+        }),
+      );
+      await tick();
+    };
+    const picked = (c: string) => ({ repoPath: pathOf('docs'), oid: c.repeat(40) });
+
+    act(() => fireEvent.click(row(LOCAL('hotfix'))));
+    await reloaded('1', ['refs/heads/hotfix']);
+    expect([followTop(), tl().selected]).toEqual(['false', null]);
+
+    act(() => fireEvent.doubleClick(row(LOCAL('hotfix'))));
+    await tick();
+    expect([tl().followTop, tl().selected]).toEqual([false, null]);
+    await reloaded('2', ['refs/heads/hotfix', 'refs/remotes/origin/hotfix']);
+    expect([followTop(), tl().selected]).toEqual(['true', picked('2')]);
+
+    // ⌘ 클릭으로 더하면 이동하지 않는다
+    act(() => fireEvent.click(row(LOCAL('main')), { metaKey: true }));
+    await reloaded('3', ['refs/heads/main', 'refs/heads/hotfix']);
+    expect([followTop(), tl().selected]).toEqual(['false', null]);
+
+    // 원격 행에서 Enter: 같은 커밋을 가리키는 로컬 라벨이 아니라 원격 라벨로 안다
+    act(() => fireEvent.click(row(REMOTE('origin/hotfix'))));
+    act(() =>
+      fireEvent.keyDown(within(branchPanel() as HTMLElement).getByRole('tree'), { key: 'Enter' }),
+    );
+    await reloaded('4', ['refs/heads/hotfix']);
+    expect([followTop(), tl().selected]).toEqual(['true', null]);
+    await reloaded('5', ['refs/remotes/origin/hotfix']);
+    expect([followTop(), tl().selected]).toEqual(['true', picked('5')]);
+
     act(() => fireEvent.doubleClick(row('head')));
+    await reloaded('6', ['refs/heads/main'], true);
+    expect([followTop(), tl().selected]).toEqual(['true', picked('6')]);
+  });
+
+  it('그룹의 더블클릭은 범위를 바꾸지 않는다', async () => {
+    const { querySet } = await setup();
     act(() => fireEvent.doubleClick(row('group:local')));
     await tick();
-    // HEAD 행의 한 번 클릭(더블클릭에 앞선 클릭은 jsdom 에서 따로 오지 않는다)도 없었으니 질의가 없다
-    expect(querySet.mock.calls.length).toBe(before);
+    expect(querySet).not.toHaveBeenCalled();
     expect(dialog()).toBeNull();
   });
 });
@@ -918,7 +1163,7 @@ describe('브랜치 이름 변경 (로컬 branch, 폴더 일괄 RenameBranch)', 
 
   it('로그가 그 branch 로 걸려 있었으면 범위의 이름도 바꾼다. 바꾸지 않은 저장소가 남으면 옛 이름도 남긴다', async () => {
     const { lastRevs } = await setup(async () => RENAMED);
-    act(() => fireEvent.click(row(LOCAL('development'))));
+    act(() => fireEvent.doubleClick(row(LOCAL('development'))));
     await tick();
     expect(lastRevs()).toEqual({ kind: 'solo', name: 'development' });
     const open = await openRename();
@@ -1108,6 +1353,7 @@ describe('세로 툴바 (BT-05)', () => {
     expect(toolbarButton(t.favorite).disabled).toBe(true);
     // HEAD 행은 즐겨찾기할 수 없다
     act(() => fireEvent.click(row('head')));
+    expect(selected()).toEqual(['head']);
     expect(toolbarButton(t.favorite).disabled).toBe(true);
 
     act(() => fireEvent.click(row(LOCAL('hotfix'))));
@@ -1117,8 +1363,10 @@ describe('세로 툴바 (BT-05)', () => {
     expect(storedFavorites()).toEqual({ [ROOT]: { on: ['refs/heads/hotfix'], off: [] } });
     expect(toolbarButton(t.favorite).getAttribute('aria-pressed')).toBe('true');
 
-    // 즐겨찾기와 아닌 것을 함께 고르면 모두 켠다
+    // 즐겨찾기와 아닌 것을 함께 고르면(더블클릭 + ⌘ 클릭) 모두 켠다
+    act(() => fireEvent.doubleClick(row(LOCAL('hotfix'))));
     act(() => fireEvent.click(row(REMOTE('origin/hotfix')), { metaKey: true }));
+    expect(selected()).toEqual([LOCAL('hotfix'), REMOTE('origin/hotfix')]);
     expect(toolbarButton(t.favorite).getAttribute('aria-pressed')).toBe('false');
     act(() => fireEvent.click(toolbarButton(t.favorite)));
     expect(storedFavorites()).toEqual({
@@ -1150,9 +1398,42 @@ describe('세로 툴바 (BT-05)', () => {
       pathOf('api'),
       pathOf('web'),
     ]);
-    // 둘을 고르면 꺼진다
+    // 둘을 고르면(더블클릭 + ⌘ 클릭) 꺼진다
+    act(() => fireEvent.doubleClick(row(LOCAL('development'))));
+    await tick();
+    expect(toolbarButton(t.update).disabled).toBe(false);
     act(() => fireEvent.click(row(LOCAL('main')), { metaKey: true }));
+    expect(selected()).toEqual([LOCAL('main'), LOCAL('development')]);
     expect(toolbarButton(t.update).disabled).toBe(true);
+  });
+
+  it('한 branch 로 거른 채 다른 branch 를 누르면 질의는 그대로이고, 업데이트·즐겨찾기는 방금 누른 branch 에 한다', async () => {
+    const { batch, querySet, lastRevs } = await setup();
+    act(() => fireEvent.doubleClick(row(LOCAL('development'))));
+    await tick();
+    expect(lastRevs()).toEqual({ kind: 'solo', name: 'development' });
+    const calls = querySet.mock.calls.length;
+
+    act(() => fireEvent.click(row(LOCAL('main'))));
+    expect(querySet.mock.calls.length).toBe(calls);
+    expect(selected()).toEqual([LOCAL('main')]);
+    expect(chipClear()?.getAttribute('aria-label')).toBe(
+      S.filterBar.clearCondition(branchLabel('development')),
+    );
+    // main 의 업스트림은 docs 에만 있다
+    expect(toolbarButton(t.update).getAttribute('title')).toBe(
+      S.folder.batch.withScope(`${t.update}: main`, S.folder.batch.repoGroup(1)),
+    );
+    act(() => fireEvent.click(toolbarButton(t.update)));
+    await tick();
+    expect(batch).toHaveBeenLastCalledWith(FOLDER_ID, { kind: 'updateBranch', name: 'main' }, [
+      pathOf('docs'),
+    ]);
+    // main 은 기본 즐겨찾기라 눌린 채이고, 누르면 main 을 끈다 (development 가 아니다)
+    expect(toolbarButton(t.favorite).getAttribute('aria-pressed')).toBe('true');
+    act(() => fireEvent.click(toolbarButton(t.favorite)));
+    expect(storedFavorites()).toEqual({ [ROOT]: { on: [], off: ['refs/heads/main'] } });
+    expect(querySet.mock.calls.length).toBe(calls);
   });
 
   it('모두 접기·모두 펼치기는 그룹을 한꺼번에 접고 편다', async () => {
@@ -1760,7 +2041,7 @@ describe('멀티 레포 로컬 브랜치 삭제', () => {
         }),
       },
     );
-    act(() => fireEvent.click(row(LOCAL('hotfix'))));
+    act(() => fireEvent.doubleClick(row(LOCAL('hotfix'))));
     await tick();
     expect(lastRevs()).toEqual({ kind: 'solo', name: 'hotfix' });
     await openDelete('hotfix');
@@ -1787,8 +2068,9 @@ describe('멀티 레포 로컬 브랜치 삭제', () => {
         },
       ],
     }));
-    act(() => fireEvent.click(row(LOCAL('hotfix'))));
+    act(() => fireEvent.doubleClick(row(LOCAL('hotfix'))));
     await tick();
+    expect(lastRevs()).toEqual({ kind: 'solo', name: 'hotfix' });
     await openDelete('hotfix');
     submit();
     await tick();

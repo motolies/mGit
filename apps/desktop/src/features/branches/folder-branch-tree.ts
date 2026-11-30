@@ -217,7 +217,7 @@ export function revsOfBranchNames(names: readonly string[]): GraphRevs {
 }
 
 /**
- * HEAD 행을 눌렀을 때의 범위 (BT-03): 저장소마다 자기 HEAD 에서 닿는 커밋만 본다. 분리 HEAD 인 저장소는
+ * HEAD 행을 더블클릭·Enter 했을 때의 범위 (BT-03): 저장소마다 자기 HEAD 에서 닿는 커밋만 본다. 분리 HEAD 인 저장소는
  * 그 커밋부터 나오고, 현재 브랜치와 이름이 같은 다른 저장소의 브랜치는 섞이지 않는다
  */
 export function headRevs(): GraphRevs {
@@ -230,13 +230,10 @@ export function isHeadRevs(revs: GraphRevs): boolean {
 }
 
 /**
- * 브랜치를 눌렀을 때의 다음 범위 (BT-03). 그냥 누르면 그 브랜치만, `additive`(⌘/Ctrl 클릭)면 지금 고른
- * 브랜치들에 더하거나 뺀다. HEAD 범위에서 더하면 그 브랜치만 남는다 (HEAD 범위는 이름을 고른 것이 아니다)
+ * 브랜치를 ⌘/Ctrl 로 눌렀을 때의 다음 범위 (BT-03): 지금 범위의 브랜치들에 더하거나 뺀다. HEAD 범위에서 더하면 그
+ * 브랜치만 남는다 (HEAD 범위는 이름을 고른 것이 아니다)
  */
-export function revsAfterActivate(revs: GraphRevs, name: string, additive: boolean): GraphRevs {
-  if (!additive) {
-    return { kind: 'solo', name };
-  }
+export function revsAfterToggle(revs: GraphRevs, name: string): GraphRevs {
   const names = branchNamesOfRevs(revs);
   return revsOfBranchNames(
     names.includes(name) ? names.filter((other) => other !== name) : [...names, name],

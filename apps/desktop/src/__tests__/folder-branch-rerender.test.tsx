@@ -6,7 +6,7 @@
 
 import type { GraphViewProps } from '@mgit/graph-view';
 import { createMockClient, type SessionId } from '@mgit/ipc';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import type { BranchTreeProps } from '../features/branches/BranchTree';
@@ -147,6 +147,28 @@ describe('폴더 탭 브랜치 트리 재렌더 (W22 → W27)', () => {
     expect(folder()?.timeline.selected?.oid).toBe(rows[2]?.oid);
     expect(h.renders).toBe(base);
 
+    // 브랜치 칸에서 행을 골라 두어도(로그 범위와 따로 든 고른 행) 마찬가지다
+    const leaf = [
+      ...document.querySelectorAll<HTMLElement>('[data-panel="git-branches"] [role="treeitem"]'),
+    ].find((el) => el.getAttribute('data-node-id')?.startsWith('ref:refs/heads/'));
+    if (!leaf) {
+      throw new Error('branch 행 없음');
+    }
+    act(() => fireEvent.click(leaf));
+    await tick();
+    expect(leaf.getAttribute('aria-selected')).toBe('true');
+    const picked = h.renders;
+    expect(picked).toBeGreaterThan(base);
+    for (const row of rows.slice(0, 2)) {
+      const repoPath = timelineRepoPath(folder()?.timeline.info ?? null, row?.repo) ?? '';
+      await act(async () => {
+        folder()?.selectTimelineRow(repoPath, row?.oid ?? '');
+      });
+      await tick();
+    }
+    expect(folder()?.timeline.selected?.oid).toBe(rows[1]?.oid);
+    expect(h.renders).toBe(picked);
+
     // 계수기가 살아 있는지: 브랜치 목록이 바뀌면(fetch·checkout 뒤) 다시 그린다
     const list = folder()?.branches;
     if (!list) {
@@ -156,7 +178,7 @@ describe('폴더 탭 브랜치 트리 재렌더 (W22 → W27)', () => {
       getFolderStore(id)?.setState({ branches: { ...list, branches: list.branches.slice(1) } }),
     );
     await tick();
-    expect(h.renders).toBeGreaterThan(base);
+    expect(h.renders).toBeGreaterThan(picked);
   });
 });
 

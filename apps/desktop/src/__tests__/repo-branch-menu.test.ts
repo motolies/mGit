@@ -16,7 +16,6 @@ import {
   type RepoBranchSession,
   repoBranchMenu,
   repoBranchRowActions,
-  repoFocusRevs,
 } from '../features/branches/repo-branch-menu';
 import { REPO_GROUP_IDS, type RepoBranchTarget } from '../features/branches/repo-branch-tree';
 import { DEFAULT_GRAPH_QUERY } from '../store/session-store';
@@ -118,6 +117,7 @@ function fakeSession(check: WorktreeRemoveCheck | null = null) {
   return {
     checkout: vi.fn(async () => {}),
     setGraphQuery: vi.fn(async () => {}),
+    focusGraphBranch: vi.fn(async () => {}),
     openCompare: vi.fn(async () => {}),
     merge: vi.fn(async () => {}),
     openMergePreview: vi.fn(async () => {}),
@@ -942,133 +942,52 @@ describe('Worktrees 그룹 행의 머리 단추 (옛 섹션 머리: ⌫ 정리·
   });
 });
 
-describe('더블클릭·Enter (`openRepoBranch`): branch 는 그래프 거르기, 태그·워크트리는 지금까지대로', () => {
-  /** 장면의 ref 라벨: master 와 그 업스트림, development 와 그 업스트림 */
-  const LABELS: RefLabel[] = [
-    local('master', { isCurrent: true }),
-    local('development'),
-    remoteLabel('origin', 'master'),
-    remoteLabel('origin', 'development'),
-    tagLabel('v2.4.0'),
-  ];
-
-  it('로컬·원격 branch 는 checkout 하지 않고 그래프를 [그 branch, master, origin/master] 로 거른다 (다른 질의 값은 그대로)', () => {
+describe('더블클릭·Enter (`openRepoBranch`): branch 는 그 branch 만 보기, 태그·워크트리는 지금까지대로', () => {
+  it('로컬·원격 branch 는 checkout 하지 않고 그 branch 만 보이며 그 최신 커밋으로 옮긴다 (`focusGraphBranch` 만 부른다)', () => {
     const { deps, session } = setup();
-    openRepoBranch(T.development, deps, LABELS);
-    expect(session.setGraphQuery).toHaveBeenLastCalledWith({
-      ...GRAPH_QUERY,
-      revs: { kind: 'branches', names: ['development', 'master', 'origin/master'] },
+    openRepoBranch(T.development, deps);
+    expect(session.focusGraphBranch).toHaveBeenLastCalledWith('development', OID);
+    openRepoBranch(T.originMain, deps);
+    expect(session.focusGraphBranch).toHaveBeenLastCalledWith('origin/main', OID);
+    // 현재 branch 도, 실행 중이어도 거른다 (읽기다). 이미 그 범위인지는 세션이 본다
+    const busy = setup({
+      busy: true,
+      inOp: true,
+      graphQuery: { ...GRAPH_QUERY, revs: { kind: 'solo', name: 'main' } },
     });
-    openRepoBranch(T.originMain, deps, LABELS);
-    expect(session.setGraphQuery).toHaveBeenLastCalledWith({
-      ...GRAPH_QUERY,
-      revs: { kind: 'branches', names: ['origin/main', 'master', 'origin/master'] },
-    });
-    // 현재 branch 도, 실행 중이어도 거른다 (읽기다)
-    const busy = setup({ busy: true, inOp: true });
-    openRepoBranch(T.main, busy.deps, LABELS);
-    expect(busy.session.setGraphQuery).toHaveBeenLastCalledWith({
-      ...GRAPH_QUERY,
-      revs: { kind: 'branches', names: ['main', 'master', 'origin/master'] },
-    });
-    expect(session.checkout).not.toHaveBeenCalled();
-    expect(busy.session.checkout).not.toHaveBeenCalled();
-  });
-
-  it('기본 branch 자신은 [master, origin/master] 이고, 범위가 이미 같으면 다시 읽지 않는다', () => {
-    const master = { kind: 'local', label: LABELS[0] as RefLabel } satisfies RepoBranchTarget;
-    const { deps, session } = setup();
-    openRepoBranch(master, deps, LABELS);
-    expect(session.setGraphQuery).toHaveBeenLastCalledWith({
-      ...GRAPH_QUERY,
-      revs: { kind: 'branches', names: ['master', 'origin/master'] },
-    });
-    const same = setup({
-      graphQuery: {
-        ...GRAPH_QUERY,
-        revs: { kind: 'branches', names: ['master', 'origin/master'] },
-      },
-    });
-    openRepoBranch(master, same.deps, LABELS);
-    expect(same.session.setGraphQuery).not.toHaveBeenCalled();
+    openRepoBranch(T.main, busy.deps);
+    expect(busy.session.focusGraphBranch).toHaveBeenLastCalledWith('main', OID);
+    for (const called of [session, busy.session]) {
+      expect(called.setGraphQuery).not.toHaveBeenCalled();
+      expect(called.checkout).not.toHaveBeenCalled();
+    }
   });
 
   it('태그는 그 커밋으로 분리 checkout, 워크트리는 탭으로 연다 (지금까지대로)', () => {
     const { deps, session, openRepositoryAt } = setup();
-    openRepoBranch(T.tag, deps, LABELS);
+    openRepoBranch(T.tag, deps);
     expect(session.checkout).toHaveBeenLastCalledWith({ kind: 'commit', oid: OID });
-    openRepoBranch(T.wtOther, deps, LABELS);
+    openRepoBranch(T.wtOther, deps);
     expect(openRepositoryAt).toHaveBeenCalledWith(`${PATH}-hotfix`);
   });
 
   it('이 탭의 워크트리·백업·HEAD 행·원격 그룹은 아무것도 하지 않고, 실행 중·진행 중 작업이면 태그 checkout 도 하지 않는다', () => {
     const { deps, session, openRepositoryAt } = setup();
-    openRepoBranch(T.wtMain, deps, LABELS);
-    openRepoBranch(T.backupMain, deps, LABELS);
-    openRepoBranch({ kind: 'head', oid: OID }, deps, LABELS);
-    openRepoBranch(T.origin, deps, LABELS);
+    openRepoBranch(T.wtMain, deps);
+    openRepoBranch(T.backupMain, deps);
+    openRepoBranch({ kind: 'head', oid: OID }, deps);
+    openRepoBranch(T.origin, deps);
     expect(session.checkout).not.toHaveBeenCalled();
     expect(session.setGraphQuery).not.toHaveBeenCalled();
+    expect(session.focusGraphBranch).not.toHaveBeenCalled();
     expect(openRepositoryAt).not.toHaveBeenCalled();
     for (const state of [{ busy: true }, { inOp: true }]) {
       const blocked = setup(state);
-      openRepoBranch(T.tag, blocked.deps, LABELS);
+      openRepoBranch(T.tag, blocked.deps);
       expect(blocked.session.checkout).not.toHaveBeenCalled();
       // 워크트리 열기는 쓰기가 아니라 막지 않는다 (옛 사이드바와 같다)
-      openRepoBranch(T.wtOther, blocked.deps, LABELS);
+      openRepoBranch(T.wtOther, blocked.deps);
       expect(blocked.openRepositoryAt).toHaveBeenCalledTimes(1);
     }
-  });
-});
-
-describe('repoFocusRevs (저장소 탭 더블클릭 범위)', () => {
-  const up = (name: string, upstream: string | null) => local(name, { upstream });
-  it('master 가 있으면 master 와 그 업스트림', () => {
-    const labels = [up('master', 'refs/remotes/origin/master'), remoteLabel('origin', 'master')];
-    expect(repoFocusRevs('feature/x', labels)).toEqual({
-      kind: 'branches',
-      names: ['feature/x', 'master', 'origin/master'],
-    });
-  });
-
-  it('master 가 없으면 main, 업스트림이 없으면 origin/<기본> 이 있을 때 그것', () => {
-    const labels = [up('main', null), remoteLabel('origin', 'main')];
-    expect(repoFocusRevs('feature/x', labels)).toEqual({
-      kind: 'branches',
-      names: ['feature/x', 'main', 'origin/main'],
-    });
-  });
-
-  it('업스트림이 다른 원격이면 그 원격 branch 를 쓴다', () => {
-    const labels = [
-      up('master', 'upstream/master'),
-      remoteLabel('upstream', 'master'),
-      remoteLabel('origin', 'master'),
-    ];
-    expect(repoFocusRevs('x', labels)).toEqual({
-      kind: 'branches',
-      names: ['x', 'master', 'upstream/master'],
-    });
-  });
-
-  it('둘 다 없으면 그 branch 하나(solo), 원격 짝이 없으면 로컬만', () => {
-    expect(repoFocusRevs('x', [up('develop', null)])).toEqual({ kind: 'solo', name: 'x' });
-    expect(repoFocusRevs('x', [up('master', null)])).toEqual({
-      kind: 'branches',
-      names: ['x', 'master'],
-    });
-    // 기본 branch 자신에 원격 짝이 없으면 클릭과 같은 범위다
-    expect(repoFocusRevs('master', [up('master', null)])).toEqual({
-      kind: 'solo',
-      name: 'master',
-    });
-  });
-
-  it('원격 행: 원격 기본 branch 자신을 누르면 [origin/master, master]', () => {
-    const labels = [up('master', 'origin/master'), remoteLabel('origin', 'master')];
-    expect(repoFocusRevs('origin/master', labels)).toEqual({
-      kind: 'branches',
-      names: ['origin/master', 'master'],
-    });
   });
 });

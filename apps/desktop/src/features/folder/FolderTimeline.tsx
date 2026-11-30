@@ -1,5 +1,12 @@
 import { DEFAULT_GRAPH_COLUMNS, GraphView } from '@mgit/graph-view';
-import type { FolderBranch, FolderBranches, GraphRevs, GraphRow, TimelineInfo } from '@mgit/ipc';
+import type {
+  FolderBranch,
+  FolderBranches,
+  GraphRevs,
+  GraphRow,
+  SessionId,
+  TimelineInfo,
+} from '@mgit/ipc';
 import { Button, Icon, S } from '@mgit/ui';
 import {
   type KeyboardEvent,
@@ -28,7 +35,7 @@ import { timelineRepoWidthKey } from '../../store/root-prefs';
 import { BranchToolbar } from '../branches/BranchToolbar';
 import { BranchTree } from '../branches/BranchTree';
 import { isFavorite, useBranchFavorites } from '../branches/branch-favorites';
-import { branchFocusRevs, folderDefaultRefs, folderFocusScope } from '../branches/branch-focus';
+import { folderFocusScope } from '../branches/branch-focus';
 import {
   type BranchTreeExpansion,
   type BranchTreeNode,
@@ -39,9 +46,8 @@ import {
   buildFolderBranchTree,
   folderBranchFullName,
   folderBranchNodeId,
-  headRevs,
   remoteBranchParts,
-  revsAfterActivate,
+  revsAfterToggle,
   sameRevs,
   selectedBranchNodeIds,
   selectedLocalBranch,
@@ -151,13 +157,48 @@ export function sameTimelineRow(
   );
 }
 
+/** 브랜치 트리에서 고른 행과, 그때의 폴더·로그 ref 범위 */
+interface PickedRow {
+  id: string;
+  folderId: SessionId;
+  revs: GraphRevs;
+}
+
+/**
+ * 브랜치 트리에서 클릭·Space 로 고른 행 (BT-03). 클릭은 로그의 ref 범위를 바꾸지 않으므로 범위와 따로 든다. 폴더나 ref
+ * 범위가 고른 때와 달라지면 그 렌더에서 곧바로 비운다 — 유효할 때만 보이게 거르기만 하면 되돌아온 범위에서 옛 행이
+ * 되살아난다. 텍스트·작성자 조건처럼 ref 범위가 그대로인 질의 변경에는 남는다. 고르는 함수는 폴더·범위가 바뀔 때만 새로
+ * 만들고, null 을 주면 비운다
+ */
+function usePickedRow(folderId: SessionId | null, revs: GraphRevs | undefined) {
+  const [picked, setPicked] = useState<PickedRow | null>(null);
+  const current =
+    picked !== null &&
+    revs !== undefined &&
+    picked.folderId === folderId &&
+    sameRevs(picked.revs, revs)
+      ? picked
+      : null;
+  if (picked !== current) {
+    setPicked(current);
+  }
+  const pick = useCallback(
+    (id: string | null) =>
+      setPicked(
+        id === null || folderId === null || revs === undefined ? null : { id, folderId, revs },
+      ),
+    [folderId, revs],
+  );
+  return [current?.id ?? null, pick] as const;
+}
+
 /**
  * Git 도구 창의 로그 탭 (폴더): 통합 타임라인 (MR-12). 맨 왼쪽 세로 툴바 + 브랜치 트리(어느 저장소에
  * 있는지) + 합친 그래프. 브랜치 트리는 항상 렌더하고 접기만 하며, 세로 툴바는 접히는 칸 밖이라 늘 보인다.
  * 브랜치 트리는 폴더 스토어의 브랜치 목록으로 채우므로 타임라인 로드보다 먼저 보인다 (BT-06).
  * 브랜치 트리의 클릭·더블클릭·메뉴가 폴더에서 무엇을 뜻하는지는 여기서 정한다 (BT-03·07):
- * 클릭 = 로그를 그 브랜치로 거르기, 더블클릭·Enter = 그 브랜치와 기본 branch(master·origin/master, 없으면 main)로 거르기,
- * checkout 은 우클릭 메뉴
+ * 클릭·Space = 행 고르기(로그는 그대로), ⌘/Ctrl 클릭 = 로그 범위에 더하기·빼기, 더블클릭·Enter = 그 브랜치만 보기
+ * (HEAD 행은 HEAD 범위)와 최신 커밋으로 옮기기, checkout 은 우클릭 메뉴
  */
 export function FolderTimeline() {
   const f = useFolder((st) => ({
@@ -170,6 +211,7 @@ export function FolderTimeline() {
     setTimelineQuery: st.setTimelineQuery,
     setTimelineScope: st.setTimelineScope,
     focusTimelineBranch: st.focusTimelineBranch,
+    focusTimelineHead: st.focusTimelineHead,
     selectTimelineRow: st.selectTimelineRow,
     revealTimelineCommit: st.revealTimelineCommit,
     ackTimelineReveal: st.ackTimelineReveal,
@@ -320,10 +362,14 @@ export function FolderTimeline() {
       }),
     [branches, branchRepos, favorites, hideRemotes],
   );
-  const selectedIds = useMemo(
-    () => (revs ? selectedBranchNodeIds(revs, branches) : []),
-    [revs, branches],
-  );
+  // 선택으로 그릴 행: 클릭·Space 로 고른 행이 있으면 그 행, 없으면 로그의 범위가 고른 행들. 세로 툴바도 이것에 작동한다
+  const [pickedId, pick] = usePickedRow(folderId, revs);
+  const selectedIds = useMemo(() => {
+    if (pickedId !== null) {
+      return [pickedId];
+    }
+    return revs ? selectedBranchNodeIds(revs, branches) : [];
+  }, [pickedId, revs, branches]);
 
   // 브랜치 트리에 넘기는 콜백 (W27 — W22 가 저장소 탭에서 한 것과 같은 방식): 로그 행을 고를 때마다 새로 만들지 않아,
   // memo 된 트리(행 240~300 컴포넌트)가 다시 그려지지 않게 한다. 콜백은 브랜치 목록·질의가 바뀔 때만 새로 만든다.
@@ -335,14 +381,15 @@ export function FolderTimeline() {
   const timelineQuery = f?.timeline.query;
   const setTimelineQuery = f?.setTimelineQuery;
 
-  /** 로그의 ref 범위를 바꾼다. 같은 범위면 다시 읽지 않는다 (더블클릭의 두 번째 클릭) */
+  /** 로그의 ref 범위를 바꾼다. 같은 범위면 다시 읽지 않는다. 범위가 고른 행을 보이도록 따로 고른 행은 비운다 */
   const setRevs = useCallback(
     (next: GraphRevs) => {
+      pick(null);
       if (timelineQuery && setTimelineQuery && !sameRevs(timelineQuery.revs, next)) {
         void setTimelineQuery({ ...timelineQuery, revs: next });
       }
     },
-    [timelineQuery, setTimelineQuery],
+    [timelineQuery, setTimelineQuery, pick],
   );
   /** 노드가 가리키는 브랜치. HEAD 행·그룹이면 null */
   const branchOf = useCallback(
@@ -350,39 +397,49 @@ export function FolderTimeline() {
     [branches],
   );
 
-  /** 잎을 눌렀을 때 (BT-03): 로그를 그 브랜치로 거른다. HEAD 행은 저장소마다 자기 HEAD 의 이력만 본다 */
+  /**
+   * 잎을 눌렀을 때 (BT-03): 그 행만 고른다 — 로그의 질의·저장소 범위·고른 커밋·스크롤은 그대로다. ⌘/Ctrl 로 누른 브랜치는
+   * 로그 범위에 더하거나 뺀다 (HEAD 행은 ⌘/Ctrl 로 눌러도 고르기만 한다)
+   */
   const activate = useCallback(
     (node: BranchTreeNode, { additive }: { additive: boolean }) => {
-      if (node.kind === 'head') {
-        setRevs(headRevs());
-        return;
-      }
-      const branch = branchOf(node);
+      const branch = additive ? branchOf(node) : null;
       if (branch && timelineQuery) {
-        setRevs(revsAfterActivate(timelineQuery.revs, branch.name, additive));
+        setRevs(revsAfterToggle(timelineQuery.revs, branch.name));
+      } else {
+        pick(node.id);
       }
     },
-    [setRevs, branchOf, timelineQuery],
+    [setRevs, branchOf, timelineQuery, pick],
   );
 
   const focusTimelineBranch = f?.focusTimelineBranch;
+  const focusTimelineHead = f?.focusTimelineHead;
   /**
-   * 더블클릭·Enter (BT-03): checkout 하지 않고 로그를 그 브랜치와 기본 branch 로 거르고, 저장소 범위를 그 브랜치가 있는
-   * 저장소로 좁힌다 — 그 저장소마다 master(없으면 main)와 그 원격 짝(업스트림, 없으면 origin/<기본>)을 모아 함께 본다
-   * (`folderDefaultRefs`·`folderFocusScope`). 좁힌 저장소 범위는 branch 범위가 바뀌면 스토어가 걸기 전으로 되돌린다
-   * (`focusTimelineBranch`). HEAD 행·그룹은 아무것도 하지 않는다. checkout 은 우클릭 메뉴로 한다
+   * 더블클릭·Enter (BT-03): checkout 하지 않고 로그를 그 브랜치만으로 거르고, 저장소 범위를 그 브랜치가 있는 저장소로 좁히고
+   * (`folderFocusScope`), 로그를 맨 위로 올려 최신 커밋을 고른다. 좁힌 저장소 범위는 branch 범위가 바뀌면 스토어가 걸기
+   * 전으로 되돌린다 (`focusTimelineBranch`). HEAD 행은 저장소마다 자기 HEAD 의 이력을 보고 최신 HEAD 커밋을 고른다.
+   * checkout 은 우클릭 메뉴로 한다
    */
   const focus = useCallback(
     (node: BranchTreeNode) => {
       const branch = branchOf(node);
-      if (branch && focusTimelineBranch) {
-        void focusTimelineBranch(
-          branchFocusRevs(branch.name, folderDefaultRefs(branches, branch)),
+      if (node.kind !== 'head' && !branch) {
+        return;
+      }
+      // 범위가 이미 그것이어서 바뀌지 않아도(다른 행을 골라 둔 채 Enter) 연 것이 고른 행이 되게 비운다
+      pick(null);
+      if (branch) {
+        void focusTimelineBranch?.(
+          { kind: 'solo', name: branch.name },
           folderFocusScope(branch, branchRepos),
+          folderBranchFullName(branch),
         );
+      } else {
+        void focusTimelineHead?.();
       }
     },
-    [branchOf, branches, branchRepos, focusTimelineBranch],
+    [branchOf, branchRepos, focusTimelineBranch, focusTimelineHead, pick],
   );
 
   /**

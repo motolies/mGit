@@ -658,6 +658,91 @@ describe('왼쪽 도구 창 (WS-04·05)', () => {
   });
 });
 
+describe('연결된 워크트리를 연 탭의 표시', () => {
+  beforeEach(() => {
+    clearSessionRegistry();
+    localStorage.clear();
+  });
+
+  /** 경로마다 정한 git 디렉터리로 열리는 스토어 (없는 경로는 두 값이 `<경로>/.git` 이다) */
+  function setup(dirs: Record<string, { gitDir: string; commonDir: string }>) {
+    const { client } = fakeClient();
+    const openRepo = client.openRepo;
+    client.openRepo = vi.fn(async (path, onEvent) => {
+      const opened = await openRepo(path, onEvent);
+      return { ...opened, info: { ...opened.info, ...dirs[path] } };
+    });
+    const store = createAppStore({ client, pickDirectory: async () => null });
+    /** 그 경로의 탭에 실린 값 */
+    const worktreeOf = (path: string) =>
+      Object.values(store.getState().sessions).find((meta) => meta.path === path)?.worktree;
+    return { client, store, worktreeOf };
+  }
+
+  /** 주 작업 트리 `/r` 의 연결된 워크트리 */
+  const LINKED = { gitDir: '/r/.git/worktrees/hotfix', commonDir: '/r/.git' };
+
+  it('git 디렉터리와 공통 디렉터리가 다르면 워크트리다 (독립 탭·폴더와 저장소에서 연 탭)', async () => {
+    const { store, worktreeOf } = setup({ '/r-hotfix': LINKED, '/f/wt': LINKED, '/m': LINKED });
+    await store.getState().openRepositoryAt('/r-hotfix');
+    expect(worktreeOf('/r-hotfix')).toBe(true);
+    const parent = await store.getState().openRepositoryAt('/r');
+    await store.getState().openRepositoryAt('/m', parent);
+    expect(worktreeOf('/m')).toBe(true);
+    await store.getState().openFolderAt('/f');
+    await store.getState().openRepositoryAt('/f/wt', store.getState().activeSessionId);
+    expect(worktreeOf('/f/wt')).toBe(true);
+  });
+
+  it('두 경로가 같으면 워크트리가 아니다 (주 작업 트리·서브모듈·--separate-git-dir)', async () => {
+    const same = (dir: string) => ({ gitDir: dir, commonDir: dir });
+    const { store, worktreeOf } = setup({
+      '/r/vendor/sub': same('/r/.git/modules/vendor/sub'),
+      '/r-hotfix/sub': same('/r/.git/worktrees/hotfix/modules/sub'),
+      '/sep': same('/git/worktrees/sep'),
+    });
+    for (const path of ['/r', '/r/vendor/sub', '/r-hotfix/sub', '/sep']) {
+      await store.getState().openRepositoryAt(path);
+      expect(worktreeOf(path)).not.toBe(true);
+    }
+  });
+
+  it('서브모듈의 워크트리는 워크트리다', async () => {
+    const { store, worktreeOf } = setup({
+      '/sub-wt': {
+        gitDir: '/r/.git/modules/sub/worktrees/sub-wt',
+        commonDir: '/r/.git/modules/sub',
+      },
+    });
+    await store.getState().openRepositoryAt('/sub-wt');
+    expect(worktreeOf('/sub-wt')).toBe(true);
+  });
+
+  it('재시작 복원으로 다시 연 탭에도 실린다', async () => {
+    const { client, store, worktreeOf } = setup({ '/r-hotfix': LINKED });
+    client.openTabsGet = async () => ['/r', '/r-hotfix'];
+    await store.getState().bootstrap();
+    expect(store.getState().sessionOrder).toHaveLength(2);
+    expect(worktreeOf('/r')).not.toBe(true);
+    expect(worktreeOf('/r-hotfix')).toBe(true);
+  });
+
+  it('이미 열린 탭을 다시 열어도 탭 정보는 바뀌지 않는다 (닫기 확인이 참조로 비교한다)', async () => {
+    const { client, store } = setup({ '/r-hotfix': LINKED });
+    const id = await store.getState().openRepositoryAt('/r-hotfix');
+    if (id === null) throw new Error('열지 못함');
+    const before = store.getState().sessions[id];
+    const openRepo = client.openRepo;
+    client.openRepo = async (path, onEvent) => ({
+      ...(await openRepo(path, onEvent)),
+      session: id,
+      alreadyOpen: true,
+    });
+    await store.getState().openRepositoryAt('/r-hotfix');
+    expect(store.getState().sessions[id]).toBe(before);
+  });
+});
+
 describe('취소된 저장소 열기의 포커스', () => {
   it('늦게 완료된 탭 열기는 활성 탭을 바꾸지 않는다', async () => {
     const { client } = fakeClient();

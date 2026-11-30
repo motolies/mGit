@@ -243,7 +243,7 @@ export const enWorkspace: Pick<
     closeAllUnpinned: 'Close all but pinned',
     childTabsLabel: (name: string) => `Child tabs of ${name}`,
     childCount: (n: number) => `${formatNumber(n)} ${plural(n, 'child tab', 'child tabs')}`,
-    rootTab: { folder: 'Folder', group: 'Group', repo: 'Repository' },
+    rootTab: { folder: 'Folder', group: 'Group', repo: 'Repository', worktree: 'Worktree' },
     rootTabName: (name: string, kind: string) => `${name} ${kind.toLowerCase()}`,
     tabMoved: (name: string, at: number, total: number) =>
       `Moved ${name} to position ${at} of ${total}.`,

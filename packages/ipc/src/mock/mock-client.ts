@@ -464,6 +464,21 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
       oid: entry.source.graph.rows[0]?.oid ?? '',
     });
 
+  /**
+   * 장면의 연결된 워크트리면 그 주 작업 트리의 경로, 아니면 null. 여는 차례에 따라 달라지지 않게 열린 세션이 아니라 장면
+   * 데이터의 워크트리 목록에서 찾는다 (경로만 보므로 빈 그래프로 만든다)
+   */
+  const mainWorktreeOf = (path: string): string | null => {
+    if (!scene) return null;
+    const mains = scene.folder?.openFolder.map((r) => r.path) ?? scene.startupPaths;
+    const isLinked = (main: string) =>
+      scene
+        .repo(main, new MockGraphSource({ rows: 0, seed: opts.seed }).graph)
+        .repoState.refs.worktrees.some((w) => !w.isMain && w.path === path);
+    // 장면의 워크트리 경로는 주 작업 트리 경로로 시작한다
+    return mains.find((main) => path !== main && path.startsWith(main) && isLinked(main)) ?? null;
+  };
+
   /** `open_repo`·`folder_open_repo_session` 응답을 만든다 */
   const openedOf = (
     session: SessionId,
@@ -477,6 +492,9 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
       (opts.superproject ?? storedValue(SUPERPROJECT_KEY) === '1')
         ? (entry.data?.superproject ?? null)
         : null;
+    // 연결된 워크트리는 주 작업 트리의 git 디렉터리를 함께 쓰고 자기 것은 그 아래 `worktrees/<이름>` 이다
+    const main = mainWorktreeOf(entry.path);
+    const commonDir = `${main ?? entry.path}/.git`;
     return {
       session,
       alreadyOpen,
@@ -484,8 +502,9 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
       superproject,
       info: {
         workTree: entry.path,
-        gitDir: `${entry.path}/.git`,
-        commonDir: `${entry.path}/.git`,
+        gitDir:
+          main === null ? commonDir : `${commonDir}/worktrees/${entry.path.split('/').at(-1)}`,
+        commonDir,
         objectFormat: 'sha1',
         head: state.refs.head,
         commitGraph: { present: true },

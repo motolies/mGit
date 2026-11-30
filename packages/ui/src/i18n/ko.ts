@@ -258,7 +258,7 @@ export const ko = {
     childTabsLabel: (name: string) => `${name}의 하위 탭`,
     childCount: (n: number) => `하위 탭 ${n}개`,
     // 하위 탭 줄의 첫 칸 (그 세트를 연 탭). 접근성 이름은 "이름 종류" 다
-    rootTab: { folder: '폴더', group: '그룹', repo: '저장소' },
+    rootTab: { folder: '폴더', group: '그룹', repo: '저장소', worktree: '워크트리' },
     rootTabName: (name: string, kind: string) => `${name} ${kind}`,
     tabMoved: (name: string, at: number, total: number) =>
       `${name} 탭을 ${total}개 중 ${at}번째로 옮겼습니다.`,

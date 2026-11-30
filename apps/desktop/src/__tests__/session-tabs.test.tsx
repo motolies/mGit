@@ -158,6 +158,103 @@ describe('상단 탭과 하위 탭 줄', () => {
   });
 });
 
+describe('워크트리 탭의 표시', () => {
+  /** 폴더 1(저장소 2 → 격리 병합 워크트리 3·일반 저장소 5, 워크트리 4), 워크트리 6(→ 저장소 7), 독립 저장소 8 */
+  const WITH_WORKTREES: Record<number, SessionMeta> = {
+    1: { id: 1, kind: 'folder', name: 'nexkr', path: '/nexkr', parent: null },
+    2: { id: 2, kind: 'repo', name: 'one-ui', path: '/nexkr/one-ui', parent: 1, worktree: false },
+    3: { id: 3, kind: 'repo', name: 'merge-1', path: '/wt/merge-1', parent: 2, worktree: true },
+    4: { id: 4, kind: 'repo', name: 'bff-wt', path: '/nexkr/bff-wt', parent: 1, worktree: true },
+    5: { id: 5, kind: 'repo', name: 'lib', path: '/nexkr/one-ui/lib', parent: 2 },
+    6: { id: 6, kind: 'repo', name: 'hotfix', path: '/wt/hotfix', parent: null, worktree: true },
+    7: { id: 7, kind: 'repo', name: 'sub', path: '/wt/hotfix/sub', parent: 6, worktree: false },
+    8: { id: 8, kind: 'repo', name: 'mGit', path: '/mgit', parent: null, worktree: false },
+  };
+
+  /** 탭 앞의 워크트리 아이콘 (없으면 null) */
+  const worktreeIcon = (tab: HTMLElement) => tab.querySelector('.codicon-worktree');
+  /** 이름이 `name` 인 상단 탭의 하위 탭 줄 */
+  const childRow = (name: string) =>
+    screen.getByRole('tablist', { name: S.toolbar.childTabsLabel(name) });
+
+  beforeEach(() => {
+    act(() =>
+      useAppStore.setState({
+        sessions: WITH_WORKTREES,
+        sessionOrder: [1, 2, 3, 5, 4, 6, 7, 8],
+        activeSessionId: 2,
+      }),
+    );
+  });
+
+  it('상단 줄의 워크트리 탭에 아이콘이 있고 툴팁·설명이 워크트리라고 알린다', () => {
+    render(<SessionTabs />);
+    const tab = tabOf(top(), 'hotfix');
+    expect(worktreeIcon(tab)).not.toBeNull();
+    expect(tab.title).toBe(`${S.folder.kind.worktree}: /wt/hotfix`);
+    expect(tab.getAttribute('aria-description')).toBe(
+      [S.folder.kind.worktree, S.toolbar.childCount(1)].join(', '),
+    );
+  });
+
+  it('하위 줄의 워크트리 탭은 부모가 폴더든 저장소든 아이콘·툴팁·설명이 같다', () => {
+    render(<SessionTabs />);
+    const cases = [
+      ['bff-wt', '/nexkr/bff-wt', 'nexkr'],
+      ['merge-1', '/wt/merge-1', 'one-ui'],
+    ] as const;
+    for (const [name, path, opener] of cases) {
+      const tab = tabOf(childRow('nexkr'), name);
+      expect(worktreeIcon(tab)).not.toBeNull();
+      expect(tab.title).toBe(
+        [`${S.folder.kind.worktree}: ${path}`, S.toolbar.openedFrom(opener)].join('\n'),
+      );
+      expect(tab.getAttribute('aria-description')).toBe(
+        [S.folder.kind.worktree, S.toolbar.openedFrom(opener)].join(', '),
+      );
+    }
+  });
+
+  it('하위 줄 첫 칸은 상단 탭이 워크트리면 워크트리라고 적는다', () => {
+    act(() => useAppStore.setState({ activeSessionId: 7 }));
+    render(<SessionTabs />);
+    const root = tabOf(
+      childRow('hotfix'),
+      S.toolbar.rootTabName('hotfix', S.toolbar.rootTab.worktree),
+    );
+    expect(root.textContent).toBe(S.toolbar.rootTab.worktree);
+  });
+
+  it('워크트리가 아닌 저장소에는 어느 저장소에서 열었든 아이콘이 없고 저장소라고 적는다', () => {
+    render(<SessionTabs />);
+    for (const name of ['one-ui', 'lib']) {
+      const tab = tabOf(childRow('nexkr'), name);
+      expect(worktreeIcon(tab)).toBeNull();
+      expect(tab.title.startsWith(`${S.home.repo}: `)).toBe(true);
+    }
+    expect(worktreeIcon(tabOf(top(), 'mGit'))).toBeNull();
+    expect(tabOf(top(), 'mGit').title).toBe(`${S.home.repo}: /mgit`);
+    expect(tabOf(top(), 'mGit').getAttribute('aria-description')).toBe(S.home.repo);
+    // 폴더·그룹 탭의 표시는 그대로다
+    expect(worktreeIcon(tabOf(top(), 'nexkr'))).toBeNull();
+    act(() => useAppStore.setState({ activeSessionId: 7 }));
+    expect(worktreeIcon(tabOf(childRow('hotfix'), 'sub'))).toBeNull();
+  });
+
+  it('첫 칸의 글자는 저장소 탭이면 저장소다', () => {
+    act(() =>
+      useAppStore.setState({
+        sessions: { ...WITH_WORKTREES, 5: { ...(WITH_WORKTREES[5] as SessionMeta), parent: 8 } },
+        sessionOrder: [1, 2, 3, 4, 6, 7, 8, 5],
+        activeSessionId: 5,
+      }),
+    );
+    render(<SessionTabs />);
+    const root = tabOf(childRow('mGit'), S.toolbar.rootTabName('mGit', S.toolbar.rootTab.repo));
+    expect(root.textContent).toBe(S.toolbar.rootTab.repo);
+  });
+});
+
 describe('탭 줄의 키', () => {
   /** 포커스가 있는 탭에 키를 보낸다 */
   const press = (key: string, init: Partial<KeyboardEventInit> = {}) =>

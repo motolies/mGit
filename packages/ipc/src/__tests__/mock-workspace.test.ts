@@ -504,6 +504,18 @@ describe('folder 장면', () => {
       alreadyOpen: true,
     });
   });
+
+  it('워크트리 저장소만 git 디렉터리와 공통 디렉터리가 다르다', async () => {
+    const { client, path } = await start('folder');
+    const folder = await client.openFolder(path, ignore);
+    for (const repo of folder.repos) {
+      const { info } = await client.openRepo(repo.path, ignore);
+      expect([repo.path, info.gitDir !== info.commonDir]).toEqual([
+        repo.path,
+        repo.kind === 'worktree',
+      ]);
+    }
+  });
 });
 
 describe('가벼운 세션 (W13, WS-23)', () => {
@@ -741,6 +753,31 @@ describe('repo 장면', () => {
     expect(status.summary.conflicted).toBe(0);
     expect(status.summary.stashCount).toBe(refs.stashes.length);
     expect(await client.repoState(opened.session)).toEqual(opened.state);
+  });
+
+  it('연결된 워크트리를 열면 git 디렉터리는 주 작업 트리 아래이고 공통 디렉터리와 다르다', async () => {
+    const { client, path } = await start('repo');
+    const main = await client.openRepo(path, ignore);
+    expect(main.info.gitDir).toBe(`${path}/.git`);
+    expect(main.info.commonDir).toBe(`${path}/.git`);
+    const linked = main.state.refs.worktrees.filter((w) => !w.isMain);
+    expect(linked.length).toBeGreaterThan(0);
+    for (const w of linked) {
+      const name = w.path.split('/').at(-1);
+      const expected = {
+        workTree: w.path,
+        gitDir: `${path}/.git/worktrees/${name}`,
+        commonDir: `${path}/.git`,
+      };
+      expect((await client.openRepo(w.path, ignore)).info).toMatchObject(expected);
+      // 다시 열어도, 주 작업 트리를 열지 않은 클라이언트에서도 같다
+      expect((await client.openRepo(w.path, ignore)).info).toMatchObject(expected);
+      const { client: fresh } = await start('repo');
+      expect((await fresh.openRepo(w.path, ignore)).info).toMatchObject(expected);
+    }
+    // 장면에 없는 경로는 주 작업 트리다
+    const other = await client.openRepo(`${path}-other`, ignore);
+    expect(other.info.gitDir).toBe(other.info.commonDir);
   });
 
   it('브랜치 트리 배지·Backups 를 볼 자료가 있다 (W22): 충돌 레이더 ok·conflict, 백업 2개, 폴더 없는 워크트리', async () => {

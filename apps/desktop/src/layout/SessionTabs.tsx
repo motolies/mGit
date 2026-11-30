@@ -28,6 +28,7 @@ type TabRow = 'top' | 'child';
 /** 탭 종류의 이름 */
 function kindLabel(meta: SessionMeta): string {
   if (isGroupKey(meta.path)) return S.group.kind;
+  if (meta.worktree) return S.folder.kind.worktree;
   return meta.kind === 'folder' ? S.home.folder : S.home.repo;
 }
 
@@ -39,14 +40,15 @@ function fullTitle(meta: SessionMeta): string {
 /** 하위 탭 줄 첫 칸의 글자 */
 function rootCellText(meta: SessionMeta): string {
   if (isGroupKey(meta.path)) return S.toolbar.rootTab.group;
+  if (meta.worktree) return S.toolbar.rootTab.worktree;
   return meta.kind === 'folder' ? S.toolbar.rootTab.folder : S.toolbar.rootTab.repo;
 }
 
-/** 탭 종류 아이콘. 독립 저장소는 아이콘이 없고, 저장소에서 연 하위 탭은 워크트리다 */
-function KindIcon({ meta, parent }: { meta: SessionMeta; parent: SessionMeta | undefined }) {
+/** 탭 종류 아이콘. 연결된 워크트리가 아닌 저장소는 어디서 열었든 아이콘이 없다 */
+function KindIcon({ meta }: { meta: SessionMeta }) {
   if (isGroupKey(meta.path)) return <span aria-hidden="true">{GROUP_GLYPH}</span>;
   if (meta.kind === 'folder') return <Icon name="folder" />;
-  return parent?.kind === 'repo' ? <Icon name="worktree" /> : null;
+  return meta.worktree ? <Icon name="worktree" /> : null;
 }
 
 /** 탭 줄 하나: 탭 목록과, 끌기·삽입선·넘칠 때의 목록 단추 */
@@ -349,7 +351,7 @@ export function SessionTabs() {
               └
             </span>
           ) : null}
-          {rootCell ? null : <KindIcon meta={meta} parent={parent} />}
+          {rootCell ? null : <KindIcon meta={meta} />}
           <span className={styles.name}>{rootCell ? rootCellText(meta) : meta.name}</span>
           {hint ? <span className={styles.hint}>{hint}</span> : null}
           {childCount > 0 && !selected ? (

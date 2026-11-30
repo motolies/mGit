@@ -19,6 +19,7 @@ import {
   type OauthConfig,
   type Profile,
   type RecentEntry,
+  type RepoInfo,
   type RepoOpened,
   type RepoPage,
   type SessionEvent,
@@ -356,6 +357,16 @@ export interface SessionMeta {
   name: string;
   /** 폴더 탭에서 연 하위 저장소면 그 폴더 세션 */
   parent: SessionId | null;
+  /** 연결된 워크트리(`git worktree add`)를 연 저장소 탭인지. 탭을 만들 때 한 번 정하고 바꾸지 않는다 */
+  worktree?: boolean;
+}
+
+/**
+ * 연결된 워크트리인지. 주 작업 트리·서브모듈·`--separate-git-dir` 은 git 디렉터리가 곧 공통 디렉터리이고, 연결된 워크트리만
+ * 공통 디렉터리 아래 `worktrees/<이름>` 을 따로 쓴다 (코어의 `worktree_key` 와 같은 판별)
+ */
+function isLinkedWorktree(info: Pick<RepoInfo, 'gitDir' | 'commonDir'>): boolean {
+  return info.gitDir !== info.commonDir;
 }
 
 /** 탭 종류: 저장소 / 여러 저장소가 든 폴더 */
@@ -2415,6 +2426,7 @@ export function createAppStore(deps: AppStoreDeps) {
               path: opened.info.workTree,
               name: repoNameOf(opened.info.workTree),
               parent,
+              worktree: isLinkedWorktree(opened.info),
             },
             activate(),
           );

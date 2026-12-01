@@ -1,4 +1,12 @@
-import { Button, isImeKey, matchShortcut, S, ToolButton, ToolGroup } from '@mgit/ui';
+import {
+  Button,
+  formatShortcut,
+  isImeKey,
+  matchShortcut,
+  S,
+  ToolButton,
+  ToolGroup,
+} from '@mgit/ui';
 import {
   type KeyboardEvent,
   type PointerEvent,
@@ -48,6 +56,11 @@ interface GestureEvent extends UIEvent {
   clientY: number;
 }
 
+/** 단추 툴팁: 맨 글자 키에 앱 명령의 유효 키가 있으면 함께 적는다 */
+function keyTitle(label: string, key: string, shortcut: string | undefined): string {
+  return `${label} (${shortcut ? `${key}, ${formatShortcut(shortcut)}` : key})`;
+}
+
 /**
  * 다이어그램 하나를 크게 보는 대화상자. 이미지의 px 크기를 바꾸고 스크롤로 움직인다(스크롤·관성은 브라우저 것). 본문의 CSS zoom
  * 을 물려받지 않도록 body 에 그린다. 배율과 위치는 열려 있는 동안만 남고, 이미지가 바뀌어도(테마·원문) 그대로 둔다
@@ -59,6 +72,8 @@ export function MermaidViewer({ url, onClose }: { url: string; onClose: () => vo
   const titleId = useId();
   const closeKey = useCommandShortcut('repo.close');
   const closeTitle = useCommandTitle('repo.close', S.markdown.viewerClose);
+  const zoomInKey = useCommandShortcut('editor.zoomIn');
+  const zoomOutKey = useCommandShortcut('editor.zoomOut');
   const [natural, setNatural] = useState<Size | null>(null);
   const [scale, setScale] = useState(1);
   const [status, setStatus] = useState('');
@@ -215,13 +230,19 @@ export function MermaidViewer({ url, onClose }: { url: string; onClose: () => vo
     setDragging(false);
   };
 
-  /** 맨 글자 키만 받는다. 수정키 조합은 닫기 키 말고는 아무 일도 하지 않는다 */
+  /** 맨 글자 키와 앱의 닫기·확대·축소 키를 받는다. 그 밖의 수정키 조합은 아무 일도 하지 않는다 */
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
     if (isImeKey(event)) return;
-    if (closeKey && matchShortcut(event, closeKey)) {
+    const commands: [string | undefined, () => void][] = [
+      [closeKey, onClose],
+      [zoomInKey, () => step(1)],
+      [zoomOutKey, () => step(-1)],
+    ];
+    const command = commands.find(([key]) => key && matchShortcut(event, key));
+    if (command) {
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      command[1]();
       return;
     }
     const box = viewport.current;
@@ -262,7 +283,7 @@ export function MermaidViewer({ url, onClose }: { url: string; onClose: () => vo
         <ToolGroup segmented label={S.markdown.viewerZoom}>
           <Button
             size="compact"
-            title={`${S.fileEditor.zoomOut} (−)`}
+            title={keyTitle(S.fileEditor.zoomOut, '−', zoomOutKey)}
             aria-label={S.fileEditor.zoomOut}
             onClick={() => step(-1)}
           >
@@ -279,7 +300,7 @@ export function MermaidViewer({ url, onClose }: { url: string; onClose: () => vo
           </Button>
           <Button
             size="compact"
-            title={`${S.fileEditor.zoomIn} (+)`}
+            title={keyTitle(S.fileEditor.zoomIn, '+', zoomInKey)}
             aria-label={S.fileEditor.zoomIn}
             onClick={() => step(1)}
           >

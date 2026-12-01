@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MermaidViewer } from '../features/workspace/markdown/MermaidViewer';
 import { useAppStore } from '../store';
+import { getEditorPreferences } from '../store/editor-preferences';
 import { installDialogStub, removeDialogStub } from './dialog-stub';
 
 /** jsdom 에는 배치가 없다. 보이는 영역 832×632, 이미지 1600×600 (맞춤 50%) */
@@ -124,12 +125,117 @@ describe('다이어그램 크게 보기', () => {
     expect(percent()).toBe(50);
   });
 
-  it('수정키 조합은 배율을 바꾸지 않고, 한글 조합 중의 키도 받지 않는다', () => {
-    const { press, percent } = open();
-    for (const key of ['+', '-', '0', '1', 'ArrowRight'])
-      for (const init of [{ metaKey: true }, { ctrlKey: true }, { altKey: true }]) press(key, init);
-    press('1', { isComposing: true });
+  it('앱의 확대·축소 키(⌘=·⌘-)도 한 단계씩 움직여 한도에서 멈추고, 밖으로 흘리거나 편집기 배율을 바꾸지 않는다', () => {
+    const { viewport, press, percent } = open();
+    const editorZoom = getEditorPreferences().zoomPercent;
+    const outside = vi.fn();
+    window.addEventListener('keydown', outside);
+    const zoomKey = (key: string) =>
+      send(
+        viewport,
+        new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+    expect(zoomKey('=').defaultPrevented).toBe(true);
+    expect(percent()).toBe(75);
+    expect(zoomKey('-').defaultPrevented).toBe(true);
     expect(percent()).toBe(50);
+    press('1');
+    zoomKey('=');
+    expect(percent()).toBe(125);
+    for (let i = 0; i < 12; i += 1) zoomKey('=');
+    expect(percent()).toBe(400);
+    for (let i = 0; i < 20; i += 1) zoomKey('-');
+    expect(percent()).toBe(10);
+    // 한도에서도 키를 먹어 웹뷰·편집기가 확대하지 않는다
+    expect(zoomKey('-').defaultPrevented).toBe(true);
+    window.removeEventListener('keydown', outside);
+    // 맨 글자 키 `1` 만 지나갔다
+    expect(outside.mock.calls.map(([event]) => event.key)).toEqual(['1']);
+    expect(getEditorPreferences().zoomPercent).toBe(editorZoom);
+  });
+
+  it('확대·축소 키를 재지정하면 새 키만 받고, 해제하면 맨 글자 키만 받는다', () => {
+    const { press, percent } = open();
+    act(() =>
+      useAppStore.setState({
+        shortcutOverrides: { 'editor.zoomIn': 'mod+shift+x', 'editor.zoomOut': 'mod+alt+y' },
+      }),
+    );
+    expect(press('=', { ctrlKey: true })).toBe(true);
+    expect(percent()).toBe(50);
+    expect(press('X', { ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(percent()).toBe(75);
+    expect(press('-', { ctrlKey: true })).toBe(true);
+    expect(percent()).toBe(75);
+    expect(press('y', { ctrlKey: true, altKey: true })).toBe(false);
+    expect(percent()).toBe(50);
+    act(() =>
+      useAppStore.setState({
+        shortcutOverrides: { 'editor.zoomIn': null, 'editor.zoomOut': null },
+      }),
+    );
+    for (const [key, init] of [
+      ['=', { ctrlKey: true }],
+      ['-', { ctrlKey: true }],
+      ['X', { ctrlKey: true, shiftKey: true }],
+      ['y', { ctrlKey: true, altKey: true }],
+    ] as const) {
+      expect(press(key, init)).toBe(true);
+      expect(percent()).toBe(50);
+    }
+    press('=');
+    expect(percent()).toBe(75);
+    press('-');
+    expect(percent()).toBe(50);
+  });
+
+  it('확대·축소 단추의 툴팁에 맨 글자 키와 유효 키를 함께 적고, 해제하면 맨 글자 키만 적는다', () => {
+    open();
+    const titles = () =>
+      [S.fileEditor.zoomOut, S.fileEditor.zoomIn].map(
+        (name) => screen.getByRole('button', { name }).title,
+      );
+    expect(titles()).toEqual([
+      `${S.fileEditor.zoomOut} (−, Ctrl+-)`,
+      `${S.fileEditor.zoomIn} (+, Ctrl+=)`,
+    ]);
+    act(() =>
+      useAppStore.setState({
+        shortcutOverrides: { 'editor.zoomIn': 'mod+shift+x', 'editor.zoomOut': null },
+      }),
+    );
+    expect(titles()).toEqual([
+      `${S.fileEditor.zoomOut} (−)`,
+      `${S.fileEditor.zoomIn} (+, Ctrl+Shift+X)`,
+    ]);
+  });
+
+  it('그 밖의 수정키 조합과 추가 수정키는 무시하고, 한글 조합 중의 키도 받지 않는다', () => {
+    const { press, percent } = open();
+    const ignored: [string, KeyboardEventInit][] = [
+      // mod 는 여기서 Ctrl 이다. `=`·`-` 의 Ctrl 은 확대·축소 키라 뺀다
+      ...['+', '0', '1', 'ArrowRight'].map((key): [string, KeyboardEventInit] => [
+        key,
+        { ctrlKey: true },
+      ]),
+      ...['+', '=', '-', '0', '1', 'ArrowRight'].flatMap((key): [string, KeyboardEventInit][] => [
+        [key, { metaKey: true }],
+        [key, { altKey: true }],
+      ]),
+      ['+', { ctrlKey: true, shiftKey: true }],
+      ['_', { ctrlKey: true, shiftKey: true }],
+      ...['=', '-'].flatMap((key): [string, KeyboardEventInit][] => [
+        [key, { ctrlKey: true, altKey: true }],
+        [key, { ctrlKey: true, metaKey: true }],
+        [key, { ctrlKey: true, isComposing: true }],
+        [key, { ctrlKey: true, keyCode: 229 }],
+      ]),
+      ['1', { isComposing: true }],
+    ];
+    for (const [key, init] of ignored) {
+      expect(press(key, init), `${key} ${JSON.stringify(init)}`).toBe(true);
+      expect(percent(), `${key} ${JSON.stringify(init)}`).toBe(50);
+    }
     expect(Element.prototype.scrollBy).not.toHaveBeenCalled();
   });
 

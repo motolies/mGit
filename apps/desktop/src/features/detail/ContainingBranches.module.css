@@ -1,14 +1,17 @@
 /* 커밋을 포함하는 branch 줄 (CD-03). 상세 칸이 좁아도(최소 약 220px) 넘치지 않게 줄을 바꾼다.
    이름 글자는 --fg, 로컬·원격·HEAD 는 ref 라벨과 같은 토큰의 아이콘 색으로 가린다 */
 .line {
+  /* 한 줄의 높이. 글자와 아이콘이 함께 써서 아이콘을 첫 줄의 세로 가운데에 놓는다 */
+  --line-h: 18px;
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: flex-start;
   column-gap: var(--space-3);
   row-gap: var(--space-1);
   min-width: 0;
+  line-height: var(--line-h);
   /* 읽는 중·실패·0개도 한 줄을 차지한다 (다 읽혔을 때 아래 내용이 덜 밀리게) */
-  min-height: 1.5em;
+  min-height: var(--line-h);
   /* 상세 뷰는 높이가 정해진 세로 flex 다. 위 min-height 가 flex 항목의 자동 최소 높이를 대신하므로
      줄어들지 않게 막는다 (목록이 길 때 아래 부모·자식 줄과 겹치지 않게) */
   flex: none;
@@ -29,7 +32,7 @@
 
 .item {
   display: inline-flex;
-  align-items: baseline;
+  align-items: flex-start;
   gap: var(--space-2);
   min-width: 0;
   max-width: 100%;
@@ -37,9 +40,11 @@
   --icon-size: 14px;
 }
 
-/* 이름이 여러 줄로 넘어가도 아이콘은 첫 줄 글자의 기준선에 맞는다 */
+/* 이름이 여러 줄로 넘어가도 아이콘은 첫 줄의 세로 가운데에 온다. 기준선으로 맞추면 안 된다 — 아이콘 글꼴은 글리프
+   상자의 아래 끝이 기준선이라 글자보다 위로 뜬다 */
 .icon {
   flex: none;
+  margin-top: calc((var(--line-h) - var(--icon-size)) / 2);
 }
 
 .item[data-tone="head"] .icon {

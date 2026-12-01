@@ -89,7 +89,7 @@ export function encodingOf(file: { encoding?: FsEncoding | null }): FsEncoding {
 }
 
 /** BOM을 편집기 밖에 보관하고 줄 끝은 내부 LF로 표현한다. */
-function editorText(text: string): string {
+export function editorText(text: string): string {
   return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
 }
 

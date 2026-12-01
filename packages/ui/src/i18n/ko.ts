@@ -56,6 +56,14 @@ export const ko = {
     withLocal: '현재 로컬 내용과 비교',
     twoCommits: '선택한 커밋과 비교',
     file: '다른 브랜치/커밋과 이 파일 비교',
+    // 로컬과 비교할 때 왼쪽 변경을 로컬 파일로 복사하는 화살표
+    copyBlock: '이 변경을 로컬 파일로 복사',
+    copyLine: '이 줄을 로컬 파일로 복사',
+    copied: (path: string) => `${path} 에 복사했습니다.`,
+    copyUndo: '되돌리기',
+    copyStale: '로컬 파일이 바뀌어 다시 불러왔습니다. 다시 눌러 주세요.',
+    copyBlocked: '지금은 복사할 수 없습니다. 저장 충돌이 있거나 잠긴 파일입니다.',
+    copySame: '줄 끝만 달라 복사할 내용이 없습니다.',
     // Project 트리의 저장소 행·루트에서 여는 선택 창: 고른 브랜치(A) → 현재 브랜치(B)
     branch: {
       menu: '브랜치 비교…',

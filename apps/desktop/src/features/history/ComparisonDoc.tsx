@@ -1,4 +1,4 @@
-import type { DiffArrival } from '@mgit/diff-view';
+import type { DiffArrival, DiffCopy } from '@mgit/diff-view';
 import type { ChangedFile, DiffDocument } from '@mgit/ipc';
 import { settingsStorage } from '@mgit/storage';
 import { Button, S, ToolButton } from '@mgit/ui';
@@ -15,6 +15,7 @@ import {
 } from '../../store';
 import { diffArrival, nearestDiffFile, orderedDiffFiles } from '../../store/diff-origin';
 import { FocusTier, onFocusRefresh } from '../../store/focus-refresh';
+import { notifyHub } from '../../store/notify';
 import { useEditorSelect } from '../../store/use-file-editors';
 import type { ComparisonTarget } from '../../store/workspace-store';
 import { ChangedFilesTree } from '../detail/ChangedFilesTree';
@@ -24,6 +25,7 @@ import { ComparisonCommits } from './ComparisonCommits';
 import { comparisonDrafts, comparisonStamp, LOCAL } from './comparison';
 import styles from './history.module.css';
 import { RefPicker } from './RefPicker';
+import { canCopyToLocal, localFilePath, useCopyToLocal } from './use-copy-to-local';
 
 /**
  * 변경 파일 트리 (비교 화면 전용 memo, E-3). 파일을 옮길 때 비교 화면은 경로·읽는 중·문서 도착으로 몇 번 다시 그려지는데,
@@ -388,7 +390,7 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
   // 버린다. 배경 갱신(초안·감시·포커스·느린 재검사)은 같은 세대에서 한 번에 하나만 돌리고, 도는 동안 신호가 더 오면 끝난 뒤
   // 한 번만 다시 돈다 — 조회가 신호 주기보다 길어도 끝난다
   const generation = useRef(0);
-  const flight = useRef<{ gen: number; again: boolean } | null>(null);
+  const flight = useRef<{ gen: number; again: boolean; done: Promise<void> } | null>(null);
   const lastQueryAt = useRef(0);
   const alive = useRef(true);
   useEffect(() => {
@@ -549,17 +551,20 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
     [doc],
   );
 
-  /** 조회를 차례에 넣는다. 사용자 동작은 바로 새 세대로, 배경 갱신은 진행 중이면 끝난 뒤 한 번만 다시 돌도록 표시만 한다 */
+  /**
+   * 조회를 차례에 넣는다. 사용자 동작은 바로 새 세대로, 배경 갱신은 진행 중이면 끝난 뒤 한 번만 다시 돌도록 표시만 한다. 그
+   * 조회가 끝나면 이룬다
+   */
   const run = useCallback(
-    (foreground: boolean) => {
+    (foreground: boolean): Promise<void> => {
       if (foreground) generation.current += 1;
       else if (flight.current && flight.current.gen === generation.current) {
         flight.current.again = true;
-        return;
+        return flight.current.done;
       }
-      const mine = { gen: generation.current, again: false };
+      const mine = { gen: generation.current, again: false, done: Promise.resolve() };
       flight.current = mine;
-      void (async () => {
+      mine.done = (async () => {
         let first = foreground;
         do {
           mine.again = false;
@@ -568,6 +573,7 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
         } while (mine.again && mine.gen === generation.current && alive.current);
         if (flight.current === mine) flight.current = null;
       })();
+      return mine.done;
     },
     [queryOnce],
   );
@@ -577,7 +583,7 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: 클라이언트·문서·세션·요청이 바뀐 것이 새 조회의 신호다.
   useEffect(() => {
     if (session === null || request === restored?.request) return;
-    run(true);
+    void run(true);
   }, [client, doc, session, request, run]);
 
   // 고정 OID 비교의 결과를 둔다: 지금 요청의 결과(목록과 보고 있는 파일의 문서)가 바뀔 때마다
@@ -600,7 +606,7 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
     const previous = backgroundSignal.current;
     backgroundSignal.current = next;
     if (previous === null || previous.every((value, i) => value === next[i])) return;
-    const timer = setTimeout(() => run(false), LOCAL_REFRESH_DEBOUNCE_MS);
+    const timer = setTimeout(() => void run(false), LOCAL_REFRESH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [localStamp, localStatus, localRefs, request.b, session, run]);
 
@@ -610,14 +616,15 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
     const recheck = () => {
       if (window.document.visibilityState !== 'visible') return;
       if (performance.now() - lastQueryAt.current < LOCAL_RECHECK_MS) return;
-      run(false);
+      void run(false);
     };
     const timer = setInterval(recheck, LOCAL_RECHECK_MS);
     // 창 포커스 복귀는 포커스 갱신 조율기가 보이는 내용 단계로 돌린다. 방금 조회했으면(배경 갱신·느린 재검사) 건너뛴다 (G4)
     const off = onFocusRefresh({
       name: 'comparison:local',
       tier: FocusTier.visible,
-      run: () => run(false),
+      // 조율기는 돌려준 약속을 기다렸다가 다음 단계로 간다 — 비교 조회를 기다리게 하지 않는다
+      run: () => void run(false),
       lastRefreshedAt: () => lastQueryAt.current || null,
     });
     return () => {
@@ -729,6 +736,45 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
     resolved?.request === request &&
     loadedDocument?.key !== documentKey &&
     error === null;
+  // 왼쪽(브랜치) 변경을 로컬 파일로 복사하는 화살표: 오른쪽이 로컬이고 양쪽에 있는 편집할 수 있는 파일에만. 다시 읽는 동안에는
+  // 화살표를 없애지 않고 끈다 (`reading`)
+  const refreshLocal = useCallback(() => run(false), [run]);
+  const localCopy = useCopyToLocal(client, refreshLocal);
+  const copyPath =
+    tab && path && document && request.b === LOCAL
+      ? localFilePath(tab.id, doc.repoPath, path)
+      : null;
+  const reading = loading || diffLoading || documentPending;
+  const copy: DiffCopy | undefined =
+    tab && path && document && copyPath !== null && canCopyToLocal(document)
+      ? {
+          labels: { block: S.comparison.copyBlock, line: S.comparison.copyLine },
+          onCopy: (selection) =>
+            localCopy.copy(
+              {
+                session: tab.id,
+                path: copyPath,
+                name: path,
+                // 이름이 바뀌었을 수 있으므로 지금 별칭의 저장소 기준 경로로 연다 (폴더 탭은 앞에 저장소 자리가 붙는다)
+                keep: (at) => {
+                  const prefix = copyPath.slice(0, copyPath.length - path.length);
+                  edit(
+                    doc.repoPath,
+                    at.startsWith(prefix) ? at.slice(prefix.length) : path,
+                    doc.repoName,
+                  );
+                  notifyHub.notify({
+                    kind: 'info',
+                    title: S.find.kept,
+                    message: S.find.keptMessage(at),
+                  });
+                },
+              },
+              document,
+              selection,
+            ),
+        }
+      : undefined;
   return (
     // 문서 칸(세로 flex)을 flex 로 채운다 — height:100% 면 WebKit 이 배치마다 하위 트리를 다시 배치한다 (bench/README.md)
     // biome-ignore lint/a11y/noStaticElementInteractions: 변경 파일 트리·머리에서 올라온 찾기 키를 diff 칸에 넘긴다
@@ -877,7 +923,8 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
                 path={path}
                 mode={ws.mode}
                 onModeChange={ws.setMode}
-                loading={loading || diffLoading || documentPending}
+                loading={reading}
+                copy={copy}
                 arrival={arrival}
                 fileNavigation={{
                   index: files.findIndex((file) => file.path === path),
@@ -896,6 +943,19 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
           </div>
         </Panel>
       </Group>
+      {/* 알림 자리는 늘 두어 들어온 글자가 읽히게 하고, 아래에 두어 본문이 밀리지 않게 한다 */}
+      {request.b === LOCAL && (
+        <div role="status">
+          {localCopy.copied !== null && (
+            <div className={styles.copied}>
+              <span className={styles.copiedText}>{S.comparison.copied(localCopy.copied)}</span>
+              <Button size="compact" disabled={!localCopy.undoable} onClick={localCopy.undo}>
+                {S.comparison.copyUndo}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

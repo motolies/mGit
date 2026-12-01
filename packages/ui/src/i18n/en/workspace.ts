@@ -160,6 +160,14 @@ export const enWorkspace: Pick<
     withLocal: 'Compare with local content',
     twoCommits: 'Compare with selected commit',
     file: 'Compare file with branch/commit',
+    // Arrow that copies a change on the left into the local file
+    copyBlock: 'Copy this change to the local file',
+    copyLine: 'Copy this line to the local file',
+    copied: (path: string) => `Copied to ${path}`,
+    copyUndo: 'Undo copy',
+    copyStale: 'The local file changed. Refreshed — try again',
+    copyBlocked: "Can't copy now: the file has a save conflict or is locked",
+    copySame: 'Only line endings differ; nothing to copy',
     // Picker opened from the Project tree's repository row or root: picked branch (A) → current branch (B)
     branch: {
       menu: 'Compare with branch…',

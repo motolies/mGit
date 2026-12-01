@@ -79,6 +79,14 @@ export interface DiffActions {
   onDiscardLines?(selection: LineSelection[]): Promise<boolean>;
 }
 
+/** 변경을 오른쪽(로컬)으로 복사하는 화살표. 작업 트리의 되돌리기와 같은 자리이고 체크·stage 단추는 없다 */
+export interface DiffCopy {
+  /** 화살표의 이름 (블록 단위·줄 단위) */
+  labels: { block: string; line: string };
+  /** 이 변경 단위를 복사한다. 끝날 때까지 다른 화살표를 누를 수 없다 */
+  onCopy(selection: LineSelection): Promise<boolean>;
+}
+
 /** 줄 선택 상태. `key` 는 이 선택을 만든 diff 내용이다 */
 interface LineSelectionState {
   key: string;
@@ -154,8 +162,10 @@ export interface DiffViewProps {
   onModeChange?: (mode: DiffMode) => void;
   /** 있으면 hunk·줄 선택과 동작 버튼을 보여 준다 */
   actions?: DiffActions;
-  /** 있으면 줄 고르기다 (나란히 보기만, 받은 행만 그린다). `actions` 와 함께 쓰지 않는다 — 있으면 `actions` 는 쓰지 않는다 */
+  /** 있으면 줄 고르기다 (나란히 보기만, 받은 행만 그린다). `pick`·`copy`·`actions` 는 하나만 쓴다 — 앞의 것이 있으면 뒤는 쓰지 않는다 */
   pick?: DiffPick;
+  /** 있으면 변경을 로컬로 복사하는 화살표를 둔다 */
+  copy?: DiffCopy;
   /** 잘린 diff 의 전체를 요청 */
   onLoadFull?: () => void;
   loading?: boolean;
@@ -296,6 +306,7 @@ function renderPieces(pieces: Piece[]) {
  *   변경은 변경 덩어리 단위로 옮겨 가며(가운데, 화면보다 길면 위에 문맥 3줄) 옮겨 간 덩어리의 거터를 칠한다
  * - 구문 강조는 비동기(언어 lazy 로드), 단어 강조는 짝지은 삭제·추가 줄에만
  * - `actions` 가 있으면 hunk 헤더 버튼과 줄 체크박스로 부분 스테이징·되돌리기
+ * - `copy` 가 있으면 변경마다 복사 화살표만 두고, ⌥→ 로 현재 변경을 복사한다
  * - `pick` 이 있으면 줄 고르기: 받은 행을 나란히 그리고 쪽마다 체크를 둔다 (선택은 호출자가 갖는다)
  */
 export function DiffView({
@@ -312,6 +323,7 @@ export function DiffView({
   onModeChange,
   actions: givenActions,
   pick,
+  copy: givenCopy,
   onLoadFull,
   loading,
   initialHeight,
@@ -333,10 +345,13 @@ export function DiffView({
   const fullFile = pick ? false : givenFullFile;
   // 비 UTF-8 줄은 코어가 줄 단위 stage·discard 를 거부한다
   const unsupported = !!diff?.nonUtf8 || !!diff?.truncated;
-  const actions = pick || unsupported ? undefined : givenActions;
+  const copy = pick || unsupported ? undefined : givenCopy;
+  const actions = pick || copy || unsupported ? undefined : givenActions;
   const worktree = actions?.verb === 'stage' && !!actions.onDiscardLines;
+  // 변경 단위마다 가운데 화살표 하나를 두는 배치 (작업 트리의 되돌리기, 로컬로 복사)
+  const arrows = worktree || !!copy;
   const [selectionUnit, setSelectionUnit] = useState<'block' | 'line'>('block');
-  const blockMode = worktree && selectionUnit === 'block';
+  const blockMode = arrows && selectionUnit === 'block';
   const units = useMemo(
     () => diff?.hunks.map(blockMode ? changeBlocks : changeUnits) ?? [],
     [diff, blockMode],
@@ -493,7 +508,16 @@ export function DiffView({
     if (!hunk || ref.line.kind === 'context') return;
     const lines = units[ref.hunk]?.find((unit) => unit.includes(ref.index));
     if (!lines) return;
-    if (discard) void run(() => discard([{ hunk: ref.hunk, lines }]));
+    if (copy) {
+      // 복사하면 문서를 다시 받아 첫 변경부터 다시 자리를 잡는다 — 누른 변경을 현재 변경으로 삼아 그 자리를 이어 보인다
+      const row = rows.findIndex(
+        (item) =>
+          (item.kind === 'line' && item.ref === ref) ||
+          (item.kind === 'split' && (item.left === ref || item.right === ref)),
+      );
+      if (row >= 0) land(row);
+      void run(() => copy.onCopy({ hunk: ref.hunk, lines }));
+    } else if (discard) void run(() => discard([{ hunk: ref.hunk, lines }]));
   };
   // 행에 넘기는 되돌리기는 참조가 바뀌지 않게 한다 — 그려진 행은 스크롤·커서 이동에 다시 그리지 않는다 (E-3). 부를 때는 지금
   // 그린 값(`discardRow`)으로 돈다
@@ -1079,6 +1103,21 @@ export function DiffView({
     }
   };
 
+  /** 현재 변경(옮겨 간 덩어리)을 복사한다. 화면 밖이면 보지 않은 것을 바꾸지 않도록 먼저 보이기만 한다 */
+  const copyCurrent = () => {
+    const row = currentChunk ? rows[currentChunk.start] : undefined;
+    const ref =
+      row?.kind === 'split' ? (row.left ?? row.right) : row?.kind === 'line' ? row.ref : null;
+    const hunk = ref ? diff?.hunks[ref.hunk] : undefined;
+    if (!copy || !currentChunk || !ref || !hunk) return;
+    if (anchorPosition() !== landedRef.current?.row) {
+      moveTo(currentChunk.start);
+      return;
+    }
+    const lines = changeBlocks(hunk).find((block) => block.includes(ref.index));
+    if (lines) void run(() => copy.onCopy({ hunk: ref.hunk, lines }));
+  };
+
   /** 컨트롤 자체의 텍스트 명령은 비교 본문의 전체 선택과 분리한다. */
   const isControl = (target: EventTarget | null) =>
     target instanceof Element &&
@@ -1108,6 +1147,12 @@ export function DiffView({
       e.preventDefault();
       e.stopPropagation();
       selectAllText();
+      return;
+    }
+    if (copy && e.key === 'ArrowRight' && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      copyCurrent();
       return;
     }
     if (selectedTextSide && isPlainEscape(e)) {
@@ -1241,6 +1286,15 @@ export function DiffView({
     [picking, cellPrefix],
   );
   const pickHunks = useStableHunks(pick?.hunks);
+  const copyBlockLabel = copy?.labels.block;
+  const copyLineLabel = copy?.labels.line;
+  const copyLabels = useMemo(
+    () =>
+      copyBlockLabel !== undefined && copyLineLabel !== undefined
+        ? { block: copyBlockLabel, line: copyLineLabel }
+        : null,
+    [copyBlockLabel, copyLineLabel],
+  );
   const hasActions = !!actions;
   const canDiscardHunk = !!actions?.onDiscardHunk;
   // 가상 행이 함께 쓰는 값 (E-3): 스크롤·커서 이동 중에는 같은 객체라 그려 둔 행은 다시 그리지 않고 새로 들어온 행만 그린다
@@ -1249,12 +1303,13 @@ export function DiffView({
       width,
       highlight,
       highlightMode,
-      worktree,
+      arrows,
       blockMode,
       disabled,
       selected,
       blockStarts,
       hasActions,
+      copyLabels,
       canDiscardHunk,
       verb,
       onToggle: toggle,
@@ -1268,12 +1323,13 @@ export function DiffView({
       width,
       highlight,
       highlightMode,
-      worktree,
+      arrows,
       blockMode,
       disabled,
       selected,
       blockStarts,
       hasActions,
+      copyLabels,
       canDiscardHunk,
       verb,
       toggle,
@@ -1331,7 +1387,7 @@ export function DiffView({
               </button>
             </span>
           )}
-          {worktree ? (
+          {arrows ? (
             <label className={styles.selectionUnit}>
               {S.diff.selectionUnit}
               <select
@@ -1617,12 +1673,15 @@ interface RowContext {
   width: number;
   highlight: HighlightMap;
   highlightMode: HighlightMode;
-  worktree: boolean;
+  /** 변경 단위마다 가운데 화살표 하나를 두는 배치인지 */
+  arrows: boolean;
   blockMode: boolean;
   disabled: boolean;
   selected: ReadonlySet<string>;
   blockStarts: ReadonlySet<string>;
   hasActions: boolean;
+  /** 화살표가 복사면 그 이름 (체크를 두지 않는다) */
+  copyLabels: DiffCopy['labels'] | null;
   canDiscardHunk: boolean;
   verb: string;
   onToggle: (ref: LineRef, e: ToggleEvent) => void;
@@ -1761,10 +1820,11 @@ const DiffRowView = memo(function DiffRowView({
           highlight={ctx.highlight}
           highlightMode={ctx.highlightMode}
           selectable={
-            ctx.hasActions &&
+            (ctx.hasActions || ctx.copyLabels !== null) &&
             (!ctx.blockMode || ctx.blockStarts.has(lineKey(row.ref.hunk, row.ref.index)))
           }
-          worktree={ctx.worktree}
+          worktree={ctx.arrows}
+          copyLabels={ctx.copyLabels}
           blockMode={ctx.blockMode}
           disabled={ctx.disabled}
           onDiscard={ctx.onDiscard}
@@ -1780,11 +1840,12 @@ const DiffRowView = memo(function DiffRowView({
           highlight={ctx.highlight}
           highlightMode={ctx.highlightMode}
           selectable={
-            ctx.hasActions &&
+            (ctx.hasActions || ctx.copyLabels !== null) &&
             (!ctx.blockMode ||
               ctx.blockStarts.has(lineKey(row.hunk, (row.left ?? row.right)?.index ?? -1)))
           }
-          worktree={ctx.worktree}
+          worktree={ctx.arrows}
+          copyLabels={ctx.copyLabels}
           blockMode={ctx.blockMode}
           disabled={ctx.disabled}
           onDiscard={ctx.onDiscard}
@@ -1805,6 +1866,7 @@ function signOf(kind: LineRef['line']['kind']): string {
 function LineControls({
   refLine,
   blockMode,
+  copyLabels,
   selected,
   disabled,
   onToggle,
@@ -1812,14 +1874,20 @@ function LineControls({
 }: {
   refLine: LineRef | null;
   blockMode: boolean;
+  copyLabels: DiffCopy['labels'] | null;
   selected: boolean;
   disabled: boolean;
   onToggle: (ref: LineRef, e: ToggleEvent) => void;
   onDiscard?: (ref: LineRef) => void;
 }) {
+  const arrowLabel = copyLabels
+    ? copyLabels[blockMode ? 'block' : 'line']
+    : blockMode
+      ? S.diff.restoreBlock
+      : S.diff.restoreChange;
   return (
     <span className={styles.lineControls}>
-      {refLine ? (
+      {copyLabels ? null : refLine ? (
         <label className={styles.check}>
           <input
             type="checkbox"
@@ -1841,8 +1909,8 @@ function LineControls({
               type="button"
               tabIndex={-1}
               disabled={disabled}
-              title={blockMode ? S.diff.restoreBlock : S.diff.restoreChange}
-              aria-label={blockMode ? S.diff.restoreBlock : S.diff.restoreChange}
+              title={arrowLabel}
+              aria-label={arrowLabel}
               onClick={() => onDiscard(refLine)}
             >
               →
@@ -1867,6 +1935,7 @@ const UnifiedLine = memo(function UnifiedLine({
   highlightMode,
   selectable,
   worktree,
+  copyLabels,
   blockMode,
   disabled,
   selected,
@@ -1880,7 +1949,9 @@ const UnifiedLine = memo(function UnifiedLine({
   highlight: HighlightMap;
   highlightMode: HighlightMode;
   selectable: boolean;
+  /** 화살표 배치인지 (`RowContext.arrows`) */
   worktree: boolean;
+  copyLabels: DiffCopy['labels'] | null;
   blockMode: boolean;
   disabled: boolean;
   selected: boolean;
@@ -1909,6 +1980,7 @@ const UnifiedLine = memo(function UnifiedLine({
     >
       <LineControls
         blockMode={blockMode}
+        copyLabels={copyLabels}
         refLine={changeable ? row.ref : null}
         selected={selected}
         disabled={disabled}
@@ -1939,6 +2011,7 @@ const SplitLine = memo(function SplitLine({
   highlightMode,
   selectable,
   worktree,
+  copyLabels,
   blockMode,
   disabled,
   selected,
@@ -1952,7 +2025,9 @@ const SplitLine = memo(function SplitLine({
   highlight: HighlightMap;
   highlightMode: HighlightMode;
   selectable: boolean;
+  /** 화살표 배치인지 (`RowContext.arrows`) */
   worktree: boolean;
+  copyLabels: DiffCopy['labels'] | null;
   blockMode: boolean;
   disabled: boolean;
   selected: ReadonlySet<string>;
@@ -1979,6 +2054,7 @@ const SplitLine = memo(function SplitLine({
         {!worktree || position === 'right' ? (
           <LineControls
             blockMode={blockMode}
+            copyLabels={copyLabels}
             refLine={changeable ? controlRef : null}
             selected={isSel}
             disabled={disabled}

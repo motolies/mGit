@@ -1,6 +1,7 @@
 import {
   type DiffActions,
   type DiffArrival,
+  type DiffCopy,
   type DiffMode,
   type DiffNavigation,
   type DiffPick,
@@ -100,7 +101,9 @@ export interface DiffPaneViewProps {
   onEditCurrent?: () => void;
   /** 있으면 hunk·줄 단위 stage·되돌리기 (쓰기 동작). 읽기 전용 diff 는 주지 않는다 */
   actions?: DiffActions;
-  /** 있으면 줄 고르기다 (`actions` 와 함께 쓰지 않는다). 머리와 보기 설정(나란히·한 줄, 전체·문맥, 공백 무시, 보기 옵션)을 두지 않는다 */
+  /** 있으면 변경을 로컬로 복사하는 화살표를 둔다 (`actions` 와 함께 쓰지 않는다) */
+  copy?: DiffCopy;
+  /** 있으면 줄 고르기다 (`actions`·`copy` 와 함께 쓰지 않는다). 머리와 보기 설정(나란히·한 줄, 전체·문맥, 공백 무시, 보기 옵션)을 두지 않는다 */
   pick?: DiffPick;
   /** 서브모듈 포인터 diff 면 그 사이의 commit 목록 (SUB-04) */
   submoduleLog?: SubmodulePointerLog | null;
@@ -132,6 +135,7 @@ export function DiffPaneView({
   onDifftool,
   onEditCurrent,
   actions,
+  copy,
   pick,
   submoduleLog,
   fileNavigation,
@@ -601,6 +605,7 @@ export function DiffPaneView({
           tabWidth={options.tabWidth}
           onLoadFull={onLoadFull}
           actions={actions}
+          copy={copy}
           pick={pick}
         />
       </div>

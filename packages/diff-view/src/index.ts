@@ -1,6 +1,7 @@
 export {
   type DiffActions,
   type DiffArrival,
+  type DiffCopy,
   type DiffMode,
   type DiffNavigation,
   DiffView,

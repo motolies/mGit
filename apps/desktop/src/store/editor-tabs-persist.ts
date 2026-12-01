@@ -2,7 +2,7 @@
 // 앱을 다시 켜서 그 루트의 탭이 복원되면 파일 탭도 다시 연다. 저장하지 않는 것:
 // - 미리보기 탭: 한 번 눌러 본 파일이라 다음 클릭에 자리를 내주는 탭이다. 다시 켰을 때 되살릴 만한 작업이 아니다
 // - 파일이 아닌 문서: diff·충돌 문서는 세션 상태에서 파생하고, 커밋·범위 diff·비교·태그 문서는 그때의 기록·세션에
-//   묶여 있어 다시 여는 길이 따로 있다. 폴더 탭의 개요는 늘 기본으로 열린다
+//   묶여 있어 다시 여는 길이 따로 있다. 폴더 탭의 개요는 늘 기본으로 열리므로 자리와 고정만 저장한다
 // - 저장하지 않은 편집(초안): 파일 경로만 저장한다. 초안은 자동 저장(1초)과 닫기 확인이 다룬다
 import type { FsDirListing } from '@mgit/ipc';
 import { FS_LIST_MAX } from './file-tree';
@@ -45,11 +45,21 @@ export interface SavedTabGroup {
   active: string | null;
 }
 
+/** 저장한 개요 탭 */
+export interface SavedOverviewTab {
+  /** 왼쪽 그룹의 저장한 파일 탭 중 개요 앞에 있는 수 */
+  at: number;
+  /** 고정한 탭이면 참 */
+  sticky?: boolean;
+}
+
 /**
  * 루트 하나의 저장한 탭: 왼쪽(기본) 그룹의 탭과, 편집기를 나눴으면 오른쪽 그룹(`side`, R3)과 왼쪽 그룹의 폭(`ratio`).
- * 나누기 전에 저장한 값(`side`·`ratio` 없음)은 그룹 하나로 읽는다
+ * 나누기 전에 저장한 값(`side`·`ratio` 없음)은 그룹 하나로 읽는다. 개요(`overview`)는 왼쪽에만 있고, 고정하지 않은 채 일반
+ * 탭의 맨 앞(기본 자리)이면 저장하지 않는다
  */
 export interface SavedEditorTabs extends SavedTabGroup {
+  overview?: SavedOverviewTab;
   side?: SavedTabGroup;
   /** 왼쪽 그룹의 폭 (퍼센트). 기본값이면 저장하지 않는다 */
   ratio?: number;
@@ -72,13 +82,29 @@ export function editorTabsSnapshot(
 ): SavedEditorTabs {
   const main = groupSnapshot(tabs);
   const side = tabs.split ? groupSnapshot(tabs.split) : null;
+  const overview = overviewSnapshot(tabs.docs, main.files);
   return {
     ...main,
+    ...(overview ? { overview } : {}),
     ...(side && side.files.length > 0 ? { side } : {}),
     ...(tabs.splitRatio !== undefined && tabs.splitRatio !== SPLIT_RATIO_DEFAULT
       ? { ratio: tabs.splitRatio }
       : {}),
   };
+}
+
+/** 개요에서 저장할 것. 닫혀 있거나, 고정하지 않은 채 일반 탭의 맨 앞(다시 켰을 때의 기본 자리)이면 null */
+function overviewSnapshot(
+  docs: readonly EditorDoc[],
+  files: readonly SavedFileTab[],
+): SavedOverviewTab | null {
+  const index = docs.findIndex((doc) => doc.kind === 'overview');
+  const overview = docs[index];
+  if (!overview) return null;
+  const kept = new Set(files.map((file) => file.path));
+  const at = docs.slice(0, index).filter((doc) => isPinnedFile(doc) && kept.has(doc.path)).length;
+  if (overview.sticky) return { at, sticky: true };
+  return at === files.filter((file) => file.sticky).length ? null : { at };
 }
 
 /** 그룹 하나에서 저장할 것: 파일 탭(상한을 넘으면 고정한 탭, 최근에 본 탭부터)과 보던 탭 */
@@ -114,18 +140,32 @@ function groupSnapshot(
 
 /**
  * 저장된 값 하나를 검사한다. 모양이 틀린 항목은 버린다. 오른쪽 그룹이 틀렸으면 그 그룹만 버리고(그룹 하나로 읽는다), 폭이
- * 숫자가 아니면 뺀다
+ * 숫자가 아니거나 개요의 모양이 틀렸으면 뺀다
  */
 function parseSaved(value: unknown): SavedEditorTabs | null {
   const main = parseGroup(value);
   if (main === null) return null;
-  const { side, ratio } = value as { side?: unknown; ratio?: unknown };
+  const { side, ratio, overview } = value as {
+    side?: unknown;
+    ratio?: unknown;
+    overview?: unknown;
+  };
   const group = side === undefined ? null : parseGroup(side);
+  const tab = parseOverview(overview);
   return {
     ...main,
+    ...(tab ? { overview: tab } : {}),
     ...(group && group.files.length > 0 ? { side: group } : {}),
     ...(typeof ratio === 'number' && Number.isFinite(ratio) ? { ratio } : {}),
   };
+}
+
+/** 개요의 저장된 값을 검사한다 (자리가 0 이상의 정수가 아니면 null) */
+function parseOverview(value: unknown): SavedOverviewTab | null {
+  if (value === null || typeof value !== 'object') return null;
+  const { at, sticky } = value as Record<string, unknown>;
+  if (typeof at !== 'number' || !Number.isInteger(at) || at < 0) return null;
+  return { at, ...(sticky === true ? { sticky } : {}) };
 }
 
 /** 그룹 하나의 저장된 값을 검사한다 (탭 목록이 배열이 아니면 null) */
@@ -269,7 +309,7 @@ export async function existingFiles(
 }
 
 /**
- * 저장한 탭을 워크스페이스에 다시 연다. 사라졌거나 확인하지 못한 파일은 조용히 건너뛴다. 탭 내용은 그 탭을 볼 때
+ * 저장한 탭을 워크스페이스에 다시 열고 개요의 자리와 고정을 되돌린다. 사라졌거나 확인하지 못한 파일은 조용히 건너뛴다. 탭 내용은 그 탭을 볼 때
  * 읽으므로(보이는 문서 하나만 그린다) 여기서는 읽지 않는다. 다시 연 탭 수를 돌려준다
  */
 export async function restoreEditorTabs(
@@ -295,7 +335,14 @@ export async function restoreEditorTabs(
   };
   const main = restorable(saved);
   const right = saved.side ? restorable(saved.side) : null;
-  if (main.docs.length > 0) store.getState().restoreDocs(main.docs, main.active);
+  // 건너뛴 파일만큼 개요의 자리를 당긴다
+  const overview = saved.overview && {
+    ...saved.overview,
+    at: saved.files.slice(0, saved.overview.at).filter((file) => present.has(file.path)).length,
+  };
+  if (main.docs.length > 0 || overview) {
+    store.getState().restoreDocs(main.docs, main.active, overview);
+  }
   // 편집기를 나눠 두었으면 오른쪽 그룹과 폭도 되살린다 (R3 — 왼쪽 그룹이 비어 있으면 오른쪽 탭이 왼쪽으로 온다)
   if (right && right.docs.length > 0) {
     store.getState().restoreSplit(right.docs, right.active, saved.ratio ?? null);

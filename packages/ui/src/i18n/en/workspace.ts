@@ -343,6 +343,7 @@ export const enWorkspace: Pick<
     closeTab: (title: string) => `Close ${title}`,
     pinHint: 'Double-click to keep the tab open',
     pinUnavailable: 'Tabs that follow the selected file cannot be pinned.',
+    moveUnavailable: 'Tabs that follow the selected file cannot be moved.',
     split: {
       right: 'Split Right',
       moveRight: 'Move to Right Group',
@@ -656,6 +657,7 @@ export const enWorkspace: Pick<
     allBlame: 'All line attribution',
     changeMarkers: 'Editor change markers',
     autoCloseBrackets: 'Auto-close brackets and quotes',
+    multiRowTabs: 'Show editor tabs in multiple rows',
     // 위 줄의 들여쓰기 표시 (파일 내용으로 추정, 탭이 필요한 Makefile 등은 늘 탭)
     indentTabs: 'Tabs',
     indentSpaces: (n: number) => `Spaces: ${formatNumber(n)}`,

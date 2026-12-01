@@ -81,8 +81,12 @@ function Row({
   const order = useAppStore((s) => s.sessionOrder);
   const pinned = useAppStore((s) => s.tabPinned);
   useRevealActiveTab(list, active);
-  const drag = useTabDrag({
+  const drag = useTabDrag<SessionId>({
     row: list,
+    keyOf: (element) => {
+      const id = Number(element.dataset.sessionTab);
+      return Number.isInteger(id) ? id : null;
+    },
     peersOf: (id) => (movable(id) && ids.includes(id) ? tabPeers(order, sessions, id) : []),
     blockOf: (id) => tabSubtree(order, sessions, id).filter((member) => ids.includes(member)),
     landing: (id, before) => {
@@ -108,7 +112,7 @@ function Row({
         {drag.state !== null && drag.state.line !== null ? (
           <span
             className={styles.dropLine}
-            style={{ left: drag.state.line }}
+            style={{ left: drag.state.line.left }}
             aria-hidden="true"
             data-drop-line
           />

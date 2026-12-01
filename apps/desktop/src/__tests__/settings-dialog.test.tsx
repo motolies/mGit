@@ -122,6 +122,7 @@ describe('설정 대화상자 (⌘,)', () => {
       allBlame: false,
       changeMarkers: true,
       autoCloseBrackets: true,
+      multiRowTabs: true,
     });
     try {
       openSettings('ko');
@@ -140,14 +141,19 @@ describe('설정 대화상자 (⌘,)', () => {
       const autoClose = screen.getByRole('checkbox', {
         name: S.fileEditor.autoCloseBrackets,
       }) as HTMLInputElement;
+      const multiRow = screen.getByRole('checkbox', {
+        name: S.fileEditor.multiRowTabs,
+      }) as HTMLInputElement;
       expect([
         format.checked,
         current.checked,
         all.checked,
         markers.checked,
         autoClose.checked,
-      ]).toEqual([false, true, false, true, true]);
-      for (const control of [format, current, all, markers, autoClose]) fireEvent.click(control);
+        multiRow.checked,
+      ]).toEqual([false, true, false, true, true, true]);
+      for (const control of [format, current, all, markers, autoClose, multiRow])
+        fireEvent.click(control);
       fireEvent.change(screen.getByRole('spinbutton', { name: S.fileEditor.printWidth }), {
         target: { value: '180' },
       });
@@ -161,6 +167,7 @@ describe('설정 대화상자 (⌘,)', () => {
         allBlame: true,
         changeMarkers: false,
         autoCloseBrackets: false,
+        multiRowTabs: false,
       });
       openSettings('ko');
       await tick();

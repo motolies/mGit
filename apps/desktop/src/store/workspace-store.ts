@@ -4,6 +4,7 @@ import type { SessionId } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { createStore, type StoreApi } from 'zustand';
 import type { DiffOrigin } from './diff-origin';
+import { reorderDocs, stickyFirst } from './editor-tab-order';
 import { notifyHub } from './notify';
 import { writePref } from './prefs';
 import { nextActiveRepo, type RepoSessionLedger } from './repo-sessions';
@@ -564,15 +565,38 @@ export function sameSessionDocs(a: readonly EditorDoc[], b: readonly EditorDoc[]
   return a.length === b.length && a.every((doc, i) => JSON.stringify(doc) === JSON.stringify(b[i]));
 }
 
+/** 저장해 둔 개요 탭: 다시 여는 문서 중 몇 번째 앞인지와 고정 */
+export interface RestoredOverview {
+  at: number;
+  sticky?: boolean;
+}
+
+/** 열려 있는 개요를 저장해 둔 자리와 고정으로 되돌린다. 개요가 닫혀 있으면 그대로다 */
+function overviewRestored(
+  docs: readonly EditorDoc[],
+  files: readonly RestoredDoc[],
+  overview: RestoredOverview,
+): EditorDoc[] {
+  const open = docs.find((d) => d.kind === 'overview');
+  if (!open) return [...docs];
+  const rest = docs.filter((d) => d !== open);
+  const next = rest.findIndex((d) => d.id === files[overview.at]?.id);
+  const at = next < 0 ? rest.length : next;
+  const { sticky: _sticky, ...plain } = open;
+  const placed: EditorDoc = overview.sticky ? { ...plain, sticky: true } : plain;
+  return [...rest.slice(0, at), placed, ...rest.slice(at)];
+}
+
 /**
  * 저장해 둔 문서를 다시 연다 (재시작 뒤 편집기 탭 복원): 이미 열린 것은 그대로 두고 나머지를 차례로 끝에 일반 탭으로
- * 더한다(고정했던 탭은 고정한 채 앞에). `activeId` 가 열려 있으면 그것을 보이고, 없으면 지금 보던 문서를, 그것도 없으면
+ * 더한다(고정했던 탭은 고정한 채 앞에). `overview` 가 있으면 개요도 그 자리와 고정으로 되돌린다. `activeId` 가 열려 있으면 그것을 보이고, 없으면 지금 보던 문서를, 그것도 없으면
  * 마지막으로 더한 문서를 보인다. 본 순서에는 더한 차례대로 넣어 탭을 닫았을 때 돌아갈 곳이 생기게 한다
  */
 export function docsRestored(
   tabs: EditorTabs,
   docs: readonly RestoredDoc[],
   activeId: string | null,
+  overview?: RestoredOverview,
 ): EditorTabs {
   const added = docs
     .filter(
@@ -581,7 +605,11 @@ export function docsRestored(
     .map((doc): EditorDoc => ({ ...doc, pinned: true }));
   const next: EditorTabs = {
     ...tabs,
-    docs: stickyFirst([...tabs.docs, ...added]),
+    docs: stickyFirst(
+      overview
+        ? overviewRestored([...tabs.docs, ...added], docs, overview)
+        : [...tabs.docs, ...added],
+    ),
     recentDocIds: [...tabs.recentDocIds, ...added.map((doc) => doc.id)],
   };
   const target =
@@ -602,11 +630,6 @@ export function docPinned(tabs: EditorTabs, id: string): EditorTabs {
 /** 다시 열 문서: 고정했던 탭이면 `sticky` 가 붙는다 */
 export type RestoredDoc = DocRequest & { sticky?: boolean };
 
-/** 고정한 탭을 앞으로 모은다 (각각의 순서는 그대로) */
-export function stickyFirst(docs: readonly EditorDoc[]): EditorDoc[] {
-  return [...docs.filter((d) => d.sticky), ...docs.filter((d) => !d.sticky)];
-}
-
 /**
  * 탭을 고정하거나 푼다. 고정하면 먼저 고정한 탭들 뒤로 가고(미리보기 탭이면 일반 탭이 된다), 풀면 남은 고정 탭들 바로
  * 뒤로 간다. 세션 문서는 저장한 문서가 아니라서 고정하지 않는다. 바뀌지 않으면 받은 것을 그대로 돌려준다
@@ -621,6 +644,15 @@ export function docStickied(tabs: EditorTabs, id: string, sticky: boolean): Edit
     return sticky ? { ...rest, pinned: true, sticky: true } : rest;
   });
   return { ...tabs, docs: stickyFirst(docs) };
+}
+
+/**
+ * 저장한 문서를 `before` 앞으로 옮긴다 (null 이면 끝, `reorderDocs`). 미리보기 탭을 옮기면 일반 탭이 된다 — 옮긴 자리를 다음
+ * 미리보기가 차지하지 않게. 세션 문서는 저장한 문서 뒤에 파생하는 순서라 옮기지 않는다. 바뀌지 않으면 받은 것을 그대로 돌려준다
+ */
+export function docReordered(tabs: EditorTabs, id: string, before: string | null): EditorTabs {
+  const docs = reorderDocs(tabs.docs, id, before);
+  return docs === tabs.docs ? tabs : docPinned({ ...tabs, docs: [...docs] }, id);
 }
 
 // ── 편집기 분할 (R3) ─────────────────────────────────────────────────────────────────
@@ -906,10 +938,14 @@ export interface WorkspaceState extends EditorTabs {
    */
   openDoc(doc: DocRequest, mode: OpenMode): void;
   /**
-   * 재시작 뒤 저장해 둔 문서를 한 번에 일반 탭으로(고정했던 탭은 고정한 채) 다시 연다 (`docsRestored`). 사용자가 연 것이
-   * 아니라서 "문서가 열렸다"고 알리지 않는다 (아래 도구 창 최대화를 풀지 않는다)
+   * 재시작 뒤 저장해 둔 문서를 한 번에 일반 탭으로(고정했던 탭은 고정한 채) 다시 열고 개요의 자리와 고정을 되돌린다
+   * (`docsRestored`). 사용자가 연 것이 아니라서 "문서가 열렸다"고 알리지 않는다 (아래 도구 창 최대화를 풀지 않는다)
    */
-  restoreDocs(docs: readonly RestoredDoc[], activeId: string | null): void;
+  restoreDocs(
+    docs: readonly RestoredDoc[],
+    activeId: string | null,
+    overview?: RestoredOverview,
+  ): void;
   activateDoc(id: string): void;
   /** diff 탭의 문서를 같은 탭에서 다른 파일로 바꾼다. 고정한 탭은 그대로 두고 미리보기 탭으로 연다 */
   navigateDiffDoc(id: string, next: DocRequest): void;
@@ -926,6 +962,11 @@ export interface WorkspaceState extends EditorTabs {
   pinDoc(id: string): void;
   /** 그 그룹의 탭을 고정하거나 푼다 (`docStickied`). 세션 문서는 고정하지 않는다 */
   setDocSticky(id: string, group: EditorGroupId, sticky: boolean): void;
+  /**
+   * 그 그룹의 탭을 `before` 앞으로 옮긴다 (null 이면 끝, `docReordered`). 여러 탭을 닫는 동안에는 옮기지 않는다 (미리보기가
+   * 일반 탭이 되며 닫을 대상에서 빠지지 않게). 옮겼으면 true
+   */
+  reorderDoc(id: string, group: EditorGroupId, before: string | null): boolean;
   /** 단축키로 그 그룹의 문서를 닫는다. 고정한 탭은 닫지 않고 알린다 */
   closeDocByKey(id: string, group: EditorGroupId): void;
   /** 세션에서 파생한 문서 목록을 바꾼다 (앱 스토어가 장부·세션 슬롯이 바뀔 때 부른다). 같으면 아무것도 하지 않는다 */
@@ -1109,6 +1150,21 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
     tabs.activeDocId !== before.activeDocId
       ? settle(before.activeRepo, activeRepoAfter(tabs, before.activeRepo))
       : before.activeRepo;
+  /** 그 그룹의 저장한 문서 목록만 바꾼다 (순서·고정). 바뀌었으면 true */
+  const changeGroup = (group: EditorGroupId, change: (tabs: EditorTabs) => EditorTabs): boolean => {
+    const before = store.getState();
+    if (group === 'side') {
+      if (!before.split) return false;
+      const { docs } = change(splitTabs(before.split));
+      if (docs === before.split.docs) return false;
+      store.setState({ split: { ...before.split, docs } });
+      return true;
+    }
+    const { docs } = change(tabsOf(before));
+    if (docs === before.docs) return false;
+    store.setState({ docs });
+    return true;
+  };
   const store = createStore<WorkspaceState>()((set, get) => ({
     rootKind,
     ...initialTabs(rootKind),
@@ -1149,10 +1205,10 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
       deps.onDocOpened?.();
     },
 
-    restoreDocs(docs, activeId) {
+    restoreDocs(docs, activeId, overview) {
       const before = get();
       const current = before.activeRepo;
-      const tabs = docsRestored(tabsOf(before), docs, activeId);
+      const tabs = docsRestored(tabsOf(before), docs, activeId, overview);
       set(applyTabs(tabs, settle(current, activeRepoAfter(tabs, current)), before.split));
     },
 
@@ -1302,15 +1358,12 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
     },
 
     setDocSticky(id, group, sticky) {
-      const before = get();
-      if (group === 'side') {
-        if (!before.split) return;
-        const side = docStickied(splitTabs(before.split), id, sticky);
-        if (side.docs !== before.split.docs) set({ split: { ...before.split, docs: side.docs } });
-        return;
-      }
-      const main = docStickied(tabsOf(before), id, sticky);
-      if (main.docs !== before.docs) set({ docs: main.docs });
+      changeGroup(group, (tabs) => docStickied(tabs, id, sticky));
+    },
+
+    reorderDoc(id, group, before) {
+      if (closingBatch) return false;
+      return changeGroup(group, (tabs) => docReordered(tabs, id, before));
     },
 
     closeDocByKey(id, group) {

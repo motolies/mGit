@@ -58,6 +58,8 @@ export const enTools: Pick<
     unstage: 'Unstage',
     pin: 'Keep preview tab open',
     toggleEditorTabPin: 'Editor: Pin or Unpin Tab',
+    moveEditorTabLeft: 'Editor: Move Tab Left',
+    moveEditorTabRight: 'Editor: Move Tab Right',
     splitRight: 'Editor: Split Right',
     moveToOppositeGroup: 'Editor: Move to Opposite Group',
     unsplit: 'Editor: Unsplit',

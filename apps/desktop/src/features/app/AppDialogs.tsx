@@ -254,6 +254,12 @@ function SettingsForm({
       initial: editorPrefs.changeMarkers,
     },
     {
+      key: 'multiRowTabs',
+      label: S.fileEditor.multiRowTabs,
+      type: 'checkbox',
+      initial: editorPrefs.multiRowTabs,
+    },
+    {
       key: 'language',
       label: S.settings.language,
       type: 'select',
@@ -360,6 +366,7 @@ function SettingsForm({
         currentBlame: bool(values, 'currentBlame'),
         allBlame: bool(values, 'allBlame'),
         changeMarkers: bool(values, 'changeMarkers'),
+        multiRowTabs: bool(values, 'multiRowTabs'),
       });
       // 글꼴은 파일을 읽어야 해서 적용을 기다리지 않는다 (읽지 못하면 알림으로 알린다)
       const nextCodeFont = parseCodeFontPreference(str(values, 'codeFont'));

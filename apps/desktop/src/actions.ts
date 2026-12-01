@@ -1275,6 +1275,8 @@ function contextActions(): Action[] {
     ['file.discard', S.project.menu.rollback, 'repo'],
     ['editor.pin', S.actions.pin, 'view'],
     ['editor.toggleTabPin', S.actions.toggleEditorTabPin, 'view'],
+    ['editor.moveTabLeft', S.actions.moveEditorTabLeft, 'view'],
+    ['editor.moveTabRight', S.actions.moveEditorTabRight, 'view'],
     ['editor.format', S.fileEditor.format, 'view'],
     ['editor.zoomIn', S.fileEditor.zoomIn, 'view'],
     ['editor.zoomOut', S.fileEditor.zoomOut, 'view'],

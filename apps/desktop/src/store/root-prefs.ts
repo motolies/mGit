@@ -27,7 +27,8 @@ export function timelineRepoWidthKey(root: string): string {
 /**
  * 저장한 편집기 탭의 경로를 옮긴다 (순수 함수): 그룹마다 사라진 경로(null)의 탭은 빼고, 옮긴 결과 겹치는 탭은 앞의 것만
  * 남긴다. 보던 탭도 옮기고, 그 탭이 사라졌으면 null 이다. 편집기를 나눈 기록(R3)은 오른쪽 그룹도 옮기고 폭은 그대로 두며,
- * 왼쪽 그룹이 비면 오른쪽 그룹이 왼쪽이 된다. 남은 탭이 없으면 null (그 루트의 기록을 지운다)
+ * 왼쪽 그룹이 비면 오른쪽 그룹이 왼쪽이 된다. 개요는 남은 파일 탭 사이의 같은 자리에 둔다. 남은 탭이 없으면 null (그 루트의
+ * 기록을 지운다)
  */
 export function movedSavedTabs(
   saved: SavedEditorTabs | null,
@@ -37,8 +38,16 @@ export function movedSavedTabs(
   const main = movedGroup(saved, move);
   const side = saved.side ? movedGroup(saved.side, move) : null;
   const ratio = saved.ratio === undefined ? {} : { ratio: saved.ratio };
-  if (main === null) return side === null ? null : { ...side, ...ratio };
-  return { ...main, ...(side === null ? {} : { side }), ...ratio };
+  const overview = movedOverview(saved, move);
+  if (main === null) return side === null ? null : { ...side, ...overview, ...ratio };
+  return { ...main, ...overview, ...(side === null ? {} : { side }), ...ratio };
+}
+
+/** 개요의 자리를 옮긴 파일 탭에 맞춘다: 앞에 있던 파일 탭 중 남은 것의 수 */
+function movedOverview(saved: SavedEditorTabs, move: PathMove): Pick<SavedEditorTabs, 'overview'> {
+  if (!saved.overview) return {};
+  const ahead = movedGroup({ ...saved, files: saved.files.slice(0, saved.overview.at) }, move);
+  return { overview: { ...saved.overview, at: ahead?.files.length ?? 0 } };
 }
 
 /** 그룹 하나의 탭 경로를 옮긴다. 남은 탭이 없으면 null */

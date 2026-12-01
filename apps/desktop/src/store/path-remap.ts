@@ -1,12 +1,12 @@
 // 경로가 바뀐 뒤 열린 화면 상태(프로젝트 트리의 선택·펼침, 파일 탭)를 새 경로로 옮기는 순수 함수. 파일 작업(이동·이름
 // 바꾸기·휴지통, `file-operation-coordinator`)과 그룹 별칭 바꾸기(`group-reshape`)가 같은 규칙을 쓴다 — 경로를 어떻게
 // 옮길지는 부르는 쪽이 정하고(실제 경로 기준 / 별칭 접두 기준), 상태를 옮기는 방법은 여기 한 곳에 둔다
+import { stickyFirst } from './editor-tab-order';
 import type { ExpandedSet, SelectionSet, SelectionState } from './file-tree';
 import {
   type EditorDoc,
   type EditorTabs,
   normalizeGroups,
-  stickyFirst,
   type WorkspaceState,
 } from './workspace-store';
 

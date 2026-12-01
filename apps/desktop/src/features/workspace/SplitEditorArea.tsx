@@ -46,8 +46,11 @@ export interface SplitEditorAreaProps {
   empty: ReactNode;
 }
 
-/** 고정할 수 있는 탭인지. 세션 문서는 세션에서 고른 파일에 따라 내용이 바뀌고 저장하지 않아 고정하지 않는다 */
-function canStick(doc: EditorDoc): boolean {
+/**
+ * 고정하고 옮길 수 있는 탭인지. 세션 문서는 세션에서 고른 파일에 따라 내용이 바뀌고 저장하지 않으며 늘 저장한 문서 뒤에 파생하므로
+ * 고정하지도 옮기지도 않는다
+ */
+function isStoredDoc(doc: EditorDoc): boolean {
   return !isSessionDoc(doc);
 }
 
@@ -167,6 +170,7 @@ export function SplitEditorArea({
     closeDocByKey: w.closeDocByKey,
     pinDoc: w.pinDoc,
     setDocSticky: w.setDocSticky,
+    reorderDoc: w.reorderDoc,
     activateSideDoc: w.activateSideDoc,
     closeSideDoc: w.closeSideDoc,
     closeSideDocs: w.closeSideDocs,
@@ -268,7 +272,9 @@ export function SplitEditorArea({
         onCloseByKey={(id) => ws.closeDocByKey(id, 'main')}
         onPin={ws.pinDoc}
         onSticky={(id, sticky) => ws.setDocSticky(id, 'main', sticky)}
-        canStick={canStick}
+        canStick={isStoredDoc}
+        onMove={(id, before) => ws.reorderDoc(id, 'main', before)}
+        canMove={isStoredDoc}
         tabMenu={menuFor('main')}
         dirtyOf={dirtyOf}
         empty={empty}
@@ -320,7 +326,9 @@ export function SplitEditorArea({
                   onCloseByKey={(id) => ws.closeDocByKey(id, 'side')}
                   onPin={ws.pinDoc}
                   onSticky={(id, sticky) => ws.setDocSticky(id, 'side', sticky)}
-                  canStick={canStick}
+                  canStick={isStoredDoc}
+                  onMove={(id, before) => ws.reorderDoc(id, 'side', before)}
+                  canMove={isStoredDoc}
                   tabMenu={menuFor('side')}
                   dirtyOf={dirtyOf}
                   empty={null}

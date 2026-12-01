@@ -247,7 +247,7 @@ export const ko = {
     open: '열기',
     openRepo: '저장소 열기',
     opening: '여는 중…',
-    // 상단 탭·편집기 탭의 고정과 상단 탭의 이동. 편집기의 "미리보기 탭 유지"·홈의 "즐겨찾기"와 다른 것이다
+    // 상단 탭·편집기 탭의 고정과 이동. 편집기의 "미리보기 탭 유지"·홈의 "즐겨찾기"와 다른 것이다
     pinTab: '탭 고정',
     unpinTab: '탭 고정 해제',
     pinnedState: '고정됨',
@@ -366,6 +366,8 @@ export const ko = {
     pinHint: '더블클릭하면 탭을 유지합니다.',
     // diff·충돌처럼 세션에서 고른 파일을 비추는 탭은 고정하지 못하는 까닭
     pinUnavailable: '고른 파일에 따라 내용이 바뀌는 탭은 고정할 수 없습니다.',
+    // 같은 탭을 옮기지 못하는 까닭
+    moveUnavailable: '고른 파일에 따라 내용이 바뀌는 탭은 옮길 수 없습니다.',
     // 편집기 분할 (R3): 탭 우클릭 메뉴의 분할·옮기기, 두 그룹의 이름, 경계 폭 조절, 파일이 아닌 탭의 까닭
     split: {
       right: '오른쪽으로 분할',
@@ -731,6 +733,7 @@ export const ko = {
     allBlame: '전체 줄 수정 이력',
     changeMarkers: '편집기 변경 표시',
     autoCloseBrackets: '괄호·따옴표 자동 닫기',
+    multiRowTabs: '편집기 탭 여러 줄',
     // 위 줄의 들여쓰기 표시 (파일 내용으로 추정, 탭이 필요한 Makefile 등은 늘 탭)
     indentTabs: '탭',
     indentSpaces: (n: number) => `공백 ${formatNumber(n)}칸`,
@@ -2347,6 +2350,8 @@ export const ko = {
     // 다음 미리보기에 자리를 내주지 않게 한다 (탭 고정과 다르다)
     pin: '미리보기 탭 유지',
     toggleEditorTabPin: '편집기: 탭 고정/해제',
+    moveEditorTabLeft: '편집기: 탭 왼쪽으로 옮기기',
+    moveEditorTabRight: '편집기: 탭 오른쪽으로 옮기기',
     // 편집기 분할 (R3): 지금 편집기 그룹의 탭에 대고 실행한다
     splitRight: '편집기: 오른쪽으로 분할',
     moveToOppositeGroup: '편집기: 다른 쪽 그룹으로 옮기기',

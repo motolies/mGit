@@ -10,10 +10,14 @@ export interface EditorPreferences {
   formatOnSave: boolean;
   /** 괄호·따옴표 자동 닫기. 저장값이 없던 예전 설정도 켜짐으로 읽는다 */
   autoCloseBrackets: boolean;
+  /** 넘친 편집기 탭을 여러 줄로 보일지. 끄면 한 줄이고 가로로 스크롤한다. 저장값이 없던 예전 설정도 켜짐으로 읽는다 */
+  multiRowTabs: boolean;
 }
+/** 나중에 더해 저장값·입력에 없을 수 있는 항목 */
+type LaterPreference = 'zoomPercent' | 'autoCloseBrackets' | 'multiRowTabs';
 /** 설정 입력: 배율과 나중에 더한 선택 항목은 빠져도 된다(지금 값·기본값을 유지) */
-export type EditorPreferencesInput = Omit<EditorPreferences, 'zoomPercent' | 'autoCloseBrackets'> &
-  Partial<Pick<EditorPreferences, 'zoomPercent' | 'autoCloseBrackets'>>;
+export type EditorPreferencesInput = Omit<EditorPreferences, LaterPreference> &
+  Partial<Pick<EditorPreferences, LaterPreference>>;
 const defaults: EditorPreferences = {
   zoomPercent: 100,
   currentBlame: true,
@@ -22,6 +26,7 @@ const defaults: EditorPreferences = {
   printWidth: 200,
   formatOnSave: false,
   autoCloseBrackets: true,
+  multiRowTabs: true,
 };
 export const ZOOM_STEPS: readonly number[] = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200];
 let value = { ...defaults, ...readPref('mgit.editor.preferences', defaults) };
@@ -35,6 +40,7 @@ export function normalizeEditorPreferences(next: EditorPreferencesInput): Editor
     changeMarkers: next.changeMarkers === true,
     formatOnSave: next.formatOnSave === true,
     autoCloseBrackets: next.autoCloseBrackets !== false,
+    multiRowTabs: next.multiRowTabs !== false,
     printWidth:
       Number.isInteger(next.printWidth) && next.printWidth >= 40 && next.printWidth <= 1000
         ? next.printWidth

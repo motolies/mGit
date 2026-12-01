@@ -1,4 +1,3 @@
-import type { SessionId } from '@mgit/ipc';
 import {
   type MouseEvent,
   type PointerEvent,
@@ -16,102 +15,164 @@ const EDGE = 24;
 const EDGE_STEP = 18;
 const EDGE_INTERVAL = 60;
 
-/** 탭 줄에서 탭 요소를 찾는 선택자 */
-const TAB = '[data-session-tab]';
+/** 탭 줄에서 옮길 수 있는 탭 요소를 찾는 선택자 */
+const TAB = '[data-movable]';
 
-/** 끌고 있는 탭과 놓일 자리. `line` 은 줄 안의 가로 위치(px), 옮길 자리가 없으면 null */
-export interface TabDragState {
-  id: SessionId;
-  line: number | null;
+/** 삽입선의 자리 (px, 줄 안의 좌표). 줄이 여럿이면 놓일 줄의 위와 높이다 */
+export interface TabDropLine {
+  left: number;
+  top: number;
+  height: number;
 }
 
-export interface TabDragOptions {
-  /** 탭들을 담은 가로 스크롤 줄 */
+/** 끌고 있는 탭과 놓일 자리. 옮길 자리가 없으면 `line` 이 null */
+export interface TabDragState<K> {
+  id: K;
+  line: TabDropLine | null;
+}
+
+export interface TabDragOptions<K> {
+  /** 탭들을 담은 줄 (가로로 스크롤하거나 여러 줄로 넘긴다) */
   row: RefObject<HTMLElement | null>;
+  /** 탭 요소(`data-movable`)의 열쇠. 탭이 아니면 null */
+  keyOf: (element: HTMLElement) => K | null;
   /** 함께 자리를 바꾸는 탭들 (자신 포함, 화면 순서). 비어 있으면 끌 수 없다 */
-  peersOf: (id: SessionId) => readonly SessionId[];
+  peersOf: (id: K) => readonly K[];
   /** 그 탭과 하위 탭들 (한 덩어리로 움직인다) */
-  blockOf: (id: SessionId) => readonly SessionId[];
+  blockOf: (id: K) => readonly K[];
   /** `before` 앞에 놓으려 할 때 실제로 놓일 자리 (구역 경계에서 멈춘 값). 옮겨지지 않으면 undefined */
-  landing: (id: SessionId, before: SessionId | null) => SessionId | null | undefined;
-  onDrop: (id: SessionId, before: SessionId | null) => void;
+  landing: (id: K, before: K | null) => K | null | undefined;
+  /** 포인터의 자리(화면 좌표)에 놓을 수 있는지. 없으면 어디서나 놓는다 */
+  accepts?: (x: number, y: number) => boolean;
+  onDrop: (id: K, before: K | null) => void;
   onCancel: () => void;
 }
 
 /** 끌기의 진행 상태 (구독하지 않는 값) */
-interface Dragging {
-  id: SessionId;
+interface Dragging<K> {
+  id: K;
   x: number;
   y: number;
   active: boolean;
   pointerId: number;
-  before: SessionId | null | undefined;
+  before: K | null | undefined;
+}
+
+/** 한 덩어리(탭과 하위 탭들)의 화면 상자 */
+interface Bounds {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** 화면의 줄 하나와 거기 놓인 덩어리들 (화면 순서) */
+interface Line<K> {
+  bottom: number;
+  blocks: { id: K; bounds: Bounds }[];
+}
+
+/** 덩어리들을 화면의 줄로 나눈다: 앞 덩어리보다 아래에서 시작하면 새 줄이다 */
+function linesOf<K>(blocks: readonly { id: K; bounds: Bounds }[]): Line<K>[] {
+  const lines: Line<K>[] = [];
+  for (const block of blocks) {
+    const line = lines.at(-1);
+    if (line && block.bounds.top < line.bottom) {
+      line.blocks.push(block);
+      line.bottom = Math.max(line.bottom, block.bounds.bottom);
+    } else lines.push({ bottom: block.bounds.bottom, blocks: [block] });
+  }
+  return lines;
 }
 
 /**
  * 탭 줄의 포인터 끌기. HTML5 끌기를 쓰지 않는다 — 앱은 파일을 끌어다 여는 네이티브 끌기 처리를 켜 두므로 웹 화면에
  * dragover·drop 이 오지 않을 수 있다. 끄는 동안 순서를 바꾸지 않고 놓일 자리만 알리며, Esc·포인터 취소·창 포커스 잃음·끌던
- * 탭이 닫힘은 취소다. 끌기가 끝난 뒤의 클릭은 탭을 바꾸지 않는다 (다음 누름에서 풀린다)
+ * 탭이 닫힘은 취소다. 끌기가 끝난 뒤의 클릭은 탭을 바꾸지 않는다 (다음 누름에서 풀린다). 탭이 여러 줄이면 포인터의 높이로
+ * 줄을 고르고 그 줄 안에서 가로 자리를 본다
  */
-export function useTabDrag(options: TabDragOptions) {
-  const [state, setState] = useState<TabDragState | null>(null);
-  const drag = useRef<Dragging | null>(null);
+export function useTabDrag<K extends string | number>(options: TabDragOptions<K>) {
+  const [state, setState] = useState<TabDragState<K> | null>(null);
+  const drag = useRef<Dragging<K> | null>(null);
   const suppressClick = useRef(false);
   const latest = useRef(options);
   latest.current = options;
-  const pointerX = useRef(0);
+  const pointer = useRef({ x: 0, y: 0 });
 
-  /** 탭 요소 */
-  const elementOf = useCallback(
-    (id: SessionId) =>
-      latest.current.row.current?.querySelector<HTMLElement>(
-        `[data-session-tab="${id}"][data-movable]`,
-      ) ?? null,
-    [],
-  );
-
-  /** 한 덩어리(탭과 하위 탭들)의 화면 좌우. 요소가 없으면 null */
-  const boundsOf = useCallback(
-    (id: SessionId): { left: number; right: number } | null => {
-      const boxes = latest.current
-        .blockOf(id)
-        .map((member) => elementOf(member)?.getBoundingClientRect())
-        .filter((box) => box !== undefined);
-      if (boxes.length === 0) return null;
-      return {
-        left: Math.min(...boxes.map((box) => box.left)),
-        right: Math.max(...boxes.map((box) => box.right)),
-      };
-    },
-    [elementOf],
-  );
+  /** 함께 자리를 바꾸는 덩어리들의 화면 상자 (화면 순서). 요소가 없는 덩어리는 뺀다 */
+  const blocksOf = useCallback((id: K) => {
+    const { row, keyOf, peersOf, blockOf } = latest.current;
+    const boxes = new Map<K, DOMRect>();
+    for (const element of row.current?.querySelectorAll<HTMLElement>(TAB) ?? []) {
+      const key = keyOf(element);
+      if (key !== null) boxes.set(key, element.getBoundingClientRect());
+    }
+    return peersOf(id).flatMap((peer) => {
+      const members = blockOf(peer).flatMap((member) => boxes.get(member) ?? []);
+      if (members.length === 0) return [];
+      return [
+        {
+          id: peer,
+          bounds: {
+            left: Math.min(...members.map((box) => box.left)),
+            right: Math.max(...members.map((box) => box.right)),
+            top: Math.min(...members.map((box) => box.top)),
+            bottom: Math.max(...members.map((box) => box.bottom)),
+          },
+        },
+      ];
+    });
+  }, []);
 
   /** 포인터 자리에서 놓일 자리와 삽입선을 다시 구한다 */
   const update = useCallback(() => {
     const at = drag.current;
     const row = latest.current.row.current;
     if (!at?.active || !row) return;
-    const peers = latest.current.peersOf(at.id);
-    const over = peers.find((peer) => {
-      const bounds = boundsOf(peer);
-      return bounds !== null && pointerX.current < (bounds.left + bounds.right) / 2;
-    });
+    const { x, y } = pointer.current;
+    const blocks = blocksOf(at.id);
+    const lines = linesOf(blocks);
+    // 줄 위·아래로 벗어났으면 첫 줄·끝 줄이다 (줄이 하나면 높이를 보지 않는다)
+    const lineAt = Math.max(
+      0,
+      lines.findIndex((line, i) => y < line.bottom || i === lines.length - 1),
+    );
+    const over = lines[lineAt]?.blocks.find(
+      ({ bounds }) => x < (bounds.left + bounds.right) / 2,
+    )?.id;
+    // 줄의 끝을 지났으면 다음 줄의 첫 탭 앞이다 (끝 줄이면 맨 끝)
+    const wanted = over ?? lines[lineAt + 1]?.blocks[0]?.id ?? null;
+    const accepted = latest.current.accepts?.(x, y) ?? true;
     // 자기 자리의 왼쪽 절반이면 제자리다 (자기 앞 = 제자리)
-    at.before = over === at.id ? undefined : latest.current.landing(at.id, over ?? null);
-    const line = (() => {
+    at.before = accepted && wanted !== at.id ? latest.current.landing(at.id, wanted) : undefined;
+    const line = ((): TabDropLine | null => {
       if (at.before === undefined) return null;
-      // 줄의 양 끝에서도 선이 잘리지 않게 안쪽으로 1px 들인다
-      const last = peers.filter((peer) => peer !== at.id).at(-1) ?? at.id;
-      const edge =
-        at.before === null ? (boundsOf(last)?.right ?? 0) - 1 : boundsOf(at.before)?.left;
-      return edge === undefined
-        ? null
-        : Math.max(1, edge - row.getBoundingClientRect().left + row.scrollLeft);
+      // 줄의 끝에 놓으면 놓은 줄의 끝에, 경계에서 멈췄거나 탭 앞이면 그 탭 앞에, 맨 끝이면 마지막 탭 뒤에 그린다. 줄의 양
+      // 끝에서도 선이 잘리지 않게 안쪽으로 1px 들인다
+      const rowEnd =
+        over === undefined && at.before === wanted ? lines[lineAt]?.blocks.at(-1) : undefined;
+      const last = blocks.filter((block) => block.id !== at.id).at(-1) ?? blocks.at(-1);
+      const after = rowEnd ?? (at.before === null ? last : undefined);
+      const target = after ?? blocks.find((block) => block.id === at.before);
+      if (!target) return null;
+      const box = row.getBoundingClientRect();
+      const edge = after ? target.bounds.right - 1 : target.bounds.left;
+      return {
+        left: Math.max(1, edge - box.left + row.scrollLeft),
+        top: target.bounds.top - box.top + row.scrollTop,
+        height: target.bounds.bottom - target.bounds.top,
+      };
     })();
     setState((prev) =>
-      prev && prev.id === at.id && prev.line === line ? prev : { id: at.id, line },
+      prev &&
+      prev.id === at.id &&
+      prev.line?.left === line?.left &&
+      prev.line?.top === line?.top &&
+      prev.line?.height === line?.height
+        ? prev
+        : { id: at.id, line },
     );
-  }, [boundsOf]);
+  }, [blocksOf]);
 
   /** 끌기를 끝낸다 (놓기·취소 공통 정리) */
   const finish = useCallback(() => {
@@ -142,10 +203,16 @@ export function useTabDrag(options: TabDragOptions) {
       const row = latest.current.row.current;
       if (!row) return;
       const box = row.getBoundingClientRect();
-      if (pointerX.current < box.left + EDGE) row.scrollLeft -= EDGE_STEP;
-      else if (pointerX.current > box.right - EDGE) row.scrollLeft += EDGE_STEP;
-      else return;
-      update();
+      const { x, y } = pointer.current;
+      const before = { left: row.scrollLeft, top: row.scrollTop };
+      if (x < box.left + EDGE) row.scrollLeft -= EDGE_STEP;
+      else if (x > box.right - EDGE) row.scrollLeft += EDGE_STEP;
+      // 여러 줄이 세로로 넘칠 때만 (줄 하나는 높이가 가장자리 폭보다 좁아 늘 가장자리다)
+      if (box.height > EDGE * 2 && row.scrollHeight > row.clientHeight) {
+        if (y < box.top + EDGE) row.scrollTop -= EDGE_STEP;
+        else if (y > box.bottom - EDGE) row.scrollTop += EDGE_STEP;
+      }
+      if (row.scrollLeft !== before.left || row.scrollTop !== before.top) update();
     }, EDGE_INTERVAL);
     return () => {
       window.removeEventListener('keydown', onKey, true);
@@ -167,8 +234,9 @@ export function useTabDrag(options: TabDragOptions) {
       if (e.button !== 0 || e.ctrlKey || e.pointerType === 'touch') return;
       const target = e.target as HTMLElement;
       if (target.closest('[data-tab-action]')) return;
-      const id = Number(target.closest<HTMLElement>(`${TAB}[data-movable]`)?.dataset.sessionTab);
-      if (!Number.isInteger(id) || latest.current.peersOf(id).length < 2) return;
+      const tab = target.closest<HTMLElement>(TAB);
+      const id = tab ? latest.current.keyOf(tab) : null;
+      if (id === null || latest.current.peersOf(id).length < 2) return;
       drag.current = {
         id,
         x: e.clientX,
@@ -181,7 +249,7 @@ export function useTabDrag(options: TabDragOptions) {
     onPointerMove(e: PointerEvent<HTMLElement>) {
       const at = drag.current;
       if (!at || e.pointerId !== at.pointerId) return;
-      pointerX.current = e.clientX;
+      pointer.current = { x: e.clientX, y: e.clientY };
       if (!at.active) {
         // 단추를 뗀 것을 놓쳤으면(창 밖) 끌기를 시작하지 않는다
         if (e.buttons === 0) {

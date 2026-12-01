@@ -250,6 +250,37 @@ export function refSections(refs: RefPickerRefs, local?: RefPickerLocal): RefSec
   ];
 }
 
+/** 현재 로컬 브랜치의 라벨. 분리 HEAD 나 커밋이 없는 브랜치면 없다 */
+function currentBranch(refs: RefPickerRefs): RefLabel | undefined {
+  return refs.labels.find((label) => label.kind.kind === 'localBranch' && label.isCurrent);
+}
+
+/** 브랜치 비교의 대상(B): 현재 브랜치의 전체 이름, 없으면(분리 HEAD 등) `HEAD` */
+export function compareTarget(refs: RefPickerRefs): string {
+  return currentBranch(refs)?.fullName ?? 'HEAD';
+}
+
+/** 브랜치 비교에서 고를 목록: 자기 자신과의 비교가 되는 특수 줄(HEAD)과 현재 브랜치를 뺀 로컬·원격 브랜치와 태그 */
+export function compareBranchSections(refs: RefPickerRefs): RefSection[] {
+  const current = currentBranch(refs)?.fullName;
+  return refSections(refs)
+    .filter((section) => section.id !== 'special')
+    .map((section) => ({
+      ...section,
+      options: section.options.filter((option) => option.value !== current),
+    }));
+}
+
+/** 전체 해시 (SHA-1·SHA-256) */
+const FULL_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
+/** 탭 제목처럼 좁은 자리에 보일 이름: ref 전체 이름은 접두를 떼고 전체 해시는 8자, 그 밖은 그대로 */
+export function shortRefName(value: string): string {
+  if (FULL_HASH.test(value)) return shortHash(value);
+  const prefix = PREFIX_KIND.find(([p]) => value.startsWith(p) && value.length > p.length)?.[0];
+  return prefix === undefined ? value : value.slice(prefix.length);
+}
+
 /**
  * 검색어로 거른다. 묶음을 유지하고 묶음 안에서 부분 일치 먼저 → 퍼지 일치 뒤. 검색어가 `refs/` 로 시작하면 전체 이름을
  * 본다. 묶음 합쳐 `limit` 개까지만 남기고 나머지 수를 `hidden` 에 센다. 빈 묶음은 뺀다. 검색어(trim)가 어떤 항목의 짧은

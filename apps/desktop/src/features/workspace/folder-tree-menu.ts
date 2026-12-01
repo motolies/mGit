@@ -34,6 +34,8 @@ export interface FolderTreeMenuActions {
   createBranch(repos: readonly string[]): void;
   checkout(repos: readonly string[]): void;
   worktree(repos: readonly string[]): void;
+  /** 브랜치 비교: 고른 브랜치와 그 저장소의 현재 브랜치 (저장소 절대 경로). 파일 비교는 `compare` 다 */
+  compareBranch(repoPath: string): void;
   /** 파일 히스토리 (저장소 절대 경로, 저장소 기준 상대 경로) */
   fileHistory(repoPath: string, path: string): void;
   /** 작업 트리 파일의 blame (저장소 절대 경로, 저장소 기준 상대 경로) */
@@ -246,6 +248,15 @@ export function folderTreeMenu(input: FolderTreeMenuInput, act: FolderTreeMenuAc
         disabled: busy,
         onSelect: () => act.worktree(paths),
       },
+      // 읽기 동작이라 일괄 작업 중에도 막지 않는다. 저장소 하나의 세션에서 고르므로 하나일 때만 둔다
+      ...(repos.length === 1
+        ? [
+            {
+              label: scoped(S.comparison.branch.menu),
+              onSelect: () => act.compareBranch(paths[0] ?? ''),
+            },
+          ]
+        : []),
     ];
     return joinGroups([
       batch,

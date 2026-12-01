@@ -1,4 +1,4 @@
-// 저장소 탭 프로젝트 트리의 우클릭 메뉴 (W21, 루트 1개 모드). 루트(작업 트리)는 새로고침·경로 복사, 일반 폴더·파일은
+// 저장소 탭 프로젝트 트리의 우클릭 메뉴 (W21, 루트 1개 모드). 루트(작업 트리)는 새로고침·브랜치 비교·경로 복사, 일반 폴더·파일은
 // 폴더 탭과 같은 항목(`entryMenu`)이다. W25 에서 옛 사이드바의 항목을 디렉터리 행으로 옮겼다 — 서브모듈 디렉터리는
 // 옛 서브모듈 메뉴 4개, 하위 저장소 디렉터리는 "저장소 탭으로 열기"(옛 것은 더블클릭 — 트리의 더블클릭은 펼침이다), 모듈
 // 디렉터리는 범위 토글·숨기기(옛 것은 행 클릭 + 메뉴), 루트는 상위 저장소 열기(옛 맨 위 링크). 그 뒤에 일반 항목(경로 복사)이
@@ -18,6 +18,8 @@ import { type EntryMenuActions, type EntryMenuInput, entryMenu } from './folder-
 /** 저장소 탭 메뉴가 거는 동작 */
 export interface RepoTreeMenuActions extends EntryMenuActions {
   refresh(): void;
+  /** 브랜치 비교: 고른 브랜치와 이 저장소의 현재 브랜치 */
+  compareBranch(): void;
   /** 저장소를 탭으로 연다 (절대 경로) — 하위 저장소, 상위 저장소 */
   openRepoTab(path: string): void;
   /** 서브모듈 하나의 옛 메뉴 4개 (`submoduleItems` — 열기·update --remote·추적 branch 지정·제거) */
@@ -74,6 +76,7 @@ export function repoTreeMenu(input: RepoTreeMenuInput, act: RepoTreeMenuActions)
           ]
         : [],
       [{ label: S.folder.refresh, onSelect: act.refresh }],
+      [{ label: S.comparison.branch.menu, onSelect: act.compareBranch }],
       act.files ? openInItems(input.root, act.files) : [],
       [{ label: S.project.menu.copyPath, onSelect: () => act.copy(input.root) }],
     ]);

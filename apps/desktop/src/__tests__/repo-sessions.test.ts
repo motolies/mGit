@@ -75,13 +75,16 @@ describe('바쁨 판정', () => {
     ).toBe(true);
   });
 
-  it('대화상자: 폴더 탭에 마운트되는 blame·파일 히스토리', () => {
+  it('대화상자: 폴더 탭에 마운트되는 blame·파일 히스토리·브랜치 비교 선택 창', () => {
     const blame = { path: 'a', rev: null, lines: [], loading: true, error: null };
     const history = { path: 'a', entries: [], loading: true };
     expect(sessionDialogOpen(IDLE)).toBe(false);
     expect(sessionDialogOpen({ ...IDLE, blame })).toBe(true);
     expect(sessionDialogOpen({ ...IDLE, fileHistory: history })).toBe(true);
+    expect(sessionDialogOpen({ ...IDLE, comparePicker: true })).toBe(true);
+    expect(sessionDialogOpen({ ...IDLE, comparePicker: false })).toBe(false);
     expect(sessionBusy({ ...IDLE, fileHistory: history })).toBe(true);
+    expect(sessionBusy({ ...IDLE, comparePicker: true })).toBe(true);
     expect(sessionBusy({ ...IDLE, busy: true })).toBe(true);
     expect(sessionBusy(IDLE)).toBe(false);
   });

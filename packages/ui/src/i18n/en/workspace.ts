@@ -160,6 +160,12 @@ export const enWorkspace: Pick<
     withLocal: 'Compare with local content',
     twoCommits: 'Compare with selected commit',
     file: 'Compare file with branch/commit',
+    // Picker opened from the Project tree's repository row or root: picked branch (A) → current branch (B)
+    branch: {
+      menu: 'Compare with branch…',
+      title: (repo: string) => `Compare with branch — ${repo}`,
+      direction: (target: string) => `Base (A): picked branch → Target (B): ${target}`,
+    },
     // Ref picker for the comparison's base and target fields (F4)
     refPicker: {
       search: (label: string) => `Search ${label}`,

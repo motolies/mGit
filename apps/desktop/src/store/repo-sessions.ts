@@ -29,14 +29,14 @@ export type RepoSessionLedger = Readonly<Record<string, RepoSessionEntry>>;
 export type RepoSessionLedgers = Readonly<Record<SessionId, RepoSessionLedger>>;
 
 /**
- * 바쁨 판정이 읽는 세션 상태. `pendingHint` 는 폴더 탭에 보이는 힌트 대화상자(W15)를 셀 때 쓴다 — 없으면 힌트가
- * 없는 것으로 본다
+ * 바쁨 판정이 읽는 세션 상태. `pendingHint` 는 폴더 탭에 보이는 힌트 대화상자(W15)를, `comparePicker` 는 브랜치 비교
+ * 선택 창을 셀 때 쓴다 — 없으면 없는 것으로 본다
  */
 export type BusyFields = Pick<
   SessionState,
   'busy' | 'committing' | 'operations' | 'conflictDrafts' | 'blame' | 'fileHistory'
 > &
-  Partial<Pick<SessionState, 'pendingHint' | 'rewordEditor'>>;
+  Partial<Pick<SessionState, 'pendingHint' | 'rewordEditor' | 'comparePicker'>>;
 
 /**
  * 세션에서 지금 도는 것이 있는지: 쓰기(`busy`)·커밋, 끝나지 않은 장시간 명령. 결과(힌트·오류)가 나중에 이 세션에
@@ -112,12 +112,18 @@ export function folderHintPending(st: Pick<BusyFields, 'pendingHint'>): boolean 
 }
 
 /**
- * 폴더 탭에서 보이는 세션 대화상자가 열려 있는지: blame·파일 히스토리(W13)와 폴더 탭에 보이는 힌트(W15,
- * `folderHintMode` 가 `off` 가 아닌 것). 화면에 보이지 않는 대화상자 상태를 바쁨으로 세면 사용자가 닫을 수 없어
+ * 폴더 탭에서 보이는 세션 대화상자가 열려 있는지: blame·파일 히스토리(W13), 브랜치 비교 선택 창, 폴더 탭에 보이는
+ * 힌트(W15, `folderHintMode` 가 `off` 가 아닌 것). 화면에 보이지 않는 대화상자 상태를 바쁨으로 세면 사용자가 닫을 수 없어
  * 세션이 영영 바쁜 채로 남는다 — 폴더 탭에 대화상자를 더하는 슬라이스는 여기에도 더한다
  */
 export function sessionDialogOpen(st: BusyFields): boolean {
-  return !!st.rewordEditor || st.blame !== null || st.fileHistory !== null || folderHintPending(st);
+  return (
+    !!st.rewordEditor ||
+    !!st.comparePicker ||
+    st.blame !== null ||
+    st.fileHistory !== null ||
+    folderHintPending(st)
+  );
 }
 
 /** 세션이 바쁜지: 작업·초안이 있거나 폴더 탭의 세션 대화상자가 열려 있다. 바쁜 세션은 상한에서 놓지 않는다 */

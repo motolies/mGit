@@ -45,6 +45,7 @@ import { useBatchReport } from './features/folder/batch-report';
 import { useFolderBatchFlows } from './features/folder/FolderBatchBar';
 import { GroupDialog } from './features/group/GroupDialog';
 import { BlameDialog } from './features/history/BlameDialog';
+import { CompareBranchDialog } from './features/history/CompareBranchDialog';
 import { ComparisonLauncher } from './features/history/ComparisonDoc';
 import { FileHistoryDialog } from './features/history/FileHistoryDialog';
 import { columnsFlow, compareFlow } from './features/history/flows';
@@ -575,6 +576,7 @@ const AppDialogs = memo(function AppDialogs({
       {isRepoTab ? <ReflogDialog /> : null}
       {isRepoTab ? <FileBackupsDialog /> : null}
       {isRepoTab ? <RebasePlanDialog /> : null}
+      {hasSession ? <CompareBranchDialog /> : null}
       {hasSession ? <ComparisonLauncher /> : null}
       {isRepoTab ? <MergePreviewDialog /> : null}
       {isRepoTab ? <RebasePreviewDialog /> : null}
@@ -620,7 +622,7 @@ function ActiveRepositoryPalette({ children }: { children: ReactNode }) {
 /**
  * 앱 셸: 툴바 / 탭 줄(상단 탭, 하위 탭) / 작업 진행 띠(폴더 탭 = 저장소마다 한 줄, 저장소 탭 = 그 탭의 작업·격리 병합 — W21) / 본문 / 상태 바 +
  * 전역 대화상자·팔레트. 세션 대화상자는 둘로 가른다 (W13):
- * blame·파일 히스토리는 범위 세션이 있으면(폴더 탭의 숨은 세션 포함) 마운트하고, 나머지는 저장소 탭일 때만 마운트한다.
+ * blame·파일 히스토리·브랜치 비교 선택 창은 범위 세션이 있으면(폴더 탭의 숨은 세션 포함) 마운트하고, 나머지는 저장소 탭일 때만 마운트한다.
  * 힌트는 저장소 탭이면 그 탭의 세션 것(`HintDialogs`), 폴더 탭이면 장부 세션들 중 폴더 탭에서 켠 종류(`FolderHints`, W15).
  * 폴더 탭에 대화상자를 더하면 `repo-sessions.ts` 의 `sessionDialogOpen` 에도 더한다
  */

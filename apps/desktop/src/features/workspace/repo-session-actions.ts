@@ -19,6 +19,8 @@ export interface RepoSessionActions {
   history(repoPath: string, path: string): void;
   /** blame 대화상자. `rev` 가 null 이면 작업 트리의 파일 */
   blame(repoPath: string, path: string, rev: string | null): void;
+  /** 브랜치 비교 선택 창 (고른 브랜치 → 현재 브랜치) */
+  compareBranch(repoPath: string): void;
   /** 외부 diff 도구 */
   difftool(repoPath: string, target: DifftoolTarget): void;
   /**
@@ -81,6 +83,7 @@ export function useRepoSessionActions(): RepoSessionActions | null {
     return {
       history: (repoPath, path) => use(repoPath, (st) => void st.openFileHistory(path)),
       blame: (repoPath, path, rev) => use(repoPath, (st) => void st.openBlame(path, rev)),
+      compareBranch: (repoPath) => use(repoPath, (st) => st.openComparePicker()),
       difftool: (repoPath, target) => use(repoPath, (st) => void st.openDifftool(target)),
       openDiff: (repoPath, path, staged) =>
         use(repoPath, (st) => {

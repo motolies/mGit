@@ -64,6 +64,7 @@ function actions(): FolderTreeMenuActions {
     createBranch: vi.fn(),
     checkout: vi.fn(),
     worktree: vi.fn(),
+    compareBranch: vi.fn(),
     fileHistory: vi.fn(),
     blame: vi.fn(),
     copy: vi.fn(),
@@ -150,7 +151,7 @@ describe('folderTreeMenu — 행 종류별 항목 (PT-07)', () => {
     expect(act.copy).toHaveBeenCalledWith(ROOT);
   });
 
-  it('저장소 하나: 저장소 탭으로 열기와 일괄 작업 6개에 그 저장소 이름을 붙인다', () => {
+  it('저장소 하나: 저장소 탭으로 열기와 일괄 작업 6개·브랜치 비교에 그 저장소 이름을 붙인다', () => {
     const act = actions();
     const items = folderTreeMenu(input(row('api'), ['api']), act);
     expect(labels(items)).toEqual([
@@ -161,15 +162,18 @@ describe('folderTreeMenu — 행 종류별 항목 (PT-07)', () => {
       scoped(S.branches.toolbar.newBranch, 'api'),
       scoped(S.branches.menu.checkout, 'api'),
       scoped(S.folder.batch.worktree, 'api'),
+      scoped(S.comparison.branch.menu, 'api'),
       S.project.menu.copyPath,
     ]);
+    pick(items, scoped(S.comparison.branch.menu, 'api'));
+    expect(act.compareBranch).toHaveBeenCalledWith(`${ROOT}/api`);
     pick(items, S.project.openAsTab);
     expect(act.openRepoTab).toHaveBeenCalledWith(`${ROOT}/api`);
     pick(items, scoped(S.project.menu.push, 'api'));
     expect(act.push).toHaveBeenCalledWith([`${ROOT}/api`]);
   });
 
-  it('저장소 여럿: 탭으로 열기는 없고, 수를 붙이고, 선택 중 저장소만 대상이다 (다른 행은 복사에만)', () => {
+  it('저장소 여럿: 탭으로 열기·브랜치 비교는 없고, 수를 붙이고, 선택 중 저장소만 대상이다 (다른 행은 복사에만)', () => {
     const act = actions();
     const items = folderTreeMenu(input(row('web'), ['api', 'web', 'libs/core', 'README.md']), act);
     const scope = S.project.menu.repos(3);
@@ -190,7 +194,7 @@ describe('folderTreeMenu — 행 종류별 항목 (PT-07)', () => {
     );
   });
 
-  it('일괄 작업이 도는 중이면 쓰기 항목을 막는다 (복사·탭으로 열기는 된다)', () => {
+  it('일괄 작업이 도는 중이면 쓰기 항목을 막는다 (복사·탭으로 열기·브랜치 비교는 된다)', () => {
     const items = folderTreeMenu(input(row('api'), ['api'], true), actions());
     expect(items.filter((i) => i.disabled).map((i) => i.label)).toEqual([
       scoped(S.remote.fetch, 'api'),
@@ -317,16 +321,23 @@ describe('repoTreeMenu — 저장소 탭 프로젝트 트리 (W21, 루트 1개 �
     fileHistory: vi.fn(),
     blame: vi.fn(),
     copy: vi.fn(),
+    compareBranch: vi.fn(),
     openRepoTab: vi.fn(),
     submoduleItems: vi.fn(() => []),
     selectModule: vi.fn(),
     hideModule: vi.fn(),
   });
 
-  it('루트는 새로고침·경로 복사뿐이다 (다시 스캔·폴더 설정·전체 Fetch 없음)', () => {
+  it('루트는 새로고침·브랜치 비교·경로 복사뿐이다 (다시 스캔·폴더 설정·전체 Fetch 없음)', () => {
     const act = repoActions();
     const items = repoTreeMenu(repoInput(ROOT_ROW, ['']), act);
-    expect(labels(items)).toEqual([S.folder.refresh, S.project.menu.copyPath]);
+    expect(labels(items)).toEqual([
+      S.folder.refresh,
+      S.comparison.branch.menu,
+      S.project.menu.copyPath,
+    ]);
+    pick(items, S.comparison.branch.menu);
+    expect(act.compareBranch).toHaveBeenCalledTimes(1);
     pick(items, S.project.menu.copyPath);
     expect(act.copy).toHaveBeenCalledWith(REPO);
     pick(items, S.folder.refresh);
@@ -487,7 +498,7 @@ describe('파일 동작 (Finder·터미널·변경 되돌리기·ignore) — 트
     expect(f.terminal).toHaveBeenCalledWith(ROOT);
   });
 
-  it('저장소 탭 루트는 새로고침 뒤 Finder·터미널, 그다음 경로 복사', () => {
+  it('저장소 탭 루트는 새로고침, 브랜치 비교, Finder·터미널, 경로 복사 묶음 순서다', () => {
     const f = fileActs();
     const items = repoTreeMenu(
       {
@@ -507,6 +518,7 @@ describe('파일 동작 (Finder·터미널·변경 되돌리기·ignore) — 트
         fileHistory: vi.fn(),
         blame: vi.fn(),
         copy: vi.fn(),
+        compareBranch: vi.fn(),
         openRepoTab: vi.fn(),
         submoduleItems: vi.fn(() => []),
         selectModule: vi.fn(),
@@ -516,6 +528,7 @@ describe('파일 동작 (Finder·터미널·변경 되돌리기·ignore) — 트
     );
     expect(items.map((i) => (i.separator ? `─${i.label}` : i.label))).toEqual([
       S.folder.refresh,
+      `─${S.comparison.branch.menu}`,
       `─${revealLabel()}`,
       S.actions.openTerminal,
       `─${m.copyPath}`,

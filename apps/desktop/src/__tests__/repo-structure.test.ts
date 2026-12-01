@@ -516,6 +516,7 @@ describe('행 메뉴 (`repoTreeMenu`, W25): 옛 사이드바의 항목이 디렉
       fileHistory: vi.fn(),
       blame: vi.fn(),
       copy: vi.fn(),
+      compareBranch: vi.fn(),
       openRepoTab: vi.fn(),
       submoduleItems: (s: SubmoduleInfo) =>
         submoduleItems(s, sub, fakeDialogs({}).dialogs, () => open(`${ROOT}/${s.path}`)),
@@ -599,12 +600,16 @@ describe('행 메뉴 (`repoTreeMenu`, W25): 옛 사이드바의 항목이 디렉
       '─',
       S.folder.refresh,
       '─',
+      S.comparison.branch.menu,
+      '─',
       S.project.menu.copyPath,
     ]);
     await select(sub, '↑ 상위 저장소 platform-monorepo');
     expect(act.openRepoTab).toHaveBeenCalledWith('/mock/platform-monorepo');
     expect(shape(repoTreeMenu(input(ROOT_ROW), act))).toEqual([
       S.folder.refresh,
+      '─',
+      S.comparison.branch.menu,
       '─',
       S.project.menu.copyPath,
     ]);

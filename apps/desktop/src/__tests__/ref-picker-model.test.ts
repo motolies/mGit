@@ -2,10 +2,13 @@
 import type { HeadState, RefLabel } from '@mgit/ipc';
 import { describe, expect, it } from 'vitest';
 import {
+  compareBranchSections,
+  compareTarget,
   describeRef,
   filterRefSections,
   looksLikeRevision,
   refSections,
+  shortRefName,
   splitRefName,
 } from '../features/history/ref-picker-model';
 
@@ -190,5 +193,49 @@ describe('이름 나누기와 식 판정', () => {
       expect(looksLikeRevision(text)).toBe(true);
     for (const text of ['main', 'feat/x', 'abc12', 'release-1.0'])
       expect(looksLikeRevision(text)).toBe(false);
+  });
+});
+
+describe('브랜치 비교 선택 창', () => {
+  const attached: HeadState = { state: 'attached', branch: 'main', oid: 'b'.repeat(40) };
+  const labels = [
+    label('refs/heads/main', true),
+    label('refs/heads/develop'),
+    label('refs/remotes/origin/main'),
+    label('refs/tags/v1'),
+    label('refs/stash'),
+  ];
+
+  it('목록에는 현재 브랜치와 HEAD 가 없고, 같은 이름의 원격 브랜치와 태그는 남는다', () => {
+    const sections = compareBranchSections({ head: attached, labels });
+    expect(sections.map((s) => [s.id, s.options.map((o) => o.value)])).toEqual([
+      ['local', ['refs/heads/develop']],
+      ['remote', ['refs/remotes/origin/main']],
+      ['tags', ['refs/tags/v1']],
+    ]);
+  });
+
+  it('대상은 현재 브랜치의 전체 이름이고, 분리 HEAD 면 HEAD 다 (로컬 브랜치는 모두 고를 수 있다)', () => {
+    expect(compareTarget({ head: attached, labels })).toBe('refs/heads/main');
+    const detached = {
+      head: { state: 'detached', oid: 'c'.repeat(40) } as HeadState,
+      labels: [label('refs/heads/main'), label('refs/heads/develop')],
+    };
+    expect(compareTarget(detached)).toBe('HEAD');
+    expect(compareBranchSections(detached)[0]?.options.map((o) => o.value)).toEqual([
+      'refs/heads/develop',
+      'refs/heads/main',
+    ]);
+  });
+
+  it('좁은 자리의 이름: ref 접두를 떼고 전체 해시는 8자, 그 밖은 그대로', () => {
+    expect(shortRefName('refs/heads/feat/x')).toBe('feat/x');
+    expect(shortRefName('refs/remotes/origin/main')).toBe('origin/main');
+    expect(shortRefName('refs/tags/v1')).toBe('v1');
+    expect(shortRefName('0123456789abcdef0123456789abcdef01234567')).toBe('01234567');
+    expect(shortRefName('a'.repeat(64))).toBe('aaaaaaaa');
+    for (const raw of ['HEAD', 'main', 'HEAD~3', 'abcdef1', 'refs/heads/', '@LOCAL']) {
+      expect(shortRefName(raw)).toBe(raw);
+    }
   });
 });

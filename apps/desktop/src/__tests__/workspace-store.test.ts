@@ -363,6 +363,24 @@ describe('커밋 파일 diff 문서 (ED-02·03)', () => {
     expect(store.getState().activeDocId).toBe(OVERVIEW_DOC.id);
   });
 
+  it('비교 탭 제목은 `기준 → 대상` 의 짧은 이름이다 (전체 해시는 8자, 로컬 내용은 글자로)', () => {
+    const doc = (a: string, b: string): DocRequest => ({
+      kind: 'comparison',
+      id: 'comparison:x',
+      repoPath: '/f/api',
+      repoName: 'api',
+      session: 1,
+      a,
+      b,
+      threeDot: false,
+    });
+    expect(docTitle(doc('refs/heads/feat/x', 'refs/heads/main'))).toBe('feat/x → main');
+    expect(docTitle(doc('refs/remotes/origin/main', 'HEAD'))).toBe('origin/main → HEAD');
+    expect(docTitle(doc('a1b2c3d4'.repeat(5), '@LOCAL'))).toBe(
+      `a1b2c3d4 → ${S.comparison.localContent}`,
+    );
+  });
+
   it('탭 제목은 `파일이름 @해시8`, 보조 글자는 저장소 이름, 툴팁은 `저장소: 경로 @해시8`', () => {
     const d = diffDoc('api', 'src/routes/orders.ts');
     expect(docTitle(d)).toBe('orders.ts @a1b2c3d4');

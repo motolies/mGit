@@ -80,6 +80,7 @@ function pickRepo(st: SessionState) {
     reloadFiles: st.reloadFiles,
     openFileHistory: st.openFileHistory,
     openBlame: st.openBlame,
+    openComparePicker: st.openComparePicker,
     jumpToCommit: st.jumpToCommit,
   };
 }
@@ -294,7 +295,7 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
   };
 
   /**
-   * 행의 우클릭 메뉴 (PT-07): 루트는 (상위 저장소 열기)·새로고침·Finder·터미널·경로 복사, 폴더·파일은 폴더 탭과 같은 항목.
+   * 행의 우클릭 메뉴 (PT-07): 루트는 (상위 저장소 열기)·새로고침·브랜치 비교·Finder·터미널·경로 복사, 폴더·파일은 폴더 탭과 같은 항목.
    * 서브모듈·하위 저장소·모듈 디렉터리는 그 항목이 앞에 붙는다 (W25)
    */
   const menu = (row: RootRow | EntryRow) =>
@@ -313,6 +314,7 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
       },
       {
         refresh,
+        compareBranch: s.openComparePicker,
         openFile: openDocument,
         compare: (repo, path) => {
           if (tabId !== null) openFileComparison(tabId, repo, path);

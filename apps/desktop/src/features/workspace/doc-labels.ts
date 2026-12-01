@@ -3,10 +3,11 @@
 import { S, shortHash } from '@mgit/ui';
 import { baseName, parentDir } from '../../store/fs-path';
 import type { DocTarget } from '../../store/workspace-store';
+import { shortRefName } from '../history/ref-picker-model';
 
 /**
  * 탭 제목. 태그 문서는 "태그", 커밋 diff 는 `파일이름 @해시8`, 파일 보기·작업 트리 diff·범위 파일 diff 는 파일 이름, 충돌은 파일 이름(저장하지
- * 않은 편집이 있으면 ` *`). 저장소 탭에서 충돌을 읽는 동안(경로가 빈 문서, W20)은 "충돌 여는 중…" 이다 (W21)
+ * 않은 편집이 있으면 ` *`), 비교는 `기준 → 대상`(ref 는 짧은 이름, 전체 해시는 8자). 저장소 탭에서 충돌을 읽는 동안(경로가 빈 문서, W20)은 "충돌 여는 중…" 이다 (W21)
  */
 export function docTitle(doc: DocTarget): string {
   switch (doc.kind) {
@@ -29,7 +30,7 @@ export function docTitle(doc: DocTarget): string {
         ? S.workspace.conflictOpening
         : S.workspace.conflictTitle(baseName(doc.path), doc.draft);
     case 'comparison':
-      return `${doc.a} → ${doc.b === '@LOCAL' ? S.comparison.localContent : doc.b}`;
+      return `${shortRefName(doc.a)} → ${doc.b === '@LOCAL' ? S.comparison.localContent : shortRefName(doc.b)}`;
     case 'tags':
       return S.tag.doc.title;
   }

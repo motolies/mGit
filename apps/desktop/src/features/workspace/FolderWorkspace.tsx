@@ -404,6 +404,7 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
         createBranch: (paths) => void flows.createBranch(paths),
         checkout: (paths) => void flows.checkout(paths),
         worktree: (paths) => void flows.worktree(paths),
+        compareBranch: (repoPath) => repoActions?.compareBranch(repoPath),
         compare: (repoPath, path) => {
           void useAppStore
             .getState()

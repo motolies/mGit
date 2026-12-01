@@ -403,6 +403,8 @@ describe('트리 위 띠 — 범위 표시와 상위 저장소 링크', () => {
       '─',
       S.folder.refresh,
       '─',
+      S.comparison.branch.menu,
+      '─',
       revealLabel(),
       S.actions.openTerminal,
       '─',

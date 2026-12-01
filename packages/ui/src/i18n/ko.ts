@@ -56,6 +56,12 @@ export const ko = {
     withLocal: '현재 로컬 내용과 비교',
     twoCommits: '선택한 커밋과 비교',
     file: '다른 브랜치/커밋과 이 파일 비교',
+    // Project 트리의 저장소 행·루트에서 여는 선택 창: 고른 브랜치(A) → 현재 브랜치(B)
+    branch: {
+      menu: '브랜치 비교…',
+      title: (repo: string) => `브랜치 비교 — ${repo}`,
+      direction: (target: string) => `기준 (A): 고른 브랜치 → 대상 (B): ${target}`,
+    },
     // 비교 화면 기준·대상 칸의 ref 선택 칸 (F4)
     refPicker: {
       search: (label: string) => `${label} 검색`,

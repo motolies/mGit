@@ -543,6 +543,8 @@ export interface SessionState {
   blame: BlameView | null;
   fileHistory: FileHistoryView | null;
   compare: CompareView | null;
+  /** 브랜치 비교 선택 창이 열려 있는지 (폴더 탭은 활성 저장소의 세션) */
+  comparePicker: boolean;
   range: RangeSelection | null;
   /// A4 서명·비밀 스캔·설정·최적화
   signingInfo: SigningInfo | null;
@@ -727,6 +729,9 @@ export interface SessionState {
   openCompare(a: string, b: string, threeDot: boolean): Promise<void>;
   compareSelectFile(path: string | null, full?: boolean): Promise<void>;
   closeCompare(): void;
+  /** 브랜치 비교 선택 창을 연다. 고르면 `openCompare` 로 이어진다 */
+  openComparePicker(): void;
+  closeComparePicker(): void;
   selectRange(row: GraphRow): Promise<void>;
   clearRange(): void;
   openRangeFile(path: string): Promise<void>;
@@ -1997,6 +2002,7 @@ export function createSessionStore(
       blame: null,
       fileHistory: null,
       compare: null,
+      comparePicker: false,
       range: null,
       signingInfo: null,
       commitSign: null,
@@ -2953,6 +2959,14 @@ export function createSessionStore(
       closeCompare() {
         ++compareSeq;
         set({ compare: null });
+      },
+
+      openComparePicker() {
+        set({ comparePicker: true });
+      },
+
+      closeComparePicker() {
+        set({ comparePicker: false });
       },
 
       async selectRange(row) {

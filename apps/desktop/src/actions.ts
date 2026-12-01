@@ -34,7 +34,11 @@ export interface Action {
   shortcut?: string;
   defaultShortcut?: string;
   scope?: CommandScope;
-  input?: 'allow' | 'deny';
+  /**
+   * 입력칸에서 눌렀을 때. 없으면 수정키가 붙은 키만 받는다. `allow` 는 늘 받고 `deny` 는 받지 않는다. `writing` 은 글을 쓰는
+   * 자리(편집기 본문·commit 입력)에서만 받고, 찾거나 이름을 적는 칸에서는 받지 않는다
+   */
+  input?: 'allow' | 'deny' | 'writing';
   customized?: boolean;
   disabledReason?: string;
   /** 기본 키의 출처. 기본 키가 없으면 없다 */
@@ -703,6 +707,8 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'sync.push',
       title: S.actions.push,
       group: 'sync',
+      // 검색·필터·이름을 적다가 원격에 보내지 않게 한다
+      input: 'writing',
       enabled: folder ? folder.enabled : hasRepo && hasRemotes && onBranch && !busy && !inOp,
       run: () => (folder ? folder.push() : void session?.push()),
     },

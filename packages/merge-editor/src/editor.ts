@@ -1,4 +1,4 @@
-import { defaultKeymap, history, historyKeymap, invertedEffects } from '@codemirror/commands';
+import { history, historyKeymap, invertedEffects } from '@codemirror/commands';
 import { LanguageDescription, syntaxHighlighting } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import {
@@ -20,6 +20,7 @@ import {
 } from '@codemirror/view';
 import { classHighlighter } from '@lezer/highlight';
 import type { ConflictDoc } from '@mgit/ipc';
+import { editorKeymap } from './keymap';
 import {
   type BlockRange,
   buildResultDoc,
@@ -486,7 +487,7 @@ export function createMergeExtensions(
     keymap.of([
       { key: 'Mod-s', run: (v) => opts.onSave?.(v) ?? false },
       ...historyKeymap,
-      ...defaultKeymap,
+      ...editorKeymap,
     ]),
   ];
   return { extensions, text: built.text };

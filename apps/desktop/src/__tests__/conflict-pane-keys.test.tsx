@@ -1,4 +1,5 @@
-// 충돌 편집기의 F7 / ⇧F7: 실제 명령 레지스트리·전역 키 처리로 포커스 자리(결과 칸·옆 칸·도구 모음)마다 블록 이동을 본다
+// 충돌 편집기의 F7 / ⇧F7: 실제 명령 레지스트리·전역 키 처리로 포커스 자리(결과 칸·옆 칸·도구 모음)마다 블록 이동을 본다.
+// ⌘⇧K 는 결과 칸에서도 Push 다
 import { EditorView } from '@codemirror/view';
 import type { ConflictPayload } from '@mgit/ipc';
 import { blocksOf } from '@mgit/merge-editor';
@@ -6,6 +7,7 @@ import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Action, focusTargetIn } from '../actions';
+import { defaultShortcut } from '../command-keymap';
 import { resolveCommand } from '../command-registry';
 import { ConflictPane } from '../features/conflict/ConflictPane';
 import { handleGlobalKey } from '../global-keys';
@@ -83,10 +85,21 @@ const ACTIONS = (
   }),
 );
 
+/** Push 동작 (기본 키) */
+const PUSH: Action = {
+  id: 'sync.push',
+  title: 'push',
+  group: 'sync',
+  shortcut: defaultShortcut('sync.push'),
+  input: 'writing',
+  enabled: true,
+  run: vi.fn(),
+};
+
 /** 앱처럼 문서에서 전역 키를 받는다 */
 const onKey = (event: KeyboardEvent) =>
   handleGlobalKey(event, {
-    actions: ACTIONS,
+    actions: [...ACTIONS, PUSH],
     openPalette: () => {},
     searchOpen: false,
     closeSearch: () => {},
@@ -141,6 +154,28 @@ function press(shiftKey = false): boolean {
   });
   return event.defaultPrevented;
 }
+
+describe('충돌 편집기의 Push(⌘⇧K)', () => {
+  it('결과 칸의 줄을 지우지 않고 앱 단축키로 한 번 간다', () => {
+    const { result } = open();
+    act(() => result.focus());
+    const before = result.state.doc.toString();
+    /** 전역 처리기 바로 앞에서 본 키: 편집기가 처리했는지 */
+    const handled = vi.fn();
+    result.dom.addEventListener('keydown', (event) => handled(event.defaultPrevented));
+    // jsdom 은 macOS 가 아니므로 CodeMirror 의 Mod 와 앱의 mod 가 모두 Ctrl 이다
+    fireEvent.keyDown(result.contentDOM, {
+      key: 'K',
+      code: 'KeyK',
+      keyCode: 75,
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    expect(handled.mock.calls).toEqual([[false]]);
+    expect(PUSH.run).toHaveBeenCalledTimes(1);
+    expect(result.state.doc.toString()).toBe(before);
+  });
+});
 
 describe('충돌 편집기의 F7', () => {
   it('결과 칸(입력 칸) 안에서 다음·이전 블록으로 옮긴다', () => {

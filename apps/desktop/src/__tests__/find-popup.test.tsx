@@ -13,6 +13,7 @@ import {
   setSatellite,
   timerWindow,
 } from '../app-windows';
+import { defaultShortcut } from '../command-keymap';
 import { commandTarget } from '../command-registry';
 import { FindWindow } from '../features/find/FindWindow';
 import { useFindWindow } from '../features/find/find-store';
@@ -489,6 +490,25 @@ describe('찾기 창(OS 창)의 전역 키', () => {
     expect(event.defaultPrevented).toBe(true);
     press(ctx, other.document.body, { key: 'Escape' });
     expect(ctx.closeActiveDoc).not.toHaveBeenCalled();
+  });
+
+  it('⌘⇧K 는 Push 를 실행하지 않고 메인도 앞으로 가져오지 않는다', () => {
+    const raise = vi.fn();
+    const other = otherWindow();
+    other.document.body.dataset.findWindow = '';
+    other.document.body.innerHTML = '<input><button></button><div class="cm-content"></div>';
+    setSatellite({ window: other, raiseMain: raise });
+    const push = {
+      ...action('sync.push', defaultShortcut('sync.push') ?? ''),
+      input: 'writing' as const,
+    };
+    const ctx = { ...context([]), actions: [push] } as GlobalKeyContext;
+    for (const selector of ['input', 'button', '.cm-content']) {
+      const target = other.document.querySelector(selector) as HTMLElement;
+      press(ctx, target, { key: 'K', ctrlKey: true, shiftKey: true });
+    }
+    expect(push.run).not.toHaveBeenCalled();
+    expect(raise).not.toHaveBeenCalled();
   });
 
   it('어느 쪽 문서든 모달이 떠 있으면 건드리지 않는다', () => {

@@ -1,6 +1,6 @@
 // 찾기 창 미리보기의 편집 화면. 공유 문서(`EditorFile`)의 원문을 함께 고치지만 상태는 따로 둔다 — 결과를 훑어도 같은 파일을 연
 // 탭의 커서·스크롤이 움직이지 않고, 일치 강조가 탭에 새지 않는다. 실행 취소 기록은 공유 문서의 것 하나만 쓴다.
-import { defaultKeymap, indentWithTab, redo, undo } from '@codemirror/commands';
+import { indentWithTab, redo, undo } from '@codemirror/commands';
 import { indentOnInput, syntaxHighlighting } from '@codemirror/language';
 import { searchKeymap } from '@codemirror/search';
 import {
@@ -25,6 +25,7 @@ import {
 } from '@codemirror/view';
 import { codeHighlighter, loadLanguage } from '@mgit/diff-view';
 import type { WorkspaceSearchHit } from '@mgit/ipc';
+import { editorKeymap } from '@mgit/merge-editor';
 import { S } from '@mgit/ui';
 import { getEditorPreferences } from '../../store/editor-preferences';
 import { type EditorFile, fileEditors } from '../../store/file-editor-store';
@@ -225,7 +226,7 @@ export class PreviewEditor {
             return true;
           },
         },
-        ...defaultKeymap,
+        ...editorKeymap,
         indentWithTab,
       ]),
       EditorView.domEventHandlers({

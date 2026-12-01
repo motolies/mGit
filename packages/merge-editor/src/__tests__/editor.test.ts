@@ -1,8 +1,10 @@
-import { redo, undo } from '@codemirror/commands';
-import type { EditorState, TransactionSpec } from '@codemirror/state';
+import { defaultKeymap, redo, undo } from '@codemirror/commands';
+import { EditorState, type TransactionSpec } from '@codemirror/state';
+import { EditorView, keymap } from '@codemirror/view';
 import type { ConflictDoc } from '@mgit/ipc';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { blocksOf, createMergeState, pickSpec, remainingCount } from '../editor';
+import { editorKeymap } from '../keymap';
 
 const DOC: ConflictDoc = {
   eol: 'lf',
@@ -115,5 +117,50 @@ describe('merge editor state', () => {
     const state = createMergeState(CFG, 'hand\nedited');
     expect(state.doc.toString()).toBe('hand\nedited');
     expect(blocksOf(state)).toEqual([]);
+  });
+});
+
+describe('편집기 기본 키 묶음', () => {
+  /** 줄 지우기는 글자 자리를 재는데 jsdom 에는 그것이 없다. 채우지 않으면 예외로 끝나 지우지 못한 것이 통과로 보인다 */
+  beforeAll(() => {
+    Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect = () => new DOMRect();
+  });
+
+  /** 편집기에서 누른 키. 편집기가 처리했으면 기본 동작이 막혀 있다 */
+  const press = (view: EditorView, init: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+    view.contentDOM.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  /** ⌘⇧K. jsdom 은 macOS 가 아니므로 CodeMirror 의 Mod 는 Ctrl 이다 */
+  const pushKey = { key: 'K', code: 'KeyK', keyCode: 75, ctrlKey: true, shiftKey: true };
+
+  it('CodeMirror 기본 키에서 줄 지우기만 뺀다', () => {
+    const removed = defaultKeymap.filter((binding) => !editorKeymap.includes(binding));
+    expect(removed.map((binding) => binding.key)).toEqual(['Shift-Mod-k']);
+    expect(editorKeymap).toHaveLength(defaultKeymap.length - 1);
+  });
+
+  it('병합 결과 편집기의 ⌘⇧K 는 글을 바꾸지 않고 처리되지 않은 채 올라간다', () => {
+    const view = new EditorView({ parent: document.body, state: createMergeState(CFG) });
+    const before = view.state.doc.toString();
+    expect(press(view, pushKey)).toBe(false);
+    expect(view.state.doc.toString()).toBe(before);
+    // 나머지 기본 키는 그대로다
+    expect(press(view, { key: 'a', code: 'KeyA', keyCode: 65, ctrlKey: true })).toBe(true);
+    expect(view.state.selection.main.to).toBe(before.length);
+    view.destroy();
+  });
+
+  it('거르지 않은 기본 키 묶음은 같은 키로 줄을 지운다 (위 확인이 헛돌지 않는다)', () => {
+    const state = EditorState.create({
+      doc: 'one\ntwo',
+      extensions: keymap.of([...defaultKeymap]),
+    });
+    const view = new EditorView({ parent: document.body, state });
+    expect(press(view, pushKey)).toBe(true);
+    expect(view.state.doc.toString()).toBe('two');
+    view.destroy();
   });
 });

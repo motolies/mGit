@@ -12,9 +12,12 @@ import {
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Action } from '../actions';
+import { defaultShortcut } from '../command-keymap';
 import { FindPreview, type FindPreviewActions } from '../features/find/FindPreview';
 import { matchRanges, textChange } from '../features/find/preview-editor';
 import { FileEditor } from '../features/workspace/FileEditor';
+import { handleGlobalKey } from '../global-keys';
 import { type EditorFile, fileEditors } from '../store/file-editor-store';
 import { type Notice, notifyHub } from '../store/notify';
 import { disposeWorkspace, registerWorkspace } from '../store/session-registry';
@@ -497,5 +500,55 @@ describe('초안을 잃지 않는다', () => {
     fileEditors.update(doc, doc.state.update({ changes: { from: 0, insert: 'H' } }).state);
     await fileEditors.save(doc);
     expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('미리보기의 ⌘⇧K', () => {
+  it('줄을 지우지 않고 Push 도 하지 않는다', async () => {
+    const { container } = mount(A1);
+    await wait(0);
+    // 찾기 창 안이다
+    container.dataset.findWindow = '';
+    const push: Action = {
+      id: 'sync.push',
+      title: 'push',
+      group: 'sync',
+      shortcut: defaultShortcut('sync.push'),
+      input: 'writing',
+      enabled: true,
+      run: vi.fn(),
+    };
+    /** 전역 처리기 바로 앞에서 본 키: 편집 화면이 처리했는지 */
+    const handled = vi.fn();
+    const onKey = (event: KeyboardEvent) => {
+      handled(event.defaultPrevented);
+      handleGlobalKey(event, {
+        actions: [push],
+        openPalette: vi.fn(),
+        searchOpen: false,
+        closeSearch: vi.fn(),
+        activeDoc: null,
+        closeActiveDoc: vi.fn(),
+      });
+    };
+    window.addEventListener('keydown', onKey);
+    try {
+      const before = preview().state.doc.toString();
+      // jsdom 은 macOS 가 아니므로 CodeMirror 의 Mod 와 앱의 mod 가 모두 Ctrl 이다
+      fireEvent.keyDown(preview().contentDOM, {
+        key: 'K',
+        code: 'KeyK',
+        keyCode: 75,
+        ctrlKey: true,
+        shiftKey: true,
+      });
+      expect(handled.mock.calls).toEqual([[false]]);
+      expect(push.run).not.toHaveBeenCalled();
+      expect(preview().state.doc.toString()).toBe(before);
+      await wait(1000);
+      expect(save).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', onKey);
+    }
   });
 });

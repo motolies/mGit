@@ -137,6 +137,27 @@ describe('Project 파일 관리', () => {
   });
 });
 
+describe('이름을 적는 중의 앱 단축키', () => {
+  it('Push 키도 앱으로 가지 않고 적던 이름은 그대로다', async () => {
+    mount();
+    const t = projectEditStrings();
+    fireEvent.click(screen.getByRole('button', { name: t.newFile }));
+    await tick();
+    const input = screen.getByRole('textbox', { name: t.name });
+    fireEvent.change(input, { target: { value: 'new.txt' } });
+    /** 앱 전역 처리기 자리(window)까지 온 키 */
+    const reached = vi.fn();
+    window.addEventListener('keydown', reached);
+    try {
+      fireEvent.keyDown(input, { key: 'K', ctrlKey: true, shiftKey: true });
+      expect(reached).not.toHaveBeenCalled();
+      expect(screen.getByRole('textbox', { name: t.name })).toHaveProperty('value', 'new.txt');
+    } finally {
+      window.removeEventListener('keydown', reached);
+    }
+  });
+});
+
 describe('인라인 이름의 텍스트 메뉴', () => {
   it('우클릭 메뉴로 이동해도 입력을 유지하고 실제 바깥 클릭만 취소한다', async () => {
     mount();

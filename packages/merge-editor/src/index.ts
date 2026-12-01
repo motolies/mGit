@@ -13,6 +13,7 @@ export {
   pickSpec,
   remainingCount,
 } from './editor';
+export { editorKeymap } from './keymap';
 export {
   MergeEditor,
   type MergeEditorHandle,

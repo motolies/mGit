@@ -57,6 +57,14 @@ const FIND_WINDOW = '[data-find-window]';
 /** 다른 창에 모달이 떠 있어 메인을 쓸 수 없음을 나타내는 막 */
 const OTHER_MODAL = '[data-find-modal]';
 
+/** 글을 쓰는 자리: 편집기 본문과 commit 입력 영역. 편집기의 찾기 줄은 본문 밖이라 들지 않는다 */
+const WRITING = '.cm-content, [data-command-scope="commit-input"]';
+
+/** 입력칸이 `writing` 명령을 받는 자리인지. 체크박스는 글자를 적지 않으므로 어디에 있든 받는다 */
+function acceptsWriting(field: Element): boolean {
+  return field.matches('input[type="checkbox"]') || field.closest(WRITING) !== null;
+}
+
 /** 키 입력을 먼저 받아야 할 대화상자·메뉴가 떠 있는지 */
 export function isModalOpen(root: ParentNode = document): boolean {
   return (
@@ -158,6 +166,7 @@ export function handleGlobalKey(e: KeyboardEvent, ctx: GlobalKeyContext): void {
   if (typing && action.input !== 'allow' && !handler?.whileTyping) {
     if (
       action.input === 'deny' ||
+      (action.input === 'writing' && !acceptsWriting(typing)) ||
       (!e.metaKey && !e.ctrlKey && !e.altKey && e.key !== 'Escape') ||
       ['c', 'v', 'x', 'a', 'z', 'y'].includes(e.key.toLowerCase())
     )

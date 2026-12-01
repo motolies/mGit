@@ -15,8 +15,9 @@ import { loadLanguage } from '@mgit/diff-view';
 import { createNullClient, type FsEditableFile } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Action } from '../actions';
+import { defaultShortcut } from '../command-keymap';
 import { annotationExtension } from '../features/workspace/editor/annotations';
 import { FileEditor } from '../features/workspace/FileEditor';
 import { handleGlobalKey } from '../global-keys';
@@ -80,7 +81,7 @@ function type(view: EditorView, text: string): boolean {
 }
 
 /** 같은 키를 쓰는 전역 동작 하나로 실제 전역 키 처리기를 창에 붙인다. */
-function listenGlobal(shortcut: string) {
+function listenGlobal(shortcut: string, input?: Action['input']) {
   const run = vi.fn();
   const action: Action = {
     id: 'test.global',
@@ -88,6 +89,7 @@ function listenGlobal(shortcut: string) {
     group: 'view',
     shortcut,
     scope: 'global',
+    input,
     enabled: true,
     run,
   };
@@ -294,6 +296,76 @@ describe('파일에서 찾기(⌘⇧F)', () => {
       fireEvent.keyDown(content, { ...init, ...mod });
       expect(global.run, shortcut).not.toHaveBeenCalled();
       global.dispose();
+    }
+  });
+});
+
+describe('Push(⌘⇧K)', () => {
+  /** 줄 지우기는 글자 자리를 재는데 jsdom 에는 그것이 없다. 채우지 않으면 예외로 끝나 지우지 못한 것이 통과로 보인다 */
+  beforeAll(() => {
+    Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+    Range.prototype.getBoundingClientRect = () => new DOMRect();
+  });
+
+  /** 실제 웹뷰처럼 ⇧ 와 함께 누른 글자는 대문자로 온다 */
+  const pushKey = { key: 'K', code: 'KeyK', keyCode: 75, shiftKey: true, ...mod };
+  /** 편집기에서 누른 키. 처리된 키면 기본 동작이 막혀 있다 */
+  const press = (target: HTMLElement) => {
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...pushKey });
+    act(() => {
+      target.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  };
+
+  it('편집기 안에서도 줄을 지우지 않고 앱 단축키로 한 번 간다', async () => {
+    const { view, doc, content } = await openEditor('a.txt', 'one\ntwo\n');
+    const push = listenGlobal(defaultShortcut('sync.push') ?? '', 'writing');
+    /** 전역 처리기 바로 앞에서 본 키: 편집기가 처리했는지 */
+    const handled = vi.fn();
+    const before = (event: KeyboardEvent) => handled(event.defaultPrevented);
+    document.addEventListener('keydown', before);
+    try {
+      content.focus();
+      expect(press(content)).toBe(true);
+      expect(handled.mock.calls).toEqual([[false]]);
+      expect(push.run).toHaveBeenCalledTimes(1);
+      expect(view.state.doc.toString()).toBe('one\ntwo\n');
+      expect(doc.state.doc.toString()).toBe('one\ntwo\n');
+      expect(doc.dirty).toBe(false);
+    } finally {
+      document.removeEventListener('keydown', before);
+      push.dispose();
+    }
+  });
+
+  it('편집기의 찾기 줄에서는 Push 가 아니다', async () => {
+    const { view } = await openEditor('a.txt', 'one\ntwo\n');
+    const push = listenGlobal(defaultShortcut('sync.push') ?? '', 'writing');
+    try {
+      act(() => {
+        openSearchPanel(view);
+      });
+      const input = view.dom.querySelector('.cm-search input[name="search"]') as HTMLElement;
+      input.focus();
+      expect(press(input)).toBe(false);
+      expect(push.run).not.toHaveBeenCalled();
+      expect(view.state.doc.toString()).toBe('one\ntwo\n');
+    } finally {
+      push.dispose();
+    }
+  });
+
+  it('Push 를 다른 키로 재지정해도 ⌘⇧K 는 줄을 지우지 않는다', async () => {
+    const { view, content } = await openEditor('a.txt', 'one\ntwo\n');
+    const push = listenGlobal('mod+alt+u', 'writing');
+    try {
+      content.focus();
+      expect(press(content)).toBe(false);
+      expect(push.run).not.toHaveBeenCalled();
+      expect(view.state.doc.toString()).toBe('one\ntwo\n');
+    } finally {
+      push.dispose();
     }
   });
 });

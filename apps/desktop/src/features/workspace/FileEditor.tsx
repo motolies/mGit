@@ -1,4 +1,4 @@
-import { defaultKeymap, historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
+import { historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
 import { indentOnInput, syntaxHighlighting } from '@codemirror/language';
 import { highlightSelectionMatches, openSearchPanel, searchKeymap } from '@codemirror/search';
 import { EditorState, type Extension } from '@codemirror/state';
@@ -11,6 +11,7 @@ import {
 } from '@codemirror/view';
 import { codeHighlighter, loadLanguage } from '@mgit/diff-view';
 import type { FsEncoding, HeadState, SessionId } from '@mgit/ipc';
+import { editorKeymap } from '@mgit/merge-editor';
 import {
   Button,
   ConfirmDialog,
@@ -119,7 +120,7 @@ function extensions(doc: EditorFile, autoCloseBrackets: boolean): Extension {
           return true;
         },
       },
-      ...defaultKeymap,
+      ...editorKeymap,
       ...historyKeymap,
       ...searchKeymap,
       indentWithTab,

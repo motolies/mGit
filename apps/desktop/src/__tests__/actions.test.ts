@@ -130,6 +130,8 @@ describe('actions', () => {
     const c = ctx({ active: 2, session: {} });
     const byId = Object.fromEntries(buildActions(c).map((a) => [a.id, a]));
     expect(byId['sync.push']?.enabled).toBe(true);
+    // 검색·필터·이름을 적는 칸에서는 받지 않는다 (편집기 본문·commit 입력에서는 받는다)
+    expect(byId['sync.push']?.input).toBe('writing');
     expect(byId['branch.stash']?.enabled).toBe(true);
     byId['sync.fetch']?.run();
     expect(c.session?.fetch).toHaveBeenCalledWith(null, true);

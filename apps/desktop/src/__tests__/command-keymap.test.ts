@@ -185,6 +185,72 @@ describe('공통 명령 라우팅', () => {
       expect(terminalPassKey(e, actions)).toBe(false);
     }
   });
+  it('터미널 안의 ⌘⇧K 는 Push 가 아니다. 셸 키도 그대로 셸에 남는다', () => {
+    document.body.innerHTML =
+      '<div data-terminal><textarea class="xterm-helper-textarea"></textarea></div>';
+    const target = document.querySelector('textarea') as HTMLElement;
+    const push = action('sync.push', defaultShortcut('sync.push') ?? '', { input: 'writing' });
+    const prepare = action('commit.prepare', 'ctrl+k');
+    const actions = [push, prepare];
+    for (const [key, shiftKey] of [
+      ['K', true],
+      ['k', false],
+      ['u', false],
+    ] as const) {
+      const e = event(key, { ctrlKey: true, shiftKey }, target);
+      expect(terminalPassKey(e, actions), key).toBe(false);
+      dispatch(e, actions);
+      expect(e.defaultPrevented, key).toBe(false);
+    }
+    expect(push.run).not.toHaveBeenCalled();
+    expect(prepare.run).not.toHaveBeenCalled();
+  });
+
+  it.each(['mod+shift+k', 'ctrl+alt+u'])(
+    'Push(%s)는 글을 쓰는 자리에서만 받고 찾거나 이름을 적는 칸에서는 받지 않는다',
+    (shortcut) => {
+      const init = shortcut.includes('shift')
+        ? { key: 'K', ctrlKey: true, shiftKey: true }
+        : { key: 'u', ctrlKey: true, altKey: true };
+      /** 화면 하나에서 `data-at` 요소를 누른 결과: Push 가 실행됐는지와 키가 처리됐는지 */
+      const press = (html: string) => {
+        document.body.innerHTML = html;
+        const push = action('sync.push', shortcut, { input: 'writing' });
+        const target = document.querySelector('[data-at]') as HTMLElement;
+        const e = event(init.key, init, target);
+        dispatch(e, [push]);
+        const ran = vi.mocked(push.run).mock.calls.length;
+        expect(e.defaultPrevented, html).toBe(ran === 1);
+        return ran;
+      };
+      for (const html of [
+        // 편집기 본문
+        '<div class="cm-editor"><div class="cm-content" contenteditable="true"><div data-at></div></div></div>',
+        // commit 입력 (폴더 탭 메시지, 저장소 탭 요약·본문, amend)
+        '<div data-command-scope="commit-input"><textarea data-at></textarea></div>',
+        '<div data-command-scope="commit-input"><input data-at></div>',
+        '<div data-command-scope="commit-input"><input type="checkbox" data-at></div>',
+        // 글자를 적지 않는 곳
+        '<input type="checkbox" data-at>',
+        '<button data-at></button>',
+        '<div role="tree" tabindex="0" data-at></div>',
+      ]) {
+        expect(press(html), html).toBe(1);
+      }
+      for (const html of [
+        '<input data-at>',
+        '<input type="text" data-at>',
+        '<input type="search" data-at>',
+        '<input type="number" data-at>',
+        '<input type="date" data-at>',
+        '<textarea data-at></textarea>',
+        // 편집기의 찾기 줄
+        '<div class="cm-editor"><div class="cm-panels"><input class="cm-textfield" data-at></div><div class="cm-content"></div></div>',
+      ]) {
+        expect(press(html), html).toBe(0);
+      }
+    },
+  );
 });
 
 describe('떠 있는 찾기 창 안의 키', () => {
@@ -214,6 +280,19 @@ describe('떠 있는 찾기 창 안의 키', () => {
     expect(project.run).toHaveBeenCalledTimes(1);
     expect(close.run).not.toHaveBeenCalled();
     expect(print.run).not.toHaveBeenCalled();
+  });
+
+  it('⌘⇧K 는 찾기 창 안 어디서도 Push 가 아니다 (입력칸·목록·미리보기 편집 칸)', () => {
+    document.body.innerHTML =
+      '<div role="dialog" data-find-window><input><button></button><div class="cm-content"></div></div>';
+    const push = action('sync.push', defaultShortcut('sync.push') ?? '', { input: 'writing' });
+    for (const selector of ['input', 'button', '.cm-content']) {
+      const target = document.querySelector(selector) as HTMLElement;
+      const e = event('K', { ctrlKey: true, shiftKey: true }, target);
+      dispatch(e, [push]);
+      expect(e.defaultPrevented, selector).toBe(true);
+    }
+    expect(push.run).not.toHaveBeenCalled();
   });
 
   it('글자 편집 키(실행 취소·복사)는 입력기에 남긴다', () => {

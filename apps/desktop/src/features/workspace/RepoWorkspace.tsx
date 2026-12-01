@@ -416,6 +416,7 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
                 onRetry={tree.retry}
                 menu={menu}
                 onRefresh={refresh}
+                onFilesChanged={refresh}
                 onLocate={() => {
                   if (locatePath !== null) {
                     filter?.showPath(locatePath);

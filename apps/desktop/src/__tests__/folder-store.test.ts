@@ -1,7 +1,12 @@
-import { createNullClient, type IpcClient, type RepoSummary } from '@mgit/ipc';
-import { describe, expect, it, vi } from 'vitest';
+import { createNullClient, type FoundRepo, type IpcClient, type RepoSummary } from '@mgit/ipc';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FOCUS_REFRESH_GAP_MS } from '../store/focus-refresh';
-import { autoRefreshMs, createFolderStore, visibleSummaries } from '../store/folder-store';
+import {
+  autoRefreshMs,
+  createFolderStore,
+  REPO_CHECK_MS,
+  visibleSummaries,
+} from '../store/folder-store';
 
 /** 요약 한 줄 */
 function summary(partial: Partial<RepoSummary> & { name: string }): RepoSummary {
@@ -198,5 +203,317 @@ describe('창 포커스·주기 재조회 (MR-03)', () => {
     expect(calls()).toHaveLength(5);
     stop();
     vi.useRealTimers();
+  });
+});
+
+/** 저장소 목록 한 줄 */
+const found = (name: string): FoundRepo => ({ path: `/f/${name}`, kind: 'standalone' });
+
+/**
+ * 밖에서 목록이 바뀌는 가짜 코어. 재스캔은 코어처럼 응답보다 먼저 `folderRescanned` 를 보낸다 — 확인(`onlyChanged`)은
+ * 목록이 달라졌을 때만. 열자마자 한 번 읽는 것까지 끝낸 상태로 준다
+ */
+async function openRoster(autoRefreshSecs = 60) {
+  vi.useFakeTimers();
+  /** 디스크의 저장소와 코어가 아는 저장소 */
+  const disk = { names: ['a', 'b'] };
+  let known = [...disk.names];
+  const folderSummaries = vi.fn(async () => known.map((name) => summary({ name })));
+  const folderRescan = vi.fn(async (_session: number, onlyChanged?: boolean) => {
+    const changed = known.join() !== disk.names.join();
+    known = [...disk.names];
+    const repos = known.map(found);
+    if (changed || !onlyChanged) {
+      store.getState().applyEvent({ type: 'folderRescanned', session: 7, repos });
+    }
+    return repos;
+  });
+  const client: IpcClient = {
+    ...createNullClient(),
+    folderSummaries,
+    folderRescan,
+    folderSettings: vi.fn(async () => ({
+      exclude: [],
+      pullMode: 'ffOnly' as const,
+      concurrency: 4,
+      autoRefreshSecs,
+      worktreeRoot: null,
+    })),
+  };
+  const store = createFolderStore({ session: 7, path: '/f', repos: disk.names.map(found) }, client);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(folderSummaries).toHaveBeenCalledTimes(1);
+  return {
+    store,
+    client,
+    disk,
+    folderSummaries,
+    folderRescan,
+    /** 목록 확인(`onlyChanged`)을 부른 수 */
+    checks: () => folderRescan.mock.calls.filter((call) => call[1] === true).length,
+    /** 요약에 있는 저장소 */
+    names: () => store.getState().summaries.map((row) => row.name),
+  };
+}
+
+/** 밖에서 풀어 주는 약속 */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+describe('저장소 목록 확인 (MR-10)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('켜 둔 동안 10초마다 확인한다. 목록이 같으면 요약을 읽지 않고 스토어 상태도 그대로다', async () => {
+    const f = await openRoster();
+    const stop = f.store.getState().startAutoRefresh();
+    const before = f.store.getState();
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS - 1);
+    expect(f.checks()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.checks()).toBe(1);
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS * 2);
+    expect(f.folderRescan.mock.calls).toEqual([
+      [7, true],
+      [7, true],
+      [7, true],
+    ]);
+    expect(f.folderSummaries).toHaveBeenCalledTimes(1);
+    expect(f.store.getState()).toBe(before);
+
+    stop();
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS * 5);
+    expect(f.checks()).toBe(3);
+  });
+
+  it('밖에서 지우거나 만든 저장소가 다음 확인에 목록과 요약에 반영된다. 응답은 스토어에 넣지 않는다', async () => {
+    const f = await openRoster();
+    const stop = f.store.getState().startAutoRefresh();
+    f.disk.names = ['a'];
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS);
+    expect(f.store.getState().repos).toEqual([found('a')]);
+    expect(f.names()).toEqual(['a']);
+    expect(f.folderSummaries).toHaveBeenCalledTimes(2);
+    f.disk.names = ['a', 'c'];
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS);
+    expect(f.names()).toEqual(['a', 'c']);
+    expect(f.folderSummaries).toHaveBeenCalledTimes(3);
+
+    // 이벤트 없이 온 응답은 목록을 바꾸지 않는다
+    f.folderRescan.mockImplementationOnce(async () => []);
+    await f.store.getState().syncRepos();
+    expect(f.store.getState().repos).toEqual([found('a'), found('c')]);
+    stop();
+  });
+
+  it('느린 확인은 겹치지 않고, 끝난 뒤에 10초를 센다. 겹친 요청은 도는 확인을 기다린다', async () => {
+    const f = await openRoster();
+    const slow = deferred<FoundRepo[]>();
+    f.folderRescan.mockImplementationOnce(() => slow.promise);
+    const stop = f.store.getState().startAutoRefresh();
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS * 3);
+    expect(f.checks()).toBe(1);
+    let joined = false;
+    void f.store
+      .getState()
+      .syncRepos()
+      .then(() => {
+        joined = true;
+      });
+    await vi.advanceTimersByTimeAsync(0);
+    expect([f.checks(), joined]).toEqual([1, false]);
+    slow.resolve([]);
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS - 1);
+    expect([f.checks(), joined]).toEqual([1, true]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.checks()).toBe(2);
+    stop();
+  });
+
+  it('자동 갱신 간격이 0 이면 확인하지 않고, 간격 설정이 0 과 양수 사이로 바뀌면 다시 맞춘다', async () => {
+    const f = await openRoster(0);
+    const stop = f.store.getState().startAutoRefresh();
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS * 6);
+    expect(f.checks()).toBe(0);
+    const settings = f.store.getState().settings;
+    if (!settings) {
+      throw new Error('설정을 읽지 못함');
+    }
+    await f.store.getState().saveSettings({ ...settings, autoRefreshSecs: 600 });
+    // 마지막으로 찾아본 지 오래라 곧바로 본다
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.checks()).toBe(1);
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS);
+    expect(f.checks()).toBe(2);
+    await f.store.getState().saveSettings({ ...settings, autoRefreshSecs: 0 });
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS * 6);
+    expect(f.checks()).toBe(2);
+    stop();
+  });
+
+  it('탭을 다시 열면 마지막 확인이 10초보다 오래됐을 때만 곧바로 확인한다', async () => {
+    const f = await openRoster(600);
+    f.store.getState().startAutoRefresh()();
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS - 1_000);
+    f.store.getState().startAutoRefresh()();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.checks()).toBe(0);
+    // 닫혀 있는 동안은 확인하지 않는다
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS * 2);
+    expect(f.checks()).toBe(0);
+    const stop = f.store.getState().startAutoRefresh();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.checks()).toBe(1);
+    stop();
+  });
+
+  it('일괄 작업 중에는 확인하지 않고, 끝나면(실패해도) 한 번 확인해 새 저장소를 반영한다', async () => {
+    const f = await openRoster(600);
+    const batch = deferred<never>();
+    f.client.folderBatch = vi.fn(() => batch.promise);
+    const stop = f.store.getState().startAutoRefresh();
+    const running = f.store.getState().runBatch({ kind: 'fetch' } as never, []);
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS * 3);
+    await f.store.getState().syncRepos();
+    expect(f.checks()).toBe(0);
+    f.disk.names = ['a', 'b', 'c'];
+    batch.resolve({ results: [] } as never);
+    await running;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.checks()).toBe(1);
+    expect(f.names()).toEqual(['a', 'b', 'c']);
+
+    f.client.folderBatch = vi.fn(() => Promise.reject(new Error('실패')));
+    await f.store.getState().runBatch({ kind: 'fetch' } as never, []);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.checks()).toBe(2);
+    stop();
+  });
+
+  it('일괄 커밋 중에 온 차례는 건너뛰고, 끝난 뒤 다음 차례부터 이어서 확인한다', async () => {
+    const f = await openRoster(600);
+    const commit = deferred<never>();
+    f.client.folderCommit = vi.fn(() => commit.promise);
+    const stop = f.store.getState().startAutoRefresh();
+    const running = f.store.getState().commitAll(['/f/a'], '메시지', false);
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS * 2);
+    expect(f.checks()).toBe(0);
+    commit.resolve({ results: [], succeeded: 0 } as never);
+    await running;
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS);
+    expect(f.checks()).toBe(1);
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS);
+    expect(f.checks()).toBe(2);
+    stop();
+  });
+
+  it('확인이 실패해도 던지지 않고 오류를 남기지 않으며, 다음 차례에 다시 확인한다', async () => {
+    const f = await openRoster(600);
+    const stop = f.store.getState().startAutoRefresh();
+    const before = f.store.getState();
+    f.folderRescan.mockImplementationOnce(() => Promise.reject(new Error('디스크 오류')));
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS);
+    expect(f.checks()).toBe(1);
+    expect(f.store.getState()).toBe(before);
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS);
+    expect(f.checks()).toBe(2);
+    stop();
+  });
+});
+
+describe('전부 읽기와 재스캔이 겹칠 때', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('옛 목록을 읽는 중에 목록이 바뀌면 새 목록으로 한 번 더 읽는다', async () => {
+    const f = await openRoster();
+    const old = deferred<RepoSummary[]>();
+    f.folderSummaries.mockImplementationOnce(() => old.promise);
+    const full = f.store.getState().refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.folderSummaries).toHaveBeenCalledTimes(2);
+    f.disk.names = ['a'];
+    await f.store.getState().syncRepos();
+    expect(f.store.getState().repos).toEqual([found('a')]);
+    old.resolve([summary({ name: 'a' }), summary({ name: 'b' })]);
+    await full;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.names()).toEqual(['a']);
+    expect(f.folderSummaries).toHaveBeenCalledTimes(3);
+    expect(f.store.getState().loading).toBe(false);
+  });
+
+  it('읽는 중에 목록이 바뀌었어도 읽은 것이 이미 새 목록이면 다시 읽지 않는다', async () => {
+    const f = await openRoster();
+    const fresh = deferred<RepoSummary[]>();
+    f.folderSummaries.mockImplementationOnce(() => fresh.promise);
+    const full = f.store.getState().refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    f.disk.names = ['a'];
+    await f.store.getState().syncRepos();
+    fresh.resolve([summary({ name: 'a' })]);
+    await full;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.names()).toEqual(['a']);
+    expect(f.folderSummaries).toHaveBeenCalledTimes(2);
+  });
+
+  it('새로고침의 다시 찾기는 이벤트 → 응답 순서에서 한 번만 읽고, 연달아 부르면 하나로 합친다', async () => {
+    const f = await openRoster();
+    const read = deferred<RepoSummary[]>();
+    f.folderSummaries.mockImplementationOnce(() => read.promise);
+    f.disk.names = ['a'];
+    const first = f.store.getState().rescan();
+    const second = f.store.getState().rescan();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.store.getState().loading).toBe(true);
+    read.resolve([summary({ name: 'a' })]);
+    await Promise.all([first, second]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.folderRescan.mock.calls).toEqual([[7, false]]);
+    expect(f.folderSummaries).toHaveBeenCalledTimes(2);
+    expect(f.names()).toEqual(['a']);
+    // 끝난 뒤에는 다시 부를 수 있다. 이벤트가 시작한 읽기가 응답보다 먼저 끝나도 한 번만 읽는다
+    f.folderRescan.mockImplementationOnce(async () => {
+      const repos = [found('a')];
+      f.store.getState().applyEvent({ type: 'folderRescanned', session: 7, repos });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.folderSummaries).toHaveBeenCalledTimes(3);
+      return repos;
+    });
+    await f.store.getState().rescan();
+    expect(f.folderRescan).toHaveBeenCalledTimes(2);
+    expect(f.folderSummaries).toHaveBeenCalledTimes(3);
+    expect(f.store.getState().loading).toBe(false);
+  });
+
+  it('다시 찾지 못해도 상태는 읽고 오류를 남긴다. 다음 새로고침이 성공하면 지운다', async () => {
+    const f = await openRoster();
+    f.folderRescan.mockImplementationOnce(() => Promise.reject(new Error('다시 찾기 실패')));
+    await f.store.getState().rescan();
+    expect(f.folderSummaries).toHaveBeenCalledTimes(2);
+    expect(f.store.getState().error).toContain('다시 찾기 실패');
+    expect(f.store.getState().repos).toEqual([found('a'), found('b')]);
+    await f.store.getState().rescan();
+    expect(f.store.getState().error).toBeNull();
+  });
+
+  it('새로고침도 저장소를 찾아본 것이라 다음 확인은 그 뒤 10초다', async () => {
+    const f = await openRoster(600);
+    const stop = f.store.getState().startAutoRefresh();
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS - 1_000);
+    await f.store.getState().rescan();
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS - 1);
+    expect(f.checks()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.checks()).toBe(1);
+    stop();
   });
 });

@@ -106,6 +106,8 @@ const REFRESH_DEBOUNCE_MS = 400;
 const TIMELINE_DEBOUNCE_MS = 1500;
 /** 폴더 설정을 아직 못 읽었을 때의 주기 재조회 간격 (MR-03) */
 const DEFAULT_AUTO_REFRESH_MS = 60_000;
+/** 저장소 목록을 확인하는 간격. 앞 확인이 끝난 때에서 센다 — 느린 디스크에서도 확인이 겹치지 않는다 */
+export const REPO_CHECK_MS = 10_000;
 
 /** 주기 재조회 간격 (ms). 폴더 설정의 초 단위 값을 따르고 0 이면 주기 재조회를 끈다 (MR-11) */
 export function autoRefreshMs(settings: Pick<FolderSettings, 'autoRefreshSecs'> | null): number {
@@ -493,7 +495,7 @@ export interface FolderState {
   timeline: TimelineState;
   /**
    * 폴더의 파일 트리 (W11, PT-03·08). 만든 뒤 바뀌지 않는 별도 스토어다 — 펼침·선택·나열 상태는 그 안에 있다.
-   * 다시 읽기는 이 스토어가 건다: 창 포커스, 재스캔(`folderRescanned`·다시 스캔), 일괄 작업 뒤 (주기 재조회는 걸지 않는다)
+   * 다시 읽기는 이 스토어가 건다: 창 포커스, 재스캔(`folderRescanned`·새로고침), 일괄 작업 뒤 (주기 재조회는 걸지 않는다)
    */
   fileTree: FileTreeStore;
   /// W19 ② 폴더 콘솔 (WS-12)
@@ -527,11 +529,22 @@ export interface FolderState {
    */
   refreshRepos(paths: readonly string[]): void;
   /**
-   * 창 포커스·주기 재조회를 켠다 (MR-03). 돌려준 함수로 끈다. 간격은 폴더 설정을 따르고 설정이 바뀌면
-   * 다시 맞춘다. 폴더 화면이 떠 있는 동안 화면 쪽에서 켜 둔다 (어느 문서를 보고 있든 요약이 갱신된다). 화면은 활성 탭만
-   * 그리므로 뒤 탭은 갱신하지 않고, 켤 때(탭을 다시 열 때) 마지막 전부 읽기가 간격보다 오래됐으면 곧바로 한 번 읽는다 (G4)
+   * 창 포커스·주기 재조회와 저장소 목록 확인(`REPO_CHECK_MS` 마다)을 켠다 (MR-03·MR-10). 돌려준 함수로 끈다. 재조회 간격은
+   * 폴더 설정을 따르고 설정이 바뀌면 다시 맞춘다. 간격이 0 이면 둘 다 끈다. 폴더 화면이 떠 있는 동안 화면 쪽에서 켜 둔다
+   * (어느 문서를 보고 있든 요약이 갱신된다). 화면은 활성 탭만 그리므로 뒤 탭은 갱신하지 않고, 켤 때(탭을 다시 열 때) 마지막
+   * 전부 읽기·목록 확인이 저마다의 간격보다 오래됐으면 곧바로 한 번 한다 (G4)
    */
   startAutoRefresh(): () => void;
+  /**
+   * 저장소 목록이 밖에서 달라졌는지 확인한다 (터미널에서 만들거나 지운 워크트리 등). 달라졌을 때의 갱신은 코어가 보내는
+   * `folderRescanned` 가 하고, 같으면 아무것도 바뀌지 않는다. 일괄 작업 중이면 하지 않고, 도는 확인이 있으면 그것을 기다린다.
+   * 실패해도 던지지 않는다
+   */
+  syncRepos(): Promise<void>;
+  /**
+   * 사용자가 고른 새로고침: 저장소를 다시 찾고(감시·열어 둔 로그도 다시) 상태와 파일 트리를 다시 읽는다. 모두 읽은 뒤에
+   * 끝난다. 다시 찾지 못해도 상태는 읽고 사유를 `error` 에 둔다. 도는 것이 있으면 그것을 기다린다
+   */
   rescan(): Promise<void>;
   setFilter(filter: FolderFilter): void;
   setSort(sort: FolderSort): void;
@@ -1036,8 +1049,17 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
   let busyShown = false;
   // 마지막 전부 읽기를 시작한 시각 (`focusClock()`). 어떤 계기든(첫 읽기·포커스·주기·사용자 새로고침·재스캔·감시) 센다 (G4)
   let fullReadAt: number | null = null;
+  // 지금까지 시작한 전부 읽기의 수 (목록을 확인하는 사이에 이미 읽기 시작했는지 본다)
+  let fullReads = 0;
   // 주기 재조회가 켜져 있으면 다음 차례를 다시 거는 함수 (전부 읽기가 끝날 때마다 부른다)
   let rearmAuto: (() => void) | null = null;
+  // 도는 저장소 목록 확인과 사용자 새로고침의 다시 찾기 (겹친 요청은 이것을 기다린다)
+  let syncing: Promise<void> | null = null;
+  let rescanning: Promise<void> | null = null;
+  // 마지막으로 저장소를 찾아본 시각 (`focusClock()`). 폴더를 열 때도 찾았다
+  let listedAt = focusClock();
+  // 목록 확인이 켜져 있으면 다음 차례를 다시 거는 함수 (저장소를 찾아볼 때마다 부른다)
+  let rearmCheck: (() => void) | null = null;
   // 변경 목록을 한 번이라도 읽었는지. 읽은 적이 없으면 부분 갱신으로 반쪽 목록을 만들지 않는다
   let changesLoaded = false;
   // 로그의 스크롤 기준. 화면을 다시 그릴 값이 아니라서 스토어 상태에 넣지 않는다
@@ -1080,8 +1102,18 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
     list: (dir, limit) => client.fsListDir(id, dir, limit),
     read: (path) => client.fsReadFile(id, path),
   });
+  // 마지막으로 건 파일 트리 다시 읽기 (새로고침이 이미 도는 읽기를 기다릴 때 쓴다)
+  let filesReading: Promise<void> = Promise.resolve();
   /** 파일 트리의 펼친 디렉터리를 다시 나열한다 (열린 파일 보기도 따라 다시 읽는다) */
-  const reloadFiles = () => void fileTree.getState().reload();
+  const reloadFiles = (): Promise<void> => {
+    filesReading = fileTree.getState().reload();
+    return filesReading;
+  };
+  /** 저장소를 찾아봤다: 다음 목록 확인은 여기서 간격만큼 뒤다 */
+  const markListed = () => {
+    listedAt = focusClock();
+    rearmCheck?.();
+  };
   const store = createStore<FolderState>()((set, get) => {
     /**
      * 대상 저장소의 요약·브랜치(와 읽어 둔 변경 목록)를 다시 읽어 합친다. 전부면 통째로 바꾼다.
@@ -1089,7 +1121,8 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
      */
     const reload = async (target: RefreshTarget) => {
       // 지금 목록에 없는 저장소는 묻지 않는다 (코어가 목록 밖 경로를 거부한다)
-      const known = new Set(get().repos.map((repo) => repo.path));
+      const reposBefore = get().repos;
+      const known = new Set(reposBefore.map((repo) => repo.path));
       const asked = target === 'all' ? [] : [...target].filter((path) => known.has(path));
       const partial = target !== 'all';
       if (partial && asked.length === 0) {
@@ -1174,6 +1207,14 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       }
       set(patch);
       dropAmendPreviews((path) => staleHeads.has(path));
+      // 읽는 동안 재스캔으로 목록이 바뀌었는데 읽은 것이 옛 목록이면 한 번 더 읽는다 (그 재스캔의 전부 읽기는 이 읽기에 합쳐졌다)
+      if (
+        !partial &&
+        get().repos !== reposBefore &&
+        !samePaths(get().summaries.map(repoKey), get().repos.map(repoKey))
+      ) {
+        queued = 'all';
+      }
     };
 
     /** 조건에 맞는 저장소의 합칠 커밋 미리보기를 버린다 (화면이 다시 읽게 한다). 늦게 온 응답도 버린다 */
@@ -1211,7 +1252,10 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           inflight = queued;
           queued = null;
           const full = inflight === 'all';
-          if (full) fullReadAt = focusClock();
+          if (full) {
+            fullReadAt = focusClock();
+            fullReads += 1;
+          }
           await reload(inflight);
           // 주기 재조회는 마지막 전부 읽기에서 간격만큼 뒤에 돈다 (포커스로 막 읽었으면 그만큼 미룬다)
           if (full) rearmAuto?.();
@@ -1231,7 +1275,8 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
     /**
      * 전부 읽기를 차례에 넣는다. 바쁨 표시(`loading`)는 사용자가 고른 전부 읽기(새로고침 단추·⌘R·재스캔·일괄 작업 뒤 등
      * `refresh()`)에만 켠다 — 창 포커스·주기 재조회 같은 배경 전부 읽기와 저장소별 부분 갱신은 표시를 켰다 끄며 화면을 다시
-     * 그리지 않는다 (G1·G3). 이미 전부 읽는 중이면 한 번 더 읽지 않고 그 읽기를 기다린다 (재스캔의 이벤트와 응답이 겹칠 때)
+     * 그리지 않는다 (G1·G3). 이미 전부 읽는 중이면 한 번 더 읽지 않고 그 읽기를 기다린다 (재스캔의 이벤트와 응답이 겹칠 때.
+     * 그 읽기가 옛 목록을 읽었으면 `reload` 가 끝에서 한 번 더 읽는다)
      */
     const refreshAll = (showBusy: boolean): Promise<void> => {
       if (showBusy && !busyShown && !disposed) {
@@ -1242,6 +1287,21 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
         queued = 'all';
       }
       return drain();
+    };
+
+    /**
+     * 저장소를 찾아본 뒤의 전부 읽기: 찾아보는 사이에 시작한 전부 읽기가 있으면(목록이 달라졌다는 재스캔 이벤트) 그것을
+     * 기다리고, 없으면 읽는다. `before` 는 찾아보기 전의 `fullReads` 다 — 이벤트의 읽기가 먼저 끝났어도 두 번 읽지 않는다
+     */
+    const refreshAllOnce = (showBusy: boolean, before: number): Promise<void> =>
+      fullReads === before || inflight === 'all' ? refreshAll(showBusy) : drain();
+
+    /** 사용자가 고른 새로고침에서 함께 버리고 다시 읽는 것: 외부 diff 도구 이름, 합칠 커밋 미리보기 */
+    const rereadExplicit = () => {
+      for (const repoPath of diffToolAsked) {
+        void readDiffTool(repoPath);
+      }
+      dropAmendPreviews(() => true);
     };
 
     /** 디바운스 타이머를 (다시) 건다. 끝나면 모인 대상을 읽고, 미루는 저장소(`held`)는 남겨 둔다 */
@@ -1417,6 +1477,37 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           message: changed.slice(0, 5).join(', '),
           os: true,
         });
+      }
+    };
+
+    /**
+     * 사용자 새로고침의 본체 (`rescan`). 파일 트리는 다시 찾는 동안 재스캔 이벤트가 이미 읽기 시작했으면 그것을 기다리고,
+     * 아니면 여기서 읽는다
+     */
+    const runRescan = async () => {
+      const treeBefore = filesReading;
+      const readsBefore = fullReads;
+      let failure: string | null = null;
+      try {
+        const repos = await client.folderRescan(id, false);
+        if (!disposed) {
+          set({ repos });
+        }
+      } catch (e) {
+        failure = describeError(e);
+      }
+      markListed();
+      if (disposed) {
+        return;
+      }
+      rereadExplicit();
+      await Promise.all([
+        filesReading === treeBefore ? reloadFiles() : filesReading,
+        refreshAllOnce(true, readsBefore),
+      ]);
+      // 상태 읽기가 성공하면 오류를 지우므로 그 뒤에 남긴다
+      if (failure !== null && !disposed) {
+        set({ error: failure });
       }
     };
 
@@ -1817,9 +1908,9 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           // 코어가 바뀐 저장소로 타임라인을 다시 읽는다
           endSettledLatest();
           set({ repos: event.repos });
-          // 폴더 루트 감시가 알린 배경 재스캔이다 (바쁨 표시를 켜지 않는다)
+          // 배경 재스캔(루트 감시·목록 확인)일 수 있어 바쁨 표시를 켜지 않는다 (사용자 새로고침은 `rescan` 이 켠다)
           void refreshAll(false);
-          reloadFiles();
+          void reloadFiles();
           return;
         }
         if (event.type === 'groupChanged') {
@@ -1935,27 +2026,29 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       },
 
       refresh() {
-        for (const repoPath of diffToolAsked) {
-          void readDiffTool(repoPath);
-        }
-        dropAmendPreviews(() => true);
+        rereadExplicit();
         return refreshAll(true);
       },
 
       startAutoRefresh() {
         // 창 포커스·다시 보임은 조율기가 묶어 돌린다 (G4): 요약·브랜치·변경과 펼친 파일 트리를 보이는 탭의 상태 단계로
         // 다시 읽고, 스스로(주기·사용자 새로고침·재스캔·감시) 읽은 지 간격 안이면 건너뛴다. 배경 전부 읽기라 바쁨 표시는 켜지
-        // 않는다. 파일 트리는 감시하지 않으므로 포커스가 그것을 다시 볼 유일한 계기다 — 주기 재조회는 요약만 읽는다
+        // 않는다. 파일 트리는 감시하지 않으므로 포커스가 그것을 다시 볼 유일한 계기다 — 주기 재조회는 요약만 읽는다.
+        // 요약은 저장소 목록을 확인한 뒤에 읽는다 (목록이 달라졌으면 새 목록으로 한 번만 읽게)
         const offSummaries = onFocusRefresh({
           name: `folder:${id}:summaries`,
           tier: FocusTier.tab,
-          run: () => refreshAll(false),
+          run: async () => {
+            const before = fullReads;
+            await get().syncRepos();
+            await refreshAllOnce(false, before);
+          },
           lastRefreshedAt: () => fullReadAt,
         });
         const offFiles = onFocusRefresh({
           name: `folder:${id}:files`,
           tier: FocusTier.tab,
-          run: () => fileTree.getState().reload(),
+          run: reloadFiles,
           lastRefreshedAt: () => fileTree.getState().reloadedAt(),
         });
         let timer: ReturnType<typeof setTimeout> | null = null;
@@ -1985,9 +2078,31 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
         };
         rearmAuto = arm;
         arm();
+        let checkTimer: ReturnType<typeof setTimeout> | null = null;
+        /** 저장소 목록 확인의 다음 차례를 건다: 마지막으로 찾아본 때에서 간격이 지난 때. 자동 갱신을 껐으면 걸지 않는다 */
+        const armCheck = () => {
+          if (checkTimer) clearTimeout(checkTimer);
+          checkTimer = null;
+          if (autoRefreshMs(get().settings) <= 0 || disposed) return;
+          checkTimer = setTimeout(check, Math.max(0, REPO_CHECK_MS - (focusClock() - listedAt)));
+        };
+        /** 확인 차례: 보이지 않거나 일괄 작업 중이면 간격 뒤로 미루고, 아니면 확인한다 (끝나면 다음 차례를 건다) */
+        const check = () => {
+          checkTimer = null;
+          if (!windowVisible() || get().batchRunning) {
+            checkTimer = setTimeout(check, REPO_CHECK_MS);
+            return;
+          }
+          void get().syncRepos();
+        };
+        rearmCheck = armCheck;
+        armCheck();
         // 간격 설정이 바뀌면 다시 건다
         const unsubscribe = store.subscribe(() => {
-          if (autoRefreshMs(get().settings) !== armedMs) arm();
+          if (autoRefreshMs(get().settings) !== armedMs) {
+            arm();
+            armCheck();
+          }
         });
         return () => {
           offSummaries();
@@ -1995,18 +2110,33 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           unsubscribe();
           if (rearmAuto === arm) rearmAuto = null;
           if (timer) clearTimeout(timer);
+          if (rearmCheck === armCheck) rearmCheck = null;
+          if (checkTimer) clearTimeout(checkTimer);
         };
       },
 
-      async rescan() {
-        try {
-          const repos = await client.folderRescan(id);
-          set({ repos });
-          reloadFiles();
-          await get().refresh();
-        } catch (e) {
-          set({ error: describeError(e) });
+      syncRepos() {
+        if (disposed || get().batchRunning) {
+          return Promise.resolve();
         }
+        syncing ??= (async () => {
+          try {
+            await client.folderRescan(id, true);
+          } catch {
+            // 다음 확인이 다시 본다. 이어지는 상태 읽기를 막지 않는다
+          }
+        })().finally(() => {
+          syncing = null;
+          markListed();
+        });
+        return syncing;
+      },
+
+      rescan() {
+        rescanning ??= runRescan().finally(() => {
+          rescanning = null;
+        });
+        return rescanning;
       },
 
       setFilter(filter) {
@@ -2077,7 +2207,9 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           return null;
         } finally {
           // pull·checkout 등은 작업 트리 파일을 바꾼다. 실패해도 일부 저장소에서는 바뀌었을 수 있다
-          reloadFiles();
+          void reloadFiles();
+          // 워크트리를 만들거나 지우는 일괄 작업은 저장소 목록을 바꾼다 (도는 동안은 확인하지 않았다)
+          void get().syncRepos();
         }
       },
 

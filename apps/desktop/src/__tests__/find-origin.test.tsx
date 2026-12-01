@@ -94,6 +94,7 @@ function mountTree(selected: string | null) {
       onRetry={vi.fn()}
       menu={() => []}
       onRefresh={vi.fn()}
+      onFilesChanged={vi.fn()}
       busy={false}
     />,
   );

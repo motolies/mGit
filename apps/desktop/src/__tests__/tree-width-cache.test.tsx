@@ -1,7 +1,7 @@
 // 트리 가로 폭 측정의 글자 폭 캐시 (F3, R4): 같은 글꼴의 같은 글자는 한 번만 재고, 트리와 무관한 재렌더는 다시 재지
 // 않는다. jsdom 에는 canvas 가 없어 `getContext`·`measureText` 를 목으로 세고 ResizeObserver·`document.fonts` 를 흉내 낸다
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { type CSSProperties, useRef } from 'react';
+import { type ComponentProps, type CSSProperties, useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearTreeWidthCache,
@@ -10,7 +10,6 @@ import {
   useTreeContentWidth,
 } from '../components/tree-width';
 import { ManagedProjectTree } from '../features/project/ManagedProjectTree';
-import type { ProjectTreeProps } from '../features/project/ProjectTree';
 import { projectEditStrings } from '../features/project/project-edit-strings';
 import { flattenProjectTree } from '../features/project/project-tree-model';
 import { installDialogStub, tick } from './dialog-stub';
@@ -206,7 +205,7 @@ function projectRows(n: number) {
 
 describe('Project 트리 폭 측정', () => {
   /** 컨테이너 콜백을 갖춘 Project 트리 props */
-  function props(n: number): ProjectTreeProps {
+  function props(n: number): Omit<ComponentProps<typeof ManagedProjectTree>, 'session'> {
     return {
       root: { name: 'project', detail: '/w' },
       rows: projectRows(n),
@@ -219,6 +218,7 @@ describe('Project 트리 폭 측정', () => {
       onRetry: vi.fn(),
       menu: () => [],
       onRefresh: vi.fn(),
+      onFilesChanged: vi.fn(),
       busy: false,
     };
   }

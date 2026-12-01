@@ -24,7 +24,6 @@ import type { EntryRow, RootRow } from '../project/project-tree-model';
 /** 메뉴가 거는 동작 (컨테이너가 주입한다). 저장소는 절대 경로로 넘긴다 */
 export interface FolderTreeMenuActions {
   refresh(): void;
-  rescan(): void;
   openSettings(): void;
   openRepoTab(repoPath: string): void;
   openFile(path: string, mode: ProjectOpenMode): void;
@@ -193,7 +192,6 @@ export function folderTreeMenu(input: FolderTreeMenuInput, act: FolderTreeMenuAc
   if (row.kind === 'root') {
     const head: MenuItem[] = [
       { label: S.folder.refresh, onSelect: act.refresh },
-      { label: S.folder.rescan, onSelect: act.rescan },
       { label: S.project.settings, onSelect: act.openSettings },
       {
         label: m.fetchAll(input.repoCount),

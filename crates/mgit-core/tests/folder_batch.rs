@@ -421,6 +421,198 @@ async fn root_watch_survives_rescan() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 목록의 경로들
+fn repo_paths(repos: &[mgit_core::FoundRepo]) -> Vec<PathBuf> {
+    repos.iter().map(|r| r.path.clone()).collect()
+}
+
+/// 그때까지 온 재스캔 이벤트 수
+fn rescans(rx: &mut tokio::sync::mpsc::UnboundedReceiver<CoreEvent>) -> usize {
+    let mut count = 0;
+    while let Ok(event) = rx.try_recv() {
+        if matches!(event, CoreEvent::FolderRescanned { .. }) {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// 폴더 루트 감시의 콜백을 붙잡아 두는 감시자. 파일 시스템 알림 없이 테스트가 부른다
+#[derive(Default)]
+struct HeldWatcher(Arc<Mutex<Option<mgit_model::OnChange>>>);
+
+/// `HeldWatcher` 의 핸들
+struct HeldHandle;
+
+impl mgit_model::WatchHandle for HeldHandle {}
+
+impl mgit_model::Watcher for HeldWatcher {
+    /// 콜백을 붙잡아 둔다
+    fn watch_dir(
+        &self,
+        _dir: PathBuf,
+        on_change: mgit_model::OnChange,
+    ) -> Result<Box<dyn mgit_model::WatchHandle>, mgit_model::WatchError> {
+        *self.0.lock().unwrap() = Some(on_change);
+        Ok(Box::new(HeldHandle))
+    }
+
+    /// 저장소 감시는 하지 않는다
+    fn watch(
+        &self,
+        _spec: mgit_model::WatchSpec,
+        _on_change: mgit_model::OnChange,
+    ) -> Result<Box<dyn mgit_model::WatchHandle>, mgit_model::WatchError> {
+        Ok(Box::new(HeldHandle))
+    }
+}
+
+/// 루트 감시가 알렸을 때 `.git` 이 아직 없으면 잠시 뒤 한 번 더 보고, 찾은 변화는 한 번만 알린다
+#[tokio::test]
+async fn root_watch_looks_again_when_the_git_dir_appears_late() {
+    let held = HeldWatcher::default();
+    let slot = Arc::clone(&held.0);
+    let core = common::core_with_watcher(Arc::new(held)).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    init_at(&root.join("a")).commit("a");
+    let (sink, mut rx) = collector();
+    let fid = core.open_folder(&root, sink).await.unwrap().session;
+    let notify = slot.lock().unwrap().clone().unwrap();
+
+    std::fs::create_dir(root.join("b")).unwrap();
+    notify(mgit_model::ChangeSet::default());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(rescans(&mut rx), 0);
+    init_at(&root.join("b")).commit("b");
+    wait_for(&mut rx, Duration::from_secs(8), |e| {
+        matches!(e, CoreEvent::FolderRescanned { session, repos } if *session == fid && repos.len() == 2)
+    })
+    .await;
+
+    // 바로 보이는 변화는 첫 번째에 알리고 다시 알리지 않는다
+    std::fs::remove_dir_all(root.join("b")).unwrap();
+    notify(mgit_model::ChangeSet::default());
+    wait_for(
+        &mut rx,
+        Duration::from_secs(8),
+        |e| matches!(e, CoreEvent::FolderRescanned { repos, .. } if repos.len() == 1),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    assert_eq!(rescans(&mut rx), 0);
+}
+
+/// 루트를 읽지 못하면 두 방식 모두 지금 목록을 그대로 돌려주고 알리지 않는다
+#[tokio::test]
+async fn rescan_keeps_the_list_while_the_root_is_unreadable() {
+    let core = core().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let root = base.join("root");
+    init_at(&root.join("a")).commit("a");
+    init_at(&root.join("deep/b")).commit("b");
+    let (sink, mut rx) = collector();
+    let opened = core.open_folder(&root, sink).await.unwrap();
+    let fid = opened.session;
+    assert_eq!(opened.repos.len(), 2);
+    rescans(&mut rx);
+
+    std::fs::rename(&root, base.join("moved")).unwrap();
+    let changed = core.folder_rescan_changed(fid).await.unwrap();
+    let manual = core.folder_rescan(fid).await.unwrap();
+    assert_eq!(changed, opened.repos);
+    assert_eq!(manual, opened.repos);
+    assert_eq!(rescans(&mut rx), 0);
+
+    // 돌아오면 다시 찾고, 그사이 정말 없어진 것은 빠진다
+    std::fs::rename(base.join("moved"), &root).unwrap();
+    std::fs::remove_dir_all(root.join("deep")).unwrap();
+    let back = core.folder_rescan_changed(fid).await.unwrap();
+    assert_eq!(repo_paths(&back), vec![root.join("a")]);
+    assert_eq!(rescans(&mut rx), 1);
+}
+
+/// 들여다보지 못한 폴더 아래의 저장소는 목록에 남기고, 같은 때에 정말 없어진 저장소만 뺀다
+#[cfg(unix)]
+#[tokio::test]
+async fn rescan_keeps_repos_it_cannot_look_at() {
+    let core = core().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    init_at(&root.join("a")).commit("a");
+    init_at(&root.join("gone")).commit("gone");
+    init_at(&root.join("group/task/b")).commit("b");
+    init_at(&root.join("locked")).commit("locked");
+    let (sink, mut rx) = collector();
+    let opened = core.open_folder(&root, sink).await.unwrap();
+    let fid = opened.session;
+    assert_eq!(opened.repos.len(), 4);
+    rescans(&mut rx);
+
+    let kept = vec![
+        root.join("a"),
+        root.join("group/task/b"),
+        root.join("locked"),
+    ];
+    {
+        // 중간 폴더와 저장소 폴더 자신을 잠근다
+        let (Some(_group), Some(_repo)) = (
+            common::LockedDir::lock(&root.join("group")),
+            common::LockedDir::lock(&root.join("locked")),
+        ) else {
+            return;
+        };
+        let same = core.folder_rescan_changed(fid).await.unwrap();
+        assert_eq!(same, opened.repos);
+        assert_eq!(rescans(&mut rx), 0);
+
+        std::fs::remove_dir_all(root.join("gone")).unwrap();
+        let changed = core.folder_rescan_changed(fid).await.unwrap();
+        assert_eq!(repo_paths(&changed), kept);
+        assert_eq!(rescans(&mut rx), 1);
+        let manual = core.folder_rescan(fid).await.unwrap();
+        assert_eq!(repo_paths(&manual), kept);
+        assert_eq!(rescans(&mut rx), 1);
+    }
+
+    // 다시 볼 수 있게 된 뒤 정말 지우면 빠진다
+    std::fs::remove_dir_all(root.join("group")).unwrap();
+    let left = core.folder_rescan_changed(fid).await.unwrap();
+    assert_eq!(repo_paths(&left), vec![root.join("a"), root.join("locked")]);
+    assert_eq!(rescans(&mut rx), 1);
+}
+
+/// `.git` 이 남아 있어도 스캔에 잡히지 않게 된 저장소는 스캔을 따라 뺀다 (상위 폴더가 저장소가 됨). 읽을 수 있지만 나열만
+/// 못 하는 폴더 아래는 남긴다
+#[cfg(unix)]
+#[tokio::test]
+async fn rescan_follows_the_scan_when_a_parent_becomes_a_repo() {
+    use std::os::unix::fs::PermissionsExt;
+    let core = core().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    init_at(&root.join("group/a")).commit("a");
+    init_at(&root.join("unlisted/b")).commit("b");
+    let (sink, _rx) = collector();
+    let fid = core.open_folder(&root, sink).await.unwrap().session;
+
+    let unlisted = root.join("unlisted");
+    std::fs::set_permissions(&unlisted, std::fs::Permissions::from_mode(0o311)).unwrap();
+    let ignored = std::fs::read_dir(&unlisted).is_ok();
+    init_at(&root.join("group")).commit("group");
+    let repos = core.folder_rescan_changed(fid).await.unwrap();
+    std::fs::set_permissions(&unlisted, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if ignored {
+        eprintln!("권한을 무시하는 사용자(root)로 돌아 건너뛴다");
+        return;
+    }
+    assert_eq!(
+        repo_paths(&repos),
+        vec![root.join("group"), root.join("unlisted/b")]
+    );
+}
+
 /// 충돌이 남은 저장소는 일괄 커밋이 건드리지 않는다 (`add -A` 로 merge 를 끝내 버리면 안 된다)
 #[tokio::test]
 async fn folder_commit_skips_repo_with_unresolved_conflicts() {

@@ -696,10 +696,11 @@ export interface AppStore {
   /** 활성 세션을 새로고침한다 (Cmd+R) */
   refreshActive(): Promise<void>;
   /**
-   * 그 탭을 새로고침한다 (`refreshActive` 와 같은 일). 끝나기를 기다리는 동안 탭을 옮길 수 있는 자리(Project 의 파일 작업
-   * 뒤)가 처음 정한 탭을 다시 읽게 하려고 id 를 받는다
+   * 그 탭을 새로고침한다. 끝나기를 기다리는 동안 탭을 옮길 수 있는 자리(Project 의 파일 작업 뒤)가 처음 정한 탭을 다시 읽게
+   * 하려고 id 를 받는다. `rescan` 이면 사용자가 고른 새로고침(`refreshActive` 와 같은 일)이라 폴더 탭은 저장소를 다시 찾고
+   * 감시·열어 둔 로그도 다시 건다. 아니면(파일 작업 뒤) 저장소 목록이 달라졌는지만 보고 상태를 읽는다
    */
-  refreshTab(id: SessionId): Promise<void>;
+  refreshTab(id: SessionId, rescan?: boolean): Promise<void>;
   loadRecent(): Promise<void>;
   pinRecent(path: string, pinned: boolean): Promise<void>;
   removeRecent(path: string): Promise<void>;
@@ -2965,11 +2966,11 @@ export function createAppStore(deps: AppStoreDeps) {
       async refreshActive() {
         const id = get().activeSessionId;
         if (id !== null) {
-          await get().refreshTab(id);
+          await get().refreshTab(id, true);
         }
       },
 
-      async refreshTab(id) {
+      async refreshTab(id, rescan = false) {
         // 사용자가 고른 새로고침이다: 편집기의 Blame·HEAD 원문도 다시 묻는다 (G1)
         markExplicitRefresh(id);
         // 저장소 탭은 상태와 함께 Project 도구 창의 펼친 파일 트리도 다시 읽는다 (W21). 트리를 아직 열지 않았으면 읽지 않는다
@@ -2981,7 +2982,13 @@ export function createAppStore(deps: AppStoreDeps) {
         await Promise.all([session?.refresh(), session?.reloadFiles()]);
         // 폴더 탭은 요약과 함께 펼친 파일 트리도 다시 읽는다 (창 포커스 재조회와 겹치면 트리가 끝난 뒤 한 번 더 돈다)
         const folder = getFolderStore(id)?.getState();
-        await Promise.all([folder?.refresh(), folder?.fileTree.getState().reload()]);
+        if (folder && rescan) {
+          // 트리까지 읽은 뒤에 끝난다
+          await folder.rescan();
+        } else if (folder) {
+          await folder.syncRepos();
+          await Promise.all([folder.refresh(), folder.fileTree.getState().reload()]);
+        }
       },
 
       async loadRecent() {

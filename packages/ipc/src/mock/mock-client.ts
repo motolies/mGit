@@ -1981,10 +1981,11 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
         },
         folderSummaries: async (session, repos) =>
           onlyRepos(folderOf(session).data.folderSummaries, repos),
-        // 그룹 세션의 재스캔은 코어처럼 목록(`folderRescanned`) 뒤에 멤버 상태(`groupChanged`)를 알린다
-        async folderRescan(session) {
+        // 그룹 세션의 재스캔은 코어처럼 목록(`folderRescanned`) 뒤에 멤버 상태(`groupChanged`)를 알린다. 목의 목록은 밖에서
+        // 바뀌지 않으므로 달라졌을 때만 알리는 확인(`onlyChanged`)은 늘 조용하다
+        async folderRescan(session, onlyChanged) {
           const folder = folderOf(session);
-          if (folder.group !== undefined) {
+          if (folder.group !== undefined && !onlyChanged) {
             const repos = folder.data.openFolder;
             folder.emit({ type: 'folderRescanned', session, repos });
             folder.emit({ type: 'groupChanged', session, group: groupStore.info(folder.group) });

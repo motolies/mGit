@@ -97,19 +97,22 @@ export function validProjectName(name: string): boolean {
 /**
  * Project 트리에 파일 작업·인라인 입력·포인터 이동을 연결한다. `space` 는 트리의 경로 공간(클립보드·보호 경로의 절대
  * 경로를 트리 경로로 바꾼다)이고, 주지 않으면 루트 행의 detail 디렉터리 하나다 (저장소 탭). `filter` 를 주면 트리 위에
- * 거르기 줄(이름 필터 칸·"변경된 파일만" 단추, R1)을 놓는다 — 이때 `rows` 는 이미 거른 행이다
+ * 거르기 줄(이름 필터 칸·"변경된 파일만" 단추, R1)을 놓는다 — 이때 `rows` 는 이미 거른 행이다. 파일 작업이 끝나면
+ * `onFilesChanged` 를 부른다 — 머리의 새로고침(`onRefresh`)보다 가벼운 다시 읽기를 할 수 있게 나눈다
  */
 export function ManagedProjectTree({
   session,
   protectedPaths = [],
   space: givenSpace,
   filter,
+  onFilesChanged,
   ...props
 }: ProjectTreeProps & {
   session: SessionId;
   protectedPaths?: readonly string[];
   space?: RootSpace;
   filter?: ProjectFilterView;
+  onFilesChanged: () => void;
 }) {
   const rootDir = props.root.detail;
   // 공간이 바뀔 때만 새 객체가 되게 한다 (클립보드 표시를 다시 읽는 효과가 공간에 묶여 있다)
@@ -406,7 +409,7 @@ export function ManagedProjectTree({
         .filter((item) => item.status === 'failed' || item.error)
         .map((item) => `${item.source ?? item.destination ?? ''}: ${item.error ?? t.error}`);
       if (errors.length) setError(errors.join('\n'));
-      props.onRefresh();
+      onFilesChanged();
       return result.items.some((item) => item.status === 'committed');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));

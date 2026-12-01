@@ -353,14 +353,21 @@ pub async fn folder_summaries(
     Ok(list.into_iter().map(Into::into).collect())
 }
 
-/// 하위 저장소 재스캔
+/// 하위 저장소 재스캔. `only_changed` 면 목록이 달라졌을 때만 반영하고 알린다 (같으면 아무 일도 없다)
 #[tauri::command]
 #[specta::specta]
 pub async fn folder_rescan(
     state: State<'_, AppState>,
     session: u32,
+    only_changed: bool,
 ) -> Result<Vec<FoundRepo>, IpcError> {
-    let list = state.core()?.core.folder_rescan(SessionId(session)).await?;
+    let core = &state.core()?.core;
+    let session = SessionId(session);
+    let list = if only_changed {
+        core.folder_rescan_changed(session).await?
+    } else {
+        core.folder_rescan(session).await?
+    };
     Ok(list.into_iter().map(Into::into).collect())
 }
 

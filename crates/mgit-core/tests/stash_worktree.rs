@@ -367,3 +367,76 @@ async fn worktree_remove_rescans_open_parent_folders_only_after_success() {
         );
     }
 }
+
+/// 감시 없이 밖에서 지우고 만든 3단계 아래 워크트리를 목록 확인이 찾아 한 번씩 알린다. 목록이 같으면 조용하고, 수동
+/// 재스캔은 같아도 알린다
+#[tokio::test]
+async fn folder_rescan_changed_follows_deep_worktrees_made_and_removed_outside() {
+    let core = core().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let main = root.join("main");
+    std::fs::create_dir_all(&main).unwrap();
+    let mut repo = mgit_testkit::TestRepo::at(&main);
+    repo.git_ok(["init", "-q", "-b", "main"]);
+    repo.commit("base");
+    let topic = root.join("_worktrees/task/topic");
+    let other = root.join("_worktrees/task/other");
+    repo.add_worktree(&topic.to_string_lossy(), Some("topic"));
+    repo.add_worktree(&other.to_string_lossy(), Some("other"));
+    let (sink, mut rx) = collector();
+    let opened = core.open_folder(&root, sink).await.unwrap();
+    let fid = opened.session;
+    assert_eq!(opened.repos.len(), 3, "{opened:?}");
+
+    // 그때까지 온 재스캔 이벤트의 저장소 목록들
+    let mut rescans = || {
+        let mut out: Vec<Vec<std::path::PathBuf>> = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let mgit_core::CoreEvent::FolderRescanned { session, repos } = event {
+                assert_eq!(session, fid);
+                out.push(repos.into_iter().map(|r| r.path).collect());
+            }
+        }
+        out
+    };
+    // 목록이 같으면 이벤트가 없다
+    let same = core.folder_rescan_changed(fid).await.unwrap();
+    assert_eq!(same, opened.repos);
+    assert!(rescans().is_empty());
+
+    // git worktree remove (폴더까지 없어진다)
+    repo.git_ok(["worktree", "remove", &topic.to_string_lossy()]);
+    let left = core.folder_rescan_changed(fid).await.unwrap();
+    assert_eq!(rescans(), vec![vec![other.clone(), main.clone()]]);
+    assert_eq!(left.len(), 2);
+    core.folder_rescan_changed(fid).await.unwrap();
+    assert!(rescans().is_empty());
+
+    // 폴더만 지운 경우 (git 은 아직 워크트리로 안다)
+    std::fs::remove_dir_all(&other).unwrap();
+    core.folder_rescan_changed(fid).await.unwrap();
+    assert_eq!(rescans(), vec![vec![main.clone()]]);
+    let summaries = core.folder_summaries(fid, &[]).await.unwrap();
+    assert!(
+        summaries.len() == 1 && summaries[0].error.is_none(),
+        "{summaries:?}"
+    );
+
+    // 다시 만든 워크트리
+    repo.add_worktree(&topic.to_string_lossy(), None);
+    core.folder_rescan_changed(fid).await.unwrap();
+    assert_eq!(rescans(), vec![vec![topic.clone(), main.clone()]]);
+
+    // 폴더와 `.git` 이 남은 깨진 워크트리는 목록에 남는다 (요약이 오류를 알린다)
+    std::fs::remove_dir_all(main.join(".git/worktrees/topic")).unwrap();
+    core.folder_rescan_changed(fid).await.unwrap();
+    assert!(rescans().is_empty());
+    let summaries = core.folder_summaries(fid, &[]).await.unwrap();
+    let broken = summaries.iter().find(|s| s.path == topic).unwrap();
+    assert!(broken.error.is_some(), "{broken:?}");
+
+    // 수동 재스캔은 목록이 같아도 한 번 알린다
+    core.folder_rescan(fid).await.unwrap();
+    assert_eq!(rescans().len(), 1);
+}

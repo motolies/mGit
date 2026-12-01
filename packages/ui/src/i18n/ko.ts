@@ -1947,7 +1947,6 @@ export const ko = {
     title: (name: string) => `${name} 대시보드`,
     repos: (n: number) => `저장소 ${n}개`,
     refresh: '새로고침',
-    rescan: '다시 스캔',
     // 대시보드 필터 (하나만 고른다): 보낼 것 있음 = 앞섬 1 이상, 업스트림 없음 = branch 는 있는데 업스트림이 없음
     filter: {
       all: '전체',

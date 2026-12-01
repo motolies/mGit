@@ -69,6 +69,17 @@ pub async fn core_watching() -> Core {
     )
 }
 
+/// 주어진 감시자를 단 코어 (감시 알림의 때를 테스트가 정한다)
+pub async fn core_with_watcher(watcher: Arc<dyn mgit_model::Watcher>) -> Core {
+    let runner = TokioGitRunner::new(RunnerConfig::default()).await.unwrap();
+    Core::with_deps(
+        Arc::new(runner),
+        watcher,
+        Arc::new(MemoryStore::new()),
+        isolated_config(CoreConfig::default()),
+    )
+}
+
 /// 테스트의 rebase 자료와 폐기 백업이 배포·다른 테스트의 임시 자료에 접근하지 않게 한다.
 fn isolated_config(mut cfg: CoreConfig) -> CoreConfig {
     let parent =
@@ -198,5 +209,33 @@ pub async fn wait_commands_quiet(core: &Core, quiet: Duration, max: Duration) ->
             return now;
         }
         assert!(started.elapsed() < max, "명령이 잦아들지 않음 ({last}개)");
+    }
+}
+
+/// 들여다볼 수 없게 잠근(0o000) 폴더. 범위를 벗어나면 되돌린다 (임시 폴더를 지울 수 있게)
+#[cfg(unix)]
+pub struct LockedDir(std::path::PathBuf);
+
+#[cfg(unix)]
+impl LockedDir {
+    /// 폴더를 잠근다. 권한을 무시하는 사용자(root)로 돌면 시험이 되지 않으므로 None
+    pub fn lock(dir: &std::path::Path) -> Option<Self> {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = LockedDir(dir.to_path_buf());
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(dir).is_ok() {
+            eprintln!("권한을 무시하는 사용자(root)로 돌아 건너뛴다");
+            return None;
+        }
+        Some(locked)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for LockedDir {
+    /// 권한을 되돌린다
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
     }
 }

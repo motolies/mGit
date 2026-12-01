@@ -50,7 +50,7 @@ export interface ProjectTreeProps {
   /** 트리 위의 안내 한 줄 (폴더에 저장소가 없음 등). 없으면 그리지 않는다 */
   notice?: string | null;
   /**
-   * 머리의 도구 단추 뒤(새로고침·다시 스캔·설정 다음)에 붙는 도구. 무엇인지는 컨테이너가 정한다 (저장소 탭의 모듈·서브모듈
+   * 머리의 도구 단추 뒤(새로고침·설정 다음)에 붙는 도구. 무엇인지는 컨테이너가 정한다 (저장소 탭의 모듈·서브모듈
    * 메뉴, W25). 없으면 그리지 않는다
    */
   tools?: ReactNode;
@@ -80,15 +80,13 @@ export interface ProjectTreeProps {
   menu: (row: RootRow | EntryRow) => MenuItem[];
   /** 머리의 새로고침 */
   onRefresh: () => void;
-  /** 머리의 다시 스캔. 주지 않으면 버튼이 없다 (저장소 루트 1개 모드) */
-  onRescan?: () => void;
   /** 머리의 "열린 파일을 트리에서 찾기". 주지 않으면 버튼이 없다 */
   onLocate?: () => void;
   /** 머리의 설정 (폴더 설정 대화상자). 주지 않으면 버튼이 없다 */
   onSettings?: () => void;
   /** 찾을 파일이 없어 "트리에서 찾기" 를 막는다 */
   locateDisabled?: boolean;
-  /** 읽는 중이라 새로고침·다시 스캔을 막는다 */
+  /** 읽는 중이라 새로고침을 막는다 */
   busy: boolean;
   /** 처음 그릴 때의 스크롤 위치 (탭을 떠났다 돌아왔을 때) */
   initialScrollTop?: number;
@@ -191,7 +189,7 @@ function StatusTail({ status }: { status: NonNullable<RowDecoration['status']> }
 }
 
 /**
- * Project 도구 창 (PT-01~05·08·09): 머리(새로고침·다시 스캔·트리에서 찾기)와 폴더 전체의 파일 트리.
+ * Project 도구 창 (PT-01~05·08·09): 머리(새로고침·트리에서 찾기)와 폴더 전체의 파일 트리.
  * 행과 동작, 행 장식을 모두 props 로 받는다 — 어느 스토어의 데이터인지, 어느 행이 저장소인지 모른다. 머리 끝의 도구
  * (`tools`)와 머리·트리 사이의 띠(`banner`)도 컨테이너가 채우는 빈자리다 (저장소 탭의 모듈·서브모듈 메뉴·범위 띠, W25).
  * 펼친 트리를 평탄화한 행을 가상 스크롤로 그리므로 화면 밖 행은 DOM 에 없다(단계·형제 수·순번은 ARIA 로 알린다).
@@ -222,7 +220,6 @@ export function ProjectTree({
   onRetry,
   menu,
   onRefresh,
-  onRescan,
   onLocate,
   onSettings,
   locateDisabled,
@@ -603,9 +600,6 @@ export function ProjectTree({
           disabled={busy}
           onClick={onRefresh}
         />
-        {onRescan ? (
-          <ToolButton icon="rescan" label={S.folder.rescan} disabled={busy} onClick={onRescan} />
-        ) : null}
         {onSettings ? (
           <ToolButton icon="settings" label={S.project.settings} onClick={onSettings} />
         ) : null}

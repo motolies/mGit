@@ -7,8 +7,8 @@ use std::time::UNIX_EPOCH;
 
 use mgit_git::bulk_reads;
 use mgit_git::cmd::{
-    Discovered, branch_push, discover, head_state, in_progress_op, list_refs, list_remotes,
-    scan_repos, scanned_repo_status,
+    Discovered, branch_push, discover, head_state, in_progress_op, is_gone, list_refs,
+    list_remotes, scan_repos, scan_repos_report, scanned_repo_status,
 };
 use mgit_l10n::{pick, tr};
 use mgit_model::{
@@ -24,8 +24,8 @@ use crate::error::CoreError;
 use crate::events::{CoreEvent, EventSink, SessionId};
 use crate::folder_branches::short_upstream;
 use crate::folder_timeline::TimelineState;
-use crate::fs_tree::FsSpace;
-use crate::group::{self, GroupId, GroupMount, GroupView};
+use crate::fs_tree::{FsSpace, run_blocking};
+use crate::group::{self, GroupId, GroupMember, GroupMount, GroupView, MemberState};
 use crate::messages;
 
 /// 동시에 상태를 읽는 저장소 수
@@ -408,6 +408,69 @@ fn mtime_millis(path: &Path) -> Option<i64> {
     i64::try_from(d.as_millis()).ok()
 }
 
+/// 재스캔에서 빠진 저장소의 `.git` 상태
+enum GitEntry {
+    Exists,
+    /// 없어진 것이 확인됨
+    Gone,
+    /// 권한·입출력 오류로 확인하지 못함
+    Unknown,
+}
+
+/// 저장소의 `.git` 항목이 있는지 본다 (링크를 따라가지 않는다)
+fn git_entry(repo: &Path) -> GitEntry {
+    match std::fs::symlink_metadata(repo.join(".git")) {
+        Ok(_) => GitEntry::Exists,
+        Err(e) if is_gone(&e) => GitEntry::Gone,
+        Err(_) => GitEntry::Unknown,
+    }
+}
+
+/// 루트를 다시 스캔해 저장소 목록을 돌려준다. 스캔에서 빠졌어도 없어진 것이 확인되지 않은 저장소는 `before` 의 것을
+/// 남긴다 — 일시적인 권한·입출력 오류로 목록이 비면 로그 범위·저장소 세션까지 풀린다. 루트 자신을 읽지 못하면 None
+fn rescan_root(root: &Path, before: &[FoundRepo]) -> Option<Vec<FoundRepo>> {
+    let scan = scan_repos_report(root, SCAN_DEPTH);
+    if scan.unreadable.iter().any(|dir| root.starts_with(dir)) {
+        return None;
+    }
+    let mut repos = scan.repos;
+    for old in before {
+        if repos.iter().any(|r| r.path == old.path) {
+            continue;
+        }
+        let keep = match git_entry(&old.path) {
+            // `.git` 이 있는데 스캔에 없으면 스캔을 따른다 (상위 폴더가 저장소가 된 경우 등). 들여다보지 못한 폴더 아래만 남긴다
+            GitEntry::Exists => scan.unreadable.iter().any(|dir| old.path.starts_with(dir)),
+            GitEntry::Gone => false,
+            GitEntry::Unknown => true,
+        };
+        if keep {
+            repos.push(old.clone());
+        }
+    }
+    repos.sort_by(|a, b| a.path.cmp(&b.path));
+    Some(repos)
+}
+
+/// 멤버들을 다시 보고 상태를 돌려준다. 저장소였던 멤버가 권한·입출력 오류로 보이지 않으면 `before` 의 상태를 남긴다
+fn rescan_members(members: &[GroupMember], before: &[GroupMount]) -> Vec<GroupMount> {
+    let mut mounts = group::mounts_of(members);
+    for mount in &mut mounts {
+        let was_present = before
+            .iter()
+            .find(|m| m.path == mount.path)
+            .map(|m| m.state)
+            .filter(|state| matches!(state, MemberState::Present(_)));
+        if let Some(state) = was_present
+            && !matches!(mount.state, MemberState::Present(_))
+            && matches!(git_entry(&mount.path), GitEntry::Unknown)
+        {
+            mount.state = state;
+        }
+    }
+    mounts
+}
+
 /// 저장소들을 판별한다 (스캔 결과와 같은 순서). 순번 매기기와 `.git` 감시가 같은 결과를 쓴다
 async fn discover_all(inner: &CoreInner, found: &[FoundRepo]) -> Vec<Option<Discovered>> {
     let mut out = Vec::with_capacity(found.len());
@@ -708,7 +771,6 @@ impl Core {
         let inner = self.inner_arc();
         let weak = Arc::downgrade(session);
         let weak_inner = Arc::downgrade(&inner);
-        let scan_root = root.clone();
         let on_change: mgit_model::OnChange = Arc::new(move |_changes| {
             let (Some(folder), Some(inner)) = (weak.upgrade(), weak_inner.upgrade()) else {
                 return;
@@ -716,30 +778,22 @@ impl Core {
             let Ok(handle) = tokio::runtime::Handle::try_current() else {
                 return;
             };
-            let scan_root = scan_root.clone();
             handle.spawn(async move {
-                // 폴더가 막 생겼을 때는 `.git` 이 아직 없을 수 있어 잠시 뒤 한 번 더 본다
-                let mut changed = false;
+                let core = Core::from_inner(inner);
+                // 폴더가 막 생겼을 때는 `.git` 이 아직 없을 수 있어, 달라진 것이 없으면 잠시 뒤 한 번 더 본다
                 for delay in [0u64, 1500] {
                     if delay > 0 {
                         tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                     }
-                    let before: Vec<PathBuf> = folder.repos().into_iter().map(|r| r.path).collect();
-                    let after: Vec<PathBuf> = scan_repos(&scan_root, SCAN_DEPTH)
-                        .into_iter()
-                        .map(|r| r.path)
-                        .collect();
-                    if before != after {
-                        changed = true;
-                        break;
+                    let before = folder.repos();
+                    match core.rescan_folder(folder.id, true).await {
+                        Ok(after) if after == before => {}
+                        Ok(_) => return,
+                        Err(e) => {
+                            tracing::debug!(error = %e, "폴더 재스캔 실패");
+                            return;
+                        }
                     }
-                }
-                if !changed {
-                    return;
-                }
-                let core = Core::from_inner(inner);
-                if let Err(e) = core.rescan_folder(folder.id, true).await {
-                    tracing::debug!(error = %e, "폴더 재스캔 실패");
                 }
             });
         });
@@ -792,6 +846,14 @@ impl Core {
         self.rescan_folder(session, false).await
     }
 
+    /// 저장소 목록이 달라졌는지만 확인한다 (화면의 짧은 주기 확인용). 같으면 감시·타임라인을 건드리지 않고 이벤트도 없다
+    pub async fn folder_rescan_changed(
+        &self,
+        session: SessionId,
+    ) -> Result<Vec<FoundRepo>, CoreError> {
+        self.rescan_folder(session, true).await
+    }
+
     /// 자동 재스캔은 감시와 삭제 알림이 겹쳐도 목록이 바뀐 경우에만 이벤트를 보낸다. 그룹 원천은 정의를 다시 읽지 않고
     /// 지금 멤버(별칭·경로)를 다시 본다 — 사라진 멤버는 `Missing` 으로 남고 로스터에서 빠지며, 멤버 상태는 로스터와
     /// 같은 잠금 구간(`rescan_lock`)에서 바꾸고 `GroupChanged` 로 알린다
@@ -815,7 +877,8 @@ impl Core {
 
     /// 재스캔 공용: 스캔 원천은 폴더를 다시 스캔하고, 그룹 원천은 `from_definition` 이면 저장된 정의의 이름·멤버를,
     /// 아니면 지금 멤버를 다시 본다(정의가 그새 지워졌으면 지금 것). 저장소 목록·멤버 상태·이름은 `rescan_lock` 안의 한
-    /// 구간에서 바꾼다. 잠금 순서는 `rescan_lock`(tokio) → 그룹 잠금(정의 읽기, 짧게) → 상태 쓰기 → 감시다
+    /// 구간에서 바꾼다. 잠금 순서는 `rescan_lock`(tokio) → 그룹 잠금(정의 읽기, 짧게) → 상태 쓰기 → 감시다.
+    /// 디스크를 훑는 일은 전용 스레드에서 한다. 스캔 원천의 루트를 읽지 못하면 지금 목록을 그대로 두고 끝낸다
     async fn rescan_folder_with(
         &self,
         session: SessionId,
@@ -825,8 +888,16 @@ impl Core {
         let inner = self.inner_arc();
         let folder = inner.folders_get(session)?;
         let _scanning = folder.rescan_lock.lock().await;
+        let before = folder.repos();
         let (repos, next) = match &folder.source {
-            FolderSource::Scan { root } => (scan_repos(root, SCAN_DEPTH), None),
+            FolderSource::Scan { root } => {
+                let root = root.clone();
+                let known = before.clone();
+                match run_blocking(move || Ok(rescan_root(&root, &known))).await? {
+                    Some(repos) => (repos, None),
+                    None => return Ok(before),
+                }
+            }
             FolderSource::Group { id } => {
                 let current = folder.group_state();
                 let def = if from_definition {
@@ -841,15 +912,15 @@ impl Core {
                         current.mounts.iter().map(GroupMount::member).collect(),
                     ),
                 };
-                let mounts = group::mounts_of(&members);
+                let known = current.mounts;
+                let mounts = run_blocking(move || Ok(rescan_members(&members, &known))).await?;
                 (
                     group::present_repos(&mounts),
                     Some(GroupState { name, mounts }),
                 )
             }
         };
-        let unchanged =
-            repos == folder.repos() && next.as_ref().is_none_or(|g| *g == folder.group_state());
+        let unchanged = repos == before && next.as_ref().is_none_or(|g| *g == folder.group_state());
         if only_changed && unchanged {
             return Ok(repos);
         }

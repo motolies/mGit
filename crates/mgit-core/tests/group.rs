@@ -995,6 +995,61 @@ async fn removed_member_stays_defined_but_leaves_the_roster() {
     assert_eq!(repos.len(), 2);
 }
 
+/// 목록 확인(`folder_rescan_changed`)의 그룹 판: 멤버가 정말 없어지면 `Missing` 으로 한 번 알리고, 권한이 없어 보이지 않을
+/// 뿐이면(상위 폴더·멤버 자신) 이전 상태를 남긴다
+#[cfg(unix)]
+#[tokio::test]
+async fn unreadable_members_keep_their_state_and_removed_ones_go_missing() {
+    let core = core().await;
+    let fx = Scattered::new();
+    let (api, web) = (fx.api_path(), fx.web_path());
+    let (_id, gid, mut rx) = open_group(&core, "작업", &[api.clone(), web.clone()]).await;
+    drain(&mut rx);
+    let rescanned = |events: &[CoreEvent]| {
+        events
+            .iter()
+            .filter(|e| matches!(e, CoreEvent::FolderRescanned { .. }))
+            .count()
+    };
+    assert_eq!(core.folder_rescan_changed(gid).await.unwrap().len(), 2);
+    assert_eq!(rescanned(&drain(&mut rx)), 0);
+
+    // 상위 폴더 잠김 → 멤버 자신 잠김: 둘 다 그대로다
+    for locked in [fx.dir_b.join("team"), web.clone()] {
+        let Some(_lock) = common::LockedDir::lock(&locked) else {
+            return;
+        };
+        let repos = core.folder_rescan_changed(gid).await.unwrap();
+        assert_eq!(repos.len(), 2, "{locked:?}");
+        assert!(drain(&mut rx).is_empty(), "{locked:?}");
+        // 수동 재스캔은 알리되 상태는 그대로다
+        core.folder_rescan(gid).await.unwrap();
+        let events = drain(&mut rx);
+        let CoreEvent::GroupChanged { group, .. } = events.last().unwrap() else {
+            panic!("{events:?}");
+        };
+        assert!(
+            matches!(group.members[1].state, MemberState::Present(_)),
+            "{locked:?}: {group:?}"
+        );
+    }
+
+    std::fs::remove_dir_all(&web).unwrap();
+    let repos = core.folder_rescan_changed(gid).await.unwrap();
+    assert_eq!(
+        repos.iter().map(|r| r.path.clone()).collect::<Vec<_>>(),
+        vec![api]
+    );
+    let events = drain(&mut rx);
+    assert_eq!(rescanned(&events), 1);
+    let CoreEvent::GroupChanged { group, .. } = events.last().unwrap() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(group.members[1].state, MemberState::Missing);
+    core.folder_rescan_changed(gid).await.unwrap();
+    assert!(drain(&mut rx).is_empty());
+}
+
 /// 인수 ④: 경로 확인은 폴더를 저장소들로 펼치고 저장소 안 폴더를 최상위로 고치며, 없음·저장소 아님·중복(링크로 간 같은
 /// 저장소 포함)·중첩을 거부한다. 별칭은 폴더 이름 → `-상위폴더` → `-2` 다. 만들기·고치기는 거부할 경로가 있으면 실패한다
 #[tokio::test]

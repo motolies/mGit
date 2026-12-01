@@ -784,7 +784,10 @@ describe('Project 새로고침·재스캔 (W12 추가)', () => {
       }),
     );
     const folderSummaries = vi.fn(async () => SUMMARIES);
-    await mount({ fsListDir, folderSummaries });
+    const folderRescan = vi.fn(async () => SUMMARIES.map(({ path, kind }) => ({ path, kind })));
+    await mount({ fsListDir, folderSummaries, folderRescan });
+    // 다시 스캔 단추는 없고 새로고침이 그 일까지 한다
+    expect(area('project').queryByRole('button', { name: /다시 스캔|rescan/i })).toBeNull();
     fireEvent.click(row('api'));
     await tick();
     fsListDir.mockClear();
@@ -798,6 +801,7 @@ describe('Project 새로고침·재스캔 (W12 추가)', () => {
     await tick();
     expect(folderSummaries).toHaveBeenCalled();
     expect(fsListDir.mock.calls.map((c) => c[1])).toEqual(['', 'api']);
+    expect(folderRescan.mock.calls).toEqual([[FOLDER_ID, false]]);
   });
 
   it('재스캔으로 활성 저장소가 저장소 목록에서 빠지면 비운다. 남아 있으면 그대로다', async () => {

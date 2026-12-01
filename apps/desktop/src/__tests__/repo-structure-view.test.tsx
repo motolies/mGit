@@ -581,15 +581,13 @@ describe('ProjectTree 뷰의 새 자리 (tools·banner) — 폴더 탭은 그대
     busy: false,
   };
 
-  it('주지 않으면 머리 단추와 띠가 전과 같다 (폴더 탭: 찾기·새로고침·다시 스캔·설정)', () => {
-    const { container } = render(
-      <ProjectTree {...base} onRescan={vi.fn()} onLocate={vi.fn()} onSettings={vi.fn()} />,
-    );
+  it('주지 않으면 머리 단추와 띠가 전과 같다 (폴더 탭: 찾기·새로고침·설정)', () => {
+    const { container } = render(<ProjectTree {...base} onLocate={vi.fn()} onSettings={vi.fn()} />);
     expect(
       [...(container.querySelector('header')?.querySelectorAll('button') ?? [])].map((b) =>
         b.getAttribute('aria-label'),
       ),
-    ).toEqual([S.project.locate, S.folder.refresh, S.folder.rescan, S.project.settings]);
+    ).toEqual([S.project.locate, S.folder.refresh, S.project.settings]);
     // 머리 다음은 곧바로 트리 (띠가 없다)
     expect(
       container.querySelector('header')?.nextElementSibling?.querySelector('[role="tree"]'),

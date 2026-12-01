@@ -227,8 +227,8 @@ export const commands = {
 	openFolder: (path: string, onEvent: Channel<SessionEvent_Deserialize>) => __TAURI_INVOKE<FolderOpened_Serialize>("open_folder", { path, onEvent }),
 	/**  대시보드 요약 (MR-02). `repos` 가 비어 있으면 전부, 아니면 그 저장소만 읽는다 (PF-02) */
 	folderSummaries: (session: number, repos: string[]) => __TAURI_INVOKE<RepoSummary_Serialize[]>("folder_summaries", { session, repos }),
-	/**  하위 저장소 재스캔 */
-	folderRescan: (session: number) => __TAURI_INVOKE<FoundRepo[]>("folder_rescan", { session }),
+	/**  하위 저장소 재스캔. `only_changed` 면 목록이 달라졌을 때만 반영하고 알린다 (같으면 아무 일도 없다) */
+	folderRescan: (session: number, onlyChanged: boolean) => __TAURI_INVOKE<FoundRepo[]>("folder_rescan", { session, onlyChanged }),
 	/**  폴더 세션 닫기. 그 폴더만 잡고 있던 가벼운 세션도 함께 닫힌다 (승격된 탭의 세션은 남는다) */
 	closeFolder: (session: number) => __TAURI_INVOKE<null>("close_folder", { session }),
 	/**

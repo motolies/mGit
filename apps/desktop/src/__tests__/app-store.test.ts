@@ -280,6 +280,8 @@ describe('AppStore', () => {
     }));
     client.folderSummaries = folderSummaries;
     client.fsListDir = fsListDir;
+    const folderRescan = vi.fn(async () => []);
+    client.folderRescan = folderRescan;
     const store = createAppStore({ client, pickDirectory: async () => null });
     await store.getState().openFolderAt('/w');
     // 열 때의 첫 요약 읽기가 끝나기를 기다린다 (도는 중이면 새로고침은 그 읽기에 합쳐진다)
@@ -289,6 +291,17 @@ describe('AppStore', () => {
     await store.getState().refreshActive();
     expect(folderSummaries.mock.calls.length).toBeGreaterThan(summariesBefore);
     // 펼친 디렉터리(처음엔 루트)를 한 번 나열한다
+    expect(fsListDir.mock.calls).toEqual([[90, '', null]]);
+    // 저장소를 다시 찾는다 (감시·열어 둔 로그까지)
+    expect(folderRescan.mock.calls).toEqual([[90, false]]);
+
+    // 파일 작업 뒤의 가벼운 다시 읽기는 목록이 달라졌는지만 본다. 요약·트리는 똑같이 읽는다
+    folderRescan.mockClear();
+    fsListDir.mockClear();
+    const before = folderSummaries.mock.calls.length;
+    await store.getState().refreshTab(90);
+    expect(folderRescan.mock.calls).toEqual([[90, true]]);
+    expect(folderSummaries.mock.calls.length).toBe(before + 1);
     expect(fsListDir.mock.calls).toEqual([[90, '', null]]);
   });
 });

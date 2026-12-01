@@ -194,6 +194,9 @@ describe('목 가상 그룹 (MR-13 M1)', () => {
     if (!group) throw new Error('그룹이 없다');
     const events: string[] = [];
     const { session } = await client.openGroup(group.id, (e) => events.push(e.type));
+    // 달라졌을 때만 알리는 확인은 조용하다
+    expect(await client.folderRescan(session, true)).not.toHaveLength(0);
+    expect(events).toEqual([]);
     await client.folderRescan(session);
     expect(events).toEqual(['folderRescanned', 'groupChanged']);
   });

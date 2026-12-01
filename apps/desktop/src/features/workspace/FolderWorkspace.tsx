@@ -129,7 +129,6 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
     summaries: st.summaries,
     changes: st.changes,
     loading: st.loading,
-    rescan: st.rescan,
     startAutoRefresh: st.startAutoRefresh,
     ensureChanges: st.ensureChanges,
     setSettingsOpen: st.setSettingsOpen,
@@ -334,8 +333,10 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
     openDocument(path, mode);
   };
 
-  /** 새로고침: ⌘R 과 같은 일을 이 탭에 한다 — 파일 작업이 끝날 때 다른 탭을 보고 있어도 작업한 탭을 다시 읽는다 */
-  const refresh = () => void refreshTab(f.id);
+  /** 새로고침: ⌘R 과 같은 일을 이 탭에 한다 (저장소도 다시 찾는다) */
+  const refresh = () => void refreshTab(f.id, true);
+  /** 파일 작업 뒤의 다시 읽기. 작업이 끝날 때 다른 탭을 보고 있어도 작업한 탭을 다시 읽는다 */
+  const refreshFiles = () => void refreshTab(f.id);
 
   /** 루트 기준 상대 경로가 저장소 디렉터리면 그 저장소 */
   const repoAt = (rel: string) => {
@@ -394,7 +395,6 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
       },
       {
         refresh,
-        rescan: () => void f.rescan(),
         openSettings: () => f.setSettingsOpen(true),
         openRepoTab: (repoPath) => void openRepositoryAt(repoPath, f.id),
         openFile: openDocument,
@@ -457,7 +457,7 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
               onRetry={tree.retry}
               menu={menu}
               onRefresh={refresh}
-              onRescan={() => void f.rescan()}
+              onFilesChanged={refreshFiles}
               onLocate={() => {
                 if (locatePath !== null) {
                   filter?.showPath(locatePath);

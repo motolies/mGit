@@ -1,6 +1,7 @@
 // Project 트리 컨테이너가 트리에 내려 주는 행 배열의 참조 (F3, R4). 트리와 무관한 재렌더에는 같은 배열을 내려 주어 트리의
 // 폭 측정·키 규칙 메모가 다시 돌지 않고, 새 항목 입력 줄을 끼울 때만 새 배열이 된다. 실제 트리 대신 받은 props 를 적는다
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ManagedProjectTree } from '../features/project/ManagedProjectTree';
 import type { ProjectTreeProps } from '../features/project/ProjectTree';
@@ -26,7 +27,7 @@ afterEach(() => {
 });
 
 /** 펼친 루트 아래 파일 두 개짜리 Project 트리 props */
-function props(): ProjectTreeProps {
+function props(): Omit<ComponentProps<typeof ManagedProjectTree>, 'session'> {
   return {
     root: { name: 'project', detail: '/w' },
     rows: flattenProjectTree(
@@ -60,6 +61,7 @@ function props(): ProjectTreeProps {
     onRetry: vi.fn(),
     menu: () => [],
     onRefresh: vi.fn(),
+    onFilesChanged: vi.fn(),
     busy: false,
   };
 }

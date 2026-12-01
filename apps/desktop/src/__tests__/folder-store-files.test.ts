@@ -65,7 +65,7 @@ async function setup() {
   tree.getState().setExpanded('web', false);
   fsListDir.mockClear();
   folderSummaries.mockClear();
-  return { store, tree, fsListDir, folderSummaries };
+  return { store, client: c, tree, fsListDir, folderSummaries };
 }
 
 /** 나열한 디렉터리들 (정렬) */
@@ -102,7 +102,7 @@ describe('폴더 스토어의 파일 트리 다시 읽기 (PT-08)', () => {
     store.getState().dispose();
   });
 
-  it('재스캔 이벤트·다시 스캔·일괄 작업 뒤에 다시 읽는다', async () => {
+  it('재스캔 이벤트·새로고침·일괄 작업 뒤에 다시 읽는다', async () => {
     const { store, fsListDir } = await setup();
     store.getState().applyEvent({ type: 'folderRescanned', session: 9, repos: [] });
     await vi.advanceTimersByTimeAsync(0);
@@ -117,6 +117,53 @@ describe('폴더 스토어의 파일 트리 다시 읽기 (PT-08)', () => {
     await store.getState().runBatch({ kind: 'fetch' } as never);
     await vi.advanceTimersByTimeAsync(0);
     expect(listed(fsListDir)).toEqual(['', 'api']);
+    store.getState().dispose();
+  });
+
+  it('새로고침은 재스캔 이벤트가 이미 시작한 트리 읽기를 기다리고 또 나열하지 않는다. 이벤트가 없으면 스스로 읽는다', async () => {
+    const { store, client, tree, fsListDir } = await setup();
+    let release: (listing: FsDirListing) => void = () => {};
+    fsListDir.mockImplementationOnce(
+      () => new Promise<FsDirListing>((resolve) => (release = resolve)),
+    );
+    client.folderRescan = vi.fn(async () => {
+      store.getState().applyEvent({ type: 'folderRescanned', session: 9, repos: [] });
+      return [];
+    });
+    let done = false;
+    const rescan = store
+      .getState()
+      .rescan()
+      .then(() => {
+        done = true;
+      });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(listed(fsListDir)).toEqual(['', 'api']);
+    expect(done).toBe(false);
+    release({
+      kind: 'listed',
+      entries: [entry('api', 'dir')],
+      total: 1,
+      truncated: false,
+      nonUtf8Names: 0,
+    });
+    await rescan;
+    expect(listed(fsListDir)).toEqual(['', 'api']);
+    expect(tree.getState().dirs['']?.load).toMatchObject({ state: 'listed', total: 1 });
+
+    fsListDir.mockClear();
+    client.folderRescan = vi.fn(async () => []);
+    await store.getState().rescan();
+    expect(listed(fsListDir)).toEqual(['', 'api']);
+    store.getState().dispose();
+  });
+
+  it('저장소 목록 확인은 목록이 같으면 파일 트리를 읽지 않는다', async () => {
+    const { store, fsListDir, folderSummaries } = await setup();
+    await store.getState().syncRepos();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fsListDir).not.toHaveBeenCalled();
+    expect(folderSummaries).not.toHaveBeenCalled();
     store.getState().dispose();
   });
 

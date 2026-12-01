@@ -112,7 +112,6 @@ function spies() {
     onLoadMore: vi.fn(),
     onRetry: vi.fn(),
     onRefresh: vi.fn(),
-    onRescan: vi.fn(),
     onLocate: vi.fn(),
   };
 }
@@ -342,23 +341,18 @@ describe('ProjectTree — 동작 (PT-04·05)', () => {
     ]);
   });
 
-  it('머리줄: 새로고침·다시 스캔·트리에서 찾기. 읽는 중에는 막고, 주지 않은 버튼은 없다', () => {
+  it('머리줄: 새로고침·트리에서 찾기. 읽는 중에는 막고, 주지 않은 버튼은 없다', () => {
     const calls = spies();
     const view = render(<Harness calls={calls} extra={{ locateDisabled: true }} />);
     fireEvent.click(screen.getByRole('button', { name: S.folder.refresh }));
-    fireEvent.click(screen.getByRole('button', { name: S.folder.rescan }));
     expect(calls.onRefresh).toHaveBeenCalledTimes(1);
-    expect(calls.onRescan).toHaveBeenCalledTimes(1);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: S.project.locate }).disabled).toBe(
       true,
     );
-    view.rerender(
-      <Harness calls={calls} extra={{ busy: true, onRescan: undefined, onLocate: undefined }} />,
-    );
+    view.rerender(<Harness calls={calls} extra={{ busy: true, onLocate: undefined }} />);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: S.folder.refresh }).disabled).toBe(
       true,
     );
-    expect(screen.queryByRole('button', { name: S.folder.rescan })).toBeNull();
     expect(screen.queryByRole('button', { name: S.project.locate })).toBeNull();
   });
 

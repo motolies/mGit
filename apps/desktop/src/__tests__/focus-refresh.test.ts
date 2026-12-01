@@ -20,7 +20,7 @@ import {
   focusRefreshers,
   onFocusRefresh,
 } from '../store/focus-refresh';
-import { createFolderStore } from '../store/folder-store';
+import { createFolderStore, REPO_CHECK_MS } from '../store/folder-store';
 
 /** 창 포커스를 보내고 차례가 끝나기를 기다린다 */
 async function focus() {
@@ -214,7 +214,7 @@ async function folder(autoRefreshSecs = 30) {
   const store = createFolderStore({ session: 3, path: '/f', repos: [] }, client);
   await vi.advanceTimersByTimeAsync(0);
   expect(folderSummaries).toHaveBeenCalledTimes(1);
-  return { store, reads: () => folderSummaries.mock.calls.length, fsListDir };
+  return { store, client, reads: () => folderSummaries.mock.calls.length, fsListDir };
 }
 
 describe('폴더 탭의 포커스·주기 재조회', () => {
@@ -285,6 +285,57 @@ describe('폴더 탭의 포커스·주기 재조회', () => {
     expect(fresh.reads()).toBe(1);
     stopFresh();
     fresh.store.getState().dispose();
+  });
+
+  it('창 복귀는 저장소 목록을 확인한 뒤에 요약을 읽는다. 달라졌으면 새 목록으로 한 번만, 확인이 실패해도 읽는다', async () => {
+    const { store, client, reads } = await folder();
+    const stop = store.getState().startAutoRefresh();
+    await vi.advanceTimersByTimeAsync(FOCUS_REFRESH_GAP_MS);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const folderRescan = vi.fn(async () => {
+      await gate;
+      const repos = [{ path: '/f/a', kind: 'standalone' as const }];
+      store.getState().applyEvent({ type: 'folderRescanned', session: 3, repos });
+      return repos;
+    });
+    client.folderRescan = folderRescan;
+    await focus();
+    expect(folderRescan.mock.calls).toEqual([[3, true]]);
+    expect(reads()).toBe(1);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads()).toBe(2);
+    expect(store.getState().summaries.map((row) => row.path)).toEqual(['/f/a']);
+
+    client.folderRescan = vi.fn(() => Promise.reject(new Error('디스크 오류')));
+    await vi.advanceTimersByTimeAsync(FOCUS_REFRESH_GAP_MS);
+    await focus();
+    expect(client.folderRescan).toHaveBeenCalledTimes(1);
+    expect(reads()).toBe(3);
+    stop();
+    store.getState().dispose();
+  });
+
+  it('창이 보이지 않는 동안은 저장소 목록도 확인하지 않고, 다시 보이면 한 번 확인한다', async () => {
+    const { store, client } = await folder();
+    const folderRescan = vi.fn(async () => []);
+    client.folderRescan = folderRescan;
+    const stop = store.getState().startAutoRefresh();
+    await setVisibility('hidden');
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS * 6);
+    expect(folderRescan).not.toHaveBeenCalled();
+    await setVisibility('visible');
+    expect(folderRescan).toHaveBeenCalledTimes(1);
+    // 그다음 확인은 그 확인에서 10초 뒤
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS - 1);
+    expect(folderRescan).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(folderRescan).toHaveBeenCalledTimes(2);
+    stop();
+    store.getState().dispose();
   });
 
   it('끄면(탭을 닫거나 다른 탭으로 감) 조율기에서 빠진다', async () => {

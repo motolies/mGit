@@ -54,7 +54,6 @@ const ROOT_ROW: RootRow = {
 function actions(): FolderTreeMenuActions {
   return {
     refresh: vi.fn(),
-    rescan: vi.fn(),
     openSettings: vi.fn(),
     openRepoTab: vi.fn(),
     openFile: vi.fn(),
@@ -133,16 +132,17 @@ describe('menuTargets (PT-07)', () => {
 });
 
 describe('folderTreeMenu — 행 종류별 항목 (PT-07)', () => {
-  it('루트: 새로고침, 다시 스캔, 폴더 설정…, 전체 Fetch, 경로 복사', () => {
+  it('루트: 새로고침, 폴더 설정…, 전체 Fetch, 경로 복사 (다시 스캔은 새로고침에 합쳤다)', () => {
     const act = actions();
     const items = folderTreeMenu(input(ROOT_ROW, ['']), act);
     expect(labels(items)).toEqual([
       S.folder.refresh,
-      S.folder.rescan,
       S.project.settings,
       S.project.menu.fetchAll(12),
       S.project.menu.copyPath,
     ]);
+    pick(items, S.folder.refresh);
+    expect(act.refresh).toHaveBeenCalledTimes(1);
     pick(items, S.project.menu.fetchAll(12));
     expect(act.fetch).toHaveBeenCalledWith([]);
     pick(items, S.project.settings);
@@ -328,7 +328,7 @@ describe('repoTreeMenu — 저장소 탭 프로젝트 트리 (W21, 루트 1개 �
     hideModule: vi.fn(),
   });
 
-  it('루트는 새로고침·브랜치 비교·경로 복사뿐이다 (다시 스캔·폴더 설정·전체 Fetch 없음)', () => {
+  it('루트는 새로고침·브랜치 비교·경로 복사뿐이다 (폴더 설정·전체 Fetch 없음)', () => {
     const act = repoActions();
     const items = repoTreeMenu(repoInput(ROOT_ROW, ['']), act);
     expect(labels(items)).toEqual([

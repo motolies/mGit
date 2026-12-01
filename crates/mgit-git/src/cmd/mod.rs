@@ -38,8 +38,8 @@ pub use contains::{
 };
 pub use diff::{blob_size, commit_file_diff, staged_conflict_markers, work_tree_diff};
 pub use discover::{
-    Discovered, SCAN_SKIP_DIRS, classify_repo_dir, detect_commit_graph, discover, find_child_repos,
-    scan_repos,
+    Discovered, RepoScan, SCAN_SKIP_DIRS, classify_repo_dir, detect_commit_graph, discover,
+    find_child_repos, is_gone, scan_repos, scan_repos_report,
 };
 pub use head::head_state;
 pub use log::{

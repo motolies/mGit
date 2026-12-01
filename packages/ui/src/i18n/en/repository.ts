@@ -734,7 +734,6 @@ export const enRepository: Pick<
     title: (name: string) => `${name} dashboard`,
     repos: (n: number) => `${formatNumber(n)} ${plural(n, 'repository', 'repositories')}`,
     refresh: 'Refresh',
-    rescan: 'Rescan',
     filter: {
       all: 'All',
       changed: 'Changed',

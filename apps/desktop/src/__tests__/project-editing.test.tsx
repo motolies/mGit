@@ -1,6 +1,7 @@
 import type { FsOperationRequest } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { executeCommand } from '../command-registry';
 import {
@@ -8,7 +9,6 @@ import {
   normalizeProjectPaths,
   validProjectName,
 } from '../features/project/ManagedProjectTree';
-import type { ProjectTreeProps } from '../features/project/ProjectTree';
 import { projectEditStrings } from '../features/project/project-edit-strings';
 import { flattenProjectTree } from '../features/project/project-tree-model';
 import { groupSpace } from '../store/root-space';
@@ -38,7 +38,7 @@ afterEach(() => {
 
 /** 실제 트리 행과 컨테이너 콜백으로 파일 관리 UI를 준비한다. */
 function mount() {
-  const props: ProjectTreeProps = {
+  const props: Omit<ComponentProps<typeof ManagedProjectTree>, 'session'> = {
     root: { name: 'project', detail: '/w' },
     rows: flattenProjectTree(
       {
@@ -66,6 +66,7 @@ function mount() {
     onRetry: vi.fn(),
     menu: () => [],
     onRefresh: vi.fn(),
+    onFilesChanged: vi.fn(),
     busy: false,
   };
   prepare.mockImplementation(async (_client, request: FsOperationRequest) => ({
@@ -119,6 +120,12 @@ describe('Project 파일 관리', () => {
       destination: { session: 1, path: 'new.txt' },
     });
     expect(props.onOpenFile).toHaveBeenCalledWith('new.txt', 'pinned');
+    // 파일 작업 뒤의 다시 읽기는 머리의 새로고침(저장소를 다시 찾음)과 다른 콜백이다
+    expect(props.onFilesChanged).toHaveBeenCalledTimes(1);
+    expect(props.onRefresh).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: S.folder.refresh }));
+    expect(props.onRefresh).toHaveBeenCalledTimes(1);
+    expect(props.onFilesChanged).toHaveBeenCalledTimes(1);
   });
   it('잘못된 이름은 입력을 보존하며 Esc는 파일 작업 없이 취소한다', async () => {
     mount();

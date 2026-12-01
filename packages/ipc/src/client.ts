@@ -411,7 +411,11 @@ export interface IpcClient {
   openFolder(path: string, onEvent: (event: SessionEvent) => void): Promise<FolderOpened>;
   /** `repos` 를 주면 그 저장소만 읽는다 (PF-02). 없거나 비면 전부. 폴더의 저장소가 아닌 경로는 거부된다 */
   folderSummaries(session: SessionId, repos?: readonly string[]): Promise<RepoSummary[]>;
-  folderRescan(session: SessionId): Promise<FoundRepo[]>;
+  /**
+   * 하위 저장소를 다시 찾는다. 감시·타임라인까지 다시 걸고 `folderRescanned` 를 보낸다. `onlyChanged` 면 목록이 달라졌을
+   * 때만 그렇게 하고, 같으면 이벤트도 없다 (짧은 주기 확인)
+   */
+  folderRescan(session: SessionId, onlyChanged?: boolean): Promise<FoundRepo[]>;
   /** 폴더 세션을 닫는다. 그 폴더만 잡고 있던 가벼운 세션도 함께 닫힌다 (승격된 탭의 세션은 남는다) */
   closeFolder(session: SessionId): Promise<void>;
   /**
@@ -1231,7 +1235,8 @@ export function createTauriClient(): IpcClient {
     },
     folderSummaries: (session, repos) =>
       call(() => commands.folderSummaries(session, [...(repos ?? [])])),
-    folderRescan: (session) => call(() => commands.folderRescan(session)),
+    folderRescan: (session, onlyChanged = false) =>
+      call(() => commands.folderRescan(session, onlyChanged)),
     closeFolder: (session) => voidCall(() => commands.closeFolder(session)),
     groupsList: () => call(() => commands.groupsList()),
     groupCheckPaths: (group, paths) =>

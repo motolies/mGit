@@ -1,5 +1,6 @@
 // Project 도구 창의 새로고침은 ⌘R 과 같은 일을 하되 늘 자기 탭을 다시 읽는다 — 파일 작업이 끝나기를 기다리는 동안 탭을 옮겨도
-// 작업한 탭이 대상이다. 트리 대신 받은 `onRefresh` 를 붙잡는 가짜를 그린다.
+// 작업한 탭이 대상이다. 폴더 탭의 파일 작업 뒤에는 저장소를 다시 찾지 않고 목록이 달라졌는지만 본다. 트리 대신 받은
+// `onRefresh`·`onFilesChanged` 를 붙잡는 가짜를 그린다.
 
 import { createMockClient, createNullClient, GraphRangeCache, type IpcClient } from '@mgit/ipc';
 import { act, cleanup, render } from '@testing-library/react';
@@ -22,11 +23,15 @@ import { createSessionStore } from '../store/session-store';
 import { createWorkspaceStore } from '../store/workspace-store';
 import { installDialogStub, removeDialogStub, tick } from './dialog-stub';
 
-const h = vi.hoisted(() => ({ onRefresh: null as (() => void) | null }));
+const h = vi.hoisted(() => ({
+  onRefresh: null as (() => void) | null,
+  onFilesChanged: null as (() => void) | null,
+}));
 
 vi.mock('../features/project/ManagedProjectTree', () => ({
-  ManagedProjectTree: (props: ProjectTreeProps) => {
+  ManagedProjectTree: (props: ProjectTreeProps & { onFilesChanged: () => void }) => {
     h.onRefresh = props.onRefresh;
+    h.onFilesChanged = props.onFilesChanged;
     return null;
   },
 }));
@@ -72,6 +77,7 @@ async function show(client: IpcClient, tabs: SessionMeta[]) {
 beforeEach(() => {
   installDialogStub();
   h.onRefresh = null;
+  h.onFilesChanged = null;
 });
 
 afterEach(() => {
@@ -102,6 +108,10 @@ describe('Project 새로고침', () => {
     expect(refreshRepo.mock.calls).toEqual([[tab.id]]);
     expect(diffToolName.mock.calls).toEqual([[tab.id]]);
     expect(explicitRefreshSeq(tab.id)).toBe(before + 1);
+    // 저장소 탭은 파일 작업 뒤에도 같은 일을 한다
+    await act(async () => h.onFilesChanged?.());
+    expect(refreshRepo.mock.calls).toEqual([[tab.id], [tab.id]]);
+    expect(explicitRefreshSeq(tab.id)).toBe(before + 2);
   });
 
   it('탭을 옮긴 뒤 불려도(파일 작업의 끝) 처음 탭을 다시 읽는다', async () => {
@@ -110,7 +120,7 @@ describe('Project 새로고침', () => {
     const second = await openRepo(client, '/mock/checkout-service');
     expect(second.id).not.toBe(first.id);
     await show(client, [first, second]);
-    const pending = h.onRefresh;
+    const pending = h.onFilesChanged;
     act(() => useAppStore.setState({ activeSessionId: second.id }));
     await tick();
     const refreshRepo = vi.spyOn(client, 'refreshRepo');
@@ -122,10 +132,11 @@ describe('Project 새로고침', () => {
     expect(explicitRefreshSeq(second.id)).toBe(others);
   });
 
-  it('폴더 탭: 요약과 펼친 파일 트리, 연 저장소 세션의 외부 diff 도구를 다시 읽는다', async () => {
+  it('폴더 탭: 요약과 펼친 파일 트리, 연 저장소 세션의 외부 diff 도구를 다시 읽는다. 새로고침만 저장소를 다시 찾는다', async () => {
     const FOLDER = 900;
     const client: IpcClient = {
       ...createNullClient(),
+      folderRescan: vi.fn(async () => []),
       folderSummaries: vi.fn(async () => []),
       fsListDir: vi.fn(async () => ({
         kind: 'listed' as const,
@@ -157,6 +168,20 @@ describe('Project 새로고침', () => {
     expect(diffToolName.mock.calls).toEqual([[held.id]]);
     expect(client.folderSummaries).toHaveBeenCalled();
     expect(vi.mocked(client.fsListDir).mock.calls.map((c) => c[1])).toEqual(['']);
+    expect(vi.mocked(client.folderRescan).mock.calls).toEqual([[FOLDER, false]]);
+
+    // 파일 작업 뒤: 다시 읽는 것은 같고, 저장소는 목록이 달라졌는지만 본다
+    for (const read of [client.folderRescan, client.folderSummaries, client.fsListDir])
+      vi.mocked(read).mockClear();
+    diffToolName.mockClear();
+    const before = explicitRefreshSeq(FOLDER);
+    await act(async () => h.onFilesChanged?.());
+    await tick();
+    expect(vi.mocked(client.folderRescan).mock.calls).toEqual([[FOLDER, true]]);
+    expect(client.folderSummaries).toHaveBeenCalled();
+    expect(vi.mocked(client.fsListDir).mock.calls.map((c) => c[1])).toEqual(['']);
+    expect(diffToolName.mock.calls).toEqual([[held.id]]);
+    expect(explicitRefreshSeq(FOLDER)).toBe(before + 1);
     act(() => useAppStore.setState({ repoSessions: {} }));
   });
 });

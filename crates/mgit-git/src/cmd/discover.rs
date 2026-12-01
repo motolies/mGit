@@ -140,24 +140,66 @@ pub fn classify_repo_dir(dir: &Path) -> Option<RepoKind> {
     }
 }
 
+/// 저장소 스캔 결과. 읽지 못한 폴더를 함께 알려, 그 아래의 저장소를 없어진 것으로 보지 않게 한다
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RepoScan {
+    /// 찾은 저장소 (경로 순)
+    pub repos: Vec<FoundRepo>,
+    /// 있는데 다 읽지 못한 폴더 (권한·입출력 오류). 루트를 읽지 못하면 이유와 상관없이 루트가 들어간다
+    pub unreadable: Vec<PathBuf>,
+}
+
+/// 입출력 오류가 "대상이 없다"는 뜻인지. 경로 중간이 폴더가 아닌 것도 없는 것이다
+pub fn is_gone(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
 /// `root` 아래 `max_depth` 까지 저장소를 찾는다 (REPO-06, MR-01). 저장소 안으로는 들어가지 않고
 /// `SCAN_SKIP_DIRS`·숨김 폴더는 건너뛴다. 경로 순으로 정렬
 pub fn scan_repos(root: &Path, max_depth: u32) -> Vec<FoundRepo> {
+    scan_repos_report(root, max_depth).repos
+}
+
+/// `scan_repos` 와 같은 스캔인데 다 읽지 못한 폴더도 돌려준다. 훑는 사이 사라진 폴더는 읽지 못한 것이 아니다
+/// (루트는 예외 — 루트가 없으면 아래를 판단할 수 없다)
+pub fn scan_repos_report(root: &Path, max_depth: u32) -> RepoScan {
     // 최근 목록·세션 경로와 맞추기 위해 정규화한다 (macOS /var → /private/var)
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let mut out = Vec::new();
+    let mut out = RepoScan::default();
     let mut frontier: Vec<(PathBuf, u32)> = vec![(root, 0)];
     while let Some((dir, depth)) = frontier.pop() {
         if depth >= max_depth {
             continue;
         }
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.filter_map(Result::ok) {
-            let path = entry.path();
-            let Ok(ft) = entry.file_type() else {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) => {
+                if depth == 0 || !is_gone(&e) {
+                    out.unreadable.push(dir);
+                }
                 continue;
+            }
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    if depth == 0 || !is_gone(&e) {
+                        out.unreadable.push(dir.clone());
+                    }
+                    continue;
+                }
+            };
+            let path = entry.path();
+            let ft = match entry.file_type() {
+                Ok(ft) => ft,
+                Err(e) => {
+                    if !is_gone(&e) {
+                        out.unreadable.push(path);
+                    }
+                    continue;
+                }
             };
             if !ft.is_dir() || ft.is_symlink() {
                 continue;
@@ -167,11 +209,70 @@ pub fn scan_repos(root: &Path, max_depth: u32) -> Vec<FoundRepo> {
                 continue;
             }
             match classify_repo_dir(&path) {
-                Some(kind) => out.push(FoundRepo { path, kind }),
+                Some(kind) => out.repos.push(FoundRepo { path, kind }),
                 None => frontier.push((path, depth + 1)),
             }
         }
     }
-    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out.repos.sort_by(|a, b| a.path.cmp(&b.path));
     out
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    /// `root` 기준 상대 경로에 `.git` 폴더만 있는 저장소를 만든다 (스캔은 git 을 돌리지 않는다)
+    fn fake_repo(root: &Path, rel: &str) -> PathBuf {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.join(".git")).unwrap();
+        path
+    }
+
+    /// 찾은 경로들
+    fn paths(scan: &RepoScan) -> Vec<PathBuf> {
+        scan.repos.iter().map(|r| r.path.clone()).collect()
+    }
+
+    /// 다 읽었으면 읽지 못한 폴더가 없고, 루트가 없거나 폴더가 아니면 루트를 읽지 못한 것으로 알린다
+    #[test]
+    fn scan_reports_only_an_unreadable_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let a = fake_repo(&root, "a");
+        let deep = fake_repo(&root, "_worktrees/task/a");
+        let scan = scan_repos_report(&root, 3);
+        assert_eq!(paths(&scan), vec![deep, a]);
+        assert!(scan.unreadable.is_empty(), "{scan:?}");
+
+        let missing = root.join("missing");
+        assert_eq!(scan_repos_report(&missing, 3).unreadable, vec![missing]);
+        let file = root.join("file.txt");
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(scan_repos_report(&file, 3).unreadable, vec![file]);
+    }
+
+    /// 권한이 없어 들여다보지 못한 폴더를 알리고 나머지는 그대로 찾는다. root 로 돌면 건너뛴다
+    #[cfg(unix)]
+    #[test]
+    fn scan_reports_denied_folders_and_keeps_scanning() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let a = fake_repo(&root, "a");
+        fake_repo(&root, "locked/b");
+        let locked = root.join("locked");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let scan = scan_repos_report(&root, 3);
+        let ignored = std::fs::read_dir(&locked).is_ok();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if ignored {
+            eprintln!("권한을 무시하는 사용자(root)로 돌아 건너뛴다");
+            return;
+        }
+        assert_eq!(paths(&scan), vec![a]);
+        assert_eq!(scan.unreadable, vec![locked]);
+        assert_eq!(scan_repos(&root, 3).len(), 2, "되돌리면 다시 찾는다");
+    }
 }

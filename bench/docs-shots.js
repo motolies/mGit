@@ -189,11 +189,15 @@ async (page) => {
         await h.afterPaint();
         await h.projectRow('package.json').dblclick();
         await page.locator(LOG_ROW).nth(2).click();
-        await page
-          .locator('[data-panel="git-detail"]')
-          .getByText('CartSummary.tsx', { exact: true })
-          .dblclick();
-        await h.waitFor(() => document.querySelectorAll('[data-panel="editor"] [role="tab"]').length === 2);
+        // 변경 파일 칸이 낮아 이 행이 아래에 걸린다. 걸린 행은 첫 클릭에 스크롤돼 둘째 클릭이 다른 행에 닿는다
+        const changedFile = page.locator('[data-panel="git-detail"]').getByText('CartSummary.tsx', { exact: true });
+        await changedFile.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        await h.afterPaint();
+        await changedFile.dblclick();
+        await h.waitFor(() => {
+          const tabs = [...document.querySelectorAll('[data-panel="editor"] [role="tab"]')];
+          return tabs.length === 2 && tabs[1].textContent.includes('CartSummary.tsx');
+        });
         await h.click(h.projectRow('README.md'));
         await h.waitFor(() =>
           document.querySelector('[data-panel="editor"] [role="tabpanel"]')?.textContent.includes('storefront-web'),
@@ -1560,6 +1564,11 @@ async (page) => {
     });
   }
 
+  /** (페이지 안) 앱의 beforeunload 확인을 막는다. 앱의 듣는 쪽보다 먼저 돌아야 해 capture 로 단다 */
+  function ignoreUnloadPrompt() {
+    window.addEventListener('beforeunload', (event) => event.stopImmediatePropagation(), { capture: true });
+  }
+
   /** 환경별 설정을 비우고 공통값·장면·그림별 값을 넣은 뒤 새로 고쳐 장면이 준비될 때까지 기다린다 */
   async function load(shot) {
     if (page.url().startsWith(BASE)) {
@@ -1752,6 +1761,10 @@ async (page) => {
   // 앱 모듈 도우미: 앞으로 열 문서마다(init 스크립트) + 지금 문서에 (`installModuleHelper`)
   await page.addInitScript(installModuleHelper);
   await page.evaluate(installModuleHelper);
+  // 새로 고침이 확인창에 막히지 않게 한다. 설정 저장은 `settleApp` 이 먼저 끝내지만, 첫 장면처럼 그 사이에 화면 배치가 다시
+  // 저장을 걸면 확인창이 떠 촬영이 멈춘다
+  await page.addInitScript(ignoreUnloadPrompt);
+  await page.evaluate(ignoreUnloadPrompt);
   await page.setViewportSize(VIEW);
   await page.emulateMedia({ colorScheme: 'dark' });
   const done = [];

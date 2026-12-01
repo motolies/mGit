@@ -5,7 +5,7 @@ import type { CliTool } from '@mgit/ipc';
 import { formatShortcut, isMac, matchShortcut, S } from '@mgit/ui';
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type ActionContext, buildActions, focusPanel } from '../actions';
+import { type Action, type ActionContext, buildActions, focusPanel } from '../actions';
 import { DEFAULT_KEYMAP, defaultOrigin, shortcutsConflict } from '../command-keymap';
 import { captureCommandTarget } from '../command-registry';
 import { useCommandShortcut } from '../components/use-command-shortcut';
@@ -989,13 +989,14 @@ function beforeKeys(mac: boolean): Record<string, string> {
 
 /**
  * 바꾸기로 한 기본 키 (undefined = 해제): ⌘3 해제(D3), Windows·Linux 편집기 키 Alt+2(D6), ⌘⇧F 는 fetch 가 아니라 파일에서
- * 찾기(D10 을 뒤집음 — 자동 fetch 가 있다)
+ * 찾기(D10 을 뒤집음 — 자동 fetch 가 있다), 변경 되돌리기 ⌥⌘Z(IntelliJ Rollback)
  */
 function changedKeys(mac: boolean): Record<string, string | undefined> {
   return {
     'view.focusDetail': undefined,
     'sync.fetch': undefined,
     'workspace.searchContent': 'mod+shift+f',
+    'file.discard': 'mod+alt+z',
     ...(mac ? {} : { 'view.focusEditor': 'alt+2' }),
   };
 }
@@ -1055,6 +1056,16 @@ describe('기본 키의 출처는 전수 표 하나다 (R1·R7, AC-3·AC-6)', ()
       .filter((id) => before[id] !== keys[id])
       .sort();
     expect(differs).toEqual(Object.keys(changedKeys(mac)).sort());
+  });
+
+  it('변경 되돌리기는 어디서든 되므로 다른 영역의 같은 키와 충돌로 본다', () => {
+    const list = buildActions(ctx({ active: 2, session: {} }));
+    const discard = list.find((a) => a.id === 'file.discard') as Action;
+    expect(discard.scope).toBe('global');
+    for (const id of ['project.rename', 'log.reword', 'diff.nextHunk', 'editor.format']) {
+      const other = list.find((a) => a.id === id) as Action;
+      expect(shortcutsConflict(discard, { ...other, shortcut: discard.shortcut }), id).toBe(true);
+    }
   });
 
   it('레지스트리의 id 집합과 전수 표의 id 집합이 같다', () => {

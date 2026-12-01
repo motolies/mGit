@@ -97,6 +97,11 @@ export const ICON_GLYPHS = {
   checkMark: 'check',
   checkMixed: 'dash',
 
+  // 변경 되돌리기 (Commit 도구 창 머리)
+  rollback: 'discard',
+  // 폐기 백업 (저장소 탭 Commit 도구 창 머리)
+  fileBackups: 'archive',
+
   // 공통
   close: 'close',
   ok: 'pass',

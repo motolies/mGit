@@ -19,7 +19,6 @@ const QUIET: ReadonlyMap<string, readonly string[]> = new Map([
   ['CommitDetailPane.module.css', ['pane']],
   ['Dashboard.module.css', ['row']],
   ['DiffView.module.css', ['scroller', 'horizontal']],
-  ['FileList.module.css', ['list', 'file']],
   ['FileView.module.css', ['scroller']],
   ['FolderCommitTree.module.css', ['tree', 'row']],
   ['GitLogSplit.module.css', ['branches', 'graph']],
@@ -131,7 +130,6 @@ describe('포커스 링은 조작 요소에만', () => {
     for (const [file, name] of [
       ['CommandLogPanel.module.css', 'row'],
       ['Dashboard.module.css', 'row'],
-      ['FileList.module.css', 'file'],
     ] as const) {
       const painted = rules.some(
         (rule) =>

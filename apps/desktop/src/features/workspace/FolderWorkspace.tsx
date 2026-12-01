@@ -33,6 +33,7 @@ import { type RowDecoration, repoDecorations } from '../project/project-rows';
 import { type EntryRow, flattenProjectTree, type RootRow } from '../project/project-tree-model';
 import { useFileActions } from '../project/use-file-actions';
 import { useProjectFilter } from '../project/use-project-filter';
+import { RollbackCommand } from '../rollback/RollbackCommand';
 import { ConflictDoc } from './ConflictDoc';
 import { docDetail, docTitle, docTooltip } from './doc-labels';
 import { EditorEmptyState } from './EditorArea';
@@ -249,11 +250,12 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
   // (트리는 감시하지 않는다 — 상태 색은 폴더 스토어가 코어의 폴더 변경 알림으로 다시 읽는다)
   const reloadTree = tree?.reload;
   const fileActions = useFileActions({
-    rollback: (repoPath, paths) => repoActions?.rollback(repoPath, paths) ?? Promise.resolve(false),
+    rollback: (repoPath, paths, remove) =>
+      repoActions?.rollback(repoPath, paths, remove) ?? Promise.resolve(false),
     ignoreAdd: (repoPath, patterns) =>
       repoActions?.ignoreAdd(repoPath, patterns) ?? Promise.resolve(false),
     after: () => void reloadTree?.(),
-    repoName: (repoPath) => summaries?.find((s) => s.path === repoPath)?.name ?? baseName(repoPath),
+    summaryOf: (repoPath) => summaries?.find((s) => s.path === repoPath) ?? null,
   });
 
   if (!f || !ws || !tree) {
@@ -493,6 +495,14 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
       />
       {flows.dialogs.element}
       {fileActions.element}
+      <RollbackCommand
+        source={files}
+        repoPaths={repoPaths}
+        selected={tree.selected === null ? [] : menuTargets(tree.selected, tree.selection, order)}
+        doc={ws.focusedDoc}
+        open={fileActions.actions.rollback}
+        locked={flows.running}
+      />
       <FolderSettingsDialog />
     </>
   );

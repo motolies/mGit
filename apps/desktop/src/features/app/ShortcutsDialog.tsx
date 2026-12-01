@@ -175,7 +175,12 @@ export function ShortcutSettings({
                         aria-label={`${action.title}: ${t.change}`}
                         aria-pressed={capturing}
                         data-key-recording={capturing || undefined}
-                        onClick={() => setRecording(capturing ? null : action.id)}
+                        onClick={(event) => {
+                          // WebKit(macOS 앱)은 단추를 눌러도 포커스를 주지 않는다. 포커스가 없으면 키가 이 단추에 오지 않아
+                          // 아무 키도 기록되지 않고, Esc 는 기록 취소가 아니라 설정 창을 닫는다
+                          event.currentTarget.focus();
+                          setRecording(capturing ? null : action.id);
+                        }}
                         onBlur={() => setRecording(null)}
                         onKeyDown={(event) => {
                           if (!capturing) return;

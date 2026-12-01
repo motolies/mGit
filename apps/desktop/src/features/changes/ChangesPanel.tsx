@@ -1,455 +1,350 @@
-import type { StatusEntry } from '@mgit/ipc';
-import { Button, ConfirmDialog, S } from '@mgit/ui';
+import { Button, S } from '@mgit/ui';
+import { useMemo, useState } from 'react';
+import type { MenuItem } from '../../components/ContextMenu';
+import { useRovingToolbar } from '../../components/roving';
+import { ToolButton } from '../../layout/ToolButton';
+import { ToolWindowNote } from '../../layout/ToolWindowFrame';
+import { entryInArea, useAppStore, useSession, useWorkspace } from '../../store';
+import type { IndexOp } from '../../store/folder-store';
+import { joinRoot, parentDir } from '../../store/fs-path';
 import {
-  type MouseEvent,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import { registerCommand } from '../../command-registry';
-import { ContextMenuArea } from '../../components/ContextMenu';
-import { revealTreeRowVertically } from '../../components/tree-width';
-import { useCommandTitle } from '../../components/use-command-shortcut';
-import { entryInArea, useAppStore, useSession } from '../../store';
-import { groupByModule } from '../modules/module-groups';
-import { ignoreMenuItem, revealLabel } from '../project/file-actions-menu';
+  buildCommitRepos,
+  type CommitFileRow,
+  type CommitRootRow,
+  type CommitRow,
+  commitTreeRows,
+  expandableRowIds,
+  fileRowId,
+  opensStaged,
+  rowPath,
+  toggleOp,
+} from '../commit/commit-tree-model';
+import { FolderCommitTree } from '../commit/FolderCommitTree';
+import { useCommitReveal } from '../commit/use-commit-reveal';
+import {
+  changeItems,
+  ignoreTarget,
+  joinGroups,
+  openInItems,
+  type RollbackGroup,
+  rollbackGroups,
+} from '../project/file-actions-menu';
 import styles from './ChangesPanel.module.css';
 import { CommitForm } from './CommitForm';
-import { FileList } from './FileList';
+import { indexRequest } from './repo-index';
+import { sessionChanges, sessionRepoSummary } from './session-changes';
+import { useRepoFileActions } from './use-repo-file-actions';
 
-type Area = 'conflict' | 'staged' | 'unstaged';
+/** 막힌 저장소·처리 중인 줄이 없다 */
+const NONE: ReadonlySet<string> = new Set();
 
-/** 영역별 다중 선택 상태를 관리한다 (클릭·Cmd·Shift) */
-function useAreaSelection(order: readonly string[]) {
-  const [selected, setSelected] = useState<Set<string>>(() => new Set());
-  const [anchor, setAnchor] = useState<string | null>(null);
-  const onSelect = useCallback(
-    (path: string, e: MouseEvent) => {
-      setSelected((prev) => {
-        if (e.shiftKey && anchor) {
-          const a = order.indexOf(anchor);
-          const b = order.indexOf(path);
-          if (a >= 0 && b >= 0) {
-            const [from, to] = a <= b ? [a, b] : [b, a];
-            return new Set([...prev, ...order.slice(from, to + 1)]);
-          }
-        }
-        if (e.metaKey || e.ctrlKey) {
-          const next = new Set(prev);
-          if (next.has(path)) {
-            next.delete(path);
-          } else {
-            next.add(path);
-          }
-          return next;
-        }
-        return new Set([path]);
-      });
-      if (!e.shiftKey) {
-        setAnchor(path);
-      }
-    },
-    [order, anchor],
-  );
-  // 목록에서 사라진 경로는 선택에서 뺀다
-  const live = useMemo(
-    () => new Set([...selected].filter((p) => order.includes(p))),
-    [selected, order],
-  );
-  return { selected: live, onSelect, clear: () => setSelected(new Set()) };
-}
-
-/** 영역 하나 (제목·버튼·목록) */
-function Section({
-  area,
-  entries,
-  view,
-}: {
-  area: Area;
-  entries: StatusEntry[];
-  view: 'tree' | 'flat' | 'module';
-}) {
+/** 충돌 띠: 충돌 수와 충돌 도움 단추 (rename 충돌·자동 해결 규칙·규칙 적용·rerere). 충돌이 없으면 그리지 않는다 */
+function ConflictBar({ conflicts }: { conflicts: number }) {
   const s = useSession((st) => ({
-    busy: st.busy,
-    modules: st.modules,
-    openPath: st.selectedFile?.path ?? null,
-    openBlame: st.openBlame,
-    openFileHistory: st.openFileHistory,
-    diffTool: st.diffTool,
-    openDifftool: st.openDifftool,
-    openStaged: st.selectedFile?.staged ?? false,
-    openFile: st.openFile,
-    openConflict: st.openConflict,
-    conflictPath: st.conflict?.path ?? null,
-    unresolve: st.unresolve,
-    op: st.op,
-    repoPath: st.path,
-    ignoreAdd: st.ignoreAdd,
-    stage: st.stage,
-    unstage: st.unstage,
-    stageAll: st.stageAll,
-    unstageAll: st.unstageAll,
-    discard: st.discard,
     renameCount: st.renameConflicts.length,
     openAssist: st.openAssistDialog,
     applyRules: st.applyRules,
     rerere: st.rerere,
     rerereSet: st.rerereSet,
-    openReview: st.openReview,
   }));
-  const openExternal = useAppStore((st) => st.openExternal);
-  const order = useMemo(() => entries.map((e) => e.path), [entries]);
-  const { selected, onSelect, clear } = useAreaSelection(order);
-  const [discardPaths, setDiscardPaths] = useState<string[] | null>(null);
-  const sectionRef = useRef<HTMLElement>(null);
-  const headerRef = useRef<HTMLElement>(null);
-  const [focusedPath, setFocusedPath] = useState<string | null>(null);
-  const stageTitle = useCommandTitle('file.stage', S.changes.stageSelected);
-  const unstageTitle = useCommandTitle('file.unstage', S.changes.unstageSelected);
-  const discardTitle = useCommandTitle('file.discard', S.changes.discardSelected);
-  const staged = area === 'staged';
-  const picked = [...selected];
-  const title =
-    area === 'conflict'
-      ? S.changes.conflicts(entries.length)
-      : staged
-        ? S.changes.staged(entries.length)
-        : S.changes.unstaged(entries.length);
-
-  /** 열기·열린 파일 (모듈 그룹마다 같은 FileList 를 쓴다) */
-  const onOpen = (path: string) =>
-    area === 'conflict' ? void s.openConflict(path) : void s.openFile(path, staged);
-  const openPath =
-    area === 'conflict' ? s.conflictPath : s.openStaged === staged ? s.openPath : null;
-  // 세 영역을 함께 스크롤하는 칸은 이 영역의 부모다. 트리 보기는 옆으로도 스크롤하므로 영역 머리의 폭을 칸의 보이는 폭(세로
-  // 스크롤바를 뺀 안쪽 폭)으로 막는다. 컨테이너 단위(100cqw)는 WebKit 이 자리를 차지하는 스크롤바가 생기고 사라진 뒤 다시
-  // 계산하지 않아 쓰지 않는다. 칸에 CSS 변수로 두면 바뀔 때마다 모든 행의 스타일이 다시 계산되므로 머리에 직접 적는다
-  useLayoutEffect(() => {
-    const lists = sectionRef.current?.parentElement;
-    const header = headerRef.current;
-    if (view !== 'tree' || !lists || !header) {
-      return;
-    }
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) {
-        header.style.maxWidth = `${entry.contentRect.width}px`;
-      }
-    });
-    observer.observe(lists);
-    return () => {
-      observer.disconnect();
-      header.removeAttribute('style');
-    };
-  }, [view]);
-  /**
-   * 키로 옮긴 행을 세로로만 보이게 한다 (트리 보기 — 가로 위치는 사용자가 옮긴 그대로). 위에 붙은 영역 머리와 자리를 차지하는
-   * 가로 스크롤바(항상 보임 설정)에 가리지 않게 그만큼 안쪽으로 맞춘다. 칸 높이가 소수면 정수로 잘린 스크롤 값이 1px 안쪽에서
-   * 멈추므로 아래는 1px 더 올린다
-   */
-  const revealRow = (row: HTMLElement) => {
-    const lists = sectionRef.current?.parentElement ?? null;
-    revealTreeRowVertically(lists, row, {
-      top: headerRef.current?.offsetHeight ?? 0,
-      bottom: lists ? lists.offsetHeight - lists.clientHeight + 1 : 0,
-    });
-  };
-  const moduleGroups = view === 'module' ? groupByModule(entries, s.modules) : [];
-  // 현재 파일과 선택 집합을 같은 영역의 명령에 연결한다. 폐기는 기존 확인창을 재사용한다.
-  useEffect(() => {
-    const element = sectionRef.current;
-    if (!element) return;
-    const path =
-      focusedPath && order.includes(focusedPath)
-        ? focusedPath
-        : picked.length === 1
-          ? picked[0]
-          : null;
-    const paths = picked.length > 0 ? picked : path ? [path] : [];
-    const registrations = [
-      registerCommand('file.showDiff', element, {
-        enabled: () => area !== 'conflict' && !!path,
-        run: () => {
-          if (path) void s.openFile(path, staged);
-        },
-      }),
-      registerCommand('file.stage', element, {
-        enabled: () => area !== 'staged' && !s.busy && paths.length > 0,
-        run: () => {
-          void s.stage(paths).then(clear);
-        },
-      }),
-      registerCommand('file.unstage', element, {
-        enabled: () => staged && !s.busy && paths.length > 0,
-        run: () => {
-          void s.unstage(paths).then(clear);
-        },
-      }),
-      registerCommand('file.discard', element, {
-        enabled: () => area === 'unstaged' && !s.busy && paths.length > 0,
-        run: () => setDiscardPaths(paths),
-      }),
-    ];
-    return () => {
-      for (const unregister of registrations) unregister();
-    };
-  });
+  if (conflicts === 0) {
+    return null;
+  }
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: 하위 파일의 포커스를 기록하며 section 자체는 상호작용하지 않는다
-    <section
-      ref={sectionRef}
-      className={styles.section}
-      data-area={area}
-      data-command-scope="changes"
-      onFocus={(e) =>
-        setFocusedPath(
-          (e.target as HTMLElement).closest('[data-path]')?.getAttribute('data-path') ??
-            focusedPath,
-        )
-      }
-    >
-      <header ref={headerRef} className={styles.header}>
-        <span className={styles.title}>{title}</span>
-        <span className={styles.actions}>
-          {area === 'unstaged' ? (
-            <>
-              <Button
-                disabled={picked.length === 0}
-                title={stageTitle}
-                onClick={() => void s.stage(picked).then(clear)}
-              >
-                {S.changes.stageSelected}
-              </Button>
-              <Button
-                title={discardTitle}
-                disabled={picked.length === 0}
-                onClick={() => setDiscardPaths(picked)}
-              >
-                {S.changes.discardSelected}
-              </Button>
-              <Button disabled={entries.length === 0} onClick={() => void s.stageAll()}>
-                {S.changes.stageAll}
-              </Button>
-            </>
-          ) : null}
-          {area === 'staged' ? (
-            <>
-              <Button
-                disabled={picked.length === 0}
-                title={unstageTitle}
-                onClick={() => void s.unstage(picked).then(clear)}
-              >
-                {S.changes.unstageSelected}
-              </Button>
-              <Button disabled={entries.length === 0} onClick={() => void s.unstageAll()}>
-                {S.changes.unstageAll}
-              </Button>
-            </>
-          ) : null}
-          {area === 'conflict' ? (
-            <>
-              {s.renameCount > 0 ? (
-                <Button onClick={() => s.openAssist('rename')}>
-                  {S.assist.renameButton(s.renameCount)}
-                </Button>
-              ) : null}
-              <Button onClick={() => s.openAssist('rules')}>{S.assist.rulesButton}</Button>
-              <Button onClick={() => void s.applyRules()}>{S.assist.applyRules}</Button>
-              <Button
-                title={S.assist.rerereHint}
-                onClick={() => void s.rerereSet(!s.rerere.enabled, s.rerere.autoupdate)}
-              >
-                {s.rerere.enabled ? S.assist.rerereOn : S.assist.rerereOff}
-              </Button>
-              <Button
-                disabled={picked.length === 0}
-                title={stageTitle}
-                onClick={() => void s.stage(picked).then(clear)}
-              >
-                {S.changes.stageSelected}
-              </Button>
-            </>
-          ) : null}
-        </span>
-      </header>
-      <ContextMenuArea<string>
-        resolveTarget={(e) =>
-          (e.target as HTMLElement | null)?.closest('[data-path]')?.getAttribute('data-path') ??
-          null
-        }
-        items={(path) => [
-          ...(area === 'conflict'
-            ? []
-            : [
-                {
-                  label: S.menu.showDiff,
-                  commandId: 'file.showDiff',
-                  onSelect: () => void s.openFile(path, staged),
-                },
-              ]),
-          {
-            label: S.actions.openEditor,
-            onSelect: () => void openExternal('editor', `${s.repoPath}/${path}`),
-          },
-          {
-            label: revealLabel(),
-            onSelect: () => void openExternal('reveal', `${s.repoPath}/${path}`),
-          },
-          ...(area === 'conflict'
-            ? []
-            : [
-                {
-                  label: S.menu.blame,
-                  separator: true,
-                  onSelect: () => void s.openBlame(path, null),
-                },
-                { label: S.menu.fileHistory, onSelect: () => void s.openFileHistory(path) },
-                ...(s.diffTool === null
-                  ? []
-                  : [
-                      {
-                        label: S.menu.difftool,
-                        onSelect: () => void s.openDifftool({ kind: 'workTree', path, staged }),
-                      },
-                    ]),
-              ]),
-          ...(area === 'unstaged'
-            ? [ignoreMenuItem(path, (patterns) => void s.ignoreAdd(patterns))]
-            : []),
-          ...(area === 'staged' && s.op
-            ? [
-                {
-                  label: S.conflict.unresolveRemake,
-                  separator: true,
-                  onSelect: () => void s.unresolve(path, 'remake'),
-                },
-                {
-                  label: S.conflict.unresolveKeep,
-                  onSelect: () => void s.unresolve(path, 'keepWorktree'),
-                },
-                { label: S.assist.reviewMenu, onSelect: () => void s.openReview(path) },
-              ]
-            : []),
-        ]}
-      >
-        {view === 'module' ? (
-          moduleGroups.map((g) => (
-            <div key={g.path ?? '(root)'}>
-              <div className={styles.moduleGroup}>{g.label}</div>
-              <FileList
-                entries={g.entries}
-                staged={staged}
-                view="flat"
-                selected={selected}
-                onSelect={onSelect}
-                onOpen={onOpen}
-                openPath={openPath}
-              />
-            </div>
-          ))
-        ) : (
-          <FileList
-            entries={entries}
-            staged={staged}
-            view={view}
-            selected={selected}
-            onSelect={onSelect}
-            onOpen={onOpen}
-            openPath={openPath}
-            onReveal={view === 'tree' ? revealRow : undefined}
-          />
-        )}
-      </ContextMenuArea>
-      <ConfirmDialog
-        open={discardPaths !== null}
-        title={S.changes.discardTitle}
-        message={S.changes.discardMessage(discardPaths?.length ?? 0)}
-        items={discardPaths ?? []}
-        confirmLabel={S.changes.discardConfirm}
-        danger
-        onConfirm={() => {
-          const paths = discardPaths ?? [];
-          setDiscardPaths(null);
-          void s.discard(paths).then(clear);
-        }}
-        onCancel={() => setDiscardPaths(null)}
-      />
-    </section>
+    <div className={styles.conflictBar}>
+      <span className={styles.title}>{S.changes.conflicts(conflicts)}</span>
+      <span className={styles.actions}>
+        {s.renameCount > 0 ? (
+          <Button onClick={() => s.openAssist('rename')}>
+            {S.assist.renameButton(s.renameCount)}
+          </Button>
+        ) : null}
+        <Button onClick={() => s.openAssist('rules')}>{S.assist.rulesButton}</Button>
+        <Button onClick={() => void s.applyRules()}>{S.assist.applyRules}</Button>
+        <Button
+          title={S.assist.rerereHint}
+          onClick={() => void s.rerereSet(!s.rerere.enabled, s.rerere.autoupdate)}
+        >
+          {s.rerere.enabled ? S.assist.rerereOn : S.assist.rerereOff}
+        </Button>
+      </span>
+    </div>
   );
 }
 
-/** 우측 패널: 충돌·Staged·Unstaged 목록과 커밋 입력란 (CHG-01~06) */
+/**
+ * 저장소 탭 Commit 도구 창의 변경 탭 (CHG-01~06): 도구 줄 + 충돌 띠 + 변경 트리 + 커밋 입력. 트리는 폴더 탭과 같은 것이다
+ * (`FolderCommitTree` — 저장소 줄의 branch, 압축한 폴더, 체크 = git index).
+ * - 도구 줄: 변경 되돌리기(모든 변경을 되돌리기 화면으로) · 모두 펼치기 · 모두 접기(저장소 줄까지만) · 폐기 백업
+ * - 체크는 낙관적으로 바꾸지 않는다: 호출이 도는 동안 누른 줄을 "처리 중"으로 보이고 체크를 막으며, 세션이 다시 읽은 상태로
+ *   확정한다. 충돌 파일은 건너뛰고 그 수를 알린다 (`indexRequest`). 실패 사유는 세션의 오류 줄이 보인다
+ * - 파일을 누르면 작업 트리 diff(전부 stage 된 파일은 staged diff), 충돌 파일은 머지 편집기를 연다. 일부만 stage 된 파일의 다른
+ *   쪽은 diff 탭 위의 전환 단추로 본다
+ * - 충돌 파일의 stage(해결 표시)는 우클릭 메뉴와 `file.stage` 명령이 맡는다 (체크는 할 수 없다)
+ * - 보는 diff 파일이 바뀌면(F7) 그 줄을 고른다. 접힌 줄·스크롤은 워크스페이스 스토어에 남는다
+ */
 export function ChangesPanel() {
-  const entries = useSession((st) => st.status.entries);
-  const openFileBackups = useSession((st) => st.openFileBackups);
-  const [view, setView] = useState<'tree' | 'flat' | 'module'>('tree');
+  const s = useSession((st) => ({
+    id: st.id,
+    path: st.path,
+    name: st.name,
+    refs: st.refs,
+    summary: st.status.summary,
+    entries: st.status.entries,
+    op: st.op,
+    selectedFile: st.selectedFile,
+    conflictPath: st.conflict?.path ?? null,
+    diffTool: st.diffTool,
+    openFile: st.openFile,
+    openConflict: st.openConflict,
+    openBlame: st.openBlame,
+    openFileHistory: st.openFileHistory,
+    openDifftool: st.openDifftool,
+    openReview: st.openReview,
+    unresolve: st.unresolve,
+    stage: st.stage,
+    unstage: st.unstage,
+    stageAll: st.stageAll,
+    unstageAll: st.unstageAll,
+    openFileBackups: st.openFileBackups,
+  }));
+  const ws = useWorkspace((w) => ({
+    collapsed: w.commitCollapsed,
+    setCollapsed: w.setCommitCollapsed,
+    rememberScroll: w.rememberCommitScroll,
+    scrollTop: w.commitScrollTop,
+  }));
+  const notice = useAppStore((st) => st.notice);
+  const openExternal = useAppStore((st) => st.openExternal);
+  const fileActions = useRepoFileActions();
+  const toolbar = useRovingToolbar<HTMLDivElement>('horizontal');
+  // 체크를 눌러 stage·unstage 가 도는 줄의 id. 없으면 null
+  const [clicked, setClicked] = useState<string | null>(null);
 
-  const groups = useMemo(() => {
-    const conflict: StatusEntry[] = [];
-    const staged: StatusEntry[] = [];
-    const unstaged: StatusEntry[] = [];
-    for (const e of entries) {
-      if (e.conflict) {
-        conflict.push(e);
-        continue;
-      }
-      if (entryInArea(e, true)) {
-        staged.push(e);
-      }
-      if (entryInArea(e, false)) {
-        unstaged.push(e);
-      }
+  const { path, name, refs, summary, entries, op } = s;
+  const repos = useMemo(() => {
+    const source = { path, name, refs, summary, entries, op };
+    // 저장소가 하나라 색 사각형은 뜻이 없다
+    return buildCommitRepos(sessionChanges(source), [sessionRepoSummary(source, 'standalone')]).map(
+      (repo) => ({ ...repo, color: null }),
+    );
+  }, [path, name, refs, summary, entries, op]);
+  const collapsedIds = ws?.collapsed;
+  const collapsed = useMemo(() => new Set(collapsedIds ?? []), [collapsedIds]);
+  const rows = useMemo(() => commitTreeRows(repos, collapsed), [repos, collapsed]);
+  const reveal = useCommitReveal(rows);
+  const all = useMemo(
+    () => rollbackGroups([{ repoPath: path, path: '' }], () => entries),
+    [path, entries],
+  );
+  const busyRepos = useMemo(() => (clicked === null ? NONE : new Set([path])), [clicked, path]);
+  const processing = useMemo(() => (clicked === null ? NONE : new Set([clicked])), [clicked]);
+
+  /** 줄을 stage·unstage 하고 건너뛴 충돌을 알린다 */
+  const write = async (row: CommitRow, requested?: IndexOp) => {
+    if (row.kind === 'root' || row.check === null || row.check === 'conflict' || clicked !== null) {
+      return;
     }
-    return { conflict, staged, unstaged };
-  }, [entries]);
+    const op = requested ?? toggleOp(row.check);
+    const request = indexRequest(entries, row, op);
+    if (request.all || request.paths.length > 0) {
+      setClicked(row.id);
+      await (request.all
+        ? op === 'stage'
+          ? s.stageAll()
+          : s.unstageAll()
+        : op === 'stage'
+          ? s.stage(request.paths)
+          : s.unstage(request.paths));
+      setClicked(null);
+    }
+    if (request.skipped.length > 0) {
+      notice({
+        kind: 'info',
+        title: S.commitTool.skipped(name, request.skipped.length),
+        message: request.skipped.join('\n'),
+      });
+    }
+  };
 
+  /** 파일을 연다: 작업 트리 diff 탭, 충돌 파일이면 머지 편집기 탭 */
+  const open = (row: CommitFileRow) =>
+    row.check === 'conflict'
+      ? void s.openConflict(row.entry.path)
+      : void s.openFile(row.entry.path, opensStaged(row.entry));
+
+  /** 충돌 파일을 stage 한다 (해결 표시) */
+  const resolve = (row: CommitFileRow) => void s.stage([row.entry.path]);
+
+  /** 줄을 펼치거나 접는다 (접힌 줄은 워크스페이스 스토어에 남는다) */
+  const toggleExpand = (row: CommitRow) => {
+    const next = new Set(collapsed);
+    if (!next.delete(row.id)) {
+      next.add(row.id);
+    }
+    ws?.setCollapsed([...next]);
+  };
+
+  /** 줄(저장소 = 전부, 폴더, 파일)의 되돌릴 묶음 */
+  const rollbackOf = (row: Exclude<CommitRow, CommitRootRow>): RollbackGroup[] => {
+    const target = { repoPath: path, path: rowPath(row) };
+    return rollbackGroups([target], () => (row.kind === 'file' ? [row.entry] : entries));
+  };
+
+  /** 충돌 아닌 파일의 이력 묶음: 줄별 수정 이력·파일 이력·외부 비교 도구(설정했을 때) */
+  const historyItems = (row: CommitFileRow): MenuItem[] => {
+    const file = row.entry.path;
+    return [
+      { label: S.menu.blame, onSelect: () => void s.openBlame(file, null) },
+      { label: S.menu.fileHistory, onSelect: () => void s.openFileHistory(file) },
+      ...(s.diffTool === null
+        ? []
+        : [
+            {
+              label: S.menu.difftool,
+              onSelect: () =>
+                void s.openDifftool({
+                  kind: 'workTree',
+                  path: file,
+                  staged: opensStaged(row.entry),
+                }),
+            },
+          ]),
+    ];
+  };
+
+  /** 진행 중 작업에서 stage 된 파일의 묶음: 충돌 상태로 되돌리기 둘과 해결 내역 리뷰 */
+  const resolvedItems = (row: CommitFileRow): MenuItem[] => {
+    const file = row.entry.path;
+    return op !== null && entryInArea(row.entry, true)
+      ? [
+          { label: S.conflict.unresolveRemake, onSelect: () => void s.unresolve(file, 'remake') },
+          {
+            label: S.conflict.unresolveKeep,
+            onSelect: () => void s.unresolve(file, 'keepWorktree'),
+          },
+          { label: S.assist.reviewMenu, onSelect: () => void s.openReview(file) },
+        ]
+      : [];
+  };
+
+  /**
+   * 줄의 우클릭 메뉴. 파일: 열기(충돌 파일은 충돌 해결과 해결 표시) · 이력 · 변경 되돌리기·ignore · 충돌 상태로 되돌리기 ·
+   * 편집기·Finder·터미널. 폴더·저장소: 변경 되돌리기(폴더는 ignore 도) · Finder·터미널. 지워진 파일은 디스크에 없으므로 부모
+   * 폴더를 연다
+   */
+  const menu = (row: CommitRow): MenuItem[] => {
+    if (row.kind === 'root') {
+      return [];
+    }
+    const target = { repoPath: path, path: rowPath(row) };
+    const gone =
+      row.kind === 'file' && (row.entry.worktree === 'deleted' || row.entry.index === 'deleted');
+    const abs = joinRoot(path, gone ? (parentDir(target.path) ?? '') : target.path);
+    const changes = changeItems(
+      {
+        rollback: rollbackOf(row),
+        ignore: ignoreTarget(
+          target,
+          row.kind !== 'file',
+          row.kind === 'file' ? [row.entry] : entries,
+        ),
+      },
+      fileActions.actions,
+    );
+    const openIn = openInItems(abs, fileActions.actions);
+    if (row.kind !== 'file') {
+      return joinGroups([changes, openIn]);
+    }
+    const editor: MenuItem = {
+      label: S.actions.openEditor,
+      onSelect: () => void openExternal('editor', joinRoot(path, target.path)),
+    };
+    if (row.check === 'conflict') {
+      return joinGroups([
+        [
+          { label: S.commitTool.resolveConflict, onSelect: () => open(row) },
+          {
+            label: S.commitTool.markResolved,
+            commandId: 'file.stage',
+            onSelect: () => resolve(row),
+          },
+        ],
+        [editor, ...openIn],
+      ]);
+    }
+    return joinGroups([
+      [{ label: S.menu.showDiff, commandId: 'file.showDiff', onSelect: () => open(row) }],
+      historyItems(row),
+      changes,
+      resolvedItems(row),
+      [editor, ...openIn],
+    ]);
+  };
+
+  const selected = s.selectedFile;
+  const openPath =
+    s.conflictPath ?? (selected && !selected.commit && !selected.range ? selected.path : null);
   return (
     <aside className={styles.panel}>
-      <header className={styles.panelHeader}>
-        <span className={styles.panelTitle}>{S.changes.title}</span>
-        <button
-          type="button"
-          className={styles.view}
-          onClick={() => void openFileBackups()}
-          title={S.safety.fileBackupsHint}
-        >
-          {S.safety.fileBackups}
-        </button>
-        <span className={styles.viewToggle}>
-          <button
-            type="button"
-            className={view === 'tree' ? styles.viewActive : styles.view}
-            onClick={() => setView('tree')}
-          >
-            {S.changes.tree}
-          </button>
-          <button
-            type="button"
-            className={view === 'flat' ? styles.viewActive : styles.view}
-            onClick={() => setView('flat')}
-          >
-            {S.changes.flat}
-          </button>
-          <button
-            type="button"
-            className={view === 'module' ? styles.viewActive : styles.view}
-            onClick={() => setView('module')}
-          >
-            {S.changes.byModule}
-          </button>
-        </span>
-      </header>
-      {/* 트리 보기는 옆으로도 스크롤한다: 세 영역이 가장 긴 이름만큼 함께 넓어진다 */}
-      <div className={styles.lists} data-view={view === 'tree' ? 'tree' : undefined}>
-        {groups.conflict.length > 0 ? (
-          <Section area="conflict" entries={groups.conflict} view={view} />
-        ) : null}
-        <Section area="staged" entries={groups.staged} view={view} />
-        <Section area="unstaged" entries={groups.unstaged} view={view} />
+      <div {...toolbar} className={styles.tools} role="toolbar" aria-label={S.commitTool.tools}>
+        <ToolButton
+          icon="rollback"
+          label={S.project.menu.rollback}
+          disabled={all.length === 0}
+          onClick={() => fileActions.actions.rollback(all)}
+        />
+        <ToolButton
+          icon="expandAll"
+          label={S.commitTool.expandAll}
+          disabled={rows.length === 0}
+          onClick={() => ws?.setCollapsed([])}
+        />
+        <ToolButton
+          icon="collapseAll"
+          label={S.commitTool.collapseAll}
+          disabled={rows.length === 0}
+          onClick={() => ws?.setCollapsed(expandableRowIds(repos))}
+        />
+        <ToolButton
+          icon="fileBackups"
+          label={S.safety.fileBackups}
+          onClick={() => void s.openFileBackups()}
+        />
+      </div>
+      <ConflictBar conflicts={repos[0]?.conflicts ?? 0} />
+      <div className={styles.lists}>
+        {rows.length === 0 ? (
+          <ToolWindowNote text={S.commitTool.empty} />
+        ) : (
+          <FolderCommitTree
+            // 저장소 탭마다 새로 마운트해 다른 탭의 선택·스크롤이 섞이지 않게 한다
+            key={s.id}
+            rows={rows}
+            busyRepos={busyRepos}
+            processing={processing}
+            locked={false}
+            onToggleCheck={(row) => void write(row)}
+            onIndex={(row, requested) => void write(row, requested)}
+            onResolve={resolve}
+            onDiscard={(row) => {
+              const groups = rollbackOf(row);
+              if (groups.length > 0) {
+                fileActions.actions.rollback(groups);
+              }
+            }}
+            onToggleExpand={toggleExpand}
+            onOpen={open}
+            menu={menu}
+            openId={openPath === null ? null : fileRowId(path, openPath)}
+            initialScrollTop={ws?.scrollTop()}
+            onScrollTopChange={ws?.rememberScroll}
+            {...reveal}
+          />
+        )}
       </div>
       <CommitForm />
+      {fileActions.element}
     </aside>
   );
 }

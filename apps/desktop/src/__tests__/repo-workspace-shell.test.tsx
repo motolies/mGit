@@ -251,7 +251,7 @@ describe('저장소 탭의 화면 틀 (WS-15, W21)', () => {
         .getAllByText(S.commitTool.title)
         .some((element) => element.closest('header')),
     ).toBe(true);
-    expect(inArea('commit').getByText(S.changes.title)).toBeTruthy();
+    expect(inArea('commit').getByRole('tree', { name: S.commitTool.tree })).toBeTruthy();
     expect(inArea('commit').getByPlaceholderText(S.commit.summary)).toBeTruthy();
   });
 

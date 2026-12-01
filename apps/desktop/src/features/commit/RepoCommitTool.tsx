@@ -75,7 +75,7 @@ function CommitTabs({
 }
 
 export interface RepoCommitToolProps {
-  /** 변경 탭의 내용: 변경 사항 목록 + 커밋 입력 (`ChangesPanel` 그대로) */
+  /** 변경 탭의 내용: 변경 트리 + 커밋 입력 (`ChangesPanel`) */
   changes: ReactNode;
 }
 
@@ -83,7 +83,8 @@ export interface RepoCommitToolProps {
  * 저장소 탭의 Commit 도구 창 (WS-22, W23): 틀(`ToolWindowFrame`)의 머리에 탭 둘 — 변경(`ChangesPanel`) | Stash(목록·저장·
  * 상세·apply·pop·drop, 옛 사이드바 스태시 섹션과 옛 상세 칸의 `StashDetail` 을 옮김). 보이는 탭은 앱 스토어의
  * `commitTab`(앱 전역 1벌, 저장 안 함)이다. 고른 탭만 그린다(Git 도구 창의 탭과 같다).
- * - Stash 탭일 때 머리 오른쪽에 `+`(stash 저장…, 쓰기를 막는 상태면 꺼짐)
+ * - Stash 탭일 때 머리 오른쪽에 `+`(stash 저장…, 쓰기를 막는 상태면 꺼짐). 변경 탭의 도구는 탭 아래 줄에 있다
+ *   (`ChangesPanel` — 기본 폭에서 머리에 두면 Stash 탭이 잘린다)
  * - pop 이 성공하면(메뉴·상세 단추 모두) 변경 탭으로 — 되살아난 변경을 본다. 왼쪽 도구 창·로그 선택은 건드리지 않는다
  * - 충돌로 들어오는 길(띠·자동 활성화·WIP 행·상세 칸의 "Commit 도구 창 열기")은 `revealCommitChanges` 로 변경 탭을 고른다
  */

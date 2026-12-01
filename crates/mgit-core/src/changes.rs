@@ -3,6 +3,7 @@
 //! 모든 상태 변경은 `run_write`(쓰기 큐)를 지난다. discard·rollback 은 되돌릴 수 없으므로
 //! 지우기 전 사본을 앱 백업 영역에 두고 색인을 남긴다 (CHG-04).
 
+use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -133,14 +134,74 @@ fn refuse_non_utf8(diff: &FileDiff, path: &str) -> Result<(), CoreError> {
 /// Rollback 할 대상 (요청 경로를 status 항목으로 펼친 결과)
 #[derive(Debug, Default, PartialEq, Eq)]
 struct RollbackPlan {
-    /// 백업할 작업 트리 경로 (항목의 현재 경로)
+    /// 백업할 작업 트리 경로 (디스크를 건드리는 항목의 현재 경로와 rename 의 원래 경로)
     backup: Vec<String>,
     /// 지울 untracked 경로
     untracked: Vec<String>,
-    /// git 으로 HEAD 에 맞출 경로 (rename·copy 의 원래 경로 포함)
+    /// git 으로 HEAD 에 맞출 경로 (rename 의 원래 경로, 지우기로 한 추가 항목 포함)
     tracked: Vec<String>,
-    /// index 에 추가(A)된 경로 — unborn 저장소에서 디스크에서도 지울 대상
+    /// index 에서만 뺄 경로: 지우지 않기로 한 추가 항목. 작업 트리 파일은 그대로 둔다
+    unstage: Vec<String>,
+    /// 지우기로 한 추가 항목의 경로 — unborn 저장소에서 디스크에서도 지울 대상
     added: Vec<String>,
+}
+
+impl RollbackPlan {
+    /// index 에서만 빼는 쓰기. HEAD 가 있으면 HEAD 기준 `restore --staged`, 없으면(unborn) `rm --cached` 다.
+    /// 뺄 것이 없으면 `None`
+    fn unstage_write(&self, has_head: bool) -> Option<WriteSpec> {
+        rollback_write(
+            &self.unstage,
+            &["restore", "--source=HEAD", "--staged"],
+            has_head,
+        )
+    }
+
+    /// HEAD 에 맞추는 쓰기. 작업 트리까지 되돌린다 (unborn 이면 `rm --cached`, 파일은 뒤에서 지운다).
+    /// 되돌릴 것이 없으면 `None`
+    fn restore_write(&self, has_head: bool) -> Option<WriteSpec> {
+        rollback_write(
+            &self.tracked,
+            &["restore", "--source=HEAD", "--staged", "--worktree"],
+            has_head,
+        )
+    }
+}
+
+/// Rollback 의 git 쓰기 하나: 경로는 stdin 으로 NUL 로 끊어 넘긴다. `born` 은 HEAD 가 있을 때의 명령이다.
+/// 경로가 없으면 `None`
+fn rollback_write(paths: &[String], born: &[&str], has_head: bool) -> Option<WriteSpec> {
+    if paths.is_empty() {
+        return None;
+    }
+    let args: &[&str] = if has_head {
+        born
+    } else {
+        &["rm", "--cached", "-f", "-q", "--ignore-unmatch"]
+    };
+    let mut args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+    args.extend([
+        "--pathspec-from-file=-".into(),
+        "--pathspec-file-nul".into(),
+    ]);
+    let mut list = Vec::new();
+    for p in paths {
+        list.extend_from_slice(p.as_bytes());
+        list.push(0);
+    }
+    Some(
+        WriteSpec::new(args)
+            .with_stdin(list)
+            .label("rollback")
+            .skip_refresh(),
+    )
+}
+
+/// HEAD 에 원본이 없는 추적 항목인지: index 에 추가(A)·복사(C)됐거나 intent-to-add(`.A`)로 올린 파일
+fn is_new_to_head(e: &StatusEntry) -> bool {
+    [e.index, e.worktree]
+        .iter()
+        .any(|state| matches!(state, FileState::Added | FileState::Copied))
 }
 
 /// 요청 경로를 비교용으로 다듬는다: `.`·빈 조각·끝의 `/` 를 없앤다. 빈 문자열이면 저장소 전체다
@@ -163,14 +224,19 @@ fn path_under(path: &str, want: &str) -> bool {
 
 /// 요청 경로(파일·폴더)를 status 항목으로 펼치고 되돌릴 수 있는지 검사한다 (세션 상태만 보는 순수 함수).
 /// 충돌 항목과, 진행 중 작업(bisect 제외)에서 stage 된 항목이 하나라도 있으면 아무것도 하지 않고 거부한다.
-/// 어느 항목에도 걸리지 않는 요청 경로(이미 깨끗한 파일)는 조용히 건너뛴다
+/// 어느 항목에도 걸리지 않는 요청 경로(이미 깨끗한 파일)는 조용히 건너뛴다.
+/// HEAD 에 원본이 없는 항목(untracked·추가)은 `remove` 에 걸릴 때만 디스크에서 지운다 — 아니면 untracked 는 그대로
+/// 두고 추가 항목은 index 에서만 뺀다
 fn plan_rollback(
     entries: &[StatusEntry],
     paths: &[String],
+    remove: &[String],
     op: Option<&InProgressOp>,
 ) -> Result<RollbackPlan, CoreError> {
     let wants: Vec<String> = paths.iter().map(|p| norm_rel(p)).collect();
     let hit = |p: &str| wants.iter().any(|w| path_under(p, w));
+    let removes: Vec<String> = remove.iter().map(|p| norm_rel(p)).collect();
+    let removable = |p: &str| removes.iter().any(|w| path_under(p, w));
     let chosen: Vec<&StatusEntry> = entries
         .iter()
         .filter(|e| e.worktree != FileState::Ignored)
@@ -207,19 +273,39 @@ fn plan_rollback(
 
     let mut plan = RollbackPlan::default();
     for e in chosen {
+        let new_to_head = is_new_to_head(e);
+        if (e.is_untracked() || new_to_head) && !removable(&e.path) {
+            if new_to_head {
+                plan.unstage.push(e.path.clone());
+            }
+            continue;
+        }
         plan.backup.push(e.path.clone());
         if e.is_untracked() {
             plan.untracked.push(e.path.clone());
             continue;
         }
         plan.tracked.push(e.path.clone());
-        if let Some(orig) = &e.orig_path {
+        if new_to_head {
+            // 복사(C)의 원본은 이 항목이 바꾼 것이 아니다. 함께 되돌리면 고르지 않은 변경을 잃는다
+            plan.added.push(e.path.clone());
+        } else if let Some(orig) = &e.orig_path {
+            // 원래 이름 자리에 새로 만든 파일이 있으면 되살린 파일이 덮으므로 그것도 백업한다
+            plan.backup.push(orig.clone());
             plan.tracked.push(orig.clone());
         }
-        if e.index == FileState::Added {
-            plan.added.push(e.path.clone());
-        }
     }
+    // `git rm --cached` 한 파일은 같은 경로가 stage 된 삭제와 untracked 두 항목이다. HEAD 의 파일을 되살린 뒤 지우지 않는다
+    let restored: HashSet<&str> = plan.tracked.iter().map(String::as_str).collect();
+    let untracked = plan
+        .untracked
+        .iter()
+        .filter(|p| !restored.contains(p.as_str()))
+        .cloned()
+        .collect();
+    plan.untracked = untracked;
+    let mut seen = HashSet::new();
+    plan.backup.retain(|p| seen.insert(p.clone()));
     Ok(plan)
 }
 
@@ -649,19 +735,23 @@ impl Core {
     ///
     /// - 요청 경로는 파일이나 폴더다. 폴더면 그 아래 status 항목(untracked 는 `-uall` 이라 파일 단위)으로 펼친다
     /// - 충돌 항목, 진행 중 작업(merge·rebase 등)의 stage 된 항목은 거부한다 (해결 결과 보호)
-    /// - untracked 파일은 지운다 (링크는 따라가지 않는다). 폴더 자체는 지우지 않는다
-    /// - 추적·stage 항목은 `git restore --source=HEAD --staged --worktree` 로 되돌린다. no-overlay 라 HEAD 에 없는
-    ///   추가(A) 항목은 index·디스크에서 사라지고, rename 은 원래 경로와 새 경로를 함께 넘긴다
-    /// - HEAD 가 없는(unborn) 저장소는 index 의 항목이 모두 추가라 `rm --cached` 뒤 파일을 지운다
+    /// - `remove` 는 `paths` 중 사용자가 디스크에서 지우기로 한 경로(파일이나 폴더)다. HEAD 에 원본이 없는 항목은 여기에
+    ///   걸릴 때만 지운다. 화면이 본 뒤 상태가 바뀌어도 고르지 않은 파일은 지우지 않기 위해서다
+    ///   - untracked: 걸리면 지우고(링크는 따라가지 않는다), 아니면 건드리지 않는다. 폴더 자체는 지우지 않는다
+    ///   - 추가(A·C·intent-to-add): 걸리면 index·디스크에서 지우고, 아니면 index 에서만 빼고 파일은 남긴다
+    /// - 그 밖의 추적 항목은 `git restore --source=HEAD --staged --worktree` 로 되돌린다. no-overlay 라 지우기로 한 추가
+    ///   항목도 이 명령으로 index·디스크에서 사라지고, rename 은 원래 경로와 새 경로를 함께 넘긴다
+    /// - HEAD 가 없는(unborn) 저장소는 index 의 항목이 모두 추가라 `rm --cached` 로 빼고, 지우기로 한 파일만 지운다
     pub async fn rollback(
         &self,
         session: SessionId,
         paths: &[String],
+        remove: &[String],
     ) -> Result<Vec<u64>, CoreError> {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
-        for p in paths {
+        for p in paths.iter().chain(remove) {
             if !is_safe_rel_path(p) {
                 return Err(CoreError::Invalid(tr!(
                     "잘못된 경로: {p}",
@@ -677,7 +767,7 @@ impl Core {
         let (plan, has_head) = {
             let st = s.state();
             (
-                plan_rollback(&st.status.entries, paths, st.op.as_ref())?,
+                plan_rollback(&st.status.entries, paths, remove, st.op.as_ref())?,
                 st.refs.head.oid().is_some(),
             )
         };
@@ -707,33 +797,18 @@ impl Core {
                 ids.push(id);
             }
         }
-        // git 쪽을 먼저 한다. 실패하면 untracked 파일은 그대로 남는다
-        if !plan.tracked.is_empty() {
-            let args: &[&str] = if has_head {
-                &["restore", "--source=HEAD", "--staged", "--worktree"]
-            } else {
-                &["rm", "--cached", "-f", "-q", "--ignore-unmatch"]
-            };
-            let mut args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
-            args.extend([
-                "--pathspec-from-file=-".into(),
-                "--pathspec-file-nul".into(),
-            ]);
-            let mut list = Vec::new();
-            for p in &plan.tracked {
-                list.extend_from_slice(p.as_bytes());
-                list.push(0);
+        // git 쪽을 먼저 한다 (파일을 건드리지 않는 쓰기부터). 실패하면 untracked 파일은 그대로 남는다
+        let writes = [plan.unstage_write(has_head), plan.restore_write(has_head)];
+        for spec in writes.into_iter().flatten() {
+            if let Err(e) = self.run_write(session, spec).await {
+                // 앞의 쓰기만 끝났을 수 있으니 화면이 실제 상태를 보게 다시 읽고 알린다
+                self.inner()
+                    .refresh_session(&s, RefreshScope::all(true))
+                    .await;
+                return Err(e);
             }
-            self.run_write(
-                session,
-                WriteSpec::new(args)
-                    .with_stdin(list)
-                    .label("rollback")
-                    .skip_refresh(),
-            )
-            .await?;
         }
-        // unborn 이면 index 에서 뺀 추가 파일을 디스크에서도 지운다 (폴더·서브모듈은 건드리지 않는다)
+        // unborn 이면 지우기로 한 추가 파일을 디스크에서도 지운다 (폴더·서브모듈은 건드리지 않는다)
         let mut remove: Vec<&String> = plan.untracked.iter().collect();
         if !has_head {
             remove.extend(plan.added.iter());
@@ -998,19 +1073,81 @@ mod tests {
             entry("other.txt", Modified, Modified),
             renamed,
         ];
-        let plan = plan_rollback(&entries, &["dir/".into()], None).unwrap();
-        assert_eq!(plan.backup, ["dir/a.txt", "dir/u.txt", "dir/new.txt"]);
+        let plan = plan_rollback(&entries, &["dir/".into()], &["dir".into()], None).unwrap();
+        assert_eq!(
+            plan.backup,
+            ["dir/a.txt", "dir/u.txt", "dir/new.txt", "old.txt"]
+        );
         assert_eq!(plan.untracked, ["dir/u.txt"]);
         assert_eq!(plan.tracked, ["dir/a.txt", "dir/new.txt", "old.txt"]);
         assert_eq!(plan.added, ["dir/a.txt"]);
         // rename 의 원래 경로로 골라도 같은 항목이다
-        let plan = plan_rollback(&entries, &["old.txt".into()], None).unwrap();
+        let plan = plan_rollback(&entries, &["old.txt".into()], &[], None).unwrap();
         assert_eq!(plan.tracked, ["dir/new.txt", "old.txt"]);
         // 깨끗한 경로는 조용히 건너뛴다
         assert_eq!(
-            plan_rollback(&entries, &["clean.txt".into()], None).unwrap(),
+            plan_rollback(&entries, &["clean.txt".into()], &[], None).unwrap(),
             RollbackPlan::default()
         );
+    }
+
+    /// HEAD 에 원본이 없는 항목은 지우기로 한 것만 지운다: 아니면 추가·복사·intent-to-add 는 index 에서만 빼고 untracked 는
+    /// 그대로 둔다 (백업도 없다). 복사의 원본은 어느 쪽이든 건드리지 않는다
+    #[test]
+    fn rollback_plan_removes_only_marked_new_files() {
+        use FileState::*;
+        let mut copied = entry("dir/copy.txt", Copied, Unmodified);
+        copied.orig_path = Some("source.txt".into());
+        let entries = vec![
+            entry("dir/a.txt", Added, Modified),
+            entry("dir/intent.txt", Unmodified, Added),
+            copied,
+            entry("dir/u.txt", Unmodified, Untracked),
+            entry("dir/m.txt", Modified, Unmodified),
+        ];
+        let plan = plan_rollback(&entries, &["dir".into()], &[], None).unwrap();
+        assert_eq!(
+            plan.unstage,
+            ["dir/a.txt", "dir/intent.txt", "dir/copy.txt"]
+        );
+        assert_eq!(plan.tracked, ["dir/m.txt"]);
+        assert_eq!(plan.backup, ["dir/m.txt"]);
+        assert!(plan.untracked.is_empty() && plan.added.is_empty());
+        let remove = ["dir/copy.txt".to_string(), "dir/u.txt".to_string()];
+        let plan = plan_rollback(&entries, &["dir".into()], &remove, None).unwrap();
+        assert_eq!(plan.unstage, ["dir/a.txt", "dir/intent.txt"]);
+        assert_eq!(plan.tracked, ["dir/copy.txt", "dir/m.txt"]);
+        assert_eq!(plan.added, ["dir/copy.txt"]);
+        assert_eq!(plan.untracked, ["dir/u.txt"]);
+        assert_eq!(plan.backup, ["dir/copy.txt", "dir/u.txt", "dir/m.txt"]);
+        // 고르지 않은 경로는 지우기로 했어도 대상이 아니다
+        assert_eq!(
+            plan_rollback(&entries, &["clean.txt".into()], &remove, None).unwrap(),
+            RollbackPlan::default()
+        );
+    }
+
+    /// Rollback 의 쓰기: index 만 푸는 것과 작업 트리까지 되돌리는 것을 나눈다. HEAD 가 없으면 둘 다 `rm --cached` 다
+    #[test]
+    fn rollback_writes_leave_the_work_tree_alone_when_only_unstaging() {
+        let plan = RollbackPlan {
+            unstage: vec!["keep.txt".into()],
+            tracked: vec!["a\nb.txt".into()],
+            ..RollbackPlan::default()
+        };
+        let unstage = plan.unstage_write(true).unwrap();
+        let args = args_of(&unstage);
+        assert!(!args.contains(&"--worktree".to_string()), "{args:?}");
+        assert_eq!(unstage.stdin.as_deref(), Some(&b"keep.txt\0"[..]));
+        let restore = plan.restore_write(true).unwrap();
+        assert!(args_of(&restore).contains(&"--worktree".to_string()));
+        assert_eq!(restore.stdin.as_deref(), Some(&b"a\nb.txt\0"[..]));
+        assert_eq!(
+            args_of(&plan.unstage_write(false).unwrap())[..2],
+            ["rm", "--cached"]
+        );
+        assert!(RollbackPlan::default().unstage_write(true).is_none());
+        assert!(RollbackPlan::default().restore_write(true).is_none());
     }
 
     /// 충돌 항목은 늘, 진행 중 작업(bisect 제외)의 stage 된 항목은 거부한다. unstaged 만 있는 항목은 된다
@@ -1024,14 +1161,22 @@ mod tests {
             entry("s.txt", Modified, Unmodified),
             entry("w.txt", Unmodified, Modified),
         ];
-        assert!(plan_rollback(&entries, &["c.txt".into()], None).is_err());
+        assert!(plan_rollback(&entries, &["c.txt".into()], &[], None).is_err());
         let merge = InProgressOp::Merge {
             head: Oid::from_hex(b"0123456789abcdef0123456789abcdef01234567").unwrap(),
         };
-        assert!(plan_rollback(&entries, &["s.txt".into()], Some(&merge)).is_err());
-        assert!(plan_rollback(&entries, &["w.txt".into()], Some(&merge)).is_ok());
-        assert!(plan_rollback(&entries, &["s.txt".into()], Some(&InProgressOp::Bisect)).is_ok());
-        assert!(plan_rollback(&entries, &["s.txt".into()], None).is_ok());
+        assert!(plan_rollback(&entries, &["s.txt".into()], &[], Some(&merge)).is_err());
+        assert!(plan_rollback(&entries, &["w.txt".into()], &[], Some(&merge)).is_ok());
+        assert!(
+            plan_rollback(
+                &entries,
+                &["s.txt".into()],
+                &[],
+                Some(&InProgressOp::Bisect)
+            )
+            .is_ok()
+        );
+        assert!(plan_rollback(&entries, &["s.txt".into()], &[], None).is_ok());
     }
 
     /// 쓰기 명령의 인자를 문자열로

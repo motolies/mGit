@@ -51,9 +51,16 @@ describe('SessionStore.rollback', () => {
   it('세션·경로로 부르고, 성공하면 "폐기 백업에서 복구할 수 있습니다" 를 알린다', async () => {
     const call = vi.fn(async () => [11, 12]);
     const store = setup(call);
-    await store.getState().rollback(['.DS_Store', 'src/a.ts']);
-    expect(call).toHaveBeenCalledWith(7, ['.DS_Store', 'src/a.ts']);
+    await store.getState().rollback(['.DS_Store', 'src/a.ts'], ['.DS_Store']);
+    expect(call).toHaveBeenCalledWith(7, ['.DS_Store', 'src/a.ts'], ['.DS_Store']);
     expect(notices).toEqual([{ kind: 'info', title: S.safety.discardBackedUp }]);
+    expect(store.getState().actionError).toBeNull();
+  });
+
+  it('백업을 남기지 않았으면(stage 만 풀었다) 알리지 않는다', async () => {
+    const store = setup(async () => []);
+    await store.getState().rollback(['new.ts'], []);
+    expect(notices).toEqual([]);
     expect(store.getState().actionError).toBeNull();
   });
 
@@ -61,7 +68,7 @@ describe('SessionStore.rollback', () => {
     const store = setup(async () => {
       throw { kind: 'internal', message: '충돌 중인 파일은 되돌리지 않습니다: c.txt' };
     });
-    await store.getState().rollback(['c.txt']);
+    await store.getState().rollback(['c.txt'], []);
     expect(notices).toEqual([]);
     expect(store.getState().actionError).toContain('c.txt');
   });

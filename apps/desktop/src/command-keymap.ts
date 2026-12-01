@@ -126,7 +126,7 @@ export const DEFAULT_KEYMAP: Readonly<Record<string, KeymapEntry>> = {
   'file.showDiff': ij('mod+d'),
   'file.stage': NONE,
   'file.unstage': NONE,
-  'file.discard': NONE,
+  'file.discard': ij('mod+alt+z'),
   'diff.nextHunk': ij('f7'),
   'diff.previousHunk': ij('shift+f7'),
   'diff.previousFile': NONE,
@@ -177,7 +177,8 @@ export const COMMAND_SCOPES: Record<string, CommandScope> = {
   'file.showDiff': 'files',
   'file.stage': 'files',
   'file.unstage': 'files',
-  'file.discard': 'files',
+  // 화면마다 대상이 다르지만 어디서든 되므로(`RollbackCommand`) 충돌은 전역으로 본다
+  'file.discard': 'global',
   'diff.nextHunk': 'diff',
   'diff.previousHunk': 'diff',
   'diff.previousFile': 'diff',

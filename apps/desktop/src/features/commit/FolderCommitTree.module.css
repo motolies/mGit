@@ -6,12 +6,13 @@
   min-width: 0;
 }
 
-/* 스크롤 영역이자 포커스를 받는 트리. 행은 안쪽 상자에 절대 위치로 놓인다 (가상 스크롤) */
+/* 스크롤 영역이자 포커스를 받는 트리. 행은 안쪽 상자에 절대 위치로 놓인다 (가상 스크롤). 이름을 자르지 않고 옆으로도
+   스크롤한다 — 안쪽 상자의 최소 폭은 화면 밖 줄까지 잰 값이다 (`useTreeContentWidth`) */
 .tree {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: auto;
   outline: none;
 }
 
@@ -107,24 +108,20 @@
 
 .name,
 .repoName {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 0 0 auto;
 }
 
-/* 저장소 이름은 브랜치보다 먼저 줄지 않는다 (Project 트리의 굵은 이름과 같다) */
 .repoName {
-  flex: 0 0 auto;
-  max-width: 60%;
+  font-weight: 600;
+}
+
+/* 편집기에 열린 파일 */
+.row[data-open="true"] .name {
   font-weight: 600;
 }
 
 .branch {
-  flex: 0 1 auto;
-  min-width: 4ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 0 0 auto;
   color: var(--vcs-branch);
   font-weight: 600;
 }
@@ -142,18 +139,22 @@
   color: var(--status-conflict);
 }
 
-/* 보조 글자 (파일 수·옛 경로): 남는 폭만 쓰고 이름보다 먼저 준다 */
+/* 보조 글자 (파일 수·옛 경로·덧붙인 글자) */
 .muted {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 0 0 auto;
   color: var(--fg-muted);
 }
 
+/* 줄 끝에 덧붙인 글자 (되돌리기 화면): 이름·옛 경로와 섞여 읽히지 않게 띄운다 */
+.note {
+  flex: 0 0 auto;
+  margin-left: var(--space-4);
+  color: var(--fg-muted);
+}
+
+/* 옆으로 스크롤하는 줄의 오른쪽 끝은 보이지 않을 수 있어 글자 바로 뒤에 둔다 */
 .processing {
   flex: 0 0 auto;
-  margin-left: auto;
   color: var(--fg-muted);
   font-style: italic;
 }
@@ -191,6 +192,6 @@
 
 /* 선택 배경 위에서는 색 글자의 대비가 모자라 기본 글자색으로 쓴다 (뜻은 상태 문자·아이콘이 전한다) */
 .row[aria-selected="true"]
-  :is(.name, .letter, .muted, .branch, .badge, .warning, .twisty, .icon, .processing) {
+  :is(.name, .letter, .muted, .note, .branch, .badge, .warning, .twisty, .icon, .processing) {
   color: var(--fg);
 }

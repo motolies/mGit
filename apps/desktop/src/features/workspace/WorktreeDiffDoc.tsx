@@ -24,9 +24,9 @@ export function useDocSessionError(sessionId: SessionId): {
 
 /**
  * 같은 파일의 다른 쪽 diff 로 바꾸는 단추 줄: 일부만 stage 된 파일(staged·작업 트리 양쪽에 변경)일 때만 보인다
- * (저장소 탭의 변경 목록은 두 목록에 한 번씩 나오지만 Commit 도구 창은 한 줄이라 여기서 고른다)
+ * (Commit 트리에는 한 줄로 나오므로 여기서 고른다 — 폴더 탭·저장소 탭 공용)
  */
-function AreaSwitch({ sessionId, doc }: { sessionId: SessionId; doc: WorktreeDiffTarget }) {
+export function AreaSwitch({ sessionId, doc }: { sessionId: SessionId; doc: WorktreeDiffTarget }) {
   const s = useSessionOf(sessionId, (st) => ({
     entry: st.status.entries.find((e) => e.path === doc.path) ?? null,
     openFile: st.openFile,

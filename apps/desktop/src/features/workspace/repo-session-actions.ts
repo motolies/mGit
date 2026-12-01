@@ -39,10 +39,10 @@ export interface RepoSessionActions {
    */
   runOp(repoPath: string, op: OpCommand): Promise<OpRunResult>;
   /**
-   * 파일 메뉴의 변경 되돌리기 (HEAD 기준 Rollback, 저장소 기준 경로들): 그 저장소 세션에 대고 실행하고 끝날 때까지 기다린다
-   * (트리를 다시 읽을 수 있게). 세션을 쓸 수 없으면 false. 결과 알림·실패 사유는 세션이 낸다
+   * 변경 되돌리기 (HEAD 기준 Rollback, 저장소 기준 경로들 — `remove` 는 디스크에서도 지울 경로): 그 저장소 세션에 대고
+   * 실행하고 끝날 때까지 기다린다 (트리를 다시 읽을 수 있게). 세션을 쓸 수 없으면 false. 결과 알림·실패 사유는 세션이 낸다
    */
-  rollback(repoPath: string, paths: string[]): Promise<boolean>;
+  rollback(repoPath: string, paths: string[], remove: string[]): Promise<boolean>;
   /** 저장소의 `.gitignore` 에 패턴을 더하고 끝날 때까지 기다린다. 세션을 쓸 수 없으면 false */
   ignoreAdd(repoPath: string, patterns: string[]): Promise<boolean>;
 }
@@ -101,7 +101,7 @@ export function useRepoSessionActions(): RepoSessionActions | null {
         const after = id === undefined ? undefined : getSessionStore(id)?.getState();
         return after ? opRunResult(after) : { kind: 'notRun' };
       },
-      rollback: (repoPath, paths) => write(repoPath, (st) => st.rollback(paths)),
+      rollback: (repoPath, paths, remove) => write(repoPath, (st) => st.rollback(paths, remove)),
       ignoreAdd: (repoPath, patterns) => write(repoPath, (st) => st.ignoreAdd(patterns)),
     };
   }, [folder, withRepoSession, openRepoConflict]);

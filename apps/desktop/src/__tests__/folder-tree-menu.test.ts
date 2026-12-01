@@ -1,7 +1,7 @@
 import type { StatusEntry } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { describe, expect, it, vi } from 'vitest';
-import { revealLabel } from '../features/project/file-actions-menu';
+import { type RollbackGroup, revealLabel } from '../features/project/file-actions-menu';
 import type { EntryRow, RootRow } from '../features/project/project-tree-model';
 import {
   type FileMenuSource,
@@ -395,6 +395,12 @@ describe('파일 동작 (Finder·터미널·변경 되돌리기·ignore) — 트
     files,
   });
   const m = S.project.menu;
+  /** 되돌리기로 넘긴 묶음을 저장소와 경로만으로 줄인다 */
+  const asked = (f: ReturnType<typeof fileActs>) =>
+    ((f.rollback.mock.lastCall?.[0] ?? []) as RollbackGroup[]).map((g) => ({
+      repoPath: g.repoPath,
+      paths: g.entries.map((e) => e.path),
+    }));
 
   it('파일: 열기·히스토리 묶음 뒤에 변경 되돌리기, 그 뒤 Finder·터미널, 경로 복사', () => {
     const f = fileActs();
@@ -414,7 +420,7 @@ describe('파일 동작 (Finder·터미널·변경 되돌리기·ignore) — 트
       m.copyRelative,
     ]);
     pick(items, m.rollback);
-    expect(f.rollback).toHaveBeenCalledWith([{ repoPath: API, paths: ['pom.xml'] }]);
+    expect(asked(f)).toEqual([{ repoPath: API, paths: ['pom.xml'] }]);
     pick(items, revealLabel());
     expect(f.reveal).toHaveBeenCalledWith(`${API}/pom.xml`);
     pick(items, S.actions.openTerminal);
@@ -428,9 +434,7 @@ describe('파일 동작 (Finder·터미널·변경 되돌리기·ignore) — 트
       { ...actions(), files: f },
     );
     pick(many, m.many(m.rollback, 2));
-    expect(f.rollback).toHaveBeenCalledWith([
-      { repoPath: API, paths: ['.DS_Store', 'target/out.jar'] },
-    ]);
+    expect(asked(f)).toEqual([{ repoPath: API, paths: ['.DS_Store', 'target/out.jar'] }]);
     expect(labels(many)).not.toContain(S.safety.ignore);
 
     const dir = folderTreeMenu(withFiles(row('api/target'), ['api/target']), {
@@ -467,7 +471,7 @@ describe('파일 동작 (Finder·터미널·변경 되돌리기·ignore) — 트
       m.copyPath,
     ]);
     pick(repo, m.many(m.rollback, 3));
-    expect(f.rollback).toHaveBeenCalledWith([
+    expect(asked(f)).toEqual([
       { repoPath: API, paths: ['.DS_Store', 'pom.xml', 'target/out.jar'] },
     ]);
     pick(repo, revealLabel());

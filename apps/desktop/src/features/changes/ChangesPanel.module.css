@@ -7,92 +7,45 @@
   min-height: 0;
 }
 
-/* 칸이 좁거나 문구가 길면(영어) 보기 전환이 다음 줄 오른쪽으로 내려간다 — 글자를 줄바꿈하거나 자르지 않는다 */
-.panelHeader {
+/* 도구 줄: 탭 아래 한 줄. 폭이 좁아도 단추 넷이 들어간다. 폴더 탭의 머리 도구(`ToolWindowFrame`)와 같은 자리에 오도록
+   오른쪽에 붙이고 오른쪽 여백·간격을 같게 둔다 */
+.tools {
   display: flex;
-  flex-wrap: wrap;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 4px 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-4) var(--space-1) var(--space-5);
+  border-bottom: 1px solid var(--panel-seam);
 }
 
-.panelTitle {
-  font-weight: 600;
-  font-size: var(--font-size-section);
-  white-space: nowrap;
-}
-
-.viewToggle {
-  margin-left: auto;
-  display: inline-flex;
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-
-.view,
-.viewActive {
-  all: unset;
-  box-sizing: border-box;
-  min-height: var(--control-h-compact);
-  padding: 1px 8px;
-  font-size: var(--font-size-small);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.viewActive {
-  background: var(--bg-selected);
-}
-
-/* 목록은 남는 높이를 받고 스스로 스크롤한다. 칸이 낮아도(W21: Commit 도구 창, 960×600) 목록이 0줄이 되지 않게 영역 머리 +
-   몇 줄은 남긴다 — 넘치는 만큼은 바깥(Commit 도구 창 내용 칸)이 스크롤한다 */
+/* 변경 트리는 남는 높이를 받고 스스로 스크롤한다. 칸이 낮아도(W21: Commit 도구 창, 960×600) 트리가 0줄이 되지 않게 몇 줄은
+   남긴다 — 넘치는 만큼은 바깥(Commit 도구 창 내용 칸)이 스크롤한다 */
 .lists {
+  display: flex;
+  flex-direction: column;
   flex: 1 1 auto;
   min-height: calc(var(--tree-row-h) * 5);
-  overflow: auto;
 }
 
-/* 트리 보기는 이름을 자르지 않고 옆으로 스크롤한다. 한 칸짜리 그리드라 세 영역이 가장 긴 행의 폭(짧으면 칸 폭)을 함께
-   받는다 — 짧은 영역의 선택·hover 배경도 스크롤한 끝까지 이어진다 */
-.lists[data-view="tree"] {
-  display: grid;
-  align-content: start;
-}
-
-.section {
-  border-bottom: 1px solid var(--border);
-}
-
-/* 제목과 단추가 한 줄에 들어가지 않으면 단추 묶음이 다음 줄 오른쪽으로, 그래도 넘치면 단추끼리 줄을 바꾼다
-   (충돌 영역은 단추가 4~5개라 영어나 좁은 칸에서 넘친다) */
-.header {
+/* 충돌 띠: 제목과 단추가 한 줄에 들어가지 않으면 단추 묶음이 다음 줄 오른쪽으로, 그래도 넘치면 단추끼리 줄을 바꾼다
+   (단추가 3~4개라 영어나 좁은 칸에서 넘친다) */
+.conflictBar {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 6px;
   padding: 4px 10px;
-  position: sticky;
-  top: 0;
+  border-bottom: 1px solid var(--border);
   background: var(--bg-group);
-  z-index: 1;
-}
-
-/* 트리 보기의 영역 머리: 옆으로 스크롤해도 왼쪽에 붙는다. 폭은 보이는 폭을 넘지 않는다 (`max-width` 는 ChangesPanel.tsx 가
-   적는다 — 단추 줄바꿈도 그 폭에서 일어난다) */
-.lists[data-view="tree"] .header {
-  left: 0;
 }
 
 .title {
+  color: var(--danger);
   font-size: var(--font-size-section);
   font-weight: 600;
   white-space: nowrap;
-}
-
-.section[data-area="conflict"] .title {
-  color: var(--danger);
 }
 
 .actions {
@@ -107,13 +60,4 @@
   height: var(--control-h-compact);
   padding: 0 6px;
   font-size: var(--font-size-small);
-}
-
-.moduleGroup {
-  padding: 4px 10px;
-  font-size: var(--font-size-small);
-  font-weight: 600;
-  color: var(--fg);
-  background: var(--bg-panel);
-  border-top: 1px solid var(--border);
 }

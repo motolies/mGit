@@ -69,6 +69,32 @@ describe('OS 키맵과 정규화', () => {
     }
     expect(shortcutFromEvent(event('F2'))).toBe('f2');
   });
+  it('macOS 의 ⌥ 조합은 자판이 바꾼 글자 대신 물리 위치로 기록·실행한다 (ABC·한글 입력기가 같은 키)', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    const key = (k: string, code: string, init: KeyboardEventInit = {}) =>
+      event(k, { code, metaKey: true, altKey: true, ...init });
+    // ABC 자판은 Ω·¬, 한글 입력기는 글자 그대로 온다
+    for (const k of ['Ω', 'z', 'ㅋ']) {
+      expect(shortcutFromEvent(key(k, 'KeyZ')), k).toBe('command+alt+z');
+      expect(matchShortcut(key(k, 'KeyZ'), 'mod+alt+z'), k).toBe(true);
+    }
+    expect(matchShortcut(key('¬', 'KeyL'), 'mod+alt+l')).toBe(true);
+    expect(matchShortcut(key('Dead', 'KeyN'), 'mod+alt+n')).toBe(true);
+    expect(matchShortcut(key('¸', 'KeyZ', { shiftKey: true }), 'mod+alt+shift+z')).toBe(true);
+    expect(matchShortcut(key('¡', 'Digit1'), 'mod+alt+1')).toBe(true);
+    expect(matchShortcut(key('“', 'BracketLeft'), 'mod+alt+[')).toBe(true);
+    // 이름 있는 키와 ⌥ 없는 키는 그대로다
+    expect(matchShortcut(event('F12', { code: 'F12', altKey: true }), 'alt+f12')).toBe(true);
+    expect(matchShortcut(event('ㅋ', { code: 'KeyZ', metaKey: true }), 'mod+z')).toBe(false);
+    // 자리를 모르면 온 글자로 본다
+    expect(matchShortcut(key('Ω', ''), 'mod+alt+z')).toBe(false);
+  });
+  it('다른 OS 의 AltGr 글자는 바꾸지 않는다', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    const e = event('€', { code: 'KeyE', ctrlKey: true, altKey: true });
+    expect(matchShortcut(e, 'ctrl+alt+e')).toBe(false);
+    expect(shortcutFromEvent(e)).toBe('ctrl+alt+€');
+  });
   it('맨 Esc 는 기록 취소이고, 수정키가 붙은 Esc 는 기록하며 짧게 표기한다 (AC-8)', () => {
     expect(shortcutFromEvent(event('Escape'))).toBeNull();
     expect(shortcutFromEvent(event('Escape', { shiftKey: true }))).toBe('shift+escape');

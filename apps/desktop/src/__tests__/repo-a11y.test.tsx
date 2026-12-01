@@ -264,13 +264,14 @@ describe('저장소 화면의 Tab 정지 (W27)', () => {
     expect(stopsIn('[data-dock] [role="tablist"]')).toBe(1);
   });
 
-  it('Commit 도구 창: 탭 막대 하나, 변경 목록은 목록마다 하나, Stash 목록 하나 / PR 목록 하나', async () => {
+  it('Commit 도구 창: 탭 막대 하나, 변경 트리 하나, Stash 목록 하나 / PR 목록 하나', async () => {
     await mountRepo('commit');
     const commit = area('commit') as HTMLElement;
     expect(stopsIn('[data-panel="commit"] [role="tablist"]')).toBe(1);
-    const lists = [...commit.querySelectorAll('ul')];
-    expect(lists.length).toBeGreaterThan(0);
-    expect(lists.map((ul) => tabStops(ul).length)).toEqual(lists.map(() => 1));
+    const changes = within(commit).getByRole('tree', { name: S.commitTool.tree });
+    expect(changes.tabIndex).toBe(0);
+    expect(tabStops(changes)).toHaveLength(0);
+    checkTreeRules(changes);
     act(() => useAppStore.getState().setCommitTab('stash'));
     await tick();
     expect(stopsIn('[role="listbox"]')).toBe(1);
@@ -280,24 +281,22 @@ describe('저장소 화면의 Tab 정지 (W27)', () => {
     expect(stopsIn('[data-panel="pull-requests"] [role="listbox"]')).toBe(1);
   });
 
-  it('변경 목록 안은 ↑↓·Home·End 로 파일 행과 디렉터리 단추 사이를 옮기고 Tab 정지가 따라간다 (끝에서 멈춘다)', async () => {
+  it('변경 트리 안은 ↑↓·Home·End 로 줄을 옮긴다 (끝에서 멈춘다). 포커스는 트리에 남는다', async () => {
     await mountRepo('commit');
-    const list = (area('commit') as HTMLElement).querySelector('ul') as HTMLElement;
-    const [first] = tabStops(list);
-    act(() => (first as HTMLElement).focus());
-    act(() => {
-      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowUp' });
-    });
-    expect(document.activeElement).toBe(first);
-    act(() => {
-      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'End' });
-    });
-    expect(document.activeElement).not.toBe(first);
-    expect(tabStops(list)).toEqual([document.activeElement]);
-    act(() => {
-      fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Home' });
-    });
-    expect(document.activeElement).toBe(first);
+    const tree = within(area('commit') as HTMLElement).getByRole('tree');
+    const items = () => within(tree).getAllByRole('treeitem');
+    const selected = () => items().findIndex((r) => r.getAttribute('aria-selected') === 'true');
+    const press = (key: string) => act(() => fireEvent.keyDown(tree, { key }));
+    act(() => tree.focus());
+    press('Home');
+    expect(selected()).toBe(0);
+    press('ArrowUp');
+    expect(selected()).toBe(0);
+    press('ArrowDown');
+    expect(selected()).toBe(1);
+    press('End');
+    expect(selected()).toBe(items().length - 1);
+    expect(document.activeElement).toBe(tree);
   });
 
   it('상세의 변경 파일 목록이 Tab 정지 하나다', async () => {
@@ -316,7 +315,7 @@ describe('저장소 화면의 Tab 정지 (W27)', () => {
     act(() => useAppStore.getState().setLeftTool('commit'));
     await tick();
     const withCommit = tabStops().length;
-    // 변경 목록 둘(staged·변경) + 머리 단추·폼 입력이 늘고, 프로젝트 트리·머리 단추가 빠진다
+    // 변경 트리 + 머리 단추·폼 입력이 늘고, 프로젝트 트리·머리 단추가 빠진다
     expect(Math.abs(withCommit - withProject)).toBeLessThanOrEqual(12);
     expect(withCommit).toBeLessThan(60);
   });
@@ -370,7 +369,7 @@ describe('저장소 탭 영역 단축키의 포커스 대상 (WS-11, 두 탭이 
     expect(document.activeElement?.getAttribute('aria-label')).toBe(S.detail.changedFiles);
     await press('0');
     expect(focusedPanel()).toBe('commit');
-    expect(document.activeElement?.closest('ul')).not.toBeNull();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe(S.commitTool.tree);
     act(() => useAppStore.getState().setShortcutOverrides({ 'view.graphFilter': 'ctrl+shift+g' }));
     await press('g', { shift: true });
     expect(document.activeElement?.hasAttribute('data-filter-text')).toBe(true);

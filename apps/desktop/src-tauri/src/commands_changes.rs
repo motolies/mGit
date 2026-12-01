@@ -152,18 +152,20 @@ pub async fn discard_paths(
     Ok(ids.into_iter().map(crate::dto::narrow_u64).collect())
 }
 
-/// 경로(파일·폴더)의 변경을 HEAD 기준으로 되돌린다 (stage 된 변경 포함, 백업 뒤). 백업 id 목록을 돌려준다
+/// 경로(파일·폴더)의 변경을 HEAD 기준으로 되돌린다 (stage 된 변경 포함, 백업 뒤). HEAD 에 원본이 없는 파일(untracked·
+/// 추가)은 `remove` 에 든 경로만 디스크에서 지운다. 백업 id 목록을 돌려준다
 #[tauri::command]
 #[specta::specta]
 pub async fn rollback_paths(
     state: State<'_, AppState>,
     session: u32,
     paths: Vec<String>,
+    remove: Vec<String>,
 ) -> Result<Vec<u32>, IpcError> {
     let ids = state
         .core()?
         .core
-        .rollback(SessionId(session), &paths)
+        .rollback(SessionId(session), &paths, &remove)
         .await?;
     Ok(ids.into_iter().map(crate::dto::narrow_u64).collect())
 }

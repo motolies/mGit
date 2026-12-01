@@ -874,7 +874,7 @@ export interface WorkspaceState extends EditorTabs {
   commitCollapsed: readonly string[];
   /**
    * Commit 도구 창 변경 트리에 보일 줄. `path` 가 null 이면 저장소 줄(W19, 작업 띠의 "충돌 해결"), 아니면 그 파일 줄
-   * (폴더 탭에서 보는 diff·충돌 파일이 바뀌었다 — F7 의 다음 파일, 다른 저장소의 diff 탭). 트리가 그 줄까지 스크롤하고
+   * (보는 diff·충돌 파일이 바뀌었다 — F7 의 다음 파일, 다른 저장소의 diff 탭). 트리가 그 줄까지 스크롤하고
    * 알리면(`ackCommitReveal`) 빈다. 트리가 아직 없거나 변경 목록에 그 줄이 아직 없으면 생길 때까지 남는다. 파일 요청은
    * 세션 문서가 아닌 탭으로 떠나면 사라진다
    */
@@ -1576,27 +1576,25 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
       });
     },
   }));
-  // 폴더 탭: 보는 diff·충돌 파일이 바뀌면 Commit 트리에 그 줄을 보이게 한다. 활성 문서가 바뀌는 길이 여럿이라(탭 전환·
-  // 닫기·세션 슬롯) 결과만 견준다 — 같은 파일의 staged 전환·초안·새로고침은 요청하지 않는다
-  if (rootKind === 'folder') {
-    store.subscribe((state, before) => {
-      if (state.sessionDocs === before.sessionDocs && state.activeDocId === before.activeDocId) {
-        return;
+  // 보는 diff·충돌 파일이 바뀌면 Commit 트리에 그 줄을 보이게 한다 (폴더 탭·저장소 탭). 활성 문서가 바뀌는 길이 여럿이라(탭
+  // 전환·닫기·세션 슬롯) 결과만 견준다 — 같은 파일의 staged 전환·초안·새로고침은 요청하지 않는다
+  store.subscribe((state, before) => {
+    if (state.sessionDocs === before.sessionDocs && state.activeDocId === before.activeDocId) {
+      return;
+    }
+    const file = activeSessionFile(state);
+    if (file === null) {
+      if (state.commitReveal !== null && state.commitReveal.path !== null) {
+        store.setState({ commitReveal: null });
       }
-      const file = activeSessionFile(state);
-      if (file === null) {
-        if (state.commitReveal !== null && state.commitReveal.path !== null) {
-          store.setState({ commitReveal: null });
-        }
-        return;
-      }
-      const old = activeSessionFile(before);
-      if (old?.repoPath === file.repoPath && old.path === file.path) {
-        return;
-      }
-      commitRevealSeq += 1;
-      store.setState({ commitReveal: { ...file, seq: commitRevealSeq } });
-    });
-  }
+      return;
+    }
+    const old = activeSessionFile(before);
+    if (old?.repoPath === file.repoPath && old.path === file.path) {
+      return;
+    }
+    commitRevealSeq += 1;
+    store.setState({ commitReveal: { ...file, seq: commitRevealSeq } });
+  });
   return store;
 }

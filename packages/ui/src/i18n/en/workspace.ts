@@ -27,6 +27,7 @@ export const enWorkspace: Pick<
   | 'conflictLeave'
   | 'folderClose'
   | 'commitTool'
+  | 'rollback'
   | 'changes'
   | 'commit'
   | 'diff'
@@ -604,11 +605,7 @@ export const enWorkspace: Pick<
       copyPath: 'Copy path',
       copyRelative: 'Copy relative path',
       many: (label: string, n: number) => `${label} (${formatNumber(n)})`,
-      rollback: 'Rollback…',
-      rollbackTitle: 'Roll back changes?',
-      rollbackMessage: (n: number) =>
-        `Roll back ${formatNumber(n)} ${plural(n, 'file', 'files')} to the last commit (HEAD). Staged changes are rolled back too, and newly added and untracked files are deleted. The contents before the rollback are kept in the discard backups.`,
-      rollbackConfirm: 'Roll back',
+      rollback: 'Rollback changes…',
     },
   },
   markdown: {
@@ -856,6 +853,7 @@ export const enWorkspace: Pick<
   commitTool: {
     title: 'Commit',
     tree: 'Changed files (check = stage)',
+    tools: 'Change tools',
     refresh: 'Refresh',
     expandAll: 'Expand all',
     collapseAll: 'Collapse all',
@@ -872,6 +870,7 @@ export const enWorkspace: Pick<
     conflictFile: "Conflicted files can't be checked. Resolve the conflict first",
     conflictOnly: 'Only conflicted files here, so nothing can be checked',
     resolveConflict: 'Resolve conflict',
+    markResolved: 'Stage (mark as resolved)',
     processing: 'Processing…',
     repoBusy: 'Waiting for stage/unstage in this repository to finish',
     root: 'All repositories',
@@ -953,24 +952,43 @@ export const enWorkspace: Pick<
       stash: 'Stash',
     },
   },
+  rollback: {
+    title: 'Rollback changes',
+    titleOf: (repo: string) => `Rollback changes — ${repo}`,
+    tree: 'Files to roll back',
+    tracked: 'Tracked files',
+    untracked: 'Untracked files',
+    check: {
+      checked: 'Will be rolled back — click to leave out',
+      unchecked: "Won't be rolled back — click to include",
+      mixed: 'Partly rolled back — click to include all',
+    },
+    effect: {
+      restore: 'to the last commit',
+      revive: 'restore the file',
+      rename: 'to the original name',
+      unstage: 'unstage, keep the file',
+      remove: 'delete from disk',
+    },
+    removeAdded: 'Also delete newly added files from disk',
+    pick: 'Check the files to roll back',
+    restored: (n: number) => `${formatNumber(n)} rolled back`,
+    kept: (n: number) => `${formatNumber(n)} kept on disk`,
+    removed: (n: number) => `${formatNumber(n)} deleted`,
+    backup:
+      'Files go back to the last commit (HEAD), including staged changes. Overwritten and deleted files are copied to the discard backups first.',
+    excludedConflicts: (n: number) =>
+      `${formatNumber(n)} conflicted ${plural(n, 'file', 'files')} left out. Resolve the conflicts first`,
+    excludedNested: (n: number) =>
+      `${formatNumber(n)} nested repository ${plural(n, 'folder', 'folders')} left out because they can't be backed up`,
+    excludedStaged: (n: number) =>
+      `${formatNumber(n)} staged ${plural(n, 'file', 'files')} left out to protect the resolutions of the operation in progress`,
+    empty: 'No files can be rolled back',
+    nothingPicked: 'The selected file has no changes to roll back',
+    confirm: 'Roll back',
+  },
   changes: {
-    title: 'Changes',
     conflicts: (n: number) => `Conflicts ${n}`,
-    staged: (n: number) => `Staged ${n}`,
-    unstaged: (n: number) => `Changes ${n}`,
-    empty: 'No changes',
-    tree: 'Tree',
-    byModule: 'Modules',
-    flat: 'List',
-    stageSelected: 'Stage',
-    unstageSelected: 'Unstage',
-    stageAll: 'Stage all',
-    unstageAll: 'Unstage all',
-    discardSelected: 'Discard',
-    discardTitle: 'Discard changes?',
-    discardMessage: (n: number) =>
-      `Working tree changes in ${formatNumber(n)} ${plural(n, 'file', 'files')} will be discarded. They were never committed, so reflog can't recover them, but the content before discarding is kept in the app's backup area.`,
-    discardConfirm: 'Discard',
     renamedFrom: (p: string) => `← ${p}`,
     wip: 'Changes (WIP)',
     wipOf: (name: string) => `WIP · ${name}`,

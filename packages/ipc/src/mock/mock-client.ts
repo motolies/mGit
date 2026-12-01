@@ -1677,17 +1677,23 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
           return createNullClient().discardLines(session, path, selection, options);
         },
         // 파일 메뉴 Rollback (HEAD 기준 되돌리기): 세션 상태에서 고른 항목을 빼고, 디스크에서도 사라지는 파일
-        // (untracked·추가)은 목 파일 트리에서 지운다. 폴더 장면 저장소면 폴더 변경 표·폴더 세션 이벤트도 맞춘다.
-        // 백업 id 는 주지 않는다 (목에는 백업 영역이 없다). 호출은 `__mgitMockBatches` 의 `{method, session, paths}`
-        async rollbackPaths(session, paths) {
+        // (지우기로 한 untracked·추가)은 목 파일 트리에서 지운다. 폴더 장면 저장소면 폴더 변경 표·폴더 세션 이벤트도 맞춘다.
+        // 백업 id 는 주지 않는다 (목에는 백업 영역이 없다). 호출은 `__mgitMockBatches` 의 `{method, session, paths, remove}`
+        async rollbackPaths(session, paths, remove) {
           countMockCall('rollbackPaths');
-          recordMockWrite({ method: 'rollbackPaths', session, paths: [...paths] });
+          recordMockWrite({
+            method: 'rollbackPaths',
+            session,
+            paths: [...paths],
+            remove: [...remove],
+          });
           const entry = entryOf(session);
           const data = dataOf(session);
           const target = folderRepoOf(session);
           const { entries, removed, error } = mockRollback(
             target ? target.entries : data.repoState.status.entries,
             paths,
+            remove,
             data.repoState.op ?? null,
           );
           if (error !== null) {

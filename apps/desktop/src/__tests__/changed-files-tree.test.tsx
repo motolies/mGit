@@ -1,8 +1,7 @@
-import type { ChangedFile, DiffChange, StatusEntry } from '@mgit/ipc';
+import type { ChangedFile, DiffChange } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { FileList } from '../features/changes/FileList';
 import { buildPathTree, compressPathTree, type PathTreeNode } from '../features/changes/path-tree';
 import { ChangedFilesTree } from '../features/detail/ChangedFilesTree';
 import {
@@ -36,7 +35,7 @@ function shape<T>(nodes: readonly PathTreeNode<T>[], depth = 0): string[] {
   ]);
 }
 
-describe('경로 트리 (FileList 와 변경 파일 트리 공용)', () => {
+describe('경로 트리 (Commit 트리와 변경 파일 트리 공용)', () => {
   it('디렉터리 먼저·이름순으로 놓고 디렉터리마다 파일 수를 센다', () => {
     const tree = buildPathTree([
       { path: 'z.txt' },
@@ -88,37 +87,6 @@ describe('경로 트리 (FileList 와 변경 파일 트리 공용)', () => {
     const before = shape(tree);
     compressPathTree(tree);
     expect(shape(tree)).toEqual(before);
-  });
-});
-
-describe('FileList 트리 보기 (공용 함수로 바꾼 뒤에도 그대로)', () => {
-  /** 작업 트리 변경 하나 */
-  const entry = (path: string): StatusEntry =>
-    ({
-      path,
-      index: 'unmodified',
-      worktree: 'modified',
-      conflict: false,
-    }) as unknown as StatusEntry;
-
-  it('디렉터리를 압축하지 않고 디렉터리 먼저·이름순으로 그리며 접고 편다', () => {
-    render(
-      <FileList
-        entries={[entry('b.txt'), entry('src/x/y.ts'), entry('a.txt')]}
-        staged={false}
-        view="tree"
-        selected={new Set()}
-        onSelect={() => {}}
-        onOpen={() => {}}
-      />,
-    );
-    const rows = () => screen.getAllByRole('listitem').map((li) => li.textContent?.trim());
-    expect(rows()).toEqual(['src', 'x', 'My.ts', 'Ma.txt', 'Mb.txt']);
-    const dir = () => screen.getByRole('button', { name: 'src' });
-    expect(dir().getAttribute('aria-expanded')).toBe('true');
-    fireEvent.click(dir());
-    expect(dir().getAttribute('aria-expanded')).toBe('false');
-    expect(rows()).toEqual(['src', 'Ma.txt', 'Mb.txt']);
   });
 });
 

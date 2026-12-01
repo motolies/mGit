@@ -24,7 +24,7 @@ export type CheckState = 'checked' | 'unchecked' | 'mixed';
 export type FileCheck = CheckState | 'conflict';
 
 /** 충돌 항목인지 (unmerged) */
-function isConflict(e: StatusEntry): boolean {
+export function isConflict(e: StatusEntry): boolean {
   return (
     (e.conflict !== null && e.conflict !== undefined) ||
     e.index === 'unmerged' ||
@@ -142,19 +142,23 @@ export interface CommitRepo {
   dirChecks: ReadonlyMap<string, CheckState | null>;
 }
 
+/** 파일 하나의 체크 상태를 정하는 함수. 기본은 git index(`entryCheck`)이고 되돌리기 화면은 자기 선택을 준다 */
+export type CheckOf = (e: StatusEntry, repoPath: string) => FileCheck;
+
 /** 노드 아래의 세 상태를 세고 디렉터리마다 기록한다 (재귀). 충돌뿐이면 null */
 function checkNodes(
   nodes: readonly PathTreeNode<CommitItem>[],
   dirs: Map<string, CheckState | null>,
+  checkOf: (e: StatusEntry) => FileCheck,
 ): CheckState | null {
   const states: CheckState[] = [];
   for (const node of nodes) {
     let state: CheckState | null;
     if (node.item) {
-      const check = entryCheck(node.item.entry);
+      const check = checkOf(node.item.entry);
       state = check === 'conflict' ? null : check;
     } else {
-      state = checkNodes(node.children, dirs);
+      state = checkNodes(node.children, dirs, checkOf);
       dirs.set(node.path, state);
     }
     if (state !== null) {
@@ -171,6 +175,7 @@ function checkNodes(
 export function buildCommitRepos(
   changes: readonly RepoChanges[],
   summaries: readonly RepoSummary[],
+  checkOf: CheckOf = entryCheck,
 ): CommitRepo[] {
   const byPath = new Map(summaries.map((s) => [s.path, s]));
   return changes.map((rc) => {
@@ -178,7 +183,7 @@ export function buildCommitRepos(
     const items = rc.entries.map((entry) => ({ path: entry.path.replace(/\/+$/, ''), entry }));
     const nodes = compressPathTree(buildPathTree(items));
     const dirChecks = new Map<string, CheckState | null>();
-    const check = checkNodes(nodes, dirChecks);
+    const check = checkNodes(nodes, dirChecks, (e) => checkOf(e, rc.path));
     return {
       path: rc.path,
       name: rc.name,
@@ -231,6 +236,8 @@ export interface CommitRootRow extends RowBase {
   repos: number;
   /** 변경 항목 수 */
   files: number;
+  /** 저장소·파일 수 대신 보일 글자. 없으면 저장소·파일 수 */
+  summary?: string;
   /** 체크의 대상 (커밋할 수 있는 저장소, 트리 순서) */
   targets: readonly RootTarget[];
   /** 커밋할 수 없어 체크에서 뺀 저장소 수 */
@@ -307,12 +314,14 @@ function rootRow(repos: readonly CommitRepo[], expanded: boolean): CommitRootRow
 
 /**
  * 트리를 그릴 줄로 편다. `collapsed` 에 든 id 의 자식은 건너뛴다 (기본은 모두 펼침). 세 상태는 모델을 만들 때 셌으므로
- * 접고 펴도 다시 세지 않는다. `root` 면 맨 위에 루트 줄을 두고 저장소를 한 단계 내린다 (저장소가 없으면 두지 않는다)
+ * 접고 펴도 다시 세지 않는다. `root` 면 맨 위에 루트 줄을 두고 저장소를 한 단계 내린다 (저장소가 없으면 두지 않는다).
+ * `checkOf` 는 모델을 만들 때(`buildCommitRepos`)와 같은 것을 준다
  */
 export function commitTreeRows(
   repos: readonly CommitRepo[],
   collapsed: ReadonlySet<string>,
   root = false,
+  checkOf: CheckOf = entryCheck,
 ): CommitRow[] {
   const rows: CommitRow[] = [];
   const rooted = root && repos.length > 0;
@@ -347,7 +356,7 @@ export function commitTreeRows(
     ): void => {
       for (const node of nodes) {
         if (node.item) {
-          const check = entryCheck(node.item.entry);
+          const check = checkOf(node.item.entry, repo.path);
           rows.push({
             kind: 'file',
             id: fileRowId(repo.path, node.item.entry.path),
@@ -435,6 +444,18 @@ export function expandableRowIds(repos: readonly CommitRepo[]): string[] {
     walk(repo.path, repo.nodes);
   }
   return ids;
+}
+
+/** 줄이 가리키는 저장소 기준 상대 경로: 저장소 줄 = `''`(전부), 폴더 줄 = 그 디렉터리, 파일 줄 = 그 파일 */
+export function rowPath(row: CommitRepoRow | CommitDirRow | CommitFileRow): string {
+  switch (row.kind) {
+    case 'repo':
+      return '';
+    case 'dir':
+      return row.path;
+    case 'file':
+      return row.entry.path;
+  }
 }
 
 /** 줄을 눌렀을 때의 호출: 어느 저장소에 무엇을 (stage·unstage) */

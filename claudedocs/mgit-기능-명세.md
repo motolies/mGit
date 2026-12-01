@@ -918,6 +918,7 @@ Phase 1(MVP, 모든 P0) 구현 중 명세와 달라졌거나 명세가 비워 �
 | 설정 (언어·외부 앱) | ⌘, | Ctrl+Alt+S |
 | 영역 명령 — Project 트리: 새 파일·새 폴더·이름 바꾸기·복사·잘라내기·붙여넣기·휴지통 | ⌘N·⌘⇧N·F2·⌘C·⌘X·⌘V·⌘⌫ | Ctrl+N·Ctrl+Shift+N·F2·Ctrl+C·Ctrl+X·Ctrl+V·Delete |
 | 영역 명령 — 로그: 메시지 고치기·해시 복사·찾기 다음/이전 | F2·⌘C·⌘G / ⌘⇧G | F2·Ctrl+C·F3 / Shift+F3 |
+| 변경 되돌리기 화면 (전역 — 대상은 포커스가 있는 곳) | ⌥⌘Z | Ctrl+Alt+Z |
 | 영역 명령 — 변경 목록·diff: diff 보기·다음/이전 변경 | ⌘D·F7 / ⇧F7 | Ctrl+D·F7 / Shift+F7 |
 | 영역 명령 — 편집기: 코드 정리·확대·축소 | ⌘⌥L·⌘=·⌘- | Ctrl+Alt+L·Ctrl+=·Ctrl+- |
 | 충돌 편집기: 다음/이전 충돌, 저장 | F8 / ⇧F8, ⌘S | F8 / Shift+F8, Ctrl+S |

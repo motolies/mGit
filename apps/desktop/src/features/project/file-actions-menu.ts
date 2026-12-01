@@ -2,9 +2,9 @@
 // 변경 되돌리기(HEAD 기준 Rollback), .gitignore 에 추가. 순수 함수만 둔다 — 대상 계산(어느 status 항목을 되돌리나·ignore
 // 할 수 있나)과 메뉴 항목 만들기. 확인창·실행·트리 다시 읽기는 컨테이너(`use-file-actions`)가 맡는다.
 //
-// - 되돌리기는 대상(여러 개 선택 포함)이 status 항목 자신이거나 그 항목을 품은 폴더일 때 보인다. 확인창에 보인 목록과
-//   실제로 되돌리는 목록이 같도록 폴더를 항목 경로들로 펼쳐 넘긴다. 충돌 항목과 통째로 untracked 인 디렉터리(`dir/` —
-//   git 이 내려가지 않는 중첩 저장소, 백업할 수 없다)는 뺀다. 진행 중 작업의 stage 항목 거부는 코어가 한다
+// - 되돌리기는 대상(여러 개 선택 포함)이 status 항목 자신이거나 그 항목을 품은 폴더일 때 보인다. 되돌리기 화면에 보인
+//   목록과 실제로 되돌리는 목록이 같도록 폴더를 항목들로 펼쳐 넘긴다. 충돌 항목과 통째로 untracked 인 디렉터리(`dir/` —
+//   git 이 내려가지 않는 중첩 저장소, 백업할 수 없다)는 빼고 그 수를 넘긴다. 무엇을 고를지는 되돌리기 화면이 정한다
 // - ignore 는 untracked 파일 하나(이 파일 / *.ext / 폴더/)나 untracked 항목을 품은 폴더 하나(이 폴더/)에만 보인다
 
 import type { StatusEntry } from '@mgit/ipc';
@@ -18,10 +18,14 @@ export interface RepoTarget {
   path: string;
 }
 
-/** 되돌릴 묶음: 저장소 하나와 그 저장소 기준 항목 경로들 (status 항목의 현재 경로) */
+/** 되돌리기 화면에 보일 묶음: 저장소 하나와 그 저장소의 되돌릴 수 있는 항목들 */
 export interface RollbackGroup {
   repoPath: string;
-  paths: string[];
+  entries: readonly StatusEntry[];
+  /** 폴더를 펼친 것이 아니라 그 파일 하나를 직접 골라 연 경로 (그 파일만 체크한 채 연다). 아니면 null */
+  direct: string | null;
+  /** 되돌릴 수 없어 뺀 항목 수: 충돌 파일, 하위 저장소 폴더 */
+  excluded: { conflicts: number; nested: number };
 }
 
 /** ignore 할 대상: untracked 파일 하나, 또는 untracked 항목을 품은 폴더 하나 */
@@ -37,7 +41,7 @@ export interface FileActions {
   reveal(abs: string): void;
   /** 터미널에서 열기 — 절대 경로 (파일이면 코어가 그 파일이 든 폴더로 바꾼다) */
   terminal(abs: string): void;
-  /** 확인창을 띄워 되돌린다 */
+  /** 되돌리기 화면을 연다 */
   rollback(groups: readonly RollbackGroup[]): void;
   /** 저장소의 `.gitignore` 에 패턴을 더한다 */
   ignore(repoPath: string, patterns: string[]): void;
@@ -79,17 +83,20 @@ export function ownEntries(
   });
 }
 
-/** 되돌릴 수 있는 항목인지: 충돌과 통째로 untracked 인 디렉터리(중첩 저장소)는 뺀다 */
-function rollbackable(e: StatusEntry): boolean {
-  const conflicted =
-    (e.conflict ?? null) !== null || e.index === 'unmerged' || e.worktree === 'unmerged';
-  const untrackedDir = e.worktree === 'untracked' && e.path.endsWith('/');
-  return !conflicted && !untrackedDir && e.worktree !== 'ignored';
+/** 충돌 항목인지 */
+function conflicted(e: StatusEntry): boolean {
+  return (e.conflict ?? null) !== null || e.index === 'unmerged' || e.worktree === 'unmerged';
+}
+
+/** 통째로 untracked 인 디렉터리인지 (중첩 저장소 — git 이 내려가지 않는다) */
+function untrackedDir(e: StatusEntry): boolean {
+  return e.worktree === 'untracked' && e.path.endsWith('/');
 }
 
 /**
  * 대상들을 저장소별 되돌릴 항목으로 펼친다 (대상의 저장소 순서, 저장소 안은 status 순서). 이름이 바뀐 항목은 원래
- * 경로로 골라도 된다. 되돌릴 것이 없는 저장소는 빠진다 — 빈 배열이면 메뉴에 항목을 두지 않는다
+ * 경로로 골라도 된다. `git rm --cached` 한 파일처럼 같은 경로가 추적·untracked 두 항목이면 추적 쪽만 남긴다 — 되돌리면
+ * HEAD 의 파일이 그 자리에 다시 생긴다. 되돌릴 것이 없는 저장소는 빠진다 — 빈 배열이면 메뉴에 항목을 두지 않는다
  */
 export function rollbackGroups(
   targets: readonly RepoTarget[],
@@ -100,28 +107,26 @@ export function rollbackGroups(
     wanted.set(t.repoPath, [...(wanted.get(t.repoPath) ?? []), t.path]);
   }
   return [...wanted].flatMap(([repoPath, wants]) => {
-    const paths = entriesOf(repoPath)
-      .filter(rollbackable)
-      .filter((e) => wants.some((w) => under(e.path, w) || under(e.origPath, w)))
-      .map((e) => e.path);
-    return paths.length > 0 ? [{ repoPath, paths }] : [];
+    const hits = entriesOf(repoPath)
+      .filter((e) => e.worktree !== 'ignored')
+      .filter((e) => wants.some((w) => under(e.path, w) || under(e.origPath, w)));
+    const conflicts = hits.filter(conflicted).length;
+    const nested = hits.filter(untrackedDir).length;
+    const usable = hits.filter((e) => !conflicted(e) && !untrackedDir(e));
+    const tracked = new Set(usable.flatMap((e) => (e.worktree === 'untracked' ? [] : [e.path])));
+    const entries = usable.filter((e) => e.worktree !== 'untracked' || !tracked.has(e.path));
+    if (entries.length === 0) {
+      return [];
+    }
+    const only = targets.length === 1 ? wants[0] : undefined;
+    const direct = entries.find((e) => e.path === only)?.path ?? null;
+    return [{ repoPath, entries, direct, excluded: { conflicts, nested } }];
   });
 }
 
 /** 묶음들의 파일 수 */
 export function rollbackCount(groups: readonly RollbackGroup[]): number {
-  return groups.reduce((n, g) => n + g.paths.length, 0);
-}
-
-/** 확인창의 목록: 저장소가 하나면 저장소 기준 경로, 여럿이면 `저장소 이름/경로` */
-export function rollbackItems(
-  groups: readonly RollbackGroup[],
-  repoName: (repoPath: string) => string,
-): string[] {
-  if (groups.length === 1) {
-    return [...(groups[0]?.paths ?? [])];
-  }
-  return groups.flatMap((g) => g.paths.map((p) => `${repoName(g.repoPath)}/${p}`));
+  return groups.reduce((n, g) => n + g.entries.length, 0);
 }
 
 /**
@@ -145,7 +150,7 @@ export function ignoreTarget(
 
 /**
  * ignore 하위 메뉴 (CHG-10): 파일은 이 파일 / 확장자 / 상위 폴더 패턴, 폴더(`dir`)는 그 폴더 패턴 하나.
- * 저장소 탭 변경 목록과 함께 쓴다 (옛 `ChangesPanel` 의 `ignoreMenu`)
+ * Project 트리와 Commit 트리가 함께 쓴다
  */
 export function ignoreMenuItem(
   path: string,
@@ -174,7 +179,7 @@ export function ignoreMenuItem(
   return { label: S.safety.ignore, separator: true, children };
 }
 
-/** 변경 묶음 (변경 되돌리기·ignore). 둘 다 없으면 빈 배열 */
+/** 변경 묶음 (변경 되돌리기·ignore). 둘 다 없으면 빈 배열. 되돌리기는 고른 것에 같은 일을 하는 키를 함께 보인다 */
 export function changeItems(
   input: { rollback: readonly RollbackGroup[]; ignore: IgnoreTarget | null },
   act: Pick<FileActions, 'rollback' | 'ignore'>,
@@ -185,6 +190,7 @@ export function changeItems(
     const m = S.project.menu;
     items.push({
       label: n > 1 ? m.many(m.rollback, n) : m.rollback,
+      commandId: 'file.discard',
       onSelect: () => act.rollback(input.rollback),
     });
   }

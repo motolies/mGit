@@ -205,11 +205,11 @@ describe('보는 diff 파일의 Commit 트리 줄 보이기 요청', () => {
     expect(ws.getState().commitReveal).toMatchObject({ repoPath: WEB, path: null });
   });
 
-  it('저장소 탭은 요청하지 않는다 (그 탭의 변경 목록은 선택이 stage·되돌리기 대상이다)', () => {
+  it('저장소 탭도 같은 규칙으로 요청한다 (변경 트리를 함께 쓴다)', () => {
     const ws = createWorkspaceStore('repo');
     ws.getState().setSessionDocs([diffDoc(API, 'a.ts')]);
     ws.getState().revealDoc(worktreeDiffDocId(API));
     expect(ws.getState().activeDocId).toBe(worktreeDiffDocId(API));
-    expect(ws.getState().commitReveal).toBeNull();
+    expect(ws.getState().commitReveal).toMatchObject({ repoPath: API, path: 'a.ts' });
   });
 });

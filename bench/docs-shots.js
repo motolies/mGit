@@ -211,10 +211,26 @@ async (page) => {
       steps: async (_page, h) => {
         await h.stripe('커밋').click();
         await h.waitFor(
-          () => document.querySelectorAll('[data-panel="commit"] [role="tabpanel"] ul li').length > 3,
+          () => document.querySelectorAll('[data-panel="commit"] [role="tabpanel"] [role="treeitem"]').length > 3,
         );
       },
       clip: '[data-panel="commit"]',
+    },
+    {
+      name: 'rollback-dialog',
+      scene: 'repo',
+      // 저장소 탭 Commit 도구 창의 변경 되돌리기 단추로 연 되돌리기 화면: 추적 파일 묶음을 체크한 모습(열 때는 고르지 않음).
+      // 두 묶음이 함께 보이게 추적 파일의 폴더 하나를 접는다
+      storage: { 'mgit.leftTool': { tool: 'commit' }, 'mgit.bottomDock': { tool: null } },
+      ready: () => document.querySelector('[data-panel="commit"] [role="treeitem"]'),
+      steps: async (page, h) => {
+        await h.click('[data-panel="commit"] [role="toolbar"] button[aria-label="변경 되돌리기…"]');
+        await h.visible('dialog[open] [role="treeitem"]');
+        await page.locator('dialog[open] [role="treeitem"] [data-check]').first().click();
+        await page.locator('dialog[open] [role="treeitem"]').filter({ hasText: 'checkout/steps' }).first().click();
+        await h.afterPaint();
+      },
+      clip: { selector: 'dialog[open]', pad: 8 },
     },
     // ── 4장 일상 작업 (U2) ──
     {
@@ -701,12 +717,12 @@ async (page) => {
     {
       name: 'merge-editor',
       scene: 'conflict',
-      // 충돌 장면: Commit 도구 창의 충돌 영역에서 PaymentStep.tsx 를 열어 3-way 충돌 편집기를 띄운다. 아래 도구 창을 숨겨
+      // 충돌 장면: Commit 도구 창에서 충돌 파일 PaymentStep.tsx 를 열어 3-way 충돌 편집기를 띄운다. 아래 도구 창을 숨겨
       // 편집기를 크게 보인다. 사용법 5.6 의 범례와 번호가 같다
       storage: { 'mgit.bottomDock': { tool: null }, 'mgit.leftTool': { tool: 'commit' } },
-      ready: () => document.querySelector('[data-panel="commit"] [data-path]'),
+      ready: () => document.querySelector('[data-panel="commit"] [role="treeitem"]'),
       steps: async (page, h) => {
-        await page.locator('[data-panel="commit"]').getByText('PaymentStep.tsx', { exact: true }).first().dblclick();
+        await page.locator('[data-panel="commit"]').getByText('PaymentStep.tsx', { exact: true }).first().click();
         await h.visible('[data-panel="editor"] .cm-mg-pick');
         await h.afterPaint();
       },
@@ -727,9 +743,9 @@ async (page) => {
       scene: 'conflict',
       // 충돌 장면의 CardForm.tsx: 한쪽에서 지운 파일의 남기기·지우기 선택
       storage: { 'mgit.bottomDock': { tool: null }, 'mgit.leftTool': { tool: 'commit' } },
-      ready: () => document.querySelector('[data-panel="commit"] [data-path]'),
+      ready: () => document.querySelector('[data-panel="commit"] [role="treeitem"]'),
       steps: async (page, h) => {
-        await page.locator('[data-panel="commit"]').getByText('CardForm.tsx', { exact: true }).first().dblclick();
+        await page.locator('[data-panel="commit"]').getByText('CardForm.tsx', { exact: true }).first().click();
         await h.visible('[data-panel="editor"] pre');
         await h.afterPaint();
       },
@@ -852,8 +868,8 @@ async (page) => {
     {
       name: 'file-backups',
       scene: 'repo',
-      // 팔레트 → 폐기 백업…. 목은 늘 빈 목록이라, 버리기·hunk 되돌리기로 생긴 사본 세 개를 세션 상태에 넣어 보인다
-      // (이유 칸의 discard·discard-lines 는 앱이 그대로 보이는 값)
+      // 팔레트 → 폐기 백업…. 목은 늘 빈 목록이라, 되돌리기·hunk 되돌리기로 생긴 사본 세 개를 세션 상태에 넣어 보인다
+      // (이유 칸의 rollback·discard-lines 는 앱이 그대로 보이는 값)
       steps: async (page, h) => {
         await h.press(PALETTE_KEY);
         await h.visible('[cmdk-dialog] [cmdk-item]');
@@ -864,8 +880,8 @@ async (page) => {
         await h.patchSession({
           fileBackups: [
             { id: 3, relPath: 'src/features/cart/CartSummary.tsx', savedAt: at, reason: 'discard-lines' },
-            { id: 2, relPath: 'src/lib/money/round.ts', savedAt: at - 18 * 60_000, reason: 'discard' },
-            { id: 1, relPath: 'docs/adr/0007-checkout-flow.md', savedAt: at - 95 * 60_000, reason: 'discard' },
+            { id: 2, relPath: 'src/lib/money/round.ts', savedAt: at - 18 * 60_000, reason: 'rollback' },
+            { id: 1, relPath: 'docs/adr/0007-checkout-flow.md', savedAt: at - 95 * 60_000, reason: 'rollback' },
           ],
         });
         await h.visible('dialog[open] li');

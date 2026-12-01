@@ -147,6 +147,26 @@ describe('단축키 초안', () => {
     });
   });
 
+  it('단추를 누르면 그 단추가 포커스를 받아 누른 키가 기록된다 (WebKit 은 눌러도 포커스를 주지 않는다)', async () => {
+    await open();
+    /** 키는 포커스가 있는 곳으로 간다 */
+    const press = (init: KeyboardEventInit) =>
+      fireEvent.keyDown(document.activeElement as HTMLElement, init);
+    fireEvent.click(change('Reword'));
+    expect(document.activeElement).toBe(change('Reword'));
+    press({ key: 'F4', code: 'F4' });
+    expect(screen.getByText('F4')).toBeTruthy();
+    expect(change('Reword').getAttribute('aria-pressed')).toBe('false');
+    // 이어서 다른 동작도 바꿀 수 있고, 먼저 누른 기록은 끝난다
+    fireEvent.click(change('Reword'));
+    fireEvent.click(change('Refresh'));
+    expect(change('Reword').getAttribute('aria-pressed')).toBe('false');
+    press({ key: 'F8', code: 'F8' });
+    fireEvent.click(saveButton());
+    await tick();
+    expect(save).toHaveBeenCalledWith({ 'log.reword': 'f4', 'view.refresh': 'f8' });
+  });
+
   it('Tab은 탐색에 남겨 두고 Escape는 기록만 취소한다', async () => {
     await open();
     fireEvent.click(change('Reword'));

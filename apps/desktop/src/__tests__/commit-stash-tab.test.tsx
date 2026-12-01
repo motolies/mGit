@@ -239,8 +239,10 @@ describe('Commit 도구 창의 탭 (WS-22)', () => {
     expect(panel.getAttribute('aria-labelledby')).toBe(changes.id);
     expect(stash.getAttribute('aria-selected')).toBe('false');
     expect(stash.getAttribute('aria-controls')).toBeNull();
-    // 변경 탭 = 옛 변경 사항 + 커밋 입력
-    expect(within(panel).getByText(S.changes.title)).toBeTruthy();
+    // 변경 탭 = 변경 트리 + 커밋 입력, 머리는 변경 트리의 도구
+    expect(within(panel).getByRole('tree', { name: S.commitTool.tree })).toBeTruthy();
+    expect(commit().getByRole('button', { name: S.project.menu.rollback })).toBeTruthy();
+    expect(commit().getByRole('button', { name: S.safety.fileBackups })).toBeTruthy();
     expect(within(panel).getByPlaceholderText(S.commit.summary)).toBeTruthy();
     expect(commit().queryByRole('button', { name: S.stash.save })).toBeNull();
 
@@ -251,7 +253,8 @@ describe('Commit 도구 창의 탭 (WS-22)', () => {
     expect(panel.getAttribute('aria-labelledby')).toBe(stash.id);
     expect(stash.getAttribute('aria-controls')).toBe(panel.id);
     expect(within(panel).getByRole('listbox', { name: S.stash.list })).toBeTruthy();
-    expect(within(panel).queryByText(S.changes.title)).toBeNull();
+    expect(within(panel).queryByRole('tree')).toBeNull();
+    expect(commit().queryByRole('button', { name: S.project.menu.rollback })).toBeNull();
     expect(commit().getByRole('button', { name: S.stash.save })).toBeTruthy();
     // 머리의 제목은 그대로
     expect(commit().getByText(S.commitTool.title)).toBeTruthy();

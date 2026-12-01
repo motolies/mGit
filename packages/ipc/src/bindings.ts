@@ -62,8 +62,11 @@ export const commands = {
 	stageLines: (session: number, path: string, selection: LineSelection[], unstage: boolean, options: DiffOptionsDto | null, expectedRevision: string | null) => __TAURI_INVOKE<null>("stage_lines", { session, path, selection, unstage, options, expectedRevision }),
 	/**  작업 트리 변경을 버린다 (백업 뒤). 백업 id 목록을 돌려준다 */
 	discardPaths: (session: number, paths: string[]) => __TAURI_INVOKE<number[]>("discard_paths", { session, paths }),
-	/**  경로(파일·폴더)의 변경을 HEAD 기준으로 되돌린다 (stage 된 변경 포함, 백업 뒤). 백업 id 목록을 돌려준다 */
-	rollbackPaths: (session: number, paths: string[]) => __TAURI_INVOKE<number[]>("rollback_paths", { session, paths }),
+	/**
+	 *  경로(파일·폴더)의 변경을 HEAD 기준으로 되돌린다 (stage 된 변경 포함, 백업 뒤). HEAD 에 원본이 없는 파일(untracked·
+	 *  추가)은 `remove` 에 든 경로만 디스크에서 지운다. 백업 id 목록을 돌려준다
+	 */
+	rollbackPaths: (session: number, paths: string[], remove: string[]) => __TAURI_INVOKE<number[]>("rollback_paths", { session, paths, remove }),
 	/**  고른 hunk·줄만 작업 트리에서 되돌린다 (백업 뒤). `options` 는 화면의 diff 와 같아야 한다 */
 	discardLines: (session: number, path: string, selection: LineSelection[], options: DiffOptionsDto | null, expectedRevision: string | null) => __TAURI_INVOKE<number | null>("discard_lines", { session, path, selection, options, expectedRevision }),
 	/**  discard 백업 목록 (최신 순) */

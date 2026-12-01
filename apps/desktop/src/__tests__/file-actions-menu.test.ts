@@ -8,9 +8,9 @@ import {
   ignoreTarget,
   openInItems,
   ownEntries,
+  type RollbackGroup,
   revealLabel,
   rollbackGroups,
-  rollbackItems,
 } from '../features/project/file-actions-menu';
 
 /** status 항목 하나 */
@@ -44,22 +44,52 @@ const ENTRIES: StatusEntry[] = [
   entry('nested/', 'unmodified', 'untracked'),
 ];
 const of = () => ENTRIES;
+/** 묶음을 저장소와 경로만으로 줄인다 */
+const paths = (groups: readonly RollbackGroup[]) =>
+  groups.map((g) => ({ repoPath: g.repoPath, paths: g.entries.map((e) => e.path) }));
 
 describe('rollbackGroups — 되돌릴 항목 펼치기', () => {
   it('파일은 그 항목, 폴더는 그 아래 항목(이름이 겹치는 옆 폴더 제외), 저장소 디렉터리("")는 전부', () => {
-    expect(rollbackGroups([{ repoPath: REPO, path: '.DS_Store' }], of)).toEqual([
+    expect(paths(rollbackGroups([{ repoPath: REPO, path: '.DS_Store' }], of))).toEqual([
       { repoPath: REPO, paths: ['.DS_Store'] },
     ]);
-    expect(rollbackGroups([{ repoPath: REPO, path: 'src' }], of)).toEqual([
+    expect(paths(rollbackGroups([{ repoPath: REPO, path: 'src' }], of))).toEqual([
       { repoPath: REPO, paths: ['src/a.ts', 'src/new/b.ts'] },
     ]);
-    expect(rollbackGroups([{ repoPath: REPO, path: '' }], of)[0]?.paths).toEqual([
-      '.DS_Store',
-      'src/a.ts',
-      'src/new/b.ts',
-      'srcx/c.ts',
-      'moved.ts',
-      'gone.ts',
+    expect(paths(rollbackGroups([{ repoPath: REPO, path: '' }], of))).toEqual([
+      {
+        repoPath: REPO,
+        paths: ['.DS_Store', 'src/a.ts', 'src/new/b.ts', 'srcx/c.ts', 'moved.ts', 'gone.ts'],
+      },
+    ]);
+  });
+
+  it('파일 하나를 직접 골랐을 때만 그 경로를 알린다 (폴더를 펼친 것·여러 대상은 아니다). 뺀 항목의 수도 알린다', () => {
+    const file = rollbackGroups([{ repoPath: REPO, path: 'src/new/b.ts' }], of);
+    expect(file[0]?.direct).toBe('src/new/b.ts');
+    expect(rollbackGroups([{ repoPath: REPO, path: 'src/new' }], of)[0]?.direct).toBeNull();
+    const two = rollbackGroups(
+      [
+        { repoPath: REPO, path: 'src/new/b.ts' },
+        { repoPath: REPO, path: 'src/a.ts' },
+      ],
+      of,
+    );
+    expect(two[0]?.direct).toBeNull();
+    expect(file[0]?.excluded).toEqual({ conflicts: 0, nested: 0 });
+    expect(rollbackGroups([{ repoPath: REPO, path: '' }], of)[0]?.excluded).toEqual({
+      conflicts: 1,
+      nested: 1,
+    });
+  });
+
+  it('같은 경로가 stage 된 삭제와 untracked 두 항목이면(git rm --cached) 추적 쪽만 남긴다', () => {
+    const entries = [
+      entry('a.ts', 'deleted', 'unmodified'),
+      entry('a.ts', 'unmodified', 'untracked'),
+    ];
+    expect(rollbackGroups([{ repoPath: REPO, path: '' }], () => entries)[0]?.entries).toEqual([
+      entries[0],
     ]);
   });
 
@@ -70,7 +100,7 @@ describe('rollbackGroups — 되돌릴 항목 펼치기', () => {
   });
 
   it('이름이 바뀐 항목은 원래 경로로 골라도 되고, 여러 저장소는 저장소별로 묶는다', () => {
-    expect(rollbackGroups([{ repoPath: REPO, path: 'old.ts' }], of)).toEqual([
+    expect(paths(rollbackGroups([{ repoPath: REPO, path: 'old.ts' }], of))).toEqual([
       { repoPath: REPO, paths: ['moved.ts'] },
     ]);
     const web = '/w/web';
@@ -82,16 +112,10 @@ describe('rollbackGroups — 되돌릴 항목 펼치기', () => {
       ],
       (repo) => (repo === web ? [entry('x/y', 'unmodified', 'untracked')] : ENTRIES),
     );
-    expect(groups).toEqual([
+    expect(paths(groups)).toEqual([
       { repoPath: REPO, paths: ['.DS_Store', 'gone.ts'] },
       { repoPath: web, paths: ['x/y'] },
     ]);
-    expect(rollbackItems(groups, (p) => p.split('/').at(-1) ?? p)).toEqual([
-      'api/.DS_Store',
-      'api/gone.ts',
-      'web/x/y',
-    ]);
-    expect(rollbackItems(groups.slice(0, 1), () => 'api')).toEqual(['.DS_Store', 'gone.ts']);
   });
 });
 
@@ -142,7 +166,13 @@ describe('ignoreMenuItem — 옛 ChangesPanel 의 ignoreMenu 를 옮긴 것', ()
 describe('changeItems·openInItems — 메뉴 항목', () => {
   it('되돌리기는 파일 수를 붙이고, ignore 는 하위 메뉴, 한 묶음이라 안쪽 구분선이 없다', () => {
     const act = { rollback: vi.fn(), ignore: vi.fn() };
-    const rollback = [{ repoPath: REPO, paths: ['a', 'b'] }];
+    const group = (...names: string[]): RollbackGroup => ({
+      repoPath: REPO,
+      entries: names.map((name) => entry(name, 'unmodified', 'modified')),
+      direct: null,
+      excluded: { conflicts: 0, nested: 0 },
+    });
+    const rollback = [group('a', 'b')];
     const items = changeItems({ rollback, ignore: { repoPath: REPO, path: 'a', dir: false } }, act);
     expect(items.map((i) => [i.label, i.separator])).toEqual([
       [S.project.menu.many(S.project.menu.rollback, 2), false],
@@ -153,9 +183,9 @@ describe('changeItems·openInItems — 메뉴 항목', () => {
     items[1]?.children?.[0]?.onSelect?.();
     expect(act.ignore).toHaveBeenCalledWith(REPO, ['a']);
     expect(changeItems({ rollback: [], ignore: null }, act)).toEqual([]);
-    expect(
-      changeItems({ rollback: [{ repoPath: REPO, paths: ['a'] }], ignore: null }, act)[0]?.label,
-    ).toBe(S.project.menu.rollback);
+    expect(changeItems({ rollback: [group('a')], ignore: null }, act)[0]?.label).toBe(
+      S.project.menu.rollback,
+    );
   });
 
   it('열기 묶음은 Finder(파일 탐색기)·터미널, 절대 경로를 넘긴다', () => {

@@ -677,12 +677,8 @@ export const ko = {
       copyRelative: '상대 경로 복사',
       // 여러 항목에 거는 동작: 수를 붙인다
       many: (label: string, n: number) => `${label} (${n}개)`,
-      // 파일 동작의 변경 되돌리기 (HEAD 기준 Rollback): 트리와 폴더 탭 Commit 도구 창이 함께 쓴다
+      // 파일 동작의 변경 되돌리기 (HEAD 기준 Rollback): 트리와 Commit 도구 창이 함께 쓴다. 화면 문구는 `rollback` 섹션
       rollback: '변경 되돌리기…',
-      rollbackTitle: '변경 사항을 되돌릴까요?',
-      rollbackMessage: (n: number) =>
-        `${n}개 파일을 마지막 커밋(HEAD) 상태로 되돌립니다. 스테이징된 변경 내용도 되돌리며, 새 파일과 미추적 파일은 삭제합니다. 되돌리기 전 내용은 폐기 백업에 보관합니다.`,
-      rollbackConfirm: '되돌리기',
     },
   },
   // 파일 보기 탭 (ED-04): 읽기 전용 텍스트와 읽을 수 없는 상태의 문구
@@ -939,6 +935,7 @@ export const ko = {
   commitTool: {
     title: '커밋',
     tree: '변경 파일 (체크하면 스테이징)',
+    tools: '변경 도구',
     refresh: '새로고침',
     expandAll: '모두 펼치기',
     collapseAll: '모두 접기',
@@ -957,6 +954,8 @@ export const ko = {
     conflictOnly: '충돌 파일만 있어 체크할 수 없습니다.',
     // 충돌 파일의 메뉴: 병합 편집기 탭으로 연다 (W15)
     resolveConflict: '충돌 해결',
+    // 저장소 탭: 충돌 파일을 stage 해 해결로 표시한다 (체크는 할 수 없다)
+    markResolved: '스테이징 (해결됨으로 표시)',
     processing: '처리 중…',
     repoBusy: '이 저장소의 스테이징·스테이징 해제가 끝나기를 기다리는 중입니다.',
     // 루트 줄: 변경이 있는 저장소 전부. 체크는 커밋할 수 있는 저장소만 세고 쓴다
@@ -1039,24 +1038,46 @@ export const ko = {
       stash: '스태시',
     },
   },
+  // 되돌리기 화면 (HEAD 기준 Rollback): Project 트리·Commit 도구 창 공용
+  rollback: {
+    title: '변경 되돌리기',
+    titleOf: (repo: string) => `변경 되돌리기 — ${repo}`,
+    tree: '되돌릴 파일',
+    tracked: '추적 파일',
+    untracked: '추적하지 않는 파일',
+    check: {
+      checked: '되돌립니다 — 클릭하면 뺍니다.',
+      unchecked: '되돌리지 않습니다 — 클릭하면 넣습니다.',
+      mixed: '일부만 되돌립니다 — 클릭하면 모두 넣습니다.',
+    },
+    // 파일 줄 끝: 되돌리면 무엇이 되는지
+    effect: {
+      restore: '마지막 커밋 내용으로',
+      revive: '파일 되살리기',
+      rename: '원래 이름으로',
+      unstage: '스테이징 해제, 파일 유지',
+      remove: '디스크에서 삭제',
+    },
+    removeAdded: '새로 추가한 파일은 디스크에서도 삭제',
+    // 아무것도 고르지 않았을 때 (결과별 수 자리)
+    pick: '되돌릴 파일을 체크하세요.',
+    restored: (n: number) => `되돌림 ${n}`,
+    kept: (n: number) => `파일 유지 ${n}`,
+    removed: (n: number) => `삭제 ${n}`,
+    backup:
+      '마지막 커밋(HEAD) 상태로 되돌리며, 스테이징된 변경도 함께 되돌립니다. 덮어쓰거나 삭제하는 파일은 폐기 백업에 사본을 남깁니다.',
+    excludedConflicts: (n: number) =>
+      `충돌 파일 ${n}개는 되돌리지 않습니다. 충돌을 먼저 해결하세요.`,
+    excludedNested: (n: number) => `하위 저장소 폴더 ${n}개는 백업할 수 없어 되돌리지 않습니다.`,
+    excludedStaged: (n: number) =>
+      `진행 중인 작업의 해결 결과를 보호하기 위해 스테이징된 파일 ${n}개는 되돌리지 않습니다.`,
+    empty: '되돌릴 수 있는 파일이 없습니다.',
+    // 단축키: 고른 것(Project 트리·편집기)에 변경이 없을 때
+    nothingPicked: '고른 파일에 되돌릴 변경이 없습니다.',
+    confirm: '되돌리기',
+  },
   changes: {
-    title: '변경 내용',
     conflicts: (n: number) => `충돌 ${n}`,
-    staged: (n: number) => `스테이징됨 ${n}`,
-    unstaged: (n: number) => `변경 ${n}`,
-    empty: '변경 없음',
-    tree: '트리',
-    byModule: '모듈',
-    flat: '목록',
-    stageSelected: '스테이징',
-    unstageSelected: '스테이징 해제',
-    stageAll: '모두 스테이징',
-    unstageAll: '모두 스테이징 해제',
-    discardSelected: '되돌리기',
-    discardTitle: '변경 내용을 버릴까요?',
-    discardMessage: (n: number) =>
-      `${n}개 파일의 작업 트리 변경을 버립니다. 커밋된 적 없는 내용이라 reflog로도 복구할 수 없지만, 폐기 전 내용은 앱 백업 영역에 보관됩니다.`,
-    discardConfirm: '버리기',
     renamedFrom: (p: string) => `← ${p}`,
     wip: '커밋 전 변경 내용 (WIP)',
     wipOf: (name: string) => `WIP · ${name}`,
@@ -2323,7 +2344,6 @@ export const ko = {
     commitExecute: '커밋 실행',
     stage: '스테이징',
     unstage: '스테이징 해제',
-    discard: '변경 폐기',
     // 다음 미리보기에 자리를 내주지 않게 한다 (탭 고정과 다르다)
     pin: '미리보기 탭 유지',
     toggleEditorTabPin: '편집기: 탭 고정/해제',
@@ -3013,7 +3033,6 @@ export const ko = {
   },
   modules: {
     all: '전체',
-    root: '(루트·공통)',
     add: '모듈 직접 추가…',
     addTitle: '모듈 직접 추가',
     name: '이름 (비우면 폴더 이름)',

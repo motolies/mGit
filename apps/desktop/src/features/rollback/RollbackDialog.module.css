@@ -1,0 +1,102 @@
+/* 되돌리기 화면: 확인창(ConfirmDialog)과 같은 모양에 체크 트리를 담아 더 넓다. 좁은 창에서는 창 안에 맞춘다 */
+.dialog {
+  box-sizing: border-box;
+  width: min(720px, calc(100vw - 32px));
+  max-width: none;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: var(--font-size);
+}
+
+.dialog::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--font-size-title);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.message {
+  margin: 0;
+  color: var(--fg-muted);
+}
+
+/* 트리 칸: 파일이 적어도 높이가 같고(체크·접기에 창이 흔들리지 않게), 낮은 창에서는 단추가 보이게 줄어든다 */
+.tree {
+  display: flex;
+  flex-direction: column;
+  height: min(440px, 50vh);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+  font-size: 12px;
+}
+
+.empty {
+  padding: var(--space-4) var(--space-5);
+  color: var(--fg-muted);
+}
+
+.option {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  font-size: 12px;
+}
+
+/* 되돌리지 않고 뺀 파일의 사유 */
+.excluded {
+  margin: 0;
+  color: var(--status-untracked);
+  font-size: 12px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 결과별 수: 단추 줄 왼쪽 */
+.counts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-right: auto;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.counts [data-danger="true"] {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* 위험한 확인 단추: 채움 위 글자는 테마마다 대비가 맞는 `--danger-fg` (ConfirmDialog 와 같다) */
+.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--danger-fg);
+}
+
+.danger:focus-visible {
+  outline-offset: 2px;
+}

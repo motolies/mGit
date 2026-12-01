@@ -659,12 +659,12 @@ export interface SessionState {
   unstage(paths: string[]): Promise<void>;
   stageAll(): Promise<void>;
   unstageAll(): Promise<void>;
-  discard(paths: string[]): Promise<void>;
   /**
-   * 경로(파일·폴더)의 변경을 HEAD 기준으로 되돌린다 (파일 메뉴 Rollback — stage 된 변경 포함, 백업 뒤). 성공하면
-   * `discard` 처럼 "폐기 백업에서 복구할 수 있습니다" 를 알린다. 실패 사유는 `actionError`
+   * 경로(파일·폴더)의 변경을 HEAD 기준으로 되돌린다 (되돌리기 화면 — stage 된 변경 포함, 백업 뒤). HEAD 에 원본이 없는
+   * 파일(untracked·추가)은 `remove` 에 든 경로만 디스크에서 지운다. 백업을 남겼으면 "폐기 백업에서 복구할 수 있습니다" 를
+   * 알린다 (stage 만 푼 것은 잃은 내용이 없어 백업도 알림도 없다). 실패 사유는 `actionError`
    */
-  rollback(paths: string[]): Promise<void>;
+  rollback(paths: string[], remove: string[]): Promise<void>;
   applyLines(
     selection: LineSelection[],
     expectedRevision?: string,
@@ -2547,17 +2547,9 @@ export function createSessionStore(
         return run(() => client.unstageAll(id)).then(() => {});
       },
 
-      discard(paths) {
-        return run(() => client.discardPaths(id, paths)).then((r) => {
-          if (r !== undefined) {
-            notifyHub.notify({ kind: 'info', title: S.safety.discardBackedUp });
-          }
-        });
-      },
-
-      rollback(paths) {
-        return run(() => client.rollbackPaths(id, paths)).then((r) => {
-          if (r !== undefined) {
+      rollback(paths, remove) {
+        return run(() => client.rollbackPaths(id, paths, remove)).then((r) => {
+          if (r !== undefined && r.length > 0) {
             notifyHub.notify({ kind: 'info', title: S.safety.discardBackedUp });
           }
         });

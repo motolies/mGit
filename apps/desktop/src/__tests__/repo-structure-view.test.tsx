@@ -9,7 +9,7 @@
 
 import type { GraphViewProps } from '@mgit/graph-view';
 import { createMockClient, GraphRangeCache, type SessionId } from '@mgit/ipc';
-import { S } from '@mgit/ui';
+import { formatShortcut, S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
@@ -431,7 +431,7 @@ describe('행 장식과 행 메뉴', () => {
       S.modules.hide,
       '─',
       // 모듈 안의 변경 4개를 되돌리기, untracked 항목이 있어 ignore (파일 메뉴)
-      S.project.menu.many(S.project.menu.rollback, 4),
+      `${S.project.menu.many(S.project.menu.rollback, 4)}${formatShortcut('mod+alt+z')}`,
       `${S.safety.ignore}▸`,
       '─',
       revealLabel(),

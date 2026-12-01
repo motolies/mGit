@@ -13,9 +13,16 @@ import {
 import { registerCommand } from '../../command-registry';
 import { ContextMenuArea, type MenuItem } from '../../components/ContextMenu';
 import { openContextMenuAt, siblingPositions, treeKeyCommand } from '../../components/tree-keys';
+import { type TreeWidthRow, useTreeContentWidth } from '../../components/tree-width';
 import { useVirtualTree } from '../../components/use-virtual-tree';
 import { opBadgeText } from '../project/project-rows';
-import type { CommitFileRow, CommitRow } from './commit-tree-model';
+import type {
+  CheckState,
+  CommitFileRow,
+  CommitRepo,
+  CommitRootRow,
+  CommitRow,
+} from './commit-tree-model';
 import styles from './FolderCommitTree.module.css';
 
 export interface FolderCommitTreeProps {
@@ -31,8 +38,10 @@ export interface FolderCommitTreeProps {
   onToggleCheck: (row: CommitRow) => void;
   /** 명시적으로 stage 또는 unstage 한다. 기존 체크와 같은 쓰기 검증을 거친다 */
   onIndex?: (row: CommitRow, op: 'stage' | 'unstage') => void;
-  /** 선택 파일의 변경 폐기 확인창 */
-  onDiscard?: (row: CommitFileRow) => void;
+  /** 고른 줄(파일·폴더·저장소)의 변경 되돌리기 화면을 연다 */
+  onDiscard?: (row: Exclude<CommitRow, CommitRootRow>) => void;
+  /** 충돌 파일을 stage 한다 (해결 표시 — `file.stage` 명령). 주지 않으면 충돌 파일에는 stage 가 없다 */
+  onResolve?: (row: CommitFileRow) => void;
   /** 루트·저장소·디렉터리 줄을 펼치거나 접는다 */
   onToggleExpand: (row: CommitRow) => void;
   /** 파일을 연다 (클릭·Enter) */
@@ -49,6 +58,88 @@ export interface FolderCommitTreeProps {
    */
   reveal?: { index: number; seq: number; follow: boolean } | null;
   onRevealed?: (seq: number) => void;
+  /** 굵게 보일 줄 (편집기에 열린 파일) */
+  openId?: string | null;
+  /** 줄 끝에 흐리게 덧붙일 글자 (되돌리기 화면의 "무엇이 되는지"). 없으면 null */
+  note?: (row: CommitRow) => string | null;
+  /** 트리의 이름 (기본: 체크하면 stage 하는 변경 파일) */
+  label?: string;
+  /** 체크 상자의 툴팁 (기본: stage 상태) */
+  checkTitles?: Readonly<Record<CheckState, string>>;
+  /** 파일 명령(diff·stage·되돌리기)을 이 트리에 건다 (기본). 대화상자 안의 고르기 트리는 끈다 */
+  commands?: boolean;
+}
+
+/** 루트 줄의 저장소·파일 수 글자 */
+function rootCount(row: CommitRootRow): string {
+  return `· ${row.summary ?? S.commitTool.rootSummary(row.repos, row.files)}`;
+}
+
+/** 저장소 줄의 파일·충돌 수 글자 */
+function repoCount(repo: CommitRepo): string {
+  const conflicts = repo.conflicts > 0 ? ` · ${S.commitTool.conflicts(repo.conflicts)}` : '';
+  return `${S.commitTool.files(repo.files)}${conflicts}`;
+}
+
+/** 저장소 줄의 branch 글자 */
+function repoBranch(repo: CommitRepo): string {
+  return repo.detached || repo.branch === null ? S.status.detached : repo.branch;
+}
+
+/** 줄 끝에 덧붙인 글자 앞의 간격 (px, `--space-4`) */
+const NOTE_GAP = 8;
+
+/** 가로 스크롤 폭을 잴 줄: 화면 밖 줄도 재도록 그릴 글자와 아이콘 수만 뽑는다 (`note` = 줄 끝에 덧붙는 글자) */
+function widthRow(row: CommitRow, note: string | null, processing: boolean): TreeWidthRow {
+  const tail = [note, processing ? S.commitTool.processing : null].flatMap((text) =>
+    text === null ? [] : [{ text }],
+  );
+  // 덧붙인 글자 앞의 간격 (`.note` 의 margin-left = --space-4)
+  const extra = note === null ? 0 : NOTE_GAP;
+  // 화살표 자리와 체크 상자는 모든 줄에 있다
+  switch (row.kind) {
+    case 'root':
+      return {
+        depth: row.depth,
+        icons: 2,
+        texts: [{ text: row.name, bold: true }, { text: rootCount(row) }, ...tail],
+        extra,
+      };
+    case 'repo': {
+      const op = opBadgeText(row.repo.op);
+      return {
+        depth: row.depth,
+        icons: 2 + (row.repo.color === null ? 0 : 1) + (row.repo.error === null ? 0 : 1),
+        texts: [
+          { text: row.repo.name, bold: true },
+          { text: repoBranch(row.repo), bold: true },
+          ...(op ? [{ text: op, bold: true }] : []),
+          { text: repoCount(row.repo) },
+          ...tail,
+        ],
+        extra,
+      };
+    }
+    case 'dir':
+      return {
+        depth: row.depth,
+        icons: 3,
+        texts: [{ text: row.name }, { text: S.commitTool.files(row.files) }, ...tail],
+        extra,
+      };
+    case 'file':
+      return {
+        depth: row.depth,
+        icons: 3 + (row.check === 'conflict' ? 1 : 0),
+        // 열린 파일은 굵게 보이므로 굵은 폭으로 재어 둔다 (열고 닫을 때 폭이 흔들리지 않게)
+        texts: [
+          { text: row.name, bold: true },
+          ...(row.entry.origPath ? [{ text: S.changes.renamedFrom(row.entry.origPath) }] : []),
+          ...tail,
+        ],
+        extra,
+      };
+  }
 }
 
 /** 체크를 누를 수 없는 사유. 누를 수 있으면 null */
@@ -93,7 +184,9 @@ function ariaChecked(row: CommitRow): 'true' | 'false' | 'mixed' {
  * 정한다 (스토어를 모른다).
  * 충돌 파일·충돌뿐인 폴더, 처리 중인 저장소(루트는 대상 저장소 하나라도), 실행 중에는 상자가 흐려지고 툴팁이 사유를 말한다.
  * 클릭: 파일 = 열기, 루트·저장소·디렉터리 = 펼침 토글. Enter = 열기(디렉터리는 펼침 토글), Space = 체크.
- * 가상 스크롤로 그린다 (변경이 수천 개일 수 있다). 포커스는 트리가 받고 기준 행을 `aria-activedescendant` 로 알린다
+ * 가상 스크롤로 그린다 (변경이 수천 개일 수 있다). 포커스는 트리가 받고 기준 행을 `aria-activedescendant` 로 알린다.
+ * 이름을 자르지 않는다 — 넘치면 옆으로 스크롤하고, 키로 옮겨도 가로 위치는 그대로다. 저장소 탭의 변경 목록과 되돌리기
+ * 화면도 이 트리를 쓴다
  */
 export function FolderCommitTree({
   rows,
@@ -110,6 +203,12 @@ export function FolderCommitTree({
   onScrollTopChange,
   reveal = null,
   onRevealed,
+  onResolve,
+  openId = null,
+  note,
+  label,
+  checkTitles,
+  commands = true,
 }: FolderCommitTreeProps) {
   const baseId = useId();
   const treeRef = useRef<HTMLDivElement>(null);
@@ -119,13 +218,21 @@ export function FolderCommitTree({
     count: rows.length,
     keyOf: (index) => rows[index]?.id ?? index,
   });
+  const widthRows = useMemo(
+    () => rows.map((row) => widthRow(row, note?.(row) ?? null, processing.has(row.id))),
+    [rows, note, processing],
+  );
+  const contentWidth = useTreeContentWidth(treeRef, widthRows);
   const selectedIndex = selectedId === null ? -1 : rows.findIndex((r) => r.id === selectedId);
   // 키보드·팔레트는 현재 행의 저장소와 staged 상태를 보존한다.
   useEffect(() => {
     const element = treeRef.current;
-    if (!element) return;
+    if (!element || !commands) return;
     const row = rows[selectedIndex];
     const canWrite = !!row && blockedReason(row, { busyRepos, locked }) === null;
+    // 충돌 파일은 체크할 수 없지만, 해결 표시(stage)를 받는 화면이면 명령으로 stage 한다
+    const resolvable =
+      onResolve && row?.kind === 'file' && row.check === 'conflict' && !locked ? row : null;
     const unregister = [
       registerCommand('file.showDiff', element, {
         enabled: () => row?.kind === 'file' && row.check !== 'conflict',
@@ -134,9 +241,10 @@ export function FolderCommitTree({
         },
       }),
       registerCommand('file.stage', element, {
-        enabled: () => canWrite && !!onIndex && row?.check !== 'checked',
+        enabled: () => resolvable !== null || (canWrite && !!onIndex && row?.check !== 'checked'),
         run: () => {
-          if (row) onIndex?.(row, 'stage');
+          if (resolvable) onResolve?.(resolvable);
+          else if (row) onIndex?.(row, 'stage');
         },
       }),
       registerCommand('file.unstage', element, {
@@ -145,17 +253,20 @@ export function FolderCommitTree({
           if (row) onIndex?.(row, 'unstage');
         },
       }),
-      registerCommand('file.discard', element, {
-        enabled: () => canWrite && !!onDiscard && row?.kind === 'file',
-        run: () => {
-          if (row?.kind === 'file') onDiscard?.(row);
-        },
-      }),
     ];
+    // 고른 줄이 없거나 루트면 등록하지 않는다 — 탭의 되돌리기 명령(`RollbackCommand`)이 모든 변경으로 받는다
+    if (onDiscard && row && row.kind !== 'root') {
+      unregister.push(
+        registerCommand('file.discard', element, {
+          enabled: () => canWrite,
+          run: () => onDiscard(row),
+        }),
+      );
+    }
     return () => {
       for (const cleanup of unregister) cleanup();
     };
-  }, [rows, selectedIndex, busyRepos, locked, onOpen, onIndex, onDiscard]);
+  }, [rows, selectedIndex, busyRepos, locked, onOpen, onIndex, onDiscard, onResolve, commands]);
 
   // 형제 수·순번 (W18 이 넘긴 것): 가상 스크롤로 화면 밖 행이 DOM 에 없어도 "N개 중 M번째"를 알린다
   const positions = useMemo(() => siblingPositions(rows.map((r) => r.parentId)), [rows]);
@@ -277,7 +388,7 @@ export function FolderCommitTree({
         data-state={state}
         data-disabled={blocked !== null ? 'true' : undefined}
         data-check="true"
-        title={withExcluded(row, blocked ?? S.commitTool.check[state])}
+        title={withExcluded(row, blocked ?? (checkTitles ?? S.commitTool.check)[state])}
         aria-hidden="true"
         onClick={(e) => {
           e.stopPropagation();
@@ -295,12 +406,12 @@ export function FolderCommitTree({
   const renderBody = (row: CommitRow) => {
     switch (row.kind) {
       case 'root': {
-        const summary = S.commitTool.rootSummary(row.repos, row.files);
+        const count = rootCount(row);
         return (
           <>
             <span className={styles.repoName}>{row.name}</span>
-            <span className={styles.muted} title={withExcluded(row, summary)}>
-              {`· ${summary}`}
+            <span className={styles.muted} title={withExcluded(row, count.slice(2))}>
+              {count}
             </span>
           </>
         );
@@ -319,9 +430,7 @@ export function FolderCommitTree({
             <span className={styles.repoName} title={repo.path}>
               {repo.name}
             </span>
-            <span className={styles.branch}>
-              {repo.detached || repo.branch === null ? S.status.detached : repo.branch}
-            </span>
+            <span className={styles.branch}>{repoBranch(repo)}</span>
             {op ? <span className={styles.badge}>{op}</span> : null}
             {repo.error !== null ? (
               <span
@@ -333,10 +442,7 @@ export function FolderCommitTree({
                 <Icon name="warning" />
               </span>
             ) : null}
-            <span className={styles.muted}>
-              {S.commitTool.files(repo.files)}
-              {repo.conflicts > 0 ? ` · ${S.commitTool.conflicts(repo.conflicts)}` : ''}
-            </span>
+            <span className={styles.muted}>{repoCount(repo)}</span>
           </>
         );
       }
@@ -397,9 +503,11 @@ export function FolderCommitTree({
       <div
         ref={treeRef}
         className={styles.tree}
-        data-command-scope="files"
+        data-command-scope={commands ? 'files' : undefined}
+        // 도구 줄이 앞에 있어도 ⌘0 은 변경 트리로 간다
+        data-primary-focus={commands ? 'list' : undefined}
         role="tree"
-        aria-label={S.commitTool.tree}
+        aria-label={label ?? S.commitTool.tree}
         aria-activedescendant={selectedRendered ? rowDomId(selectedIndex) : undefined}
         tabIndex={0}
         onKeyDown={onKeyDown}
@@ -408,7 +516,7 @@ export function FolderCommitTree({
         <div
           className={styles.inner}
           role="presentation"
-          style={{ height: virtualizer.getTotalSize() }}
+          style={{ height: virtualizer.getTotalSize(), minWidth: contentWidth }}
         >
           {items.map((item) => {
             const row = rows[item.index];
@@ -416,6 +524,7 @@ export function FolderCommitTree({
               return null;
             }
             const busy = processing.has(row.id);
+            const extra = note?.(row) ?? null;
             return (
               // 포커스는 트리가 받으므로 행은 포커스 대상이 아니다 (aria-activedescendant)
               // biome-ignore lint/a11y/useFocusableInteractive: 트리가 포커스를 받고 행은 activedescendant 로 알린다
@@ -435,6 +544,7 @@ export function FolderCommitTree({
                 data-row-index={item.index}
                 data-kind={row.kind}
                 data-tone={row.kind === 'file' ? row.mark.tone : undefined}
+                data-open={openId !== null && row.id === openId ? 'true' : undefined}
                 style={
                   {
                     '--depth': row.depth,
@@ -452,6 +562,7 @@ export function FolderCommitTree({
                 </span>
                 {renderCheck(row)}
                 {renderBody(row)}
+                {extra === null ? null : <span className={styles.note}>{extra}</span>}
                 {busy ? <span className={styles.processing}>{S.commitTool.processing}</span> : null}
               </div>
             );

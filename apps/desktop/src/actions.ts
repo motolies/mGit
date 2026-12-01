@@ -1268,7 +1268,8 @@ function contextActions(): Action[] {
     ['commit.execute', S.actions.commitExecute, 'repo'],
     ['file.stage', S.actions.stage, 'repo'],
     ['file.unstage', S.actions.unstage, 'repo'],
-    ['file.discard', S.actions.discard, 'repo'],
+    // 메뉴·단추와 같은 문구를 쓴다 (id 는 저장된 재지정이 쓰므로 그대로다)
+    ['file.discard', S.project.menu.rollback, 'repo'],
     ['editor.pin', S.actions.pin, 'view'],
     ['editor.toggleTabPin', S.actions.toggleEditorTabPin, 'view'],
     ['editor.format', S.fileEditor.format, 'view'],
@@ -1295,6 +1296,7 @@ function contextActions(): Action[] {
     },
     input:
       id === 'commit.execute' ||
+      id === 'file.discard' ||
       id === 'editor.format' ||
       id.startsWith('editor.zoom') ||
       id.startsWith('log.search')

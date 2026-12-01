@@ -3,6 +3,8 @@
 /** 키 이벤트가 꼭 갖춰야 할 최소 모양 (React·DOM 이벤트 공용) */
 export interface KeyLike {
   key: string;
+  /** 자판의 물리 위치 (`KeyZ` 등). macOS 의 ⌥ 조합에서만 본다 */
+  code?: string;
   metaKey: boolean;
   ctrlKey: boolean;
   shiftKey: boolean;
@@ -108,6 +110,37 @@ export function normalizeShortcut(shortcut: string, mac = isMac()): string | nul
   return [...['ctrl', 'command', 'alt', 'shift'].filter((m) => mods.has(m)), key].join('+');
 }
 
+/** `KeyboardEvent.code` 의 문장부호 자리 → 그 자리의 글자 (US 배열) */
+const CODE_KEY: Readonly<Record<string, string>> = {
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+  Backquote: '`',
+};
+
+/** 물리 위치가 나타내는 글자 (글자·숫자·문장부호 자리만) */
+function keyOfCode(code: string | undefined): string | undefined {
+  const named = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(code ?? '');
+  return named ? (named[1] ?? named[2]) : code === undefined ? undefined : CODE_KEY[code];
+}
+
+/**
+ * 단축키 판정에 쓸 키 이름. macOS 는 ⌥ 를 누르면 `key` 가 다른 글자로 온다 (ABC 자판의 ⌥⌘Z = `Ω`, ⌥⌘L = `¬`, ⌥⌘N = `Dead`)
+ * — ASCII 가 아닌 글자면 물리 위치의 글자로 본다. 한글 입력기처럼 글자가 그대로 오거나(`z`) 이름 있는 키(`F12`)면 `key` 다.
+ * 다른 OS 의 AltGr 글자는 그 글자가 사용자의 키이므로 바꾸지 않는다
+ */
+function shortcutKey(e: KeyLike): string {
+  const changed = e.key === 'Dead' || (e.key.length === 1 && e.key > '~');
+  return (e.altKey && changed && isMac() ? keyOfCode(e.code) : undefined) ?? e.key;
+}
+
 /** 실제 수정키를 모두 기록하여 Ctrl과 Command를 구분한다. */
 function eventShortcut(e: KeyLike): string | null {
   return normalizeShortcut(
@@ -116,7 +149,7 @@ function eventShortcut(e: KeyLike): string | null {
       ...(e.metaKey ? ['command'] : []),
       ...(e.altKey ? ['alt'] : []),
       ...(e.shiftKey ? ['shift'] : []),
-      e.key === ' ' ? 'space' : e.key,
+      e.key === ' ' ? 'space' : shortcutKey(e),
     ].join('+'),
   );
 }

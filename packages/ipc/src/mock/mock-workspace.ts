@@ -1121,13 +1121,15 @@ export function commitMockStaged(entries: readonly StatusEntry[]): StatusEntry[]
 
 /**
  * 세션 Rollback(`rollbackPaths`) 흉내 (코어 `plan_rollback`): 요청 경로(파일·폴더, `.` 은 전부)를 변경 항목으로 펼쳐
- * 목록에서 뺀다 (rename 은 원래 경로로 골라도 된다). 충돌 항목, 진행 중 작업(bisect 제외)의 stage 된 항목이 끼면 아무것도
+ * 목록에서 뺀다 (rename 은 원래 경로로 골라도 된다). HEAD 에 원본이 없는 항목은 `remove` 에 걸릴 때만 빠진다 — 아니면
+ * untracked 는 그대로, 추가는 untracked 로 남는다. 충돌 항목, 진행 중 작업(bisect 제외)의 stage 된 항목이 끼면 아무것도
  * 바꾸지 않고 코어와 같은 문구로 `error` 를 준다. 디스크에서도 사라지는 경로(untracked·추가)는 `removed` 로 알린다
  * (호출자가 목 파일 트리에서 뺀다). 삭제·rename 의 원래 파일을 되살리는 것은 흉내 내지 않는다
  */
 export function mockRollback(
   entries: readonly StatusEntry[],
   paths: readonly string[],
+  remove: readonly string[],
   op: InProgressOp | null,
 ): { entries: StatusEntry[]; removed: string[]; error: string | null } {
   const norm = (p: string) =>
@@ -1135,15 +1137,16 @@ export function mockRollback(
       .split('/')
       .filter((c) => c !== '' && c !== '.')
       .join('/');
-  const wants = paths.map(norm);
-  const under = (path: string | null | undefined) => {
+  const covers = (wants: readonly string[], path: string | null | undefined) => {
     if (path === null || path === undefined) {
       return false;
     }
     const p = path.replace(/\/+$/, '');
     return wants.some((w) => w === '' || p === w || p.startsWith(`${w}/`));
   };
-  const chosen = entries.filter((e) => under(e.path) || under(e.origPath));
+  const wants = paths.map(norm);
+  const removes = remove.map(norm);
+  const chosen = entries.filter((e) => covers(wants, e.path) || covers(wants, e.origPath));
   const unchanged = { entries: [...entries], removed: [] };
   const conflicts = chosen.filter((e) => e.conflict).map((e) => e.path);
   if (conflicts.length > 0) {
@@ -1167,10 +1170,20 @@ export function mockRollback(
       ),
     };
   }
+  const isNew = (e: StatusEntry) => e.worktree === 'untracked' || e.index === 'added';
   return {
-    entries: entries.filter((e) => !chosen.includes(e)),
+    entries: entries.flatMap((e) => {
+      if (!chosen.includes(e)) {
+        return [e];
+      }
+      if (!isNew(e) || covers(removes, e.path)) {
+        return [];
+      }
+      // 지우지 않기로 한 새 파일: index 에서만 빠져 untracked 로 남는다 (디스크에 없던 AD 는 사라진다)
+      return e.worktree === 'deleted' ? [] : [{ ...e, index: 'unmodified', worktree: 'untracked' }];
+    }),
     removed: chosen
-      .filter((e) => e.worktree === 'untracked' || e.index === 'added' || e.index === 'renamed')
+      .filter((e) => (isNew(e) ? covers(removes, e.path) : e.index === 'renamed'))
       .map((e) => e.path),
     error: null,
   };

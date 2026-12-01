@@ -1,11 +1,10 @@
-import type { RepoChanges, RepoKind, RepoSummary } from '@mgit/ipc';
+import type { RepoChanges, RepoKind } from '@mgit/ipc';
 import { useCallback, useEffect, useMemo } from 'react';
 import { LEFT_TOOL_PANEL } from '../../actions';
 import type { CommandSource } from '../../components/command-context';
 import { WorkspaceShell } from '../../layout/WorkspaceShell';
 import {
   type EditorDoc,
-  headBranchOf,
   type SessionState,
   useActiveTab,
   useAppStore,
@@ -20,6 +19,8 @@ import { baseName, innermostRepo, joinRoot, relativeTo, rootToRepo } from '../..
 import { useEditorMarks } from '../../store/use-file-editors';
 import { fileViewDoc, focusedEditorDoc } from '../../store/workspace-store';
 import { ChangesPanel } from '../changes/ChangesPanel';
+import { type SessionSummarySource, sessionRepoSummary } from '../changes/session-changes';
+import { useRepoFileActions } from '../changes/use-repo-file-actions';
 import { RepoCommitTool } from '../commit/RepoCommitTool';
 import { SessionConflictPane } from '../conflict/ConflictPane';
 import { SessionDiffPane } from '../diff/DiffPane';
@@ -34,8 +35,8 @@ import { ManagedProjectTree } from '../project/ManagedProjectTree';
 import type { ProjectOpenMode } from '../project/ProjectTree';
 import { type RowDecoration, repoDecoration } from '../project/project-rows';
 import { type EntryRow, flattenProjectTree, type RootRow } from '../project/project-tree-model';
-import { useFileActions } from '../project/use-file-actions';
 import { useProjectFilter } from '../project/use-project-filter';
+import { RollbackCommand } from '../rollback/RollbackCommand';
 import { TagsDoc } from '../tags/TagsDoc';
 import { docDetail, docTitle, docTooltip } from './doc-labels';
 import { EditorEmptyState } from './EditorArea';
@@ -45,6 +46,7 @@ import styles from './RepoWorkspace.module.css';
 import { repoTreeMenu } from './repo-tree-menu';
 import { SplitEditorArea } from './SplitEditorArea';
 import { useEditorFileMenu } from './use-current-file';
+import { AreaSwitch } from './WorktreeDiffDoc';
 import docStyles from './WorktreeDiffDoc.module.css';
 
 /** 에디터 문서가 가리키는 작업 트리 파일의 루트(작업 트리) 기준 경로 (트리에서 찾기). 없으면 null */
@@ -79,8 +81,6 @@ function pickRepo(st: SessionState) {
     openFileHistory: st.openFileHistory,
     openBlame: st.openBlame,
     jumpToCommit: st.jumpToCommit,
-    rollback: st.rollback,
-    ignoreAdd: st.ignoreAdd,
   };
 }
 
@@ -88,32 +88,8 @@ function pickRepo(st: SessionState) {
  * 프로젝트 트리 루트 행(작업 트리)의 장식 (PT-02): 폴더 탭의 저장소 행과 같은 규칙(`repoDecoration`)에 세션의 HEAD·
  * 상태를 요약 모양으로 넘긴다. 종류(`kind` — 서브모듈·워크트리면 그 배지)는 `rootRepoKind` 가 정한다 (W25)
  */
-function rootDecoration(s: {
-  path: string;
-  name: string;
-  kind: RepoKind;
-  refs: SessionState['refs'];
-  summary: SessionState['status']['summary'];
-  changed: number;
-  op: SessionState['op'];
-}): RowDecoration {
-  const head = s.refs.head;
-  const summary: RepoSummary = {
-    path: s.path,
-    name: s.name,
-    kind: s.kind,
-    color: 0,
-    branch: head.state === 'unborn' ? head.branch : headBranchOf(s.refs),
-    detached: head.state === 'detached',
-    changed: s.changed,
-    conflicted: s.summary.conflicted,
-    ahead: s.summary.ahead,
-    behind: s.summary.behind,
-    op: s.op?.kind ?? null,
-    lastFetch: null,
-    error: null,
-  };
-  return repoDecoration({ path: s.path, kind: s.kind }, summary);
+function rootDecoration(s: SessionSummarySource, kind: RepoKind): RowDecoration {
+  return repoDecoration({ path: s.path, kind }, sessionRepoSummary(s, kind));
 }
 
 export interface RepoWorkspaceProps {
@@ -129,7 +105,7 @@ export interface RepoWorkspaceProps {
  * 창의 로그 탭은 `RepoGitLog` 가 맡는다.
  * - 왼쪽 = Project 도구 창(작업 트리를 루트로 하는 파일 트리 하나 — 바뀐 파일의 상태 색·문자, 루트 행에 브랜치·
  *   ahead/behind) 또는 Commit 도구 창(같은 자리에 번갈아). Commit 도구 창은 탭 둘이다 (`RepoCommitTool`, W23): 변경 =
- *   옛 오른쪽 칸의 변경 사항 `ChangesPanel` + 커밋 입력 그대로 | Stash = 옛 사이드바·상세 칸의 스태시. 원격 프로젝트가
+ *   변경 트리 + 커밋 입력 (`ChangesPanel`) | Stash = 옛 사이드바·상세 칸의 스태시. 원격 프로젝트가
  *   있으면 Pull Requests 도구 창(`PullRequestsTool`, W24 — 옛 사이드바의 PR 섹션)도 같은 자리에 뜬다
  * - 가운데 = 에디터 공간: 세션에서 파생한 문서(작업 트리·커밋·범위 파일 diff, 충돌 머지 편집기) + 파일 보기 탭. 문서가
  *   없으면 단축키 안내와 "tag 관리 열기" 링크 (ED-11 — 개요 탭은 없다). 옛 "← 그래프로"·"← 목록으로" 는 탭 닫기가 대신한다 (폴더 탭과 같다)
@@ -227,17 +203,8 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
   );
   const rootKind = structure.rootKind;
   const rootDeco = useMemo(
-    () =>
-      rootDecoration({
-        path: root,
-        name,
-        kind: rootKind,
-        refs,
-        summary,
-        changed: entries.length,
-        op,
-      }),
-    [root, name, rootKind, refs, summary, entries.length, op],
+    () => rootDecoration({ path: root, name, refs, summary, entries, op }, rootKind),
+    [root, name, rootKind, refs, summary, entries, op],
   );
   const structureDecorations = structure.decorations;
   const decorate = useCallback(
@@ -257,15 +224,7 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
   );
   const hints = commands.hints;
   const emptyAction = commands.tagsDoc;
-  // 파일 메뉴 동작 (Finder·터미널·변경 되돌리기·ignore): 쓰기는 이 탭의 세션, 끝나면 트리를 다시 읽는다 (트리는 감시하지
-  // 않는다 — 상태 색은 세션의 상태 이벤트로 바뀐다)
-  const reloadTree = tree?.reload;
-  const fileActions = useFileActions({
-    rollback: (_repo, paths) => s.rollback(paths),
-    ignoreAdd: (_repo, patterns) => s.ignoreAdd(patterns),
-    after: () => void reloadTree?.(),
-    repoName: () => s.name,
-  });
+  const fileActions = useRepoFileActions();
 
   if (!ws || !tree || tabId === null) {
     return null;
@@ -385,6 +344,7 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
       case 'historyDiff':
         return (
           <div key={doc.id} className={docStyles.doc}>
+            {doc.kind === 'worktreeDiff' ? <AreaSwitch sessionId={tabId} doc={doc} /> : null}
             <div className={docStyles.pane}>
               <SessionDiffPane sessionId={tabId} repoName={doc.repoName} />
             </div>
@@ -413,75 +373,84 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
   const locatePath = repoDocTreePath(ws.focusedDoc);
 
   return (
-    <WorkspaceShell
-      leftPanel={LEFT_TOOL_PANEL[leftTool ?? 'project']}
-      leftOpen={leftTool !== null}
-      onLeftCollapse={() => setLeftTool(null)}
-      left={
-        leftTool === 'commit' ? (
-          <RepoCommitTool
-            changes={
-              <div className={styles.changes}>
-                <ChangesPanel />
-              </div>
-            }
-          />
-        ) : leftTool === 'pullRequests' ? (
-          <PullRequestsTool />
-        ) : (
-          <>
-            <ManagedProjectTree
-              protectedPaths={structure.ownerRepos}
-              session={tabId}
-              // 탭마다 새로 마운트해 다른 탭의 스크롤 자리가 섞이지 않게 한다
-              key={tabId}
-              root={{ name: s.name, detail: root }}
-              rows={rows}
-              filter={filter}
-              selected={tree.selected}
-              selection={tree.selection}
-              decorate={decorate}
-              now={now}
-              tools={structure.tools}
-              banner={structure.banner}
-              onSelect={tree.select}
-              onToggleSelect={tree.toggleInSelection}
-              onSelectRange={(id) => tree.selectRange(id, order)}
-              onToggle={tree.toggle}
-              onOpenFile={openFile}
-              onLoadMore={tree.loadMore}
-              onRetry={tree.retry}
-              menu={menu}
-              onRefresh={refresh}
-              onLocate={() => {
-                if (locatePath !== null) {
-                  filter?.showPath(locatePath);
-                  void tree.reveal(locatePath);
-                }
-              }}
-              locateDisabled={locatePath === null}
-              busy={false}
-              initialScrollTop={tree.scrollTop()}
-              onScrollTopChange={tree.rememberScroll}
-              revealSeq={tree.revealSeq}
+    <>
+      <WorkspaceShell
+        leftPanel={LEFT_TOOL_PANEL[leftTool ?? 'project']}
+        leftOpen={leftTool !== null}
+        onLeftCollapse={() => setLeftTool(null)}
+        left={
+          leftTool === 'commit' ? (
+            <RepoCommitTool
+              changes={
+                <div className={styles.changes}>
+                  <ChangesPanel />
+                </div>
+              }
             />
-            {structure.dialogs}
-            {fileActions.element}
-          </>
-        )
-      }
-      editor={
-        <SplitEditorArea
-          dirtyOf={(doc) => doc.kind === 'file' && fileEditors.hasDirty(tabId, doc.path)}
-          key={tabId}
-          titleOf={docTitle}
-          detailOf={docDetail}
-          tooltipOf={docTooltip}
-          renderDoc={renderDoc}
-          tabMenu={editorFileMenu}
-          empty={<EditorEmptyState hints={hints} action={emptyAction} />}
-        />
-      }
-    />
+          ) : leftTool === 'pullRequests' ? (
+            <PullRequestsTool />
+          ) : (
+            <>
+              <ManagedProjectTree
+                protectedPaths={structure.ownerRepos}
+                session={tabId}
+                // 탭마다 새로 마운트해 다른 탭의 스크롤 자리가 섞이지 않게 한다
+                key={tabId}
+                root={{ name: s.name, detail: root }}
+                rows={rows}
+                filter={filter}
+                selected={tree.selected}
+                selection={tree.selection}
+                decorate={decorate}
+                now={now}
+                tools={structure.tools}
+                banner={structure.banner}
+                onSelect={tree.select}
+                onToggleSelect={tree.toggleInSelection}
+                onSelectRange={(id) => tree.selectRange(id, order)}
+                onToggle={tree.toggle}
+                onOpenFile={openFile}
+                onLoadMore={tree.loadMore}
+                onRetry={tree.retry}
+                menu={menu}
+                onRefresh={refresh}
+                onLocate={() => {
+                  if (locatePath !== null) {
+                    filter?.showPath(locatePath);
+                    void tree.reveal(locatePath);
+                  }
+                }}
+                locateDisabled={locatePath === null}
+                busy={false}
+                initialScrollTop={tree.scrollTop()}
+                onScrollTopChange={tree.rememberScroll}
+                revealSeq={tree.revealSeq}
+              />
+              {structure.dialogs}
+            </>
+          )
+        }
+        editor={
+          <SplitEditorArea
+            dirtyOf={(doc) => doc.kind === 'file' && fileEditors.hasDirty(tabId, doc.path)}
+            key={tabId}
+            titleOf={docTitle}
+            detailOf={docDetail}
+            tooltipOf={docTooltip}
+            renderDoc={renderDoc}
+            tabMenu={editorFileMenu}
+            empty={<EditorEmptyState hints={hints} action={emptyAction} />}
+          />
+        }
+      />
+      {fileActions.element}
+      <RollbackCommand
+        source={files}
+        repoPaths={[root]}
+        selected={tree.selected === null ? [] : menuTargets(tree.selected, tree.selection, order)}
+        doc={ws.focusedDoc}
+        open={fileActions.actions.rollback}
+      />
+    </>
   );
 }

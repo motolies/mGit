@@ -267,7 +267,25 @@ describe('파일 API 목 (W10) — repo·conflict 장면', () => {
     expect((await client.fsReadFile(session, 'src/lib/money/format.ts')).kind).toBe('text');
   });
 
-  it('Rollback 흉내: 추가·untracked 파일은 상태와 트리에서 사라지고 충돌 항목은 거부된다', async () => {
+  it('Rollback 흉내: 지우기로 하지 않은 추가 파일은 untracked 로, untracked 파일은 그대로 남는다', async () => {
+    const { client, session } = await open('repo');
+    const before = (await client.repoState(session)).status.entries;
+    const added = before.find((e) => e.index === 'added' && e.worktree !== 'deleted');
+    const untracked = before.find((e) => e.worktree === 'untracked');
+    if (!added || !untracked) {
+      throw new Error('repo 장면에 추가·untracked 표본이 있어야 한다');
+    }
+    await client.rollbackPaths(session, [added.path, untracked.path], []);
+    const after = (await client.repoState(session)).status.entries;
+    expect(after.length).toBe(before.length);
+    for (const e of [added, untracked]) {
+      const now = after.find((x) => x.path === e.path);
+      expect([now?.index, now?.worktree]).toEqual(['unmodified', 'untracked']);
+    }
+    expect((await client.fsReadFile(session, added.path)).kind).not.toBe('missing');
+  });
+
+  it('Rollback 흉내: 지우기로 한 추가·untracked 파일은 상태와 트리에서 사라지고 충돌 항목은 거부된다', async () => {
     const { client, session } = await open('repo');
     const before = (await client.repoState(session)).status.entries;
     const added = before.find((e) => e.index === 'added' && e.worktree !== 'deleted');
@@ -276,7 +294,11 @@ describe('파일 API 목 (W10) — repo·conflict 장면', () => {
     if (!added || !untracked || !modified) {
       throw new Error('repo 장면에 추가·untracked·수정 표본이 있어야 한다');
     }
-    await client.rollbackPaths(session, [added.path, untracked.path, modified.path]);
+    await client.rollbackPaths(
+      session,
+      [added.path, untracked.path, modified.path],
+      [added.path, untracked.path],
+    );
     const after = (await client.repoState(session)).status.entries.map((e) => e.path);
     for (const e of [added, untracked, modified]) {
       expect(after).not.toContain(e.path);
@@ -293,7 +315,7 @@ describe('파일 API 목 (W10) — repo·conflict 장면', () => {
     expect(conflicted).toBeDefined();
     expect(
       await rejectionKind(
-        conflict.client.rollbackPaths(conflict.session, [conflicted?.path ?? '']),
+        conflict.client.rollbackPaths(conflict.session, [conflicted?.path ?? ''], []),
       ),
     ).toBe('internal');
   });

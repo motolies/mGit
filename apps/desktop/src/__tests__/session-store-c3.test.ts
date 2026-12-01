@@ -4,10 +4,9 @@ import {
   GraphRangeCache,
   type IpcClient,
   type RepoOpened,
-  type StatusEntry,
 } from '@mgit/ipc';
 import { describe, expect, it, vi } from 'vitest';
-import { groupByModule, moduleOf } from '../features/modules/module-groups';
+import { moduleOf } from '../features/modules/module-groups';
 import { createSessionStore } from '../store/session-store';
 
 const HEAD = 'a'.repeat(40);
@@ -90,9 +89,7 @@ describe('SessionStore (C3 빌드 멀티 모듈)', () => {
     });
   });
 
-  it('변경 파일을 모듈별로 묶는다 (가장 긴 접두, 나머지는 루트)', () => {
-    const e = (path: string) =>
-      ({ path, index: 'modified', worktree: 'unmodified' }) as StatusEntry;
+  it('파일이 속한 모듈을 찾는다 (가장 긴 접두, 나머지는 없음)', () => {
     const mods = [
       { name: 'libs', path: 'libs', kind: 'manual' as const },
       { name: 'core', path: 'libs/core', kind: 'gradle' as const },
@@ -100,14 +97,5 @@ describe('SessionStore (C3 빌드 멀티 모듈)', () => {
     expect(moduleOf('libs/core/x.kt', mods)?.path).toBe('libs/core');
     expect(moduleOf('libs/util/y.kt', mods)?.path).toBe('libs');
     expect(moduleOf('README.md', mods)).toBeNull();
-    const groups = groupByModule(
-      [e('README.md'), e('libs/core/a'), e('libs/b'), e('libs/core/c')],
-      mods,
-    );
-    expect(groups.map((g) => [g.path, g.entries.length])).toEqual([
-      ['libs', 1],
-      ['libs/core', 2],
-      [null, 1],
-    ]);
   });
 });

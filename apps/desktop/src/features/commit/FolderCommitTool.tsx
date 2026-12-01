@@ -20,6 +20,8 @@ import {
   ignoreTarget,
   joinGroups,
   openInItems,
+  ownEntries,
+  type RollbackGroup,
   rollbackGroups,
 } from '../project/file-actions-menu';
 import { useFileActions } from '../project/use-file-actions';
@@ -50,16 +52,16 @@ import {
   type CommitRow,
   commitTreeRows,
   expandableRowIds,
-  fileRowId,
   fileTarget,
   opensStaged,
   ROOT_ROW_ID,
   repoRowId,
   rootToggle,
+  rowPath,
   rowToggle,
-  withFileExpanded,
 } from './commit-tree-model';
 import { FolderCommitTree } from './FolderCommitTree';
+import { useCommitReveal } from './use-commit-reveal';
 
 /**
  * Commit 도구 창의 폴더 모드 (W14, 개요 탭의 "통합 변경" 보기를 옮겼다): 폴더 스토어의 변경 목록을 트리로 보이고, 줄의
@@ -114,8 +116,6 @@ export function FolderCommitTool() {
     setCollapsed: w.setCommitCollapsed,
     rememberScroll: w.rememberCommitScroll,
     scrollTop: w.commitScrollTop,
-    reveal: w.commitReveal,
-    ackReveal: w.ackCommitReveal,
   }));
   const notice = useAppStore((s) => s.notice);
   const openRepositoryAt = useAppStore((s) => s.openRepositoryAt);
@@ -130,11 +130,12 @@ export function FolderCommitTool() {
   // 다시 읽는다 (같은 탭의 트리 — 감시하지 않으므로. 이 창의 목록은 폴더 스토어가 코어의 폴더 변경 알림으로 다시 읽는다)
   const reloadTree = useFileTree((t) => t.reload);
   const fileActions = useFileActions({
-    rollback: (repoPath, paths) => repoActions?.rollback(repoPath, paths) ?? Promise.resolve(false),
+    rollback: (repoPath, paths, remove) =>
+      repoActions?.rollback(repoPath, paths, remove) ?? Promise.resolve(false),
     ignoreAdd: (repoPath, patterns) =>
       repoActions?.ignoreAdd(repoPath, patterns) ?? Promise.resolve(false),
     after: () => void reloadTree?.(),
-    repoName: (repoPath) => f?.summaries.find((s) => s.path === repoPath)?.name ?? repoPath,
+    summaryOf: (repoPath) => f?.summaries.find((s) => s.path === repoPath) ?? null,
   });
 
   // 변경 목록을 아직 안 읽었으면 한 번 읽는다 (그 뒤로는 폴더 스토어의 갱신이 함께 다시 읽는다)
@@ -186,21 +187,22 @@ export function FolderCommitTool() {
     [busyRepos, clicked],
   );
 
-  // 보일 파일이 접힌 줄 안에 있으면 요청마다 한 번 조상을 편다 — 그 뒤 사용자가 접은 것은 다시 펴지 않는다
-  const pending = ws?.reveal ?? null;
-  const setCollapsed = ws?.setCollapsed;
-  const pendingSeq = pending?.seq ?? null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 요청(seq)마다 한 번만 돌린다 — 접힌 목록이 바뀌어도 다시 돌지 않는다
-  useEffect(() => {
-    if (pending === null || pending.path === null) {
-      return;
-    }
-    const before = collapsedIds ?? [];
-    const next = withFileExpanded(before, pending.repoPath, pending.path);
-    if (next !== before) {
-      setCollapsed?.(next);
-    }
-  }, [pendingSeq, setCollapsed]);
+  const reveal = useCommitReveal(rows);
+  // 되돌리기의 재료: 안에 든 다른 저장소의 경로는 그 저장소가 맡는다 (Project 트리와 같은 규칙). 메시지를 칠 때마다 다시 세지
+  // 않게 변경 목록이 바뀔 때만 만든다
+  const entriesOf = useMemo(() => {
+    const paths = (summaries ?? []).map((s) => s.path);
+    return (repo: string) =>
+      ownEntries(repo, paths, changes?.find((c) => c.path === repo)?.entries ?? []);
+  }, [changes, summaries]);
+  const allChanges = useMemo(
+    () =>
+      rollbackGroups(
+        (changes ?? []).map((c) => ({ repoPath: c.path, path: '' })),
+        entriesOf,
+      ),
+    [changes, entriesOf],
+  );
 
   if (!f || !ws) {
     return null;
@@ -299,6 +301,21 @@ export function FolderCommitTool() {
     ws.setCollapsed([...next]);
   };
 
+  /** 줄(저장소 = 전부, 폴더, 파일)의 되돌릴 묶음. 저장소 세션을 쓸 수 없으면 빈 배열 */
+  const rollbackOf = (row: Exclude<CommitRow, CommitRootRow>): RollbackGroup[] => {
+    if (!repoActions) {
+      return [];
+    }
+    const target = { repoPath: row.repoPath, path: rowPath(row) };
+    return row.kind === 'file'
+      ? rollbackGroups([target], () => [row.entry])
+      : rollbackGroups([target], entriesOf);
+  };
+
+  /** 줄의 "변경 되돌리기…" (되돌릴 것이 없으면 빈 목록) */
+  const rollbackItem = (row: Exclude<CommitRow, CommitRootRow>): MenuItem[] =>
+    changeItems({ rollback: rollbackOf(row), ignore: null }, fileActions.actions);
+
   /**
    * 파일 줄의 파일 동작 묶음: 변경 묶음(그 파일의 변경 되돌리기, untracked 면 ignore — 저장소 세션을 쓸 수 있을 때)과 열기
    * 묶음(Finder·터미널). 지워진 파일은 디스크에 없으므로 부모 폴더를 연다. 충돌 파일은 되돌리기가 빠진다
@@ -311,7 +328,7 @@ export function FolderCommitTool() {
     const changes = repoActions
       ? changeItems(
           {
-            rollback: rollbackGroups([target], () => [e]),
+            rollback: rollbackOf(row),
             ignore: ignoreTarget(target, false, [e]),
           },
           fileActions.actions,
@@ -415,12 +432,15 @@ export function FolderCommitTool() {
   /**
    * 줄의 우클릭 메뉴: 파일 열기(충돌 파일은 "충돌 해결" — 머지 편집기 탭), 저장소 탭으로 열기. 진행 중 작업이 있는
    * 저장소의 stage 된 파일은 저장소 탭의 변경 목록처럼 "충돌 상태로 되돌리기" 두 가지를 더한다 (W15, 그 저장소 세션에 대고).
-   * 파일은 변경 되돌리기·ignore·Finder·터미널이 뒤에 붙는다. 저장소는 "이 저장소만 커밋" 두 가지가 앞에, Finder·터미널이
-   * 뒤에 붙는다. 루트·폴더 줄은 메뉴가 없다
+   * 파일은 변경 되돌리기·ignore·Finder·터미널이 뒤에 붙는다. 저장소는 "이 저장소만 커밋" 두 가지가 앞에, 변경 되돌리기·
+   * Finder·터미널이 뒤에 붙는다. 폴더 줄은 변경 되돌리기만 있고 루트 줄은 메뉴가 없다 (전부 되돌리기는 머리의 단추)
    */
   const menu = (row: CommitRow): MenuItem[] => {
-    if (row.kind === 'root' || row.kind === 'dir') {
+    if (row.kind === 'root') {
       return [];
+    }
+    if (row.kind === 'dir') {
+      return rollbackItem(row);
     }
     const openTab: MenuItem = {
       label: S.project.openAsTab,
@@ -461,6 +481,7 @@ export function FolderCommitTool() {
     return joinGroups([
       commitOneItems(row.repoPath),
       [openTab],
+      rollbackItem(row),
       openInItems(row.repoPath, fileActions.actions),
     ]);
   };
@@ -505,6 +526,12 @@ export function FolderCommitTool() {
   const tools = (
     <>
       <ToolButton
+        icon="rollback"
+        label={S.project.menu.rollback}
+        disabled={repoActions === null || allChanges.length === 0 || locked}
+        onClick={() => fileActions.actions.rollback(allChanges)}
+      />
+      <ToolButton
         icon="expandAll"
         label={t.expandAll}
         disabled={repos.length === 0}
@@ -524,20 +551,6 @@ export function FolderCommitTool() {
       />
     </>
   );
-
-  // 보이라고 한 줄: 작업 띠의 "충돌 해결"이면 저장소 줄(W19), 보는 diff 파일이 바뀌었으면 그 파일 줄. 줄이 아직 없으면
-  // (변경 목록을 읽는 중, 조상을 펴는 중) 생길 때까지 기다린다
-  const pendingId =
-    pending === null
-      ? null
-      : pending.path === null
-        ? repoRowId(pending.repoPath)
-        : fileRowId(pending.repoPath, pending.path);
-  const revealIndex = pendingId === null ? -1 : rows.findIndex((r) => r.id === pendingId);
-  const reveal =
-    pending !== null && revealIndex >= 0
-      ? { index: revealIndex, seq: pending.seq, follow: pending.path !== null }
-      : null;
 
   return (
     <ToolWindowFrame title={S.commitTool.title} tools={tools}>
@@ -559,18 +572,16 @@ export function FolderCommitTool() {
               onToggleExpand={toggleExpand}
               onOpen={open}
               onIndex={(row, op) => void toggleCheck(row, op)}
-              onDiscard={(row) =>
-                fileActions.actions.rollback(
-                  rollbackGroups([{ repoPath: row.repoPath, path: row.entry.path }], () => [
-                    row.entry,
-                  ]),
-                )
-              }
+              onDiscard={(row) => {
+                const groups = rollbackOf(row);
+                if (groups.length > 0) {
+                  fileActions.actions.rollback(groups);
+                }
+              }}
               menu={menu}
               initialScrollTop={ws.scrollTop()}
               onScrollTopChange={ws.rememberScroll}
-              reveal={reveal}
-              onRevealed={ws.ackReveal}
+              {...reveal}
             />
           )
         }

@@ -919,7 +919,7 @@ async fn rollback_removes_staged_new_file_and_backs_it_up() {
     wait_finished(&mut rx, opened.session).await;
 
     let ids = core
-        .rollback(opened.session, &[".DS_Store".into()])
+        .rollback(opened.session, &[".DS_Store".into()], &[".DS_Store".into()])
         .await
         .unwrap();
     assert_eq!(ids.len(), 1);
@@ -964,7 +964,7 @@ async fn rollback_reverts_staged_modification_and_deletion_to_head() {
     wait_finished(&mut rx, opened.session).await;
 
     let ids = core
-        .rollback(opened.session, &["f1.txt".into(), "f2.txt".into()])
+        .rollback(opened.session, &["f1.txt".into(), "f2.txt".into()], &[])
         .await
         .unwrap();
     assert_eq!(ids.len(), 1, "지워진 f2 는 백업할 파일이 없다");
@@ -999,9 +999,13 @@ async fn rollback_reverts_staged_rename() {
         st.status.entries
     );
 
-    core.rollback(opened.session, &["renamed.txt".into(), "f2.txt".into()])
-        .await
-        .unwrap();
+    core.rollback(
+        opened.session,
+        &["renamed.txt".into(), "f2.txt".into()],
+        &[],
+    )
+    .await
+    .unwrap();
     assert!(!repo.path().join("renamed.txt").exists());
     assert!(!repo.path().join("moved/r2.txt").exists());
     assert_eq!(repo.read_file("f1.txt"), "commit 1");
@@ -1024,7 +1028,11 @@ async fn rollback_deletes_untracked_files_and_expands_folders() {
     wait_finished(&mut rx, opened.session).await;
 
     let ids = core
-        .rollback(opened.session, &["junk.txt".into(), "build/".into()])
+        .rollback(
+            opened.session,
+            &["junk.txt".into(), "build/".into()],
+            &["junk.txt".into(), "build/".into()],
+        )
         .await
         .unwrap();
     assert_eq!(ids.len(), 3);
@@ -1055,7 +1063,11 @@ async fn rollback_refuses_nested_repo_folder() {
     wait_finished(&mut rx, opened.session).await;
 
     let err = core
-        .rollback(opened.session, &["u.txt".into(), "nested".into()])
+        .rollback(
+            opened.session,
+            &["u.txt".into(), "nested".into()],
+            &["u.txt".into(), "nested".into()],
+        )
         .await
         .unwrap_err();
     assert!(
@@ -1065,10 +1077,24 @@ async fn rollback_refuses_nested_repo_folder() {
     assert!(repo.path().join("nested/.git").exists());
     assert_eq!(repo.read_file("u.txt"), "u");
     assert!(core.backups(opened.session, 10).unwrap().is_empty());
-    assert!(matches!(
-        core.rollback(opened.session, &["../escape".into()]).await,
-        Err(CoreError::Invalid(_))
-    ));
+    for (paths, remove) in [("../escape", None), ("u.txt", Some("../escape"))] {
+        let remove: Vec<String> = remove.into_iter().map(String::from).collect();
+        assert!(matches!(
+            core.rollback(opened.session, &[paths.into()], &remove)
+                .await,
+            Err(CoreError::Invalid(_))
+        ));
+    }
+    // 지우기로 하지 않은 하위 저장소 폴더는 막지도 건드리지도 않는다
+    core.rollback(
+        opened.session,
+        &["u.txt".into(), "nested".into()],
+        &["u.txt".into()],
+    )
+    .await
+    .unwrap();
+    assert!(!repo.path().join("u.txt").exists());
+    assert!(repo.path().join("nested/.git").exists());
 }
 
 /// Rollback: 충돌 항목은 거부하고, merge 진행 중 stage 된 해결 결과도 거부한다.
@@ -1084,7 +1110,7 @@ async fn rollback_refuses_conflicts_and_staged_entries_during_merge() {
     wait_finished(&mut rx, opened.session).await;
 
     let err = core
-        .rollback(opened.session, &["conflict.txt".into()])
+        .rollback(opened.session, &["conflict.txt".into()], &[])
         .await
         .unwrap_err();
     assert!(
@@ -1095,7 +1121,7 @@ async fn rollback_refuses_conflicts_and_staged_entries_during_merge() {
     repo.write_file("conflict.txt", "resolved\n");
     repo.stage(&["conflict.txt"]);
     let err = core
-        .rollback(opened.session, &["conflict.txt".into()])
+        .rollback(opened.session, &["conflict.txt".into()], &[])
         .await
         .unwrap_err();
     assert!(
@@ -1105,7 +1131,7 @@ async fn rollback_refuses_conflicts_and_staged_entries_during_merge() {
     assert_eq!(repo.read_file("conflict.txt"), "resolved\n");
 
     repo.write_file("f1.txt", "edited during merge\n");
-    core.rollback(opened.session, &["f1.txt".into()])
+    core.rollback(opened.session, &["f1.txt".into()], &[])
         .await
         .unwrap();
     assert_eq!(repo.read_file("f1.txt"), "commit 1");
@@ -1135,6 +1161,7 @@ async fn rollback_works_in_unborn_repo() {
         .rollback(
             opened.session,
             &["x.txt".into(), "dir".into(), "u.txt".into()],
+            &["x.txt".into(), "dir".into(), "u.txt".into()],
         )
         .await
         .unwrap();
@@ -1148,6 +1175,183 @@ async fn rollback_works_in_unborn_repo() {
         "고르지 않은 파일은 그대로"
     );
     assert_eq!(repo.read_file("keep.txt"), "keep");
+}
+
+/// Rollback: 지우기로 하지 않은 추가(A·AM·intent-to-add) 파일은 index 에서만 빠지고 작업 트리 내용은 그대로다.
+/// 디스크를 건드리지 않으니 백업도 없다
+#[tokio::test]
+async fn rollback_keeps_added_files_that_are_not_marked_for_removal() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(1));
+    repo.write_file("new.txt", "staged\n");
+    repo.write_file("dir/more.txt", "staged\n");
+    repo.stage(&["new.txt", "dir/more.txt"]);
+    repo.write_file("dir/more.txt", "staged\nedited\n");
+    repo.write_file("intent.txt", "intent\n");
+    repo.git_ok(["add", "-N", "--", "intent.txt"]);
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    let ids = core
+        .rollback(
+            opened.session,
+            &["new.txt".into(), "dir".into(), "intent.txt".into()],
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(ids.is_empty(), "지운 것이 없으니 백업도 없다: {ids:?}");
+    assert_eq!(repo.read_file("new.txt"), "staged\n");
+    assert_eq!(repo.read_file("dir/more.txt"), "staged\nedited\n");
+    assert_eq!(repo.read_file("intent.txt"), "intent\n");
+    assert_eq!(repo.git_ok(["diff", "--cached", "--name-only"]), "");
+    let s = core.repo_state(opened.session).unwrap().status.summary();
+    assert_eq!((s.staged, s.unstaged, s.untracked), (0, 0, 3));
+}
+
+/// Rollback: untracked 파일은 지우기로 한 것만 지운다. 화면이 본 뒤 stage 가 풀려 untracked 가 된 파일도 같은 규칙이라
+/// 남는다
+#[tokio::test]
+async fn rollback_leaves_untracked_files_that_are_not_marked_for_removal() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(1));
+    repo.write_file("was-added.txt", "a\n");
+    repo.stage(&["was-added.txt"]);
+    repo.write_file("build/drop.o", "d");
+    repo.write_file("build/keep.o", "k");
+    repo.write_file("f1.txt", "edited\n");
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    // 되돌리기 화면을 띄운 뒤 다른 곳에서 stage 를 푼 상황
+    repo.git_ok(["restore", "--staged", "--", "was-added.txt"]);
+
+    let ids = core
+        .rollback(
+            opened.session,
+            &["was-added.txt".into(), "build".into(), "f1.txt".into()],
+            &["build/drop.o".into()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 2, "지운 파일과 덮어쓴 파일만 백업한다");
+    assert_eq!(repo.read_file("was-added.txt"), "a\n");
+    assert_eq!(repo.read_file("build/keep.o"), "k");
+    assert!(!repo.path().join("build/drop.o").exists());
+    assert_eq!(repo.read_file("f1.txt"), "commit 1");
+}
+
+/// Rollback: 남길 추가 파일·지울 추가 파일·고친 파일을 한 번에 골라도 저마다의 규칙대로 된다
+#[tokio::test]
+async fn rollback_mixes_kept_and_removed_additions_with_restored_files() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(2));
+    repo.write_file("keep.txt", "keep\n");
+    repo.write_file("drop.txt", "drop\n");
+    repo.write_file("f1.txt", "edited\n");
+    repo.stage(&["keep.txt", "drop.txt", "f1.txt"]);
+    repo.git_ok(["mv", "f2.txt", "moved.txt"]);
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    let ids = core
+        .rollback(
+            opened.session,
+            &[
+                "keep.txt".into(),
+                "drop.txt".into(),
+                "f1.txt".into(),
+                "moved.txt".into(),
+            ],
+            &["drop.txt".into()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 3, "drop·f1·moved");
+    assert_eq!(repo.read_file("keep.txt"), "keep\n");
+    assert!(!repo.path().join("drop.txt").exists());
+    assert!(!repo.path().join("moved.txt").exists());
+    assert_eq!(repo.read_file("f1.txt"), "commit 1");
+    assert_eq!(repo.read_file("f2.txt"), "commit 2");
+    let s = core.repo_state(opened.session).unwrap().status.summary();
+    assert_eq!((s.staged, s.unstaged, s.untracked), (0, 0, 1));
+}
+
+/// Rollback: 이름을 바꾼 뒤 원래 이름으로 새 파일을 만들어 두었으면, 되살린 파일이 덮는 그 새 파일도 백업한다
+#[tokio::test]
+async fn rollback_backs_up_a_new_file_at_the_original_name_of_a_rename() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(1));
+    repo.git_ok(["mv", "f1.txt", "moved.txt"]);
+    repo.write_file("f1.txt", "brand new\n");
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    core.rollback(opened.session, &["moved.txt".into()], &[])
+        .await
+        .unwrap();
+    assert_eq!(repo.read_file("f1.txt"), "commit 1");
+    let backups = core.backups(opened.session, 10).unwrap();
+    let saved = backups.iter().find(|b| b.rel_path == "f1.txt").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&saved.blob_path).unwrap(),
+        "brand new\n"
+    );
+}
+
+/// Rollback: `git rm --cached` 한 파일(stage 된 삭제 + 같은 경로의 untracked)은 지우기로 해도 HEAD 의 파일로 되살린다.
+/// 덮어쓴 작업 트리 내용은 백업에 남는다
+#[tokio::test]
+async fn rollback_restores_a_file_removed_only_from_the_index() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(1));
+    repo.write_file("f1.txt", "edited\n");
+    repo.git_ok(["rm", "-q", "--cached", "--", "f1.txt"]);
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    let ids = core
+        .rollback(opened.session, &["f1.txt".into()], &["f1.txt".into()])
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1, "같은 파일은 한 번만 백업한다");
+    assert_eq!(repo.read_file("f1.txt"), "commit 1");
+    assert!(!has_changes(&core, opened.session));
+    let backups = core.backups(opened.session, 10).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&backups[0].blob_path).unwrap(),
+        "edited\n"
+    );
+}
+
+/// Rollback: HEAD 가 없는(unborn) 저장소에서 지우기로 하지 않은 추가 파일은 index 에서만 빠진다
+#[tokio::test]
+async fn rollback_keeps_files_in_unborn_repo_unless_marked_for_removal() {
+    let core = core().await;
+    let mut repo = build(Scenario::Empty);
+    repo.write_file("keep.txt", "keep");
+    repo.write_file("drop.txt", "drop");
+    repo.stage(&["keep.txt", "drop.txt"]);
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    let ids = core
+        .rollback(
+            opened.session,
+            &["keep.txt".into(), "drop.txt".into()],
+            &["drop.txt".into()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+    assert_eq!(repo.read_file("keep.txt"), "keep");
+    assert!(!repo.path().join("drop.txt").exists());
+    assert_eq!(repo.git_ok(["ls-files"]), "");
 }
 
 /// UTF-8 이 아닌 줄은 패치로 되돌릴 수 없으니 줄 단위 작업을 막고, 파일 단위는 바이트를 보존한다

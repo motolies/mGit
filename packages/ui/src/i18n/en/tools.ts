@@ -56,7 +56,6 @@ export const enTools: Pick<
     commitExecute: 'Commit',
     stage: 'Stage',
     unstage: 'Unstage',
-    discard: 'Discard changes',
     pin: 'Keep preview tab open',
     toggleEditorTabPin: 'Editor: Pin or Unpin Tab',
     splitRight: 'Editor: Split Right',
@@ -738,7 +737,6 @@ export const enTools: Pick<
   },
   modules: {
     all: 'All',
-    root: '(root & shared)',
     add: 'Add module…',
     addTitle: 'Add module',
     name: 'Name (folder name if empty)',

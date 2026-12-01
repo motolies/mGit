@@ -220,7 +220,12 @@ describe('Commit 도구 창 자리 (WS-05, ⌘0)', () => {
       within(header as HTMLElement)
         .getAllByRole('button')
         .map((b) => b.getAttribute('aria-label')),
-    ).toEqual([S.commitTool.expandAll, S.commitTool.collapseAll, S.commitTool.refresh]);
+    ).toEqual([
+      S.project.menu.rollback,
+      S.commitTool.expandAll,
+      S.commitTool.collapseAll,
+      S.commitTool.refresh,
+    ]);
     expect(area.getByRole('tree', { name: S.commitTool.tree })).toBeTruthy();
     expect(messageBox()).toBeTruthy();
     expect(area.queryByRole('listbox', { name: S.stash.list })).toBeNull();
@@ -1814,7 +1819,7 @@ describe('Commit 도구 창 파일 메뉴 (Finder·터미널·변경 되돌리�
       return copy.textContent ?? '';
     });
 
-  it('파일: 열기·저장소 탭 뒤에 변경 되돌리기와 Finder·터미널. 되돌리기는 파일 목록 확인창 → 그 저장소 세션으로 Rollback', async () => {
+  it('파일: 열기·저장소 탭 뒤에 변경 되돌리기와 Finder·터미널. 되돌리기는 되돌리기 화면 → 그 저장소 세션으로 Rollback', async () => {
     const { mock } = await mountFolder();
     // Finder·터미널은 앱 스토어가 만들 때 받은 클라이언트로 부른다
     const reveal = vi.spyOn(originalClient, 'openExternal').mockResolvedValue();
@@ -1835,20 +1840,73 @@ describe('Commit 도구 창 파일 메뉴 (Finder·터미널·변경 되돌리�
 
     fireEvent.contextMenu(crow('orders.ts'));
     await tick();
-    fireEvent.click(screen.getByRole('menuitem', { name: m.rollback }));
+    fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${m.rollback}`) }));
     await tick();
-    const dialog = screen.getByRole('dialog', { name: m.rollbackTitle });
-    expect(dialog.textContent).toContain(ORDERS);
-    expect(dialog.textContent).toContain(m.rollbackMessage(1));
-    fireEvent.click(within(dialog).getByRole('button', { name: m.rollbackConfirm }));
+    const dialog = screen.getByRole('dialog', { name: S.rollback.titleOf('web-console') });
+    expect(within(dialog).getByTitle(ORDERS)).toBeTruthy();
+    expect(dialog.textContent).toContain(S.rollback.backup);
+    fireEvent.click(within(dialog).getByRole('button', { name: S.rollback.confirm }));
     await tick();
     await tick();
-    expect(rollback).toHaveBeenCalledWith(expect.any(Number), [ORDERS]);
+    expect(rollback).toHaveBeenCalledWith(expect.any(Number), [ORDERS], []);
     // 목은 상태에서 그 항목을 빼고 폴더 변경 알림을 낸다 → 폴더 스토어가 (디바운스 뒤) 다시 읽어 변경 트리에서 사라진다
     await vi.waitFor(() => expect(() => crow('orders.ts')).toThrow(), { timeout: 2000 });
   });
 
-  it('확인창에서 취소하면 부르지 않고, 저장소 줄은 이 저장소만 커밋 두 가지·저장소 탭 열기 뒤 Finder·터미널', async () => {
+  it('되돌리기 키: Git 로그에서는 모든 저장소, Project 트리에서는 고른 저장소만. 일괄 작업이 도는 동안은 열리지 않는다', async () => {
+    const { id } = await mountFolder('project');
+    const press = async () => {
+      const mac = /Mac/.test(navigator.platform ?? '');
+      act(() => {
+        fireEvent.keyDown(document.activeElement ?? document.body, {
+          key: mac ? 'Ω' : 'z',
+          code: 'KeyZ',
+          altKey: true,
+          ...MOD,
+        });
+      });
+      await tick();
+    };
+    const dialog = () => document.querySelector<HTMLElement>('dialog[open][aria-describedby]');
+    const cancel = () =>
+      act(() => {
+        fireEvent.click(
+          within(dialog() as HTMLElement).getByRole('button', { name: S.confirm.cancel }),
+        );
+      });
+    const log = document.querySelector('[data-panel="git-log"]') as HTMLElement;
+    log.tabIndex = -1;
+    act(() => log.focus());
+    await press();
+    for (const name of ['auth-service', 'design-system-hotfix', 'web-console']) {
+      expect(dialog()?.textContent, name).toContain(name);
+    }
+    cancel();
+    // Project 트리의 맨 위(폴더)를 골랐으면 모든 저장소
+    act(() => getFolderStore(id)?.getState().fileTree.getState().select(''));
+    await tick();
+    act(() =>
+      (document.querySelector('[data-panel="project"] [role="tree"]') as HTMLElement).focus(),
+    );
+    await press();
+    expect(dialog()?.textContent).toContain('auth-service');
+    cancel();
+    act(() => getFolderStore(id)?.getState().fileTree.getState().select('web-console'));
+    await tick();
+    act(() =>
+      (document.querySelector('[data-panel="project"] [role="tree"]') as HTMLElement).focus(),
+    );
+    await press();
+    expect(screen.getByRole('dialog', { name: S.rollback.titleOf('web-console') })).toBeTruthy();
+    cancel();
+    act(() => getFolderStore(id)?.setState({ batchRunning: true }));
+    await tick();
+    act(() => log.focus());
+    await press();
+    expect(dialog()).toBeNull();
+  });
+
+  it('되돌리기 화면에서 취소하면 부르지 않고, 저장소 줄은 이 저장소만 커밋 두 가지·저장소 탭 열기·되돌리기 뒤 Finder·터미널', async () => {
     const { mock } = await mountFolder();
     const rollback = vi.spyOn(mock, 'rollbackPaths');
     // 터미널은 코어가 돌려준 폴더로 새 터미널 탭을 열고 터미널 도구 창을 보인다
@@ -1857,9 +1915,11 @@ describe('Commit 도구 창 파일 메뉴 (Finder·터미널·변경 되돌리�
     onTestFinished(() => useAppStore.setState({ dock, terminals, activeTerminal }));
     fireEvent.contextMenu(crow('orders.ts'));
     await tick();
-    fireEvent.click(screen.getByRole('menuitem', { name: S.project.menu.rollback }));
+    fireEvent.click(
+      screen.getByRole('menuitem', { name: new RegExp(`^${S.project.menu.rollback}`) }),
+    );
     await tick();
-    const dialog = screen.getByRole('dialog', { name: S.project.menu.rollbackTitle });
+    const dialog = screen.getByRole('dialog', { name: S.rollback.titleOf('web-console') });
     fireEvent.click(within(dialog).getByRole('button', { name: S.confirm.cancel }));
     await tick();
     expect(rollback).not.toHaveBeenCalled();
@@ -1867,10 +1927,14 @@ describe('Commit 도구 창 파일 메뉴 (Finder·터미널·변경 되돌리�
 
     fireEvent.contextMenu(crow('web-console'));
     await tick();
+    const webFiles = getFolderStore(useAppStore.getState().activeSessionId as SessionId)
+      ?.getState()
+      .changes?.find((c) => c.path === WEB)?.entries.length as number;
     expect(menuLabels()).toEqual([
       S.commitTool.commitOnly,
       S.commitTool.commitOnlyAndPush,
       S.project.openAsTab,
+      S.project.menu.many(S.project.menu.rollback, webFiles),
       revealLabel(),
       S.actions.openTerminal,
     ]);

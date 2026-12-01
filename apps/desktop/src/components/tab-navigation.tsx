@@ -15,18 +15,23 @@ export function tabNavigationIndex(
     : rovingIndex(event.key, index, count, 'horizontal');
 }
 
-/** 활성 탭이 바뀌면 포커스를 빼앗지 않고 가로 가시 영역 안으로만 이동한다. */
+/** 활성 탭이나 그 자리(`position`)가 바뀌면 포커스를 빼앗지 않고 가로 가시 영역 안으로만 이동한다. */
 export function useRevealActiveTab(
   ref: RefObject<HTMLElement | null>,
   active: string | number | null,
+  position?: number,
 ): void {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 자리는 다시 보일 때를 알리는 신호다
   useLayoutEffect(() => {
     const box = ref.current;
     const tab = box?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
     if (active === null || !box || !tab) return;
+    // 닫기·핀 단추까지 보이게 제목이 아니라 탭 칸 전체(탭 줄의 바로 아래 요소)를 본다
+    let cell = tab;
+    while (cell.parentElement && cell.parentElement !== box) cell = cell.parentElement;
     const reveal = () => {
       const bounds = box.getBoundingClientRect();
-      const item = tab.getBoundingClientRect();
+      const item = cell.getBoundingClientRect();
       if (item.left < bounds.left) box.scrollLeft += item.left - bounds.left;
       else if (item.right > bounds.right) box.scrollLeft += item.right - bounds.right;
     };
@@ -34,7 +39,7 @@ export function useRevealActiveTab(
     const observer = new ResizeObserver(reveal);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [ref, active]);
+  }, [ref, active, position]);
 }
 
 /** 긴 탭 줄에서도 전체 제목을 보고 선택할 수 있는 공통 목록 메뉴다. */

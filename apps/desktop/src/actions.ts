@@ -1270,6 +1270,7 @@ function contextActions(): Action[] {
     ['file.unstage', S.actions.unstage, 'repo'],
     ['file.discard', S.actions.discard, 'repo'],
     ['editor.pin', S.actions.pin, 'view'],
+    ['editor.toggleTabPin', S.actions.toggleEditorTabPin, 'view'],
     ['editor.format', S.fileEditor.format, 'view'],
     ['editor.zoomIn', S.fileEditor.zoomIn, 'view'],
     ['editor.zoomOut', S.fileEditor.zoomOut, 'view'],

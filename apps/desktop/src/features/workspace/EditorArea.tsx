@@ -24,8 +24,10 @@ import styles from './EditorArea.module.css';
 /** 탭 막대가 문서에 대해 알아야 하는 것 */
 export interface EditorTabDoc {
   id: string;
-  /** 고정 탭인지. false 면 미리보기 탭 (기울임 글씨) */
+  /** 일반 탭인지. false 면 미리보기 탭 (기울임 글씨) */
   pinned: boolean;
+  /** 사용자가 고정한 탭인지 (이름 앞의 핀). `docs` 는 고정한 탭이 앞에 오는 순서다 */
+  sticky?: boolean;
 }
 
 export interface EditorAreaProps<D extends EditorTabDoc> {
@@ -44,8 +46,14 @@ export interface EditorAreaProps<D extends EditorTabDoc> {
   onClose: (id: string) => void;
   /** 일괄 닫기는 각 문서의 저장·충돌 확인이 끝날 때까지 순서대로 기다린다. */
   onCloseMany?: (ids: readonly string[]) => Promise<boolean>;
-  /** 미리보기 탭을 고정 탭으로 (탭 더블클릭) */
+  /** 단축키(Delete·Backspace)로 닫기. 고정한 탭은 부르는 쪽이 닫지 않고 알린다. 없으면 `onClose` */
+  onCloseByKey?: (id: string) => void;
+  /** 미리보기 탭을 일반 탭으로 (탭 더블클릭) */
   onPin: (id: string) => void;
+  /** 탭을 고정하거나 푼다. 없으면 탭 고정이 없는 공간이다 */
+  onSticky?: (id: string, sticky: boolean) => void;
+  /** 고정할 수 있는 문서인지 (없으면 모두) */
+  canStick?: (doc: D) => boolean;
   /** 문서 종류별 탭 우클릭 메뉴 */
   tabMenu?: (doc: D) => MenuItem[];
   /** 저장하지 않은 변경 여부 */
@@ -56,10 +64,11 @@ export interface EditorAreaProps<D extends EditorTabDoc> {
 
 /**
  * 에디터 공간 (ED-01·02): 탭 막대 + 활성 문서 하나. 문서가 무엇인지는 모르고(제목과 화면을 받는다)
- * 탭의 활성화·닫기·고정만 알린다. 미리보기 탭은 기울임 글씨로 보인다.
+ * 탭의 활성화·닫기·고정만 알린다. 미리보기 탭은 기울임 글씨로, 고정한 탭은 닫기 단추 대신 이름 앞의 핀으로 보인다.
+ * 여러 탭 닫기는 고정한 탭을 남긴다.
  * 키보드 (W19 ③): 탭 막대 하나가 Tab 정지 하나다 — 활성 탭만 Tab 으로 닿고, ←→·Home·End 로 옆 탭을 연다(끝에서
- * 돈다). Delete·Backspace 는 그 탭을 닫는다(⌘W 와 같다 — 세션 문서의 확인은 `onClose` 의 몫). 탭의 닫기 단추는
- * 마우스 대상이라 Tab 정지가 아니다
+ * 돈다). Delete·Backspace 는 그 탭을 닫는다(⌘W 와 같다 — 세션 문서의 확인은 `onClose` 의, 고정한 탭의 알림은
+ * `onCloseByKey` 의 몫). 탭의 닫기·핀 단추는 마우스 대상이라 Tab 정지가 아니다
  */
 export function EditorArea<D extends EditorTabDoc>({
   docs,
@@ -71,7 +80,10 @@ export function EditorArea<D extends EditorTabDoc>({
   onActivate,
   onClose,
   onCloseMany,
+  onCloseByKey = onClose,
   onPin,
+  onSticky,
+  canStick,
   tabMenu,
   dirtyOf,
   empty,
@@ -80,11 +92,14 @@ export function EditorArea<D extends EditorTabDoc>({
   const areaRef = useRef<HTMLDivElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
   const [closing, setClosing] = useState(false);
-  useRevealActiveTab(tabsRef, activeId);
+  // 화면 읽기 프로그램에 알릴 글. 같은 글을 이어서 알려도 읽히게 번호를 붙인다
+  const [status, setStatus] = useState({ seq: 0, text: '' });
   // 키보드로 탭을 닫았으면 다음에 활성이 되는 탭으로 포커스를 옮긴다 (닫힌 탭과 함께 포커스가 사라지지 않게)
   const refocus = useRef(false);
   const active = docs.find((d) => d.id === activeId) ?? null;
   const activeIndex = active ? docs.indexOf(active) : -1;
+  // 고정하거나 풀어 보던 탭의 자리가 바뀌어도 다시 보이게 한다
+  useRevealActiveTab(tabsRef, activeId, activeIndex);
   const tabId = (index: number) => `${baseId}-tab-${index}`;
   const panelId = `${baseId}-panel`;
   const origins = useRef(new Map<string, () => void>());
@@ -125,15 +140,44 @@ export function EditorArea<D extends EditorTabDoc>({
     previous.current = { ids, active: activeId };
   });
 
-  // 미리보기 고정은 탭과 본문에서 동일한 명령으로 실행한다.
+  /** 탭을 고정하거나 풀고 알린다. 자리가 바뀌며 탭 막대의 포커스가 사라지면 보던 탭으로 되돌린다 */
+  const toggleSticky = (doc: D) => {
+    const sticky = !doc.sticky;
+    refocus.current = !!tabsRef.current?.contains(document.activeElement);
+    onSticky?.(doc.id, sticky);
+    const text = sticky ? S.toolbar.tabPinned : S.toolbar.tabUnpinned;
+    setStatus((prev) => ({ seq: prev.seq + 1, text: text(titleOf(doc)) }));
+  };
+  const stickable = (doc: D) => onSticky !== undefined && (canStick?.(doc) ?? true);
+
+  // 명령은 실행할 때의 탭을 본다 (함수가 바뀔 때마다 다시 등록하지 않게)
+  const latest = useRef({ toggleSticky, stickable });
+  latest.current = { toggleSticky, stickable };
+
+  // 미리보기 유지와 탭 고정은 탭과 본문에서 동일한 명령으로 실행한다.
   useEffect(() => {
     if (!areaRef.current) return;
-    return registerCommand('editor.pin', areaRef.current, {
-      enabled: () => active !== null && !active.pinned,
-      run: () => {
-        if (active) onPin(active.id);
-      },
-    });
+    const offs = [
+      registerCommand('editor.pin', areaRef.current, {
+        enabled: () => active !== null && !active.pinned,
+        run: () => {
+          if (active) onPin(active.id);
+        },
+      }),
+      registerCommand('editor.toggleTabPin', areaRef.current, {
+        enabled: () => active !== null && latest.current.stickable(active),
+        reason: () =>
+          active !== null && !latest.current.stickable(active)
+            ? S.workspace.pinUnavailable
+            : undefined,
+        run: () => {
+          if (active) latest.current.toggleSticky(active);
+        },
+      }),
+    ];
+    return () => {
+      for (const off of offs) off();
+    };
   }, [active, onPin]);
 
   useLayoutEffect(() => {
@@ -168,8 +212,9 @@ export function EditorArea<D extends EditorTabDoc>({
     }
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
-      refocus.current = true;
-      onClose(doc.id);
+      // 고정한 탭은 닫히지 않으므로 포커스를 그대로 둔다
+      refocus.current = !doc.sticky;
+      onCloseByKey(doc.id);
       return;
     }
     const next = tabNavigationIndex(e, index, docs.length);
@@ -193,8 +238,13 @@ export function EditorArea<D extends EditorTabDoc>({
   /** 모든 문서 종류에 공통 닫기·고정 메뉴와 종류별 파일 동작을 제공한다. */
   const menu = (doc: D): MenuItem[] => {
     const at = docs.findIndex((item) => item.id === doc.id);
-    const others = docs.filter((item) => item.id !== doc.id).map((item) => item.id);
-    const right = docs.slice(at + 1).map((item) => item.id);
+    // 여러 탭을 한꺼번에 닫을 때는 고정한 탭을 남긴다
+    const unpinned = docs.filter((item) => !item.sticky).map((item) => item.id);
+    const others = unpinned.filter((id) => id !== doc.id);
+    const right = docs
+      .slice(at + 1)
+      .filter((item) => !item.sticky)
+      .map((item) => item.id);
     return menuGroups([
       [
         { label: S.toolbar.closeThisTab, disabled: closing, onSelect: () => onClose(doc.id) },
@@ -209,18 +259,28 @@ export function EditorArea<D extends EditorTabDoc>({
           onSelect: () => closeMany(right),
         },
         {
-          label: S.toolbar.closeAllTabs,
-          disabled: closing || !onCloseMany,
-          onSelect: () => closeMany(docs.map((item) => item.id)),
+          label:
+            unpinned.length < docs.length ? S.toolbar.closeAllUnpinned : S.toolbar.closeAllTabs,
+          disabled: closing || !onCloseMany || unpinned.length === 0,
+          onSelect: () => closeMany(unpinned),
         },
       ],
       [
-        {
-          label: S.actions.pin,
-          commandId: 'editor.pin',
-          disabled: doc.pinned,
-          onSelect: () => onPin(doc.id),
-        },
+        ...(onSticky
+          ? [
+              {
+                label: doc.sticky ? S.toolbar.unpinTab : S.toolbar.pinTab,
+                commandId: 'editor.toggleTabPin',
+                disabled: !stickable(doc),
+                disabledReason: stickable(doc) ? undefined : S.workspace.pinUnavailable,
+                onSelect: () => toggleSticky(doc),
+              },
+            ]
+          : []),
+        // 미리보기 탭에만 뜻이 있는 항목이다
+        ...(doc.pinned
+          ? []
+          : [{ label: S.actions.pin, commandId: 'editor.pin', onSelect: () => onPin(doc.id) }]),
       ],
       tabMenu?.(doc) ?? [],
     ]);
@@ -261,13 +321,23 @@ export function EditorArea<D extends EditorTabDoc>({
                   role="presentation"
                   data-active={selected ? 'true' : 'false'}
                   data-preview={doc.pinned ? 'false' : 'true'}
+                  data-pinned={doc.sticky ? 'true' : undefined}
                 >
+                  {doc.sticky ? (
+                    <ToolButton
+                      icon="pinned"
+                      label={`${S.toolbar.unpinTab}: ${title}`}
+                      tabIndex={-1}
+                      onClick={() => toggleSticky(doc)}
+                    />
+                  ) : null}
                   <button
                     type="button"
                     id={tabId(index)}
                     className={styles.tabTitle}
                     role="tab"
                     aria-selected={selected}
+                    aria-description={doc.sticky ? S.toolbar.pinnedState : undefined}
                     aria-controls={selected ? panelId : undefined}
                     tabIndex={stop ? 0 : -1}
                     title={doc.pinned ? tooltip : `${tooltip} — ${S.workspace.pinHint}`}
@@ -279,15 +349,17 @@ export function EditorArea<D extends EditorTabDoc>({
                     {dirtyOf?.(doc) ? ' ●' : ''}
                     {detail ? <span className={styles.tabDetail}>{detail}</span> : null}
                   </button>
-                  <ToolButton
-                    icon="close"
-                    label={S.workspace.closeTab(title)}
-                    tabIndex={-1}
-                    onClick={() => {
-                      refocus.current = true;
-                      onClose(doc.id);
-                    }}
-                  />
+                  {doc.sticky ? null : (
+                    <ToolButton
+                      icon="close"
+                      label={S.workspace.closeTab(title)}
+                      tabIndex={-1}
+                      onClick={() => {
+                        refocus.current = true;
+                        onClose(doc.id);
+                      }}
+                    />
+                  )}
                 </div>
               );
             })}
@@ -309,6 +381,9 @@ export function EditorArea<D extends EditorTabDoc>({
             );
           }}
         />
+      </div>
+      <div className={styles.srOnly} aria-live="polite">
+        <span key={status.seq}>{status.text}</span>
       </div>
       {active ? (
         <div

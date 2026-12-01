@@ -399,7 +399,7 @@ export interface AppStore {
   sessionOrder: SessionId[];
   /**
    * 고정한 상단 탭들. 탭 정보(`SessionMeta`)와 따로 둔다 — 닫기 확인이 탭 정보를 참조로 비교하므로 고정을 바꿔도 닫을 대상이
-   * 달라지지 않게. 에디터 탭의 `pinned`(미리보기가 아님)·홈의 즐겨찾기와 다른 것이다
+   * 달라지지 않게. 에디터 탭의 `pinned`(미리보기가 아님)·`sticky`(탭 고정)·홈의 즐겨찾기와 다른 것이다
    */
   tabPinned: ReadonlySet<SessionId>;
   activeSessionId: SessionId | null;

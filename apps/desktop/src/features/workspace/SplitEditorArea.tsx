@@ -16,6 +16,7 @@ import {
   type EditorDoc,
   type EditorGroupId,
   type EditorSplit,
+  isSessionDoc,
 } from '../../store/workspace-store';
 import { EditorArea } from './EditorArea';
 import styles from './SplitEditorArea.module.css';
@@ -43,6 +44,11 @@ export interface SplitEditorAreaProps {
   dirtyOf?: (doc: EditorDoc) => boolean;
   /** 탭이 하나도 없을 때 보일 것 (왼쪽 그룹만 빌 수 있다 — 오른쪽은 비면 사라진다) */
   empty: ReactNode;
+}
+
+/** 고정할 수 있는 탭인지. 세션 문서는 세션에서 고른 파일에 따라 내용이 바뀌고 저장하지 않아 고정하지 않는다 */
+function canStick(doc: EditorDoc): boolean {
+  return !isSessionDoc(doc);
 }
 
 /** 그룹의 보고 있는 문서 */
@@ -158,7 +164,9 @@ export function SplitEditorArea({
     activateDoc: w.activateDoc,
     closeDoc: w.closeDoc,
     closeDocs: w.closeDocs,
+    closeDocByKey: w.closeDocByKey,
     pinDoc: w.pinDoc,
+    setDocSticky: w.setDocSticky,
     activateSideDoc: w.activateSideDoc,
     closeSideDoc: w.closeSideDoc,
     closeSideDocs: w.closeSideDocs,
@@ -257,7 +265,10 @@ export function SplitEditorArea({
         onActivate={ws.activateDoc}
         onClose={ws.closeDoc}
         onCloseMany={ws.closeDocs}
+        onCloseByKey={(id) => ws.closeDocByKey(id, 'main')}
         onPin={ws.pinDoc}
+        onSticky={(id, sticky) => ws.setDocSticky(id, 'main', sticky)}
+        canStick={canStick}
         tabMenu={menuFor('main')}
         dirtyOf={dirtyOf}
         empty={empty}
@@ -306,7 +317,10 @@ export function SplitEditorArea({
                   onActivate={ws.activateSideDoc}
                   onClose={ws.closeSideDoc}
                   onCloseMany={ws.closeSideDocs}
+                  onCloseByKey={(id) => ws.closeDocByKey(id, 'side')}
                   onPin={ws.pinDoc}
+                  onSticky={(id, sticky) => ws.setDocSticky(id, 'side', sticky)}
+                  canStick={canStick}
                   tabMenu={menuFor('side')}
                   dirtyOf={dirtyOf}
                   empty={null}

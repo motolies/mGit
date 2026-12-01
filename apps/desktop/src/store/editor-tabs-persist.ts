@@ -1,5 +1,5 @@
-// 재시작 뒤 편집기 탭 복원. 폴더·저장소 탭(루트)마다 고정한 파일 탭의 경로·순서와 보던 탭을 저장하고, 앱을 다시 켜서
-// 그 루트의 탭이 복원되면 파일 탭도 다시 연다. 저장하지 않는 것:
+// 재시작 뒤 편집기 탭 복원. 폴더·저장소 탭(루트)마다 파일 탭(미리보기 말고)의 경로·순서·탭 고정과 보던 탭을 저장하고,
+// 앱을 다시 켜서 그 루트의 탭이 복원되면 파일 탭도 다시 연다. 저장하지 않는 것:
 // - 미리보기 탭: 한 번 눌러 본 파일이라 다음 클릭에 자리를 내주는 탭이다. 다시 켰을 때 되살릴 만한 작업이 아니다
 // - 파일이 아닌 문서: diff·충돌 문서는 세션 상태에서 파생하고, 커밋·범위 diff·비교·태그 문서는 그때의 기록·세션에
 //   묶여 있어 다시 여는 길이 따로 있다. 폴더 탭의 개요는 늘 기본으로 열린다
@@ -14,6 +14,7 @@ import {
   type FileViewTarget,
   fileViewDoc,
   fileViewDocId,
+  type RestoredDoc,
   SPLIT_RATIO_DEFAULT,
   type WorkspaceState,
   type WorkspaceStore,
@@ -21,7 +22,7 @@ import {
 
 /** 저장 키. 값은 `루트 경로 → 저장한 탭` 이다 (닫힌 루트를 한 번에 지울 수 있게 한 키에 둔다) */
 export const PREF_EDITOR_TABS = 'mgit.editorTabs';
-/** 루트마다 저장하는 파일 탭 수 상한 (넘으면 최근에 본 탭부터 남긴다) */
+/** 루트마다 저장하는 파일 탭 수 상한 (넘으면 고정한 탭, 최근에 본 탭부터 남긴다) */
 export const EDITOR_TABS_LIMIT = 30;
 /** 탭이 바뀐 뒤 저장까지 기다리는 시간. 연달아 바뀌면 한 번만 쓴다 */
 export const EDITOR_TABS_SAVE_DELAY_MS = 500;
@@ -32,6 +33,8 @@ export interface SavedFileTab {
   path: string;
   repoPath: string | null;
   repoName: string | null;
+  /** 고정한 탭이면 참. 아니면 저장하지 않는다 (고정이 없던 때의 기록과 같은 모양) */
+  sticky?: boolean;
 }
 
 /** 편집기 그룹 하나의 저장한 탭 */
@@ -54,14 +57,14 @@ export interface SavedEditorTabs extends SavedTabGroup {
 
 type FileDoc = EditorDoc & FileViewTarget;
 
-/** 고정한 파일 탭인지 */
+/** 저장할 파일 탭인지 (미리보기 탭이 아닌 파일 탭) */
 function isPinnedFile(doc: EditorDoc): doc is FileDoc {
   return doc.kind === 'file' && doc.pinned;
 }
 
 /**
- * 워크스페이스 탭 상태에서 저장할 것을 고른다. 그룹마다 상한을 넘으면 최근에 본 탭부터 남기고 탭 순서는 그대로 둔다.
- * 오른쪽 그룹은 고정한 파일 탭이 있을 때만, 폭은 기본값이 아닐 때만 싣는다 (R3)
+ * 워크스페이스 탭 상태에서 저장할 것을 고른다. 그룹마다 상한을 넘으면 고정한 탭, 최근에 본 탭부터 남기고 탭 순서는 그대로
+ * 둔다. 오른쪽 그룹은 저장할 파일 탭이 있을 때만, 폭은 기본값이 아닐 때만 싣는다 (R3)
  */
 export function editorTabsSnapshot(
   tabs: Pick<EditorTabs, 'docs' | 'activeDocId' | 'recentDocIds'> &
@@ -78,7 +81,7 @@ export function editorTabsSnapshot(
   };
 }
 
-/** 그룹 하나에서 저장할 것: 고정한 파일 탭(상한을 넘으면 최근에 본 것부터)과 보던 탭 */
+/** 그룹 하나에서 저장할 것: 파일 탭(상한을 넘으면 고정한 탭, 최근에 본 탭부터)과 보던 탭 */
 function groupSnapshot(
   tabs: Pick<EditorTabs, 'docs' | 'activeDocId' | 'recentDocIds'>,
 ): SavedTabGroup {
@@ -88,14 +91,23 @@ function groupSnapshot(
     const seen = new Map(tabs.recentDocIds.map((id, index) => [id, index]));
     const keep = new Set(
       [...pinned]
-        .sort((a, b) => (seen.get(b.id) ?? -1) - (seen.get(a.id) ?? -1))
+        .sort(
+          (a, b) =>
+            Number(!!b.sticky) - Number(!!a.sticky) ||
+            (seen.get(b.id) ?? -1) - (seen.get(a.id) ?? -1),
+        )
         .slice(0, EDITOR_TABS_LIMIT)
         .map((doc) => doc.id),
     );
     kept = pinned.filter((doc) => keep.has(doc.id));
   }
   return {
-    files: kept.map((doc) => ({ path: doc.path, repoPath: doc.repoPath, repoName: doc.repoName })),
+    files: kept.map((doc) => ({
+      path: doc.path,
+      repoPath: doc.repoPath,
+      repoName: doc.repoName,
+      ...(doc.sticky ? { sticky: true } : {}),
+    })),
     active: kept.find((doc) => doc.id === tabs.activeDocId)?.path ?? null,
   };
 }
@@ -124,9 +136,16 @@ function parseGroup(value: unknown): SavedTabGroup | null {
   const text = (item: unknown) => (typeof item === 'string' ? item : null);
   const list = files.flatMap((item): SavedFileTab[] => {
     if (item === null || typeof item !== 'object') return [];
-    const { path, repoPath, repoName } = item as Record<string, unknown>;
+    const { path, repoPath, repoName, sticky } = item as Record<string, unknown>;
     return typeof path === 'string' && path !== ''
-      ? [{ path, repoPath: text(repoPath), repoName: text(repoName) }]
+      ? [
+          {
+            path,
+            repoPath: text(repoPath),
+            repoName: text(repoName),
+            ...(sticky === true ? { sticky } : {}),
+          },
+        ]
       : [];
   });
   return { files: list.slice(0, EDITOR_TABS_LIMIT), active: text(active) };
@@ -265,7 +284,12 @@ export async function restoreEditorTabs(
     const files = group.files.filter((file) => present.has(file.path));
     const active = group.active !== null && present.has(group.active) ? group.active : null;
     return {
-      docs: files.map((file) => fileViewDoc({ ...file, name: baseName(file.path) })),
+      docs: files.map(
+        ({ sticky, ...file }): RestoredDoc => ({
+          ...fileViewDoc({ ...file, name: baseName(file.path) }),
+          ...(sticky ? { sticky } : {}),
+        }),
+      ),
       active: active === null ? null : fileViewDocId(active),
     };
   };

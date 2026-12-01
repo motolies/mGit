@@ -1,8 +1,10 @@
 import type { DiffArrival } from '@mgit/diff-view';
 import type { GraphScrollAnchor } from '@mgit/graph-view';
 import type { SessionId } from '@mgit/ipc';
+import { S } from '@mgit/ui';
 import { createStore, type StoreApi } from 'zustand';
 import type { DiffOrigin } from './diff-origin';
+import { notifyHub } from './notify';
 import { writePref } from './prefs';
 import { nextActiveRepo, type RepoSessionLedger } from './repo-sessions';
 import {
@@ -163,10 +165,13 @@ export type DocTarget =
 /** 열려는 문서. `id` 가 같으면 같은 탭이다 */
 export type DocRequest = DocTarget & { id: string };
 
-/** 에디터 공간에 열린 문서 (ED-01). `pinned` 가 false 면 미리보기 탭이다 */
-export type EditorDoc = DocRequest & { pinned: boolean };
+/**
+ * 에디터 공간에 열린 문서 (ED-01). `pinned` 가 false 면 미리보기 탭이다. `sticky` 는 사용자가 **탭 고정** 한 탭이다 —
+ * 그 그룹의 앞에 모이고 여러 탭 닫기와 단축키 닫기에서 남는다 (고정한 탭은 늘 `pinned` 다). 세션 문서에는 없다
+ */
+export type EditorDoc = DocRequest & { pinned: boolean; sticky?: boolean };
 
-/** 문서를 여는 방식 (ED-02): 미리보기(단일 클릭) / 고정(더블클릭) */
+/** 문서를 여는 방식 (ED-02): 미리보기(단일 클릭) / 일반 탭(더블클릭). 탭 고정(`sticky`)과는 다른 것이다 */
 export type OpenMode = 'preview' | 'pinned';
 
 /** 폴더 워크스페이스의 개요 문서 (ED-07) */
@@ -496,7 +501,9 @@ export function docOpened(tabs: EditorTabs, doc: DocRequest, mode: OpenMode): Ed
       (doc.kind === 'commitDiff' || doc.kind === 'rangeDiff') && doc.origin !== undefined;
     const docs = carriesOrigin
       ? tabs.docs.map((d) =>
-          d.id === doc.id ? { ...doc, pinned: existing.pinned || mode === 'pinned' } : d,
+          d.id === doc.id
+            ? { ...doc, pinned: existing.pinned || mode === 'pinned', sticky: existing.sticky }
+            : d,
         )
       : mode === 'pinned' && !existing.pinned
         ? tabs.docs.map((d) => (d.id === doc.id ? { ...d, pinned: true } : d))
@@ -558,13 +565,13 @@ export function sameSessionDocs(a: readonly EditorDoc[], b: readonly EditorDoc[]
 }
 
 /**
- * 저장해 둔 문서를 다시 연다 (재시작 뒤 편집기 탭 복원): 이미 열린 것은 그대로 두고 나머지를 차례로 끝에 고정 탭으로
- * 더한다. `activeId` 가 열려 있으면 그것을 보이고, 없으면 지금 보던 문서를, 그것도 없으면 마지막으로 더한 문서를 보인다.
- * 본 순서에는 더한 차례대로 넣어 탭을 닫았을 때 돌아갈 곳이 생기게 한다
+ * 저장해 둔 문서를 다시 연다 (재시작 뒤 편집기 탭 복원): 이미 열린 것은 그대로 두고 나머지를 차례로 끝에 일반 탭으로
+ * 더한다(고정했던 탭은 고정한 채 앞에). `activeId` 가 열려 있으면 그것을 보이고, 없으면 지금 보던 문서를, 그것도 없으면
+ * 마지막으로 더한 문서를 보인다. 본 순서에는 더한 차례대로 넣어 탭을 닫았을 때 돌아갈 곳이 생기게 한다
  */
 export function docsRestored(
   tabs: EditorTabs,
-  docs: readonly DocRequest[],
+  docs: readonly RestoredDoc[],
   activeId: string | null,
 ): EditorTabs {
   const added = docs
@@ -574,7 +581,7 @@ export function docsRestored(
     .map((doc): EditorDoc => ({ ...doc, pinned: true }));
   const next: EditorTabs = {
     ...tabs,
-    docs: [...tabs.docs, ...added],
+    docs: stickyFirst([...tabs.docs, ...added]),
     recentDocIds: [...tabs.recentDocIds, ...added.map((doc) => doc.id)],
   };
   const target =
@@ -584,12 +591,36 @@ export function docsRestored(
   return target === null ? next : docActivated(next, target);
 }
 
-/** 미리보기 탭을 고정 탭으로 바꾼다 */
+/** 미리보기 탭을 일반 탭으로 바꾼다 (탭 고정과는 다르다) */
 export function docPinned(tabs: EditorTabs, id: string): EditorTabs {
   if (!tabs.docs.some((d) => d.id === id && !d.pinned)) {
     return tabs;
   }
   return { ...tabs, docs: tabs.docs.map((d) => (d.id === id ? { ...d, pinned: true } : d)) };
+}
+
+/** 다시 열 문서: 고정했던 탭이면 `sticky` 가 붙는다 */
+export type RestoredDoc = DocRequest & { sticky?: boolean };
+
+/** 고정한 탭을 앞으로 모은다 (각각의 순서는 그대로) */
+export function stickyFirst(docs: readonly EditorDoc[]): EditorDoc[] {
+  return [...docs.filter((d) => d.sticky), ...docs.filter((d) => !d.sticky)];
+}
+
+/**
+ * 탭을 고정하거나 푼다. 고정하면 먼저 고정한 탭들 뒤로 가고(미리보기 탭이면 일반 탭이 된다), 풀면 남은 고정 탭들 바로
+ * 뒤로 간다. 세션 문서는 저장한 문서가 아니라서 고정하지 않는다. 바뀌지 않으면 받은 것을 그대로 돌려준다
+ */
+export function docStickied(tabs: EditorTabs, id: string, sticky: boolean): EditorTabs {
+  if (!tabs.docs.some((d) => d.id === id && !!d.sticky !== sticky)) {
+    return tabs;
+  }
+  const docs = tabs.docs.map((d) => {
+    if (d.id !== id) return d;
+    const { sticky: _sticky, ...rest } = d;
+    return sticky ? { ...rest, pinned: true, sticky: true } : rest;
+  });
+  return { ...tabs, docs: stickyFirst(docs) };
 }
 
 // ── 편집기 분할 (R3) ─────────────────────────────────────────────────────────────────
@@ -637,6 +668,12 @@ function asSplit(tabs: EditorTabs): EditorSplit {
   return { docs: tabs.docs, activeDocId: tabs.activeDocId, recentDocIds: tabs.recentDocIds };
 }
 
+/** 열린 문서에서 탭의 표시(미리보기·고정)를 뗀 문서 요청 */
+function docRequest(doc: EditorDoc): DocRequest {
+  const { pinned: _pinned, sticky: _sticky, ...request } = doc;
+  return request;
+}
+
 /** 두 그룹의 탭 상태와 지금 그룹 */
 export interface GroupedTabs {
   main: EditorTabs;
@@ -678,14 +715,14 @@ export function focusedEditorDoc(
   return allDocs(state).find((d) => d.id === state.activeDocId);
 }
 
-/** 그 그룹에서 문서를 다른 쪽 그룹에도 연다 (오른쪽으로 분할 — 고정 탭). 파일 문서가 아니면 그대로다 */
+/** 그 그룹에서 문서를 다른 쪽 그룹에도 일반 탭으로 연다 (오른쪽으로 분할). 고정은 따라가지 않는다. 파일 문서가 아니면 그대로다 */
 export function docSplit(grouped: GroupedTabs, id: string, from: EditorGroupId): GroupedTabs {
   const source = from === 'main' ? grouped.main.docs : (grouped.split?.docs ?? []);
   const doc = source.find((d) => d.id === id);
   if (doc?.kind !== 'file') {
     return grouped;
   }
-  const { pinned: _pinned, ...request } = doc;
+  const request = docRequest(doc);
   if (from === 'main') {
     const side = docOpened(splitTabs(grouped.split), request, 'pinned');
     return normalizeGroups({ ...grouped, split: asSplit(side), focusedGroup: 'side' });
@@ -694,28 +731,42 @@ export function docSplit(grouped: GroupedTabs, id: string, from: EditorGroupId):
   return normalizeGroups({ ...grouped, main, focusedGroup: 'main' });
 }
 
-/** 그 그룹의 문서를 다른 쪽 그룹으로 옮긴다 (다른 쪽에 연 뒤 이쪽에서 닫는다). 파일 문서가 아니면 그대로다 */
+/**
+ * 그 그룹의 문서를 다른 쪽 그룹으로 옮긴다 (다른 쪽에 연 뒤 이쪽에서 닫는다). 고정한 탭은 고정한 채 옮긴다. 파일 문서가
+ * 아니면 그대로다
+ */
 export function docMoved(grouped: GroupedTabs, id: string, from: EditorGroupId): GroupedTabs {
   const opened = docSplit(grouped, id, from);
   if (opened === grouped) {
     return grouped;
   }
+  const source = from === 'main' ? grouped.main.docs : (grouped.split?.docs ?? []);
+  /** 옮긴 쪽 탭에 고정을 잇는다 */
+  const kept = (tabs: EditorTabs) =>
+    source.some((d) => d.id === id && d.sticky) ? docStickied(tabs, id, true) : tabs;
   if (from === 'main') {
-    return normalizeGroups({ ...opened, main: docClosed(opened.main, id) });
+    return normalizeGroups({
+      ...opened,
+      main: docClosed(opened.main, id),
+      split: asSplit(kept(splitTabs(opened.split))),
+    });
   }
   const side = docClosed(splitTabs(opened.split), id);
-  return normalizeGroups({ ...opened, split: asSplit(side) });
+  return normalizeGroups({ ...opened, main: kept(opened.main), split: asSplit(side) });
 }
 
-/** 분할을 푼다: 오른쪽 탭들을 왼쪽 끝에 (이미 있으면 그대로) 고정 탭으로 합치고 오른쪽에서 보던 문서를 보인다 */
+/**
+ * 분할을 푼다: 오른쪽 탭들을 왼쪽 끝에 (이미 있으면 그대로) 일반 탭으로 합치고 오른쪽에서 보던 문서를 보인다. 오른쪽에서
+ * 고정한 탭은 왼쪽에서도 고정한 탭이 된다
+ */
 export function groupsMerged(grouped: GroupedTabs): GroupedTabs {
   if (!grouped.split) {
     return grouped;
   }
   let main = grouped.main;
   for (const doc of grouped.split.docs) {
-    const { pinned: _pinned, ...request } = doc;
-    main = docOpened(main, request, 'pinned');
+    main = docOpened(main, docRequest(doc), 'pinned');
+    if (doc.sticky) main = docStickied(main, doc.id, true);
   }
   const active = grouped.split.activeDocId;
   return {
@@ -840,11 +891,12 @@ export interface WorkspaceState extends EditorTabs {
    */
   openDoc(doc: DocRequest, mode: OpenMode): void;
   /**
-   * 재시작 뒤 저장해 둔 문서를 한 번에 고정 탭으로 다시 연다 (`docsRestored`). 사용자가 연 것이 아니라서 "문서가
-   * 열렸다"고 알리지 않는다 (아래 도구 창 최대화를 풀지 않는다)
+   * 재시작 뒤 저장해 둔 문서를 한 번에 일반 탭으로(고정했던 탭은 고정한 채) 다시 연다 (`docsRestored`). 사용자가 연 것이
+   * 아니라서 "문서가 열렸다"고 알리지 않는다 (아래 도구 창 최대화를 풀지 않는다)
    */
-  restoreDocs(docs: readonly DocRequest[], activeId: string | null): void;
+  restoreDocs(docs: readonly RestoredDoc[], activeId: string | null): void;
   activateDoc(id: string): void;
+  /** diff 탭의 문서를 같은 탭에서 다른 파일로 바꾼다. 고정한 탭은 그대로 두고 미리보기 탭으로 연다 */
   navigateDiffDoc(id: string, next: DocRequest): void;
   /**
    * 열려 있는 문서(세션 문서 포함)를 보인다: 활성화하고 "문서가 열렸다"고 알린다 (아래 도구 창 최대화 해제, WS-03).
@@ -855,7 +907,12 @@ export interface WorkspaceState extends EditorTabs {
   closeDoc(id: string): void;
   /** 여러 문서는 순서대로 저장·확인하며 취소한 문서부터 남긴다. */
   closeDocs(ids: readonly string[]): Promise<boolean>;
+  /** 미리보기 탭을 일반 탭으로 (두 그룹 모두) */
   pinDoc(id: string): void;
+  /** 그 그룹의 탭을 고정하거나 푼다 (`docStickied`). 세션 문서는 고정하지 않는다 */
+  setDocSticky(id: string, group: EditorGroupId, sticky: boolean): void;
+  /** 단축키로 그 그룹의 문서를 닫는다. 고정한 탭은 닫지 않고 알린다 */
+  closeDocByKey(id: string, group: EditorGroupId): void;
   /** 세션에서 파생한 문서 목록을 바꾼다 (앱 스토어가 장부·세션 슬롯이 바뀔 때 부른다). 같으면 아무것도 하지 않는다 */
   setSessionDocs(docs: readonly DocRequest[]): void;
   setCommitMessage(message: string): void;
@@ -914,15 +971,16 @@ export interface WorkspaceState extends EditorTabs {
   closeSideDoc(id: string): void;
   /** 오른쪽 그룹의 문서 여럿을 순서대로 닫는다 (`closeDocs` 와 같은 규칙) */
   closeSideDocs(ids: readonly string[]): Promise<boolean>;
-  /** 지금 그룹의 보고 있는 문서를 닫는다 (⌘W·Esc). 닫을 문서가 없으면 false */
+  /** 지금 그룹의 보고 있는 문서를 닫는다 (⌘W·Esc). 고정한 탭은 닫지 않고 알린다. 보고 있는 문서가 없으면 false */
   closeFocusedDoc(): boolean;
   /** 분할했을 때 왼쪽 그룹의 폭을 정한다 (범위 밖이면 맞춘다) */
   setSplitRatio(ratio: number): void;
   /**
-   * 재시작 뒤 오른쪽 그룹을 되살린다 (R3, `restoreDocs` 의 오른쪽 판): 고정 탭으로 열고 `activeId` 를 보이며, 폭(`ratio`)이
-   * 있으면 그 폭으로. 지금 그룹은 그대로다 (사용자가 연 것이 아니다). 왼쪽이 비었으면 오른쪽 탭이 왼쪽으로 온다
+   * 재시작 뒤 오른쪽 그룹을 되살린다 (R3, `restoreDocs` 의 오른쪽 판): 일반 탭으로(고정했던 탭은 고정한 채) 열고
+   * `activeId` 를 보이며, 폭(`ratio`)이 있으면 그 폭으로. 지금 그룹은 그대로다 (사용자가 연 것이 아니다). 왼쪽이 비었으면
+   * 오른쪽 탭이 왼쪽으로 온다
    */
-  restoreSplit(docs: readonly DocRequest[], activeId: string | null, ratio: number | null): void;
+  restoreSplit(docs: readonly RestoredDoc[], activeId: string | null, ratio: number | null): void;
 }
 
 export type WorkspaceStore = StoreApi<WorkspaceState>;
@@ -1088,8 +1146,15 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
       const current = before.docs.find((doc) => doc.id === id);
       if (!current || (current.kind !== 'commitDiff' && current.kind !== 'rangeDiff')) return;
       const existing = before.docs.find((doc) => doc.id === next.id);
+      // 고정한 탭은 다른 파일로 바뀌지 않는다
+      if (!existing && current.sticky) {
+        get().openDoc(next, 'preview');
+        return;
+      }
       const docs = existing
-        ? before.docs.map((doc) => (doc.id === next.id ? { ...next, pinned: doc.pinned } : doc))
+        ? before.docs.map((doc) =>
+            doc.id === next.id ? { ...next, pinned: doc.pinned, sticky: doc.sticky } : doc,
+          )
         : before.docs.map((doc) => (doc.id === id ? { ...next, pinned: current.pinned } : doc));
       const tabs = docActivated(
         {
@@ -1219,6 +1284,33 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
           ? { split: { ...before.split, docs: side.docs } }
           : {}),
       });
+    },
+
+    setDocSticky(id, group, sticky) {
+      const before = get();
+      if (group === 'side') {
+        if (!before.split) return;
+        const side = docStickied(splitTabs(before.split), id, sticky);
+        if (side.docs !== before.split.docs) set({ split: { ...before.split, docs: side.docs } });
+        return;
+      }
+      const main = docStickied(tabsOf(before), id, sticky);
+      if (main.docs !== before.docs) set({ docs: main.docs });
+    },
+
+    closeDocByKey(id, group) {
+      const state = get();
+      const docs = group === 'side' ? (state.split?.docs ?? []) : state.docs;
+      if (docs.some((d) => d.id === id && d.sticky)) {
+        notifyHub.notify({
+          kind: 'info',
+          title: S.toolbar.pinnedCloseTitle,
+          message: S.toolbar.pinnedCloseMessage,
+        });
+        return;
+      }
+      if (group === 'side') state.closeSideDoc(id);
+      else state.closeDoc(id);
     },
 
     setSessionDocs(docs) {
@@ -1450,8 +1542,7 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
       const state = get();
       const doc = focusedEditorDoc(state);
       if (!doc) return false;
-      if (state.split && state.focusedGroup === 'side') state.closeSideDoc(doc.id);
-      else state.closeDoc(doc.id);
+      state.closeDocByKey(doc.id, state.split ? state.focusedGroup : 'main');
       return true;
     },
 

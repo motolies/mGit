@@ -181,14 +181,14 @@ describe('편집기 탭 공통 메뉴', () => {
     expect(onCloseMany).toHaveBeenCalledWith(['a', 'c']);
   });
 
-  it('Shift+F10으로 일반 문서의 메뉴를 열고 미리보기 탭을 고정한다', () => {
+  it('Shift+F10으로 일반 문서의 메뉴를 열고 미리보기 탭을 유지한다', () => {
     const { onPin } = setup();
     fireEvent.keyDown(screen.getByRole('tab', { name: 'a' }), { key: 'F10', shiftKey: true });
     fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(S.actions.pin) }));
     expect(onPin).toHaveBeenCalledWith('a');
   });
 
-  it('맨 오른쪽 탭의 오른쪽 닫기와 이미 고정된 탭의 고정은 비활성이다', () => {
+  it('맨 오른쪽 탭의 오른쪽 닫기는 비활성이고, 미리보기가 아닌 탭에는 미리보기 유지가 없다', () => {
     setup();
     fireEvent.contextMenu(screen.getByRole('tab', { name: 'c' }));
     expect(
@@ -196,10 +196,6 @@ describe('편집기 탭 공통 메뉴', () => {
         .getByRole('menuitem', { name: S.workspace.closeRightTabs })
         .getAttribute('aria-disabled'),
     ).toBe('true');
-    expect(
-      screen
-        .getByRole('menuitem', { name: new RegExp(S.actions.pin) })
-        .getAttribute('aria-disabled'),
-    ).toBe('true');
+    expect(screen.queryByRole('menuitem', { name: new RegExp(S.actions.pin) })).toBeNull();
   });
 });

@@ -340,7 +340,8 @@ export const enWorkspace: Pick<
     editorTabs: 'Editor tabs',
     overview: 'Overview',
     closeTab: (title: string) => `Close ${title}`,
-    pinHint: 'Double-click to pin the tab',
+    pinHint: 'Double-click to keep the tab open',
+    pinUnavailable: 'Tabs that follow the selected file cannot be pinned.',
     split: {
       right: 'Split Right',
       moveRight: 'Move to Right Group',

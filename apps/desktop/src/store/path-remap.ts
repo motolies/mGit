@@ -6,6 +6,7 @@ import {
   type EditorDoc,
   type EditorTabs,
   normalizeGroups,
+  stickyFirst,
   type WorkspaceState,
 } from './workspace-store';
 
@@ -75,7 +76,7 @@ export function remapFileDocs(
       }),
     ),
   ];
-  return { docs: [...docsById.values()], activeDocId, recentDocIds };
+  return { docs: stickyFirst([...docsById.values()]), activeDocId, recentDocIds };
 }
 
 /** 두 편집기 그룹의 탭 상태 (R3): 왼쪽 그룹과 오른쪽 그룹·지금 그룹 */
@@ -95,7 +96,7 @@ export function remapGroupFileDocs(
   const once = (doc: FileDoc) => {
     if (!seen.has(doc.id)) seen.set(doc.id, move(doc));
     const next = seen.get(doc.id) ?? null;
-    return next === null ? null : { ...next, pinned: doc.pinned };
+    return next === null ? null : { ...next, pinned: doc.pinned, sticky: doc.sticky };
   };
   const main = remapFileDocs(state, once);
   const side = state.split ? remapFileDocs(state.split, once) : null;

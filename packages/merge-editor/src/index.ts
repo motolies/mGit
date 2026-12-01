@@ -36,3 +36,5 @@ export {
   stripCr,
   toFileText,
 } from './model';
+export { type PreviewLine, ResultPreview } from './ResultPreview';
+export { textChange } from './text-change';

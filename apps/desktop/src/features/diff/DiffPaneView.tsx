@@ -3,6 +3,7 @@ import {
   type DiffArrival,
   type DiffMode,
   type DiffNavigation,
+  type DiffPick,
   DiffView,
 } from '@mgit/diff-view';
 import type { DiffDocument, FileDiff, SubmodulePointerLog } from '@mgit/ipc';
@@ -62,6 +63,12 @@ export interface DiffFileNavigation {
 export interface DiffPaneHandle {
   /** 찾기 키(⌘F·⌘G·F3)면 처리하고 true */
   handleFindKey(event: KeyboardEvent): boolean;
+  /** 찾기 줄이 열려 있으면 닫고 true */
+  closeFind(): boolean;
+  /** 본문의 행을 보이게 한다. 이미 보이면 true */
+  reveal(row: number): boolean;
+  /** 한 화면씩 옮길 때의 행 수 */
+  pageRows(): number;
 }
 
 export interface DiffPaneViewProps {
@@ -93,6 +100,8 @@ export interface DiffPaneViewProps {
   onEditCurrent?: () => void;
   /** 있으면 hunk·줄 단위 stage·되돌리기 (쓰기 동작). 읽기 전용 diff 는 주지 않는다 */
   actions?: DiffActions;
+  /** 있으면 줄 고르기다 (`actions` 와 함께 쓰지 않는다). 머리와 보기 설정(나란히·한 줄, 전체·문맥, 공백 무시, 보기 옵션)을 두지 않는다 */
+  pick?: DiffPick;
   /** 서브모듈 포인터 diff 면 그 사이의 commit 목록 (SUB-04) */
   submoduleLog?: SubmodulePointerLog | null;
   /** 화면이 새로 마운트돼도 찾기 줄을 이어 쓸 객체 (같은 변경 목록·같은 비교 문서) */
@@ -123,6 +132,7 @@ export function DiffPaneView({
   onDifftool,
   onEditCurrent,
   actions,
+  pick,
   submoduleLog,
   fileNavigation,
   arrival,
@@ -225,7 +235,15 @@ export function DiffPaneView({
     e.stopPropagation();
     return true;
   };
-  useImperativeHandle(handle, () => ({ handleFindKey }));
+  useImperativeHandle(handle, () => ({
+    handleFindKey,
+    closeFind: () => {
+      if (find.open) closeFind();
+      return find.open;
+    },
+    reveal: (row) => navigation?.reveal(row) ?? true,
+    pageRows: () => navigation?.pageRows() ?? 1,
+  }));
   /** 팝업(보기 옵션)은 포털을 지나 여기로도 키가 오므로 이 칸 안의 것만 받는다. Esc 는 찾기 줄을 먼저 닫는다 */
   const onKeyDown = (e: KeyboardEvent) => {
     if (!paneRef.current?.contains(e.target as Node) || handleFindKey(e)) return;
@@ -292,19 +310,21 @@ export function DiffPaneView({
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 칸 안의 조작 요소에서 올라온 찾기 키를 받는다
     <div ref={paneRef} className={styles.pane} data-diff-pane tabIndex={-1} onKeyDown={onKeyDown}>
-      <header className={styles.header}>
-        {onBack ? <Button onClick={onBack}>← {S.diff.back}</Button> : null}
-        <span className={styles.path} title={path}>
-          {path}
-        </span>
-        <span className={styles.area}>{areaLabel}</span>
-        {fileNavigation && (
-          <span className={styles.area}>
-            {S.diff.filePosition(fileNavigation.index + 1, fileNavigation.total)}
+      {pick ? null : (
+        <header className={styles.header}>
+          {onBack ? <Button onClick={onBack}>← {S.diff.back}</Button> : null}
+          <span className={styles.path} title={path}>
+            {path}
           </span>
-        )}
-        {onDifftool ? <Button onClick={onDifftool}>{S.history.difftool}</Button> : null}
-      </header>
+          <span className={styles.area}>{areaLabel}</span>
+          {fileNavigation && (
+            <span className={styles.area}>
+              {S.diff.filePosition(fileNavigation.index + 1, fileNavigation.total)}
+            </span>
+          )}
+          {onDifftool ? <Button onClick={onDifftool}>{S.history.difftool}</Button> : null}
+        </header>
+      )}
       <div {...tools} className={styles.options} role="toolbar" aria-label={S.diff.viewToolbar}>
         <EditorZoomControls />
         {onEditCurrent ? (
@@ -317,51 +337,62 @@ export function DiffPaneView({
           pressed={find.open}
           onClick={() => (find.open ? closeFind() : openFind())}
         />
-        {/* 하나의 선택으로 읽히는 짝(나란히·한 줄, 전체·문맥)은 붙인 세그먼트다 */}
-        <ToolGroup segmented>
-          <Button
-            size="compact"
-            aria-label={S.diff.split}
-            title={S.diff.split}
-            aria-pressed={mode === 'split'}
-            onClick={() => onModeChange('split')}
-          >
-            <Icon name="diffSplit" />
-          </Button>
-          <Button
-            size="compact"
-            aria-label={S.diff.unified}
-            title={S.diff.unified}
-            aria-pressed={mode === 'unified'}
-            onClick={() => onModeChange('unified')}
-          >
-            <Icon name="diffUnified" />
-          </Button>
-        </ToolGroup>
-        <ToolGroup segmented>
-          <Button
-            size="compact"
-            aria-pressed={options.fullFile}
-            onClick={() => onOptionsChange({ fullFile: true })}
-          >
-            {S.diff.fullFile}
-          </Button>
-          <Button
-            size="compact"
-            aria-pressed={!options.fullFile}
-            onClick={() => onOptionsChange({ fullFile: false })}
-          >
-            {S.diff.contextOnly}
-          </Button>
-        </ToolGroup>
-        <label className={styles.opt}>
-          <input
-            type="checkbox"
-            checked={options.ignoreWhitespace}
-            onChange={(e) => onOptionsChange({ ignoreWhitespace: e.target.checked })}
+        {pick ? (
+          <ToolButton
+            icon="wordWrap"
+            label={S.diff.wrap}
+            pressed={options.wrap}
+            onClick={() => onOptionsChange({ wrap: !options.wrap })}
           />
-          {S.diff.ignoreWhitespace}
-        </label>
+        ) : (
+          <>
+            {/* 하나의 선택으로 읽히는 짝(나란히·한 줄, 전체·문맥)은 붙인 세그먼트다 */}
+            <ToolGroup segmented>
+              <Button
+                size="compact"
+                aria-label={S.diff.split}
+                title={S.diff.split}
+                aria-pressed={mode === 'split'}
+                onClick={() => onModeChange('split')}
+              >
+                <Icon name="diffSplit" />
+              </Button>
+              <Button
+                size="compact"
+                aria-label={S.diff.unified}
+                title={S.diff.unified}
+                aria-pressed={mode === 'unified'}
+                onClick={() => onModeChange('unified')}
+              >
+                <Icon name="diffUnified" />
+              </Button>
+            </ToolGroup>
+            <ToolGroup segmented>
+              <Button
+                size="compact"
+                aria-pressed={options.fullFile}
+                onClick={() => onOptionsChange({ fullFile: true })}
+              >
+                {S.diff.fullFile}
+              </Button>
+              <Button
+                size="compact"
+                aria-pressed={!options.fullFile}
+                onClick={() => onOptionsChange({ fullFile: false })}
+              >
+                {S.diff.contextOnly}
+              </Button>
+            </ToolGroup>
+            <label className={styles.opt}>
+              <input
+                type="checkbox"
+                checked={options.ignoreWhitespace}
+                onChange={(e) => onOptionsChange({ ignoreWhitespace: e.target.checked })}
+              />
+              {S.diff.ignoreWhitespace}
+            </label>
+          </>
+        )}
         {/* 이전·다음 이동은 서로 다른 명령이라 붙이지 않고 묶기만 한다 */}
         {fileNavigation && (
           <ToolGroup>
@@ -400,14 +431,16 @@ export function DiffPaneView({
             onClick={() => move(1)}
           />
         </ToolGroup>
-        <ToolButton
-          ref={setOptionsButton}
-          icon="viewOptions"
-          label={S.diff.viewOptions}
-          aria-haspopup="dialog"
-          aria-expanded={optionsOpen}
-          onClick={() => setOptionsOpen((open) => !open)}
-        />
+        {pick ? null : (
+          <ToolButton
+            ref={setOptionsButton}
+            icon="viewOptions"
+            label={S.diff.viewOptions}
+            aria-haspopup="dialog"
+            aria-expanded={optionsOpen}
+            onClick={() => setOptionsOpen((open) => !open)}
+          />
+        )}
       </div>
       {/* 도구 모음 밖에 둔다 — 안에 두면 포털을 지나온 화살표 키를 도구 모음의 단추 이동이 가로챈다 */}
       <Popover
@@ -498,6 +531,7 @@ export function DiffPaneView({
         </div>
       ) : null}
       {document &&
+      !pick &&
       options.ignoreWhitespace &&
       !document.diff.hunks.length &&
       !document.limitReason ? (
@@ -540,7 +574,7 @@ export function DiffPaneView({
           current={navigation?.matchCurrent ?? 0}
           total={navigation?.matchTotal ?? 0}
           truncated={navigation?.matchTruncated ?? false}
-          contextOnly={!options.fullFile}
+          contextOnly={!pick && !options.fullFile}
           onStep={stepFind}
           onClose={closeFind}
           inputRef={findInput}
@@ -567,6 +601,7 @@ export function DiffPaneView({
           tabWidth={options.tabWidth}
           onLoadFull={onLoadFull}
           actions={actions}
+          pick={pick}
         />
       </div>
     </div>

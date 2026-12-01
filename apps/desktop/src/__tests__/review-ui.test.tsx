@@ -13,7 +13,6 @@ import { HintDialogs } from '../features/branch/HintDialogs';
 import { joinMessage, splitMessage } from '../features/changes/CommitForm';
 import { ReviewDialog } from '../features/conflict/AssistDialogs';
 import { ConflictPane } from '../features/conflict/ConflictPane';
-import { LinePickDialog } from '../features/conflict/LinePickDialog';
 import { DiffPane } from '../features/diff/DiffPane';
 import { Dashboard } from '../features/folder/Dashboard';
 import { FolderSettingsDialog } from '../features/folder/FolderSettingsDialog';
@@ -399,26 +398,6 @@ describe('입력이 사라지던 폼', () => {
     expect(replyCredential).toHaveBeenCalledWith('  pass word  ', true);
     expect(raw({ a: ' x ' }, 'a')).toBe(' x ');
     act(() => useAppStore.setState({ credentialRequest: null }));
-  });
-
-  it('줄 고르기의 체크 해제가 다음 블록으로 이어지지 않고 \\r 을 보이지 않는다', async () => {
-    const block = (ours: string[], theirs: string[]) =>
-      ({ kind: 'conflict', ours, base: [], theirs, labels: ['a', 'b', 'c'] }) as never;
-    const labels = { ours: 'o', base: 'b', theirs: 't' };
-    const view = (pick: Parameters<typeof LinePickDialog>[0]['pick']) => (
-      <LinePickDialog pick={pick} labels={labels} onClose={() => {}} />
-    );
-    const { rerender } = render(
-      view({ index: 0, block: block(['o1', 'o2'], ['t1']), apply: () => {} }),
-    );
-    await tick();
-    fireEvent.click(document.querySelector('dialog li input') as HTMLInputElement);
-    expect(document.querySelector('dialog pre')?.textContent).toBe('o2\nt1');
-    rerender(view(null));
-    await tick();
-    rerender(view({ index: 1, block: block(['p1\r', 'p2'], ['q1']), apply: () => {} }));
-    await tick();
-    expect(document.querySelector('dialog pre')?.textContent).toBe('p1\np2\nq1');
   });
 });
 

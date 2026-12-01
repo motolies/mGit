@@ -1,4 +1,4 @@
-import { history, historyKeymap, invertedEffects } from '@codemirror/commands';
+import { history, historyKeymap, invertedEffects, isolateHistory } from '@codemirror/commands';
 import { LanguageDescription, syntaxHighlighting } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import {
@@ -340,16 +340,16 @@ export function applyPick(view: EditorView, index: number, kind: ResolutionKind)
 
 const configFacet = Facet.define<MergeConfig>();
 
-/** 블록 i 를 사용자가 고른 줄로 바꾼다 (CF-14·15) */
-export function applyCustom(view: EditorView, index: number, lines: readonly string[]): void {
+/** 블록 i 를 사용자가 고른 줄로 바꾼다 (CF-14·15). 그 블록이 없어 바꾸지 못했으면 false */
+export function applyCustom(view: EditorView, index: number, lines: readonly string[]): boolean {
   const cfg = view.state.facet(configFacet)[0];
-  if (!cfg) {
-    return;
+  const spec = cfg ? pickSpec(view.state, cfg.doc, index, 'custom', lines) : null;
+  if (!spec) {
+    return false;
   }
-  const spec = pickSpec(view.state, cfg.doc, index, 'custom', lines);
-  if (spec) {
-    view.dispatch(spec);
-  }
+  // 이어서 적용해도 되돌리기는 적용마다 한 단계다
+  view.dispatch({ ...spec, annotations: isolateHistory.of('full') });
+  return true;
 }
 
 /**

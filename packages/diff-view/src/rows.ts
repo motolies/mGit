@@ -174,7 +174,7 @@ export function sourceLines(content: string): string[] {
 }
 
 /** 원문 행은 음수 hunk로 구분하여 Git의 부분 작업 인덱스에 연결되지 않게 한다. */
-function sourceRef(
+export function sourceRef(
   lines: string[],
   index: number,
   side: 'old' | 'new',

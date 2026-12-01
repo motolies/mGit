@@ -54,46 +54,6 @@
   color: var(--fg-muted);
 }
 
-.lines {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  max-height: 50vh;
-  overflow: auto;
-  margin: 8px 0;
-}
-
-.lineList {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--border);
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.lineItem {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  padding: 1px 6px;
-  white-space: pre;
-}
-
-.lineItem[data-on="true"] {
-  background: var(--bg-hover);
-}
-
-.preview {
-  margin: 0;
-  padding: 6px 8px;
-  max-height: 30vh;
-  overflow: auto;
-  font-size: 12px;
-  border: 1px solid var(--border);
-  white-space: pre;
-}
-
 .rules {
   width: 100%;
   border-collapse: collapse;

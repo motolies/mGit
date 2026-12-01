@@ -2,7 +2,16 @@ import type { DiffDocument, FileDiff, LineSelection } from '@mgit/ipc';
 import { settingsStorage } from '@mgit/storage';
 import { Button, isImeKey, isPlainEscape, isPrimaryModifier, S } from '@mgit/ui';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 /** 선택 토글에 필요한 키 정보 (마우스·키보드 공용) */
 interface ToggleEvent {
@@ -12,6 +21,17 @@ interface ToggleEvent {
 import styles from './DiffView.module.css';
 import { type DiffFindQuery, type DiffMatch, findMatches, matchId } from './find';
 import { plainSpans } from './highlight';
+import {
+  type DiffPick,
+  type DiffPickHunk,
+  keepBodyFocus,
+  type PickHandlers,
+  PickHunkRow,
+  type PickMark,
+  PickSides,
+  pickMark,
+  useStableHunks,
+} from './pick';
 import {
   buildContextRows,
   buildDocumentRows,
@@ -99,6 +119,10 @@ export interface DiffNavigation {
   matchTruncated: boolean;
   /** 이 일치들을 찾은 글자 (찾기가 닫혀 있으면 빈 글자) */
   matchText: string;
+  /** 행을 보이게 한다. 이미 다 보이면 스크롤하지 않고 true */
+  reveal(row: number): boolean;
+  /** 한 화면씩 옮길 때의 행 수 (이어 보도록 한 행을 남긴다) */
+  pageRows(): number;
 }
 
 export interface DiffArrival {
@@ -130,6 +154,8 @@ export interface DiffViewProps {
   onModeChange?: (mode: DiffMode) => void;
   /** 있으면 hunk·줄 선택과 동작 버튼을 보여 준다 */
   actions?: DiffActions;
+  /** 있으면 줄 고르기다 (나란히 보기만, 받은 행만 그린다). `actions` 와 함께 쓰지 않는다 — 있으면 `actions` 는 쓰지 않는다 */
+  pick?: DiffPick;
   /** 잘린 diff 의 전체를 요청 */
   onLoadFull?: () => void;
   loading?: boolean;
@@ -236,6 +262,16 @@ function countBelow(sorted: readonly number[], value: number): number {
 /** 찾기 일치의 모양 */
 const matchClass = { current: styles.matchCurrent, other: styles.match };
 
+/** 줄 하나의 코드: 조각과 "줄 끝 개행 없음" 표시 */
+function renderCode(ref: LineRef, pieces: Piece[]) {
+  return (
+    <span className={styles.codeText}>
+      {renderPieces(pieces)}
+      {ref.line.noNewline ? <span className={styles.noNewline}>{S.diff.noNewline}</span> : null}
+    </span>
+  );
+}
+
 /** 조각을 span 으로 */
 function renderPieces(pieces: Piece[]) {
   return pieces.map((p, i) => (
@@ -260,20 +296,22 @@ function renderPieces(pieces: Piece[]) {
  *   변경은 변경 덩어리 단위로 옮겨 가며(가운데, 화면보다 길면 위에 문맥 3줄) 옮겨 간 덩어리의 거터를 칠한다
  * - 구문 강조는 비동기(언어 lazy 로드), 단어 강조는 짝지은 삭제·추가 줄에만
  * - `actions` 가 있으면 hunk 헤더 버튼과 줄 체크박스로 부분 스테이징·되돌리기
+ * - `pick` 이 있으면 줄 고르기: 받은 행을 나란히 그리고 쪽마다 체크를 둔다 (선택은 호출자가 갖는다)
  */
 export function DiffView({
   fontSize = 12,
   fontKey = 0,
   diff,
   document,
-  fullFile = true,
+  fullFile: givenFullFile = true,
   horizontalSync = true,
   highlightMode = 'character',
   hideModeControls = false,
   path,
-  mode,
+  mode: givenMode,
   onModeChange,
   actions: givenActions,
+  pick,
   onLoadFull,
   loading,
   initialHeight,
@@ -290,8 +328,12 @@ export function DiffView({
   const [splitRatio, setSplitRatio] = useState(readSplitRatio);
   const offsets = useRef({ left: 0, right: 0 });
   const pendingScroll = useRef<{ left?: number; right?: number }>({});
+  // 줄 고르기는 나란히 보기뿐이고, 원문 전체가 아니라 받은 행만 보인다
+  const mode = pick ? 'split' : givenMode;
+  const fullFile = pick ? false : givenFullFile;
   // 비 UTF-8 줄은 코어가 줄 단위 stage·discard 를 거부한다
-  const actions = diff?.nonUtf8 || diff?.truncated ? undefined : givenActions;
+  const unsupported = !!diff?.nonUtf8 || !!diff?.truncated;
+  const actions = pick || unsupported ? undefined : givenActions;
   const worktree = actions?.verb === 'stage' && !!actions.onDiscardLines;
   const [selectionUnit, setSelectionUnit] = useState<'block' | 'line'>('block');
   const blockMode = worktree && selectionUnit === 'block';
@@ -341,16 +383,18 @@ export function DiffView({
     [document],
   );
   const highlight = useHighlight(diff, path, originals);
+  const pickRows = pick?.rows;
   const rows = useMemo<DiffRow[]>(
     () =>
-      diff
+      pickRows ??
+      (diff
         ? (fullFile || diff.hunks.length === 0) && originals
           ? buildDocumentRows(diff, originals.old, originals.new, mode)
           : originals
             ? buildContextRows(diff, originals.old, originals.new, mode)
             : buildRows(diff, mode)
-        : [],
-    [diff, mode, fullFile, originals],
+        : []),
+    [pickRows, diff, mode, fullFile, originals],
   );
   // 효과 안에서 지금 행을 읽는다 (행이 바뀔 때마다 다시 재지 않게 의존성에 넣지 않는다)
   const rowsRef = useRef(rows);
@@ -446,9 +490,10 @@ export function DiffView({
   const discardRow = (ref: LineRef) => {
     const hunk = diff?.hunks[ref.hunk];
     const discard = actions?.onDiscardLines;
-    if (!hunk || !discard || ref.line.kind === 'context') return;
+    if (!hunk || ref.line.kind === 'context') return;
     const lines = units[ref.hunk]?.find((unit) => unit.includes(ref.index));
-    if (lines) void run(() => discard([{ hunk: ref.hunk, lines }]));
+    if (!lines) return;
+    if (discard) void run(() => discard([{ hunk: ref.hunk, lines }]));
   };
   // 행에 넘기는 되돌리기는 참조가 바뀌지 않게 한다 — 그려진 행은 스크롤·커서 이동에 다시 그리지 않는다 (E-3). 부를 때는 지금
   // 그린 값(`discardRow`)으로 돈다
@@ -699,6 +744,9 @@ export function DiffView({
     [chunkRows],
   );
 
+  // 줄 고르기의 동작은 참조가 바뀌지 않게 한다 — 부를 때는 마지막에 받은 것으로 돈다
+  const pickRef = useRef(pick);
+  pickRef.current = pick;
   /** 그 행을 다음/이전 변경의 기준으로 삼고, 그 행이 든 덩어리를 표시한다 (스크롤하지 않는다) */
   const land = useCallback(
     (row: number) => {
@@ -710,6 +758,7 @@ export function DiffView({
       );
       position.current.ordinal = Math.max(0, countAtOrBelow(chunkRows, row) - 1);
       noteChange(countAtOrBelow(chunkRows, row));
+      pickRef.current?.onLand?.(row);
     },
     [contentKey, textSelectionKey, chunkRows, noteChange],
   );
@@ -760,6 +809,44 @@ export function DiffView({
     },
     [rows, virtualizer, land, lineHeight, wrap],
   );
+
+  /**
+   * 행을 보이게 한다. 이미 다 보이면(화면보다 긴 행은 걸쳐 있으면) 스크롤하지 않고 true. 가상 스크롤이 아는 위치는 scroll 이벤트
+   * 뒤에야 바뀌므로 본문의 지금 위치로 잰다 — 방금 옮겨 간 자리를 옛 위치로 되돌리지 않는다
+   */
+  const reveal = useCallback(
+    (row: number): boolean => {
+      const element = scrollRef.current;
+      const item = virtualizer.measurementsCache[row];
+      const height = virtualizer.scrollRect?.height || element?.clientHeight || 0;
+      // 본문 높이를 모르면(숨은 칸·배치 전) 보이는지 가릴 수 없다 — 보이는 것으로 친다
+      if (!element || !item || height <= 0) return true;
+      const top = element.scrollTop;
+      const shown =
+        item.end - item.start > height
+          ? item.start < top + height && item.end > top
+          : item.start >= top && item.end <= top + height;
+      if (shown) return true;
+      moveSeq.current += 1;
+      virtualizer.scrollToIndex(row, { align: item.start < top ? 'start' : 'end' });
+      return false;
+    },
+    [virtualizer],
+  );
+  /** 한 화면씩 옮길 때의 행 수 */
+  const pageRows = useCallback(() => {
+    const height = virtualizer.scrollRect?.height || scrollRef.current?.clientHeight || 0;
+    return Math.max(1, Math.floor(height / lineHeight) - 1);
+  }, [virtualizer, lineHeight]);
+  // 줄 고르기의 커서: 옮겨 간 변경을 현재 변경으로 삼고(공통 줄이면 그대로), 보이는 커서면 그 행을 보인다
+  const cursorRow = pick?.cursor?.row ?? -1;
+  const cursorShown = !!pick?.cursor && !pick.cursor.hidden;
+  useEffect(() => {
+    if (cursorRow < 0) return;
+    const chunk = chunkAt(rowsRef.current, cursorRow);
+    if (chunk && landedRef.current?.row !== chunk.start) land(chunk.start);
+    if (cursorShown) reveal(cursorRow);
+  }, [cursorRow, cursorShown, land, reveal]);
 
   // 찾기의 일치 (열려 있을 때만). 검색어·대소문자·행이 바뀔 때만 다시 찾는다
   const findText = find?.text ?? '';
@@ -944,6 +1031,8 @@ export function DiffView({
       matchTotal: found.list.length,
       matchTruncated: found.truncated,
       matchText: findText,
+      reveal,
+      pageRows,
     });
   }, [
     chunkRows,
@@ -956,6 +1045,8 @@ export function DiffView({
     matchIndex,
     found,
     findText,
+    reveal,
+    pageRows,
   ]);
 
   /** 오른쪽 변경 위치 띠에서 고른 덩어리로 간다 (참조는 행 목록이 바뀔 때만 바뀐다 — 띠가 스크롤마다 다시 그려지지 않게) */
@@ -1001,8 +1092,9 @@ export function DiffView({
   };
 
   /**
-   * 본문은 Tab 진입점 하나다. ⌘A(본문 코드 전체 선택)·Esc(그 선택 해제)만 가로챈다 — 방향키·Home·End·PageUp·PageDown·Space 는
-   * 브라우저 기본 스크롤에 맡긴다 (J: 커서 줄이 없으므로 키보드로 줄을 고르거나 되돌리지 않는다, 줄 조작은 거터의 체크·단추로)
+   * 본문은 Tab 진입점 하나다. ⌘A(본문 코드 전체 선택)·Esc(그 선택 해제)와 복사 모드의 ⌥→(현재 변경 복사)만 가로챈다 —
+   * 방향키·Home·End·PageUp·PageDown·Space 는 브라우저 기본 스크롤에 맡긴다 (J: 커서 줄이 없으므로 키보드로 줄을 고르거나 되돌리지
+   * 않는다, 줄 조작은 거터의 체크·단추로. 줄 고르기의 커서 키는 그 창이 받는다)
    */
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeKey(e) || isControl(e.target)) return;
@@ -1131,6 +1223,24 @@ export function DiffView({
   const onApplyHunk = useCallback((hunk: number) => hunkHandlers.current.apply(hunk), []);
   const onDiscardHunk = useCallback((hunk: number) => hunkHandlers.current.discard(hunk), []);
   const onSelectHunk = useCallback((hunk: number) => hunkHandlers.current.select(hunk), []);
+  const picking = !!pick;
+  const cellPrefix = useId();
+  const pickHandlers = useMemo<PickHandlers | null>(
+    () =>
+      picking
+        ? {
+            onToggle: (ref, e) => pickRef.current?.onToggle(ref, e),
+            lineLabel: (ref) => pickRef.current?.lineLabel(ref) ?? '',
+            commonTitle: (ref) =>
+              pickRef.current?.commonTitle ?? pickRef.current?.lineLabel(ref) ?? '',
+            onHunkAction: (hunk, key) => pickRef.current?.onHunkAction(hunk, key),
+            focusBody: () => scrollRef.current?.focus({ preventScroll: true }),
+            cellId: (row, side) => `${cellPrefix}${row}-${side}`,
+          }
+        : null,
+    [picking, cellPrefix],
+  );
+  const pickHunks = useStableHunks(pick?.hunks);
   const hasActions = !!actions;
   const canDiscardHunk = !!actions?.onDiscardHunk;
   // 가상 행이 함께 쓰는 값 (E-3): 스크롤·커서 이동 중에는 같은 객체라 그려 둔 행은 다시 그리지 않고 새로 들어온 행만 그린다
@@ -1152,6 +1262,7 @@ export function DiffView({
       onApplyHunk,
       onDiscardHunk,
       onSelectHunk,
+      pick: pickHandlers,
     }),
     [
       width,
@@ -1170,12 +1281,19 @@ export function DiffView({
       onApplyHunk,
       onDiscardHunk,
       onSelectHunk,
+      pickHandlers,
     ],
   );
 
   if (!diff) {
     return <div className={styles.empty}>{loading ? S.diff.loading : S.diff.noChanges}</div>;
   }
+
+  const cursor = cursorShown ? pick?.cursor : null;
+  // 현재 변경의 첫 행. 줄 고르기는 바로 위의 변경 머리 줄도 함께 표시한다
+  const currentStart = currentChunk
+    ? currentChunk.start - (pick && rows[currentChunk.start - 1]?.kind === 'hunk' ? 1 : 0)
+    : -1;
 
   return (
     <div
@@ -1190,78 +1308,84 @@ export function DiffView({
         } as CSSProperties
       }
     >
-      <div className={styles.toolbar}>
-        <span className={styles.change}>{S.diff.change(diff.change)}</span>
-        {diff.binary || hideModeControls ? null : (
-          <span className={styles.modes}>
-            <button
-              type="button"
-              className={mode === 'unified' ? styles.modeActive : styles.mode}
-              onClick={() => onModeChange?.('unified')}
-            >
-              {S.diff.unified}
-            </button>
-            <button
-              type="button"
-              className={mode === 'split' ? styles.modeActive : styles.mode}
-              onClick={() => onModeChange?.('split')}
-            >
-              {S.diff.split}
-            </button>
-          </span>
-        )}
-        {worktree ? (
-          <label className={styles.selectionUnit}>
-            {S.diff.selectionUnit}
-            <select
-              aria-label={S.diff.selectionUnit}
-              value={selectionUnit}
-              disabled={disabled}
-              onChange={(event) => {
-                clearSelection();
-                setSelectionUnit(event.target.value as 'block' | 'line');
-              }}
-            >
-              <option value="block">{S.diff.blockUnit}</option>
-              <option value="line">{S.diff.lineUnit}</option>
-            </select>
-          </label>
-        ) : null}
-        {actions ? (
-          <span className={styles.selectionActions}>
-            {actions.onDiscardLines ? (
-              <Button
-                disabled={disabled || selectedCount === 0}
-                onClick={() =>
-                  void run(() => actions.onDiscardLines?.(selection) ?? Promise.resolve(false))
-                }
+      {pick ? (
+        <PickSides sides={pick.sides} />
+      ) : (
+        <div className={styles.toolbar}>
+          <span className={styles.change}>{S.diff.change(diff.change)}</span>
+          {diff.binary || hideModeControls ? null : (
+            <span className={styles.modes}>
+              <button
+                type="button"
+                className={mode === 'unified' ? styles.modeActive : styles.mode}
+                onClick={() => onModeChange?.('unified')}
               >
-                {worktree ? S.diff.discardSelectedChanges : S.diff.discardSelected(selectedCount)}
+                {S.diff.unified}
+              </button>
+              <button
+                type="button"
+                className={mode === 'split' ? styles.modeActive : styles.mode}
+                onClick={() => onModeChange?.('split')}
+              >
+                {S.diff.split}
+              </button>
+            </span>
+          )}
+          {worktree ? (
+            <label className={styles.selectionUnit}>
+              {S.diff.selectionUnit}
+              <select
+                aria-label={S.diff.selectionUnit}
+                value={selectionUnit}
+                disabled={disabled}
+                onChange={(event) => {
+                  clearSelection();
+                  setSelectionUnit(event.target.value as 'block' | 'line');
+                }}
+              >
+                <option value="block">{S.diff.blockUnit}</option>
+                <option value="line">{S.diff.lineUnit}</option>
+              </select>
+            </label>
+          ) : null}
+          {actions ? (
+            <span className={styles.selectionActions}>
+              {actions.onDiscardLines ? (
+                <Button
+                  disabled={disabled || selectedCount === 0}
+                  onClick={() =>
+                    void run(() => actions.onDiscardLines?.(selection) ?? Promise.resolve(false))
+                  }
+                >
+                  {worktree ? S.diff.discardSelectedChanges : S.diff.discardSelected(selectedCount)}
+                </Button>
+              ) : null}
+              <Button
+                variant="primary"
+                disabled={disabled || selectedCount === 0}
+                onClick={() => void run(() => actions.onApplyLines(selection))}
+              >
+                {worktree ? S.diff.stageSelectedChanges : S.diff.applySelected(verb, selectedCount)}
               </Button>
-            ) : null}
-            <Button
-              variant="primary"
-              disabled={disabled || selectedCount === 0}
-              onClick={() => void run(() => actions.onApplyLines(selection))}
-            >
-              {worktree ? S.diff.stageSelectedChanges : S.diff.applySelected(verb, selectedCount)}
-            </Button>
-            <Button disabled={disabled || selectedCount === 0} onClick={clearSelection}>
-              {S.diff.clearSelection}
-            </Button>
-            <span aria-live="polite">{worktree ? S.diff.selectedChanges(selectedCount) : ''}</span>
-          </span>
-        ) : null}
-        {diff.nonUtf8 ? <span className={styles.truncated}>{S.diff.nonUtf8}</span> : null}
-        {diff.truncated && !document ? (
-          <span className={styles.truncated}>
-            {S.diff.truncated(diff.totalLines)}
-            {onLoadFull ? <Button onClick={onLoadFull}>{S.diff.loadFull}</Button> : null}
-          </span>
-        ) : null}
-      </div>
+              <Button disabled={disabled || selectedCount === 0} onClick={clearSelection}>
+                {S.diff.clearSelection}
+              </Button>
+              <span aria-live="polite">
+                {worktree ? S.diff.selectedChanges(selectedCount) : ''}
+              </span>
+            </span>
+          ) : null}
+          {diff.nonUtf8 ? <span className={styles.truncated}>{S.diff.nonUtf8}</span> : null}
+          {diff.truncated && !document ? (
+            <span className={styles.truncated}>
+              {S.diff.truncated(diff.totalLines)}
+              {onLoadFull ? <Button onClick={onLoadFull}>{S.diff.loadFull}</Button> : null}
+            </span>
+          ) : null}
+        </div>
+      )}
 
-      {document ? (
+      {document && !pick ? (
         <div className={styles.sideLabels} data-mode={mode}>
           <span title={`${document.old.label} · ${document.old.path ?? '∅'}`}>
             {document.old.label} · {document.old.path ?? '∅'}
@@ -1287,6 +1411,12 @@ export function DiffView({
             role="grid"
             aria-label={path}
             aria-rowcount={rows.length}
+            aria-activedescendant={
+              // 그려진 행만 가리킨다
+              cursor && virtualizer.getVirtualItems().some((item) => item.index === cursor.row)
+                ? pickHandlers?.cellId(cursor.row, cursor.side)
+                : undefined
+            }
             tabIndex={0}
             onKeyDown={onKeyDown}
             onCopy={onCopy}
@@ -1324,12 +1454,13 @@ export function DiffView({
                     measure={wrap || needsMeasure(row) ? virtualizer.measureElement : undefined}
                     current={
                       currentChunk !== null &&
-                      item.index >= currentChunk.start &&
+                      item.index >= currentStart &&
                       item.index <= currentChunk.end
                     }
                     matches={found.byRow.get(item.index)}
                     currentMatch={currentMatch?.row === item.index ? currentMatch : null}
                     ctx={rowContext}
+                    {...(pick ? pickRowProps(pick, pickHunks, row, item.index) : undefined)}
                   />
                 ) : null;
               })}
@@ -1388,7 +1519,10 @@ export function DiffView({
               className={styles.horizontal}
               // biome-ignore lint/a11y/noNoninteractiveTabindex: 키보드로 가로 스크롤하는 영역이다
               tabIndex={0}
-              aria-label={side === 'left' ? S.diff.oldHorizontalScroll : S.diff.newHorizontalScroll}
+              aria-label={
+                pick?.sides[side].scrollLabel ??
+                (side === 'left' ? S.diff.oldHorizontalScroll : S.diff.newHorizontalScroll)
+              }
               onScroll={(event) => scrollHorizontal(side, event.currentTarget.scrollLeft)}
             >
               <div
@@ -1496,6 +1630,32 @@ interface RowContext {
   onApplyHunk: (hunk: number) => void;
   onDiscardHunk: (hunk: number) => void;
   onSelectHunk: (hunk: number) => void;
+  /** 줄 고르기면 그 동작 */
+  pick: PickHandlers | null;
+}
+
+/** 줄 고르기에서 행 하나가 더 받는 값. 행마다 값으로 넘겨 선택·커서가 바뀌어도 그대로인 행은 다시 그리지 않는다 */
+interface PickRowProps {
+  pickHunk?: DiffPickHunk;
+  leftMark?: PickMark;
+  rightMark?: PickMark;
+  cursorSide?: 'left' | 'right';
+}
+
+/** 행 하나의 줄 고르기 값 */
+function pickRowProps(
+  pick: DiffPick,
+  hunks: readonly DiffPickHunk[],
+  row: DiffRow,
+  index: number,
+): PickRowProps {
+  if (row.kind === 'hunk') return { pickHunk: hunks[row.hunk] };
+  if (row.kind === 'line') return {};
+  return {
+    leftMark: pickMark(pick, row.left),
+    rightMark: pickMark(pick, row.right),
+    cursorSide: pick.cursor?.row === index && !pick.cursor.hidden ? pick.cursor.side : undefined,
+  };
 }
 
 /** 가상 행 하나 (E-3): 받은 값이 같으면 다시 그리지 않는다 — 스크롤할 때 새로 들어온 행만 그린다 */
@@ -1508,6 +1668,10 @@ const DiffRowView = memo(function DiffRowView({
   matches,
   currentMatch,
   ctx,
+  pickHunk,
+  leftMark,
+  rightMark,
+  cursorSide,
 }: {
   row: DiffRow;
   index: number;
@@ -1520,7 +1684,7 @@ const DiffRowView = memo(function DiffRowView({
   matches: readonly DiffMatch[] | undefined;
   currentMatch: DiffMatch | null;
   ctx: RowContext;
-}) {
+} & PickRowProps) {
   return (
     // 행은 포커스를 받지 않는다 (J): 줄을 눌러도 포커스는 본문 하나에 남고, 줄 단위 포커스 테두리가 뜨지 않는다
     // biome-ignore lint/a11y/useSemanticElements lint/a11y/useFocusableInteractive: 가상 스크롤 행은 절대 위치로 배치하고, 포커스는 본문 grid 하나가 받는다
@@ -1533,7 +1697,25 @@ const DiffRowView = memo(function DiffRowView({
       className={styles.rowWrap}
       style={{ transform: `translateY(${start}px)` }}
     >
-      {row.kind === 'hunk' ? (
+      {ctx.pick && row.kind === 'hunk' ? (
+        pickHunk ? (
+          <PickHunkRow hunk={pickHunk} index={row.hunk} handlers={ctx.pick} />
+        ) : null
+      ) : ctx.pick && row.kind === 'split' ? (
+        <PickLine
+          row={row}
+          index={index}
+          matches={matches}
+          currentMatch={currentMatch}
+          width={ctx.width}
+          highlight={ctx.highlight}
+          highlightMode={ctx.highlightMode}
+          handlers={ctx.pick}
+          leftMark={leftMark}
+          rightMark={rightMark}
+          cursorSide={cursorSide}
+        />
+      ) : row.kind === 'hunk' ? (
         <div className={styles.hunk}>
           <span className={styles.hunkHeader}>{row.header}</span>
           {ctx.hasActions ? (
@@ -1741,10 +1923,7 @@ const UnifiedLine = memo(function UnifiedLine({
       </span>
       <span className={styles.sign}>{signOf(line.kind)}</span>
       <span className={styles.code} data-side="right">
-        <span className={styles.codeText}>
-          {renderPieces(pieces)}
-          {line.noNewline ? <span className={styles.noNewline}>{S.diff.noNewline}</span> : null}
-        </span>
+        {renderCode(row.ref, pieces)}
       </span>
     </div>
   );
@@ -1811,9 +1990,9 @@ const SplitLine = memo(function SplitLine({
           {(position === 'left' ? ref?.line.oldNo : ref?.line.newNo) ?? ''}
         </span>
         <span className={styles.code} data-side={position}>
-          {ref ? (
-            <span className={styles.codeText}>
-              {renderPieces(
+          {ref
+            ? renderCode(
+                ref,
                 piecesOf(
                   ref,
                   pair,
@@ -1821,12 +2000,8 @@ const SplitLine = memo(function SplitLine({
                   highlightMode,
                   marksOf(matches, currentMatch, position),
                 ),
-              )}
-              {ref.line.noNewline ? (
-                <span className={styles.noNewline}>{S.diff.noNewline}</span>
-              ) : null}
-            </span>
-          ) : null}
+              )
+            : null}
         </span>
       </div>
     );
@@ -1835,6 +2010,144 @@ const SplitLine = memo(function SplitLine({
     <div className={styles.split}>
       {side(left, isContext ? null : right, 'left')}
       {side(right, isContext ? null : left, 'right')}
+    </div>
+  );
+});
+
+/**
+ * 줄 고르기의 한 행. 체크와 줄 번호 칸이 토글이고 코드 글자는 드래그·복사용이다. 쪽마다 따로 그려 한쪽만 바뀌면 그쪽만 다시
+ * 그린다 (E-3)
+ */
+const PickLine = memo(function PickLine({
+  row,
+  leftMark,
+  rightMark,
+  cursorSide,
+  ...shared
+}: Pick<PickRowProps, 'leftMark' | 'rightMark' | 'cursorSide'> &
+  PickLineShared & { row: Extract<DiffRow, { kind: 'split' }> }) {
+  return (
+    <div className={styles.split}>
+      <PickHalf
+        {...shared}
+        position="left"
+        line={row.left}
+        pair={row.right}
+        mark={leftMark}
+        cursor={cursorSide === 'left'}
+      />
+      <PickHalf
+        {...shared}
+        position="right"
+        line={row.right}
+        pair={row.left}
+        mark={rightMark}
+        cursor={cursorSide === 'right'}
+      />
+    </div>
+  );
+});
+
+/** 줄 고르기 행의 양쪽이 함께 쓰는 값 */
+interface PickLineShared {
+  index: number;
+  matches: readonly DiffMatch[] | undefined;
+  currentMatch: DiffMatch | null;
+  width: number;
+  highlight: HighlightMap;
+  highlightMode: HighlightMode;
+  handlers: PickHandlers;
+}
+
+/** 줄 고르기 행의 한쪽: 고르는 줄은 체크, 공통 줄은 =, 문맥 줄은 번호만, 빈 자리는 비어 있다 */
+const PickHalf = memo(function PickHalf({
+  position,
+  line: ref,
+  pair,
+  mark,
+  cursor,
+  index,
+  matches,
+  currentMatch,
+  width,
+  highlight,
+  highlightMode,
+  handlers,
+}: PickLineShared & {
+  position: 'left' | 'right';
+  line: LineRef | null;
+  pair: LineRef | null;
+  mark: PickMark | undefined;
+  cursor: boolean;
+}) {
+  const number = (
+    <span className={styles.no} style={{ width: `${width}ch` }}>
+      {(position === 'left' ? ref?.line.oldNo : ref?.line.newNo) ?? ''}
+    </span>
+  );
+  return (
+    // biome-ignore lint/a11y/useSemanticElements lint/a11y/useFocusableInteractive: 가상 스크롤 행은 grid 레이아웃이 필요해 div 로 두고, 포커스는 본문 grid 하나가 받는다
+    <div
+      role="gridcell"
+      id={handlers.cellId(index, position)}
+      className={styles.half}
+      data-scroll-side={position}
+      data-kind={ref ? undefined : 'empty'}
+      data-pick={ref ? (mark ?? 'context') : undefined}
+      data-pick-cursor={cursor ? 'true' : undefined}
+    >
+      {ref && (mark === 'on' || mark === 'off') ? (
+        // biome-ignore lint/a11y/useKeyWithClickEvents: 키보드는 본문 grid 하나가 받는다 (체크는 Tab 순서에 없다)
+        <label
+          className={styles.pickGutter}
+          onMouseDown={keepBodyFocus(handlers)}
+          onClick={(event) => {
+            // 번호를 누르면 체크로 이어지는 클릭 대신 여기서 한 번만 (Shift 여부를 그대로 전한다)
+            if (event.target !== event.currentTarget.control) event.preventDefault();
+            handlers.onToggle(ref, event);
+          }}
+        >
+          <span className={styles.check}>
+            <input
+              type="checkbox"
+              checked={mark === 'on'}
+              onChange={() => {}}
+              tabIndex={-1}
+              aria-label={handlers.lineLabel(ref)}
+            />
+          </span>
+          {number}
+        </label>
+      ) : (
+        <span className={styles.pickGutter}>
+          <span className={styles.check}>
+            {ref && mark === 'common' ? (
+              <span
+                role="img"
+                aria-label={handlers.lineLabel(ref)}
+                title={handlers.commonTitle(ref)}
+              >
+                =
+              </span>
+            ) : null}
+          </span>
+          {number}
+        </span>
+      )}
+      <span className={styles.code} data-side={position}>
+        {ref
+          ? renderCode(
+              ref,
+              piecesOf(
+                ref,
+                pair,
+                highlight,
+                highlightMode,
+                marksOf(matches, currentMatch, position),
+              ),
+            )
+          : null}
+      </span>
     </div>
   );
 });

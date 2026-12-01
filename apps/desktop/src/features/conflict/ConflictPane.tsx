@@ -1,5 +1,5 @@
-import type { ConflictPayload, SessionId } from '@mgit/ipc';
-import { conflictBlocks, MergeEditor, type MergeEditorHandle } from '@mgit/merge-editor';
+import type { ConflictDoc, ConflictPayload, SessionId } from '@mgit/ipc';
+import { MergeEditor, type MergeEditorHandle } from '@mgit/merge-editor';
 import { Button, ConfirmDialog, formatDateTime, S, shortHash } from '@mgit/ui';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { registerCommand } from '../../command-registry';
@@ -8,7 +8,8 @@ import { useCommandTitle } from '../../components/use-command-shortcut';
 import { type SessionState, useAppStore, useSession, useSessionOf } from '../../store';
 import { conflictDraftKey } from '../../store/workspace-store';
 import styles from './ConflictPane.module.css';
-import { type LinePick, LinePickDialog } from './LinePickDialog';
+import { LinePickDialog } from './LinePickDialog';
+import type { BlockPick } from './line-pick';
 import { OriginsPanel } from './OriginsPanel';
 
 /** 충돌 화면이 읽는 세션 상태와 동작 (최상위 필드만 읽는다 — 화면 테스트가 이 필드들로 세션을 흉내 낸다) */
@@ -33,10 +34,18 @@ function pickConflict(st: SessionState) {
     busy: st.busy,
     pickSide: st.pickSide,
     resolveDelete: st.resolveDelete,
+    diffOptions: st.diffOptions,
+    setDiffOptions: st.setDiffOptions,
   };
 }
 
 type ConflictSlice = ReturnType<typeof pickConflict>;
+
+/** 블록 분류의 이름 (CF-15) */
+function blockClass(payload: ConflictPayload, index: number): string | null {
+  const found = payload.auto.find((a) => a.index === index);
+  return found ? S.assist.blockClass[found.class] : null;
+}
 
 /** 텍스트 편집이 아닌 충돌 (바이너리·서브모듈·삭제/추가): 한쪽 선택 (CF-11·12). 화면을 그린 세션에 대고 고른다 */
 function SidePickPane({
@@ -157,11 +166,18 @@ function ConflictPaneBody({
   const [showOrigins, setShowOrigins] = useState(false);
   const zoomRef = useRef<HTMLDivElement>(null);
   const zoom = useEditorZoom(zoomRef);
-  const [linePick, setLinePick] = useState<LinePick | null>(null);
+  // 줄 고르기 중인 블록. 문서가 바뀌면(다시 읽음·다른 파일) 그 블록이 아니므로 그리지 않는다
+  const [linePick, setLinePick] = useState<{ doc: ConflictDoc; index: number } | null>(null);
   // 이어서/처음부터 (CF-07): 파일별 답. 파일이 바뀌면 다시 묻는다
   const [choice, setChoice] = useState<{ path: string; worktree: boolean } | null>(null);
   // 초안을 버리면 편집기를 새로 연다
   const [editorEpoch, setEditorEpoch] = useState(0);
+  // 줄 고르기에서 블록마다 고른 것 (창을 닫아도 남는다). 문서가 바뀌거나 편집기를 새로 열면 비운다
+  const linePicks = useRef<{
+    doc: ConflictDoc | null;
+    epoch: number;
+    blocks: Map<number, BlockPick>;
+  }>({ doc: null, epoch: 0, blocks: new Map() });
   const path = s.conflict?.path ?? null;
   const merge = useRef<MergeEditorHandle>(null);
   const previousTitle = useCommandTitle('diff.previousHunk', S.conflict.prev);
@@ -213,6 +229,9 @@ function ConflictPaneBody({
   const answered = choice?.path === path ? choice : null;
   const asking = doc !== null && payload.worktreeModified && draft === null && answered === null;
   const useWorktree = answered?.worktree ?? false;
+  if (linePicks.current.doc !== (doc ?? null) || linePicks.current.epoch !== editorEpoch)
+    linePicks.current = { doc: doc ?? null, epoch: editorEpoch, blocks: new Map() };
+  const picks = linePicks.current.blocks;
   /** 답을 기억한다 */
   const answer = (worktree: boolean) => setChoice(path === null ? null : { path, worktree });
   return (
@@ -297,19 +316,30 @@ function ConflictPaneBody({
               }}
               auto={payload.auto}
               classLabel={(c) => S.assist.blockClass[c]}
-              onLinePick={(index, apply) => {
-                const block = conflictBlocks(doc)[index];
-                if (block) {
-                  setLinePick({ index, block, apply });
-                }
-              }}
+              onLinePick={(index) => setLinePick({ doc, index })}
             />
           )
         ) : (
           <SidePickPane payload={payload} s={s} />
         )}
       </div>
-      <LinePickDialog pick={linePick} labels={payload.labels} onClose={() => setLinePick(null)} />
+      {doc && linePick?.doc === doc ? (
+        <LinePickDialog
+          doc={doc}
+          index={linePick.index}
+          path={path ?? ''}
+          labels={payload.labels}
+          kind={blockClass(payload, linePick.index)}
+          options={s.diffOptions}
+          onOptionsChange={s.setDiffOptions}
+          onApply={(lines) => merge.current?.applyLines(linePick.index, lines) ?? false}
+          onClose={() => setLinePick(null)}
+          blockKinds={() => merge.current?.blockKinds() ?? []}
+          onMove={(index) => setLinePick({ doc, index })}
+          remembered={picks}
+          onRemember={(index, pick) => picks.set(index, pick)}
+        />
+      ) : null}
       <ConfirmDialog
         open={asking}
         title={S.conflict.continueTitle}

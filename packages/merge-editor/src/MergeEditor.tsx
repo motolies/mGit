@@ -46,6 +46,10 @@ export interface MergeSaveOptions {
 export interface MergeEditorHandle {
   /** 다음(1)·이전(-1) 충돌 블록으로 옮기고 결과 칸에 포커스를 준다. 옮길 곳이 없으면 false */
   moveBlock: (direction: 1 | -1) => boolean;
+  /** 블록을 고른 줄로 바꾼다 (줄 고르기). 지금 결과 칸에 적용하고, 그 블록이 없어 적용하지 못했으면 false */
+  applyLines: (index: number, lines: readonly string[]) => boolean;
+  /** 블록마다의 해결 상태 (블록 추적이 없으면 빈 목록) */
+  blockKinds: () => { index: number; kind: ResolutionKind }[];
 }
 
 export interface MergeEditorProps {
@@ -70,8 +74,8 @@ export interface MergeEditorProps {
   auto?: readonly AutoSuggestion[];
   /** 분류 라벨 문구 */
   classLabel?: (c: BlockClass) => string;
-  /** 줄 고르기 (CF-14): 호출자가 UI 를 띄우고 `apply` 로 결과 줄을 넘긴다 */
-  onLinePick?: (index: number, apply: (lines: string[]) => void) => void;
+  /** 줄 고르기 (CF-14): 호출자가 UI 를 띄우고 손잡이의 `applyLines` 로 적용한다 */
+  onLinePick?: (index: number) => void;
   handle?: Ref<MergeEditorHandle>;
   /** 이전·다음 단추의 툴팁 (재지정한 단축키를 붙인다). 없으면 단추 이름 */
   previousTitle?: string;
@@ -223,8 +227,7 @@ export function MergeEditor({
         linePick: S.assist.linePick,
       },
       onLinePick: onLinePickRef.current
-        ? (view: EditorView, index: number) =>
-            onLinePickRef.current?.(index, (lines) => applyCustom(view, index, lines))
+        ? (_view: EditorView, index: number) => onLinePickRef.current?.(index)
         : undefined,
     };
     const { extensions, text } = createMergeExtensions(cfg, {
@@ -362,6 +365,14 @@ export function MergeEditor({
         }
         v.focus();
         return true;
+      },
+      applyLines: (index, lines) => {
+        const v = views.current.result;
+        return v !== undefined && applyCustom(v, index, lines);
+      },
+      blockKinds: () => {
+        const v = views.current.result;
+        return v ? blocksOf(v.state).map(({ index, kind }) => ({ index, kind })) : [];
       },
     }),
     [],

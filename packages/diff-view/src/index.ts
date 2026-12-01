@@ -10,19 +10,23 @@ export type { DiffFindQuery } from './find';
 export { codeHighlighter, highlightHunk, parserFor, plainSpans, tokenize } from './highlight';
 export { isMarkdownPath, languagePath, loadLanguage } from './languages';
 export { isSpacedLocalPath } from './markdown-links';
+export type { DiffPick, DiffPickHunk, DiffPickSide } from './pick';
 export {
   buildContextRows,
   buildDocumentRows,
   buildRows,
   buildSplitRows,
   buildUnifiedRows,
+  changeStarts,
   type DiffRow,
   hunkHeader,
   type LineRef,
   pairChanges,
   sourceLines,
+  sourceRef,
 } from './rows';
 export {
+  changeBlocks,
   changeLineIndices,
   changeUnits,
   countSelectedChanges,

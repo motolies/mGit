@@ -43,6 +43,8 @@ const STATUS = [
 const BRANCH_COLORS = Array.from({ length: 8 }, (_, i) => `--branch-color-${i}`);
 /** 개요 표 앞섬/뒤처짐 칩의 배경 (`Dashboard.module.css`) */
 const chipBg = (color: string) => `mix(${color} 14%, --bg)`;
+/** 줄 고르기에서 고른 줄의 배경: 왼쪽·오른쪽 (`DiffView.module.css`) */
+const PICKED = ['mix(--accent 10%, --bg)', 'mix(--success 10%, --bg)'] as const;
 
 const CONTRAST_PAIRS: readonly Pair[] = [
   ...on('--fg', ['--bg-group'], 'text', '섹션 제목'),
@@ -124,6 +126,13 @@ const CONTRAST_PAIRS: readonly Pair[] = [
   ),
   // Commit 도구 창 탭 막대의 개수("Stash 3"): 도구 창 머리와 탭 hover 위
   ...on('--fg-muted', ['--bg-panel', '--bg-hover'], 'text', 'Commit 도구 창 탭의 개수 글자'),
+  // 줄 고르기 (diff 본문): 고른 줄의 코드·줄 번호와 현재 줄 테두리. 뺀 줄·문맥은 위의 흐린 보조 글자 짝(--fg-muted / --bg),
+  // 현재 변경 머리 줄은 글자가 본문 글자 짝(--fg / --bg-selected), 단추·배지 경계가 흐린 아이콘 짝(--fg-muted / --bg-selected)이다
+  ...on('--fg', PICKED, 'text', '줄 고르기에서 고른 줄의 코드·줄 번호'),
+  ...on('--accent', PICKED, 'ui', '줄 고르기의 현재 줄 테두리 (고른 줄 위)'),
+  // 변경 머리 줄에서 눌린 단추: 채움(보통 머리 줄·현재 변경 머리 줄 위)과 글자
+  ...on('--accent-text', ['--bg-panel', '--bg-selected'], 'ui', '줄 고르기의 눌린 단추 채움'),
+  { fg: '--bg', bg: '--accent-text', kind: 'text', where: '줄 고르기의 눌린 단추 글자' },
   // 저장소 탭 필터 바의 보기 옵션 점(기본값이 아님): 점 둘레를 1px --bg 로 두른다 — 필터 바 배경과 같다
   { fg: '--accent-text', bg: '--bg', kind: 'ui', where: '필터 바 보기 옵션의 "바뀜" 점' },
   // 넣지 않은 것: ① PR 배지의 경계선(--border on --bg-panel, 라이트 1.27·다크 1.23) — 배지는 조작 요소가 아니고 뜻을

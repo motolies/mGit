@@ -32,6 +32,7 @@ import {
 } from './batch-stash';
 import styles from './FolderExtra.module.css';
 import { commandDangers, formatGitCommand, parseGitCommand } from './git-command';
+import { resolveRejectedPush } from './push-rejected-flow';
 import { readRecentCommands, recordRecentCommand } from './recent-commands';
 
 /** checkout 대상으로 고를 수 있는 저장소 하나 (브랜치 트리의 체크 목록) */
@@ -152,9 +153,19 @@ function pushLabel(name: string, branch: string | null, target: string | null): 
 }
 
 /**
- * push 처지를 한 줄로: 글자(저장소 옆의 현재 branch 와 보낼 곳)와 흐린 보조 글자(커밋 수·사유). 보낼 줄의 화살표는 git
- * 설정이 정한 실제 대상이다 — 업스트림과 다르면 함께 알리고, 확인하지 못했으면 화살표를 빼고 업스트림만 알린다. 건너뛸
- * 줄의 화살표는 업스트림이다 (보낼 것이 없어 대상을 읽지 않는다)
+ * 보낼 줄의 받을 커밋 수 (있으면 push 가 거부될 수 있다). 뒤처짐은 업스트림 기준이라, 확인한 대상이 업스트림과 같을 때만
+ * 센다 — 다른 곳으로 보내거나 확인하지 못했으면 이 push 와 무관하다
+ */
+function incomingCommits(summary: RepoSummary | undefined, target: PushTarget): number {
+  const same =
+    target.kind === 'push' && target.target !== null && target.target === summary?.upstream;
+  return same ? (summary?.behind ?? 0) : 0;
+}
+
+/**
+ * push 처지를 한 줄로: 글자(저장소 옆의 현재 branch 와 보낼 곳)와 흐린 보조 글자(커밋 수·받을 커밋 수·사유). 보낼 줄의
+ * 화살표는 git 설정이 정한 실제 대상이다 — 업스트림과 다르면 함께 알리고, 확인하지 못했으면 화살표를 빼고 업스트림만
+ * 알린다. 건너뛸 줄의 화살표는 업스트림이다 (보낼 것이 없어 대상을 읽지 않는다)
  */
 export function pushRowText(
   name: string,
@@ -172,7 +183,13 @@ export function pushRowText(
         return { label, note: `${commits} · ${t.pushTargetUnknown(upstream)}` };
       }
       const differs = upstream !== null && upstream !== target.target;
-      return { label, note: differs ? `${commits} · ${t.pushDiffers(upstream)}` : commits };
+      const incoming = incomingCommits(summary, target);
+      const extra = differs
+        ? t.pushDiffers(upstream)
+        : incoming > 0
+          ? t.pushIncoming(incoming)
+          : null;
+      return { label, note: extra === null ? commits : `${commits} · ${extra}` };
     }
     case 'publish':
       return {
@@ -237,6 +254,8 @@ export interface PushChecklist {
   skipped: PushSkipped[];
   /** 업스트림을 새로 지정할 줄이 있는지 (확인창에 안내를 더한다) */
   publishes: boolean;
+  /** 받을 커밋이 있어 push 가 거부될 수 있는 줄이 있는지 (확인창에 안내를 더한다) */
+  incoming: boolean;
 }
 
 /**
@@ -254,6 +273,7 @@ export function pushChecklist(
   const candidates: PushCandidate[] = [];
   const skipped: PushSkipped[] = [];
   let publishes = false;
+  let incoming = false;
   for (const { path, name } of targets) {
     const summary = summaryOf(path);
     const target = pushTarget(name, summary, excluded);
@@ -270,8 +290,9 @@ export function pushChecklist(
     }
     rows.push(row);
     publishes ||= target.kind !== 'push';
+    incoming ||= incomingCommits(summary, target) > 0;
   }
-  return { rows, candidates, skipped, publishes };
+  return { rows, candidates, skipped, publishes, incoming };
 }
 
 /** 체크 목록 대화상자의 값에서 체크한 저장소만 (빈 목록이면 실행하지 않는다 — 코어에서 빈 목록은 "전부") */
@@ -633,13 +654,24 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
       );
   };
 
+  /** 이 폴더 탭이 열려 있고 보이며 도는 일괄 작업이 없는지 (오래 걸린 작업 뒤 대화상자를 띄우거나 이어서 실행할 때) */
+  const folderReady = () => {
+    const live = folderId === null ? undefined : getFolderStore(folderId)?.getState();
+    return (
+      live !== undefined &&
+      !live.batchRunning &&
+      useAppStore.getState().activeSessionId === folderId
+    );
+  };
+
   /**
    * push (WS-09, W14·W19): 항상 저장소 체크 목록을 거친다 (checkout 체크 목록과 같은 부품·같은 묶음 모양). 줄마다 저장소
    * 옆에 현재 branch 와 보낼 곳이 보인다 (글자가 길고 저장소가 많아 이 창만 폭을 넓히고 목록을 창 높이까지 쓴다). 올라갈 commit 이 있는 저장소와 업스트림이 없어
    * 새로 지정할 저장소는 체크된 채로, 건너뛸 저장소는 같은 목록에 꺼진 칸과 사유로 보인다. origin 이 없는 저장소는 체크 칸
    * 아래에서 원격을 고른다. 체크한 저장소만 명시 목록으로 넘기고, 하나도 체크하지 않으면 확인 단추가 꺼진다 (빈 목록이
    * "전부"로 가지 않게 — 확인이 와도 다시 거른다). 요약은 부른 순간의 스토어 값을 읽는다 (커밋 직후 Commit and Push 가
-   * 부를 때 오른 ahead·새 branch 를 보도록)
+   * 부를 때 오른 ahead·새 branch 를 보도록). 거부된 저장소가 있으면 결과를 알린 뒤 합칠 방식을 묻는다
+   * (`push-rejected-flow.ts`)
    */
   const push = async (
     paths: readonly string[] = selectedNow(),
@@ -670,6 +702,7 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
       message: [
         plan.candidates.length > 0 ? t.pushMessage(describe(paths)) : t.pushNone,
         ...(plan.publishes ? [t.pushPublishNote] : []),
+        ...(plan.incoming ? [t.pushIncomingNote] : []),
       ].join('\n'),
       fields: plan.rows.flatMap((r) => [
         {
@@ -706,7 +739,12 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
     });
     const request = v ? pushRequest(plan, v) : null;
     if (request && request.paths.length > 0) {
-      await run(request.op, request.paths);
+      const result = await run(request.op, request.paths);
+      // 원격에 새 커밋이 있어 거부된 저장소는 병합·리베이스를 묻고 합친 뒤 다시 보낸다
+      await resolveRejectedPush(
+        { prompt: dialogs.prompt, run, ready: folderReady, drafted: hasPendingDraft },
+        result,
+      );
     }
   };
 

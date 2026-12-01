@@ -195,6 +195,8 @@ export const commands = {
 	fetch: (session: number, remote: string | null, prune: boolean) => __TAURI_INVOKE<null>("fetch", { session, remote, prune }),
 	/**  pull (RM-03). `autostash` 는 merge·rebase 에만 쓰인다 */
 	pull: (session: number, mode: PullModeDto, autostash: boolean) => __TAURI_INVOKE<PullOutcome>("pull", { session, mode, autostash }),
+	/**  현재 branch 의 업스트림에 없는 로컬 병합 커밋 수 (리베이스하면 사라진다). 업스트림이 없거나 분리 HEAD 면 0 */
+	localMergeCommits: (session: number) => __TAURI_INVOKE<number>("local_merge_commits", { session }),
 	/**  push (RM-04) */
 	push: (session: number, spec: PushSpecDto_Deserialize) => __TAURI_INVOKE<null>("push", { session, spec }),
 	/**  스태시 목록 (출처 워크트리 포함) */
@@ -982,7 +984,12 @@ startPoint?: string | null } | { kind: "checkout"; name: string } |
  *  저장소마다 그 작업 트리에서 git 명령 하나를 실행한다 (MR-14). `args` 는 `git` 뒤의 인자 배열이고 셸을 거치지
  *  않는다. 종료 코드가 0 이 아니면 실패다
  */
-{ kind: "runCommand"; args: string[] };
+{ kind: "runCommand"; args: string[] } | 
+/**
+ *  일괄 push 가 거부된 저장소를 고른 방식으로 업스트림과 합친 뒤 다시 push 한다. 충돌 없이 합쳐졌을 때만 push 하고
+ *  강제 push 는 하지 않는다
+ */
+{ kind: "pullPush"; mode: PullPushMode; targets: PullPushTarget[] };
 
 /**  일괄 작업 */
 export type BatchOpDto_Serialize = { kind: "merge"; reference: string; mode: BatchMergeMode; targets: IntegrationTarget[] } | { kind: "rebase"; reference: string; targets: IntegrationTarget[] } | { kind: "deleteRemoteBranch"; targets: BranchDeleteTarget_Serialize[]; deleteLocal: boolean } | { kind: "deleteLocalBranches"; targets: BranchDeleteTarget_Serialize[] } | { kind: "deleteBranch"; name: string } | { kind: "fetch"; prune: boolean } | { kind: "pull" } | 
@@ -1007,7 +1014,12 @@ startPoint: string | null } | { kind: "checkout"; name: string } |
  *  저장소마다 그 작업 트리에서 git 명령 하나를 실행한다 (MR-14). `args` 는 `git` 뒤의 인자 배열이고 셸을 거치지
  *  않는다. 종료 코드가 0 이 아니면 실패다
  */
-{ kind: "runCommand"; args: string[] };
+{ kind: "runCommand"; args: string[] } | 
+/**
+ *  일괄 push 가 거부된 저장소를 고른 방식으로 업스트림과 합친 뒤 다시 push 한다. 충돌 없이 합쳐졌을 때만 push 하고
+ *  강제 push 는 하지 않는다
+ */
+{ kind: "pullPush"; mode: PullPushMode; targets: PullPushTarget[] };
 
 /**  일괄 pull 방식 */
 export type BatchPullModeDto = "ffOnly" | "rebase" | "merge";
@@ -2536,7 +2548,11 @@ export type IndexWriteResultDto = {
 	skipped: SkippedPathDto[],
 };
 
-export type IntegrationOutcome = "clean" | "conflicts" | "squashed";
+export type IntegrationOutcome = 
+/**  충돌 없이 합쳤다. `BatchOp::PullPush` 에서 성공이 아닌 결과와 함께 오면 합쳤지만 push 를 끝내지 못한 것이다 */
+"clean" | "conflicts" | "squashed" | 
+/**  합쳤지만 보관한 변경(`--autostash`)을 되돌리다 충돌이 났다. 원본은 스태시에 있다 (`BatchOp::PullPush`) */
+"restoreConflicts";
 
 /**  실행 불가도 행으로 반환해 확인창에서 제외 이유를 보인다. */
 export type IntegrationPreview = IntegrationPreview_Serialize | IntegrationPreview_Deserialize;
@@ -2926,6 +2942,16 @@ export type PullOutcome = "clean" |
 /**  합쳤지만 보관한 변경을 되돌리다 충돌이 났다. 원본은 스태시에 있다 */
 "restoreConflicts";
 
+/**  거부된 저장소를 합치는 방식 */
+export type PullPushMode = "merge" | "rebase";
+
+/**  확인창이 승인한 저장소: 보인 branch 와 업스트림(전체 이름). 실행할 때 다르면 건너뛴다 */
+export type PullPushTarget = {
+	path: string,
+	branch: string,
+	upstream: string,
+};
+
 /**  PR/MR */
 export type PullRequestDto = PullRequestDto_Serialize | PullRequestDto_Deserialize;
 
@@ -2967,6 +2993,37 @@ export type PullRequestDto_Serialize = {
 	checks: string | null,
 	mergeable: boolean | null,
 	labels: string[],
+};
+
+/**  원격에 새 커밋이 있어 거부된 push 의 저장소 상태 (확인창의 한 줄) */
+export type PushRejected = PushRejected_Serialize | PushRejected_Deserialize;
+
+/**  원격에 새 커밋이 있어 거부된 push 의 저장소 상태 (확인창의 한 줄) */
+export type PushRejected_Deserialize = {
+	/**  현재 branch (짧은 이름) */
+	branch: string,
+	/**  그 업스트림 (전체 이름, `refs/remotes/origin/main`) */
+	upstream: string,
+	/**  여기서 합칠 수 없는 사유. 없으면 합칠 수 있다 */
+	blocked?: string | null,
+	/**  업스트림에 없는 로컬 병합 커밋 수. 리베이스하면 사라진다 */
+	mergeCommits: number,
+	/**  커밋하지 않은 변경이 있다 (합치는 동안 `--autostash` 로 보관한다) */
+	uncommitted: boolean,
+};
+
+/**  원격에 새 커밋이 있어 거부된 push 의 저장소 상태 (확인창의 한 줄) */
+export type PushRejected_Serialize = {
+	/**  현재 branch (짧은 이름) */
+	branch: string,
+	/**  그 업스트림 (전체 이름, `refs/remotes/origin/main`) */
+	upstream: string,
+	/**  여기서 합칠 수 없는 사유. 없으면 합칠 수 있다 */
+	blocked: string | null,
+	/**  업스트림에 없는 로컬 병합 커밋 수. 리베이스하면 사라진다 */
+	mergeCommits: number,
+	/**  커밋하지 않은 변경이 있다 (합치는 동안 `--autostash` 로 보관한다) */
+	uncommitted: boolean,
 };
 
 /**  저장소 하나에 새 업스트림으로 쓸 원격 */
@@ -3501,6 +3558,8 @@ export type RepoResult_Deserialize = {
 	skippedDirty?: boolean | null,
 	/**  일괄 명령(MR-14)의 종료 코드·소요 시간·출력. 명령을 실행했을 때만 */
 	command?: CommandOutputDto_Deserialize | null,
+	/**  원격에 새 커밋이 있어 push 가 거부됐다 (일괄 push·합치고 다시 push). 서버 거부·인증 실패 같은 다른 실패에는 없다 */
+	pushRejected?: PushRejected_Deserialize | null,
 };
 
 /**  저장소 하나의 결과 */
@@ -3525,6 +3584,8 @@ export type RepoResult_Serialize = {
 	skippedDirty?: boolean,
 	/**  일괄 명령(MR-14)의 종료 코드·소요 시간·출력. 명령을 실행했을 때만 */
 	command?: CommandOutputDto_Serialize,
+	/**  원격에 새 커밋이 있어 push 가 거부됐다 (일괄 push·합치고 다시 push). 서버 거부·인증 실패 같은 다른 실패에는 없다 */
+	pushRejected?: PushRejected_Serialize,
 };
 
 /**  `folder_release_repo_session` 응답. 이미 닫혔거나 잡지 않은 세션도 오류가 아니라 이 모양이다 */

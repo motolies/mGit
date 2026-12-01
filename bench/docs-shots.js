@@ -285,6 +285,26 @@ async (page) => {
       clip: { selector: 'dialog[open]', pad: 8 },
     },
     {
+      name: 'folder-push-rejected',
+      scene: 'folder',
+      // 사용법 4.3 푸시가 거부된 저장소: 일괄 push 에서 갈라진 web-console 과, 주입으로 거부시킨 auth-service 를 모아 합칠
+      // 방식을 묻는 대화상자. 리베이스를 고르면 로컬 병합 커밋이 있는 저장소의 경고가 보인다. push 결과 알림은 닫는다
+      steps: async (page, h) => {
+        await page.evaluate(() => {
+          globalThis.__mgitMockPushReject = { 'auth-service': { mergeCommits: 0, uncommitted: false } };
+        });
+        await h.click(h.button('Push', 'header'));
+        await h.visible('dialog[open] input[type="checkbox"]');
+        await h.click(h.button('Push', 'dialog[open]'));
+        await h.visible('dialog[open] select');
+        await page.locator('dialog[open] select').selectOption('rebase');
+        await clearToasts(page);
+        await h.visible('dialog[open] p[role="status"]');
+        await h.afterPaint();
+      },
+      clip: { selector: 'dialog[open]', pad: 8 },
+    },
+    {
       name: 'repo-push-menu',
       scene: 'repo',
       // 저장소 탭 툴바의 Push 옆 ⌄ (push 대상 선택) 메뉴. 툴바의 Fetch 부터 메뉴까지를 함께 찍는다

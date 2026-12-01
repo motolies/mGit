@@ -54,6 +54,8 @@ const BRANCH_PUSH_FORMAT: &str = "--format=%(refname)%00%(upstream)%00%(upstream
 pub struct BranchPush {
     /// 설정된 업스트림 (`refs/remotes/origin/main`, 로컬 branch 면 `refs/heads/main`)
     pub upstream: Option<String>,
+    /// 업스트림의 원격 쪽 ref (`refs/heads/main`, `branch.<b>.merge`)
+    pub upstream_ref: Option<String>,
     /// 인자 없는 `git push` 가 보낼 곳의 원격 추적 ref. 하나로 확인하지 못하면 `None`
     pub target: Option<String>,
 }
@@ -89,6 +91,7 @@ fn parse_branch_push(text: &str, full: &str) -> Option<BranchPush> {
         };
         (refname == full).then(|| BranchPush {
             upstream: (!upstream.is_empty()).then(|| upstream.to_string()),
+            upstream_ref: (!upstream_ref.is_empty()).then(|| upstream_ref.to_string()),
             target: verified_target(&PushFields {
                 refname,
                 upstream,
@@ -214,6 +217,7 @@ mod tests {
             parse_branch_push(&format!("{other}{mine}"), FULL),
             Some(BranchPush {
                 upstream: Some(main.into()),
+                upstream_ref: Some("refs/heads/main".into()),
                 target: None
             })
         );

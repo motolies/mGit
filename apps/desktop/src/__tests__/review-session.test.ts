@@ -238,6 +238,74 @@ describe('push 힌트는 처음 고른 대상을 보존한다', () => {
     expect(stale && 'spec' in stale ? stale.spec?.forceWithLease : null).toBe(true);
   });
 
+  it('갈라진 이력 안내(push·pull 거부)에만 로컬 병합 커밋 수를 채운다. 없거나 읽지 못하면 그대로다', async () => {
+    const counts = [2, 0, new Error('x')];
+    const localMergeCommits = vi.fn(async () => {
+      const next = counts.shift();
+      if (typeof next === 'number') return next;
+      throw next;
+    });
+    const { store } = setup({
+      localMergeCommits,
+      push: async (_s, spec) => {
+        throw rejected({ kind: spec.forceWithLease ? 'staleInfo' : 'nonFastForward' });
+      },
+      pull: async () => {
+        throw rejected({ kind: 'divergentBranches' });
+      },
+    });
+    await store.getState().push({ remote: 'fork' });
+    await flush();
+    expect(store.getState().pendingHint).toMatchObject({
+      kind: 'nonFastForward',
+      spec: { remote: 'fork' },
+      mergeCommits: 2,
+    });
+    for (const _ of ['없음', '읽기 실패']) {
+      store.getState().dismissHint();
+      await store.getState().pull();
+      await flush();
+      expect(store.getState().pendingHint).toEqual({ kind: 'pullDiverged' });
+    }
+    store.getState().dismissHint();
+    await store.getState().push({ remote: 'fork', forceWithLease: true });
+    await flush();
+    expect(store.getState().pendingHint).not.toHaveProperty('mergeCommits');
+    expect(localMergeCommits).toHaveBeenCalledTimes(3);
+  });
+
+  it('갈라진 pull 의 안내에도 채우고, 그사이 닫았거나 다른 안내로 바뀌었으면 되살리거나 덮지 않는다', async () => {
+    let answer: (n: number) => void = () => {};
+    const { store } = setup({
+      localMergeCommits: () =>
+        new Promise<number>((resolve) => {
+          answer = resolve;
+        }),
+      pull: async () => {
+        throw rejected({ kind: 'divergentBranches' });
+      },
+    });
+    const pulled = async () => {
+      await store.getState().pull();
+      return store.getState();
+    };
+    await pulled();
+    answer(1);
+    await flush();
+    expect(store.getState().pendingHint).toEqual({ kind: 'pullDiverged', mergeCommits: 1 });
+
+    (await pulled()).dismissHint();
+    answer(1);
+    await flush();
+    expect(store.getState().pendingHint).toBeNull();
+
+    await pulled();
+    store.setState({ pendingHint: { kind: 'indexLock' } });
+    answer(1);
+    await flush();
+    expect(store.getState().pendingHint).toEqual({ kind: 'indexLock' });
+  });
+
   it('submoduleUnpushed 도 강제 여부까지 spec 을 보존한다', async () => {
     const { store } = setup({
       submoduleUnpushed: async () => [{ path: 'sub', count: 1 }] as never,

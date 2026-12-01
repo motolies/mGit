@@ -12,8 +12,8 @@ use mgit_git::cmd::{
 };
 use mgit_l10n::{pick, tr};
 use mgit_model::{
-    BranchHeader, CancelToken, EnvProfile, FoundRepo, GitRequest, GitRunner, StatusEntry,
-    StatusSummary,
+    BranchHeader, CancelToken, EnvProfile, FoundRepo, GitError, GitOutput, GitRequest, GitRunner,
+    StatusEntry, StatusSummary,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
@@ -178,6 +178,12 @@ pub enum BatchOp {
     RunCommand {
         args: Vec<String>,
     },
+    /// 일괄 push 가 거부된 저장소를 고른 방식으로 업스트림과 합친 뒤 다시 push 한다 (`folder_pull_push.rs`). `targets` 는
+    /// 거부 결과(`RepoResult::push_rejected`)에서 사용자가 고른 저장소다. 충돌 없이 합쳐졌을 때만 push 한다
+    PullPush {
+        mode: crate::PullPushMode,
+        targets: Vec<crate::PullPushTarget>,
+    },
 }
 
 impl BatchOp {
@@ -239,6 +245,7 @@ impl BatchOp {
             }
             BatchOp::StashPop { batch } => crate::folder_stash::pop_label(batch),
             BatchOp::RunCommand { args } => crate::folder_command::label(args),
+            BatchOp::PullPush { mode, .. } => crate::folder_pull_push::label(*mode),
         }
     }
 
@@ -304,6 +311,7 @@ impl BatchOp {
                 crate::folder_stash::validate_batch_id(batch)
             }
             BatchOp::RunCommand { args } => crate::folder_command::validate(args),
+            BatchOp::PullPush { targets, .. } => crate::folder_pull_push::validate(targets),
             BatchOp::Worktree {
                 branch, dest_root, ..
             } => {
@@ -423,7 +431,7 @@ pub(crate) fn upstream_remote(remotes: &[String], chosen: Option<&str>) -> Upstr
 
 /// 여러 작업이 함께 쓰는 건너뜀 사유 (지금 언어). branch 업데이트(`branch_update.rs`)도 같은 문구를 쓴다
 pub(crate) mod reason {
-    use mgit_l10n::pick;
+    use mgit_l10n::{pick, tr};
 
     /// 진행 중인 작업(merge·rebase 등)이나 해결하지 않은 충돌이 있다
     pub(crate) fn in_progress() -> &'static str {
@@ -435,6 +443,14 @@ pub(crate) mod reason {
         pick(
             "확인 이후 브랜치 또는 커밋이 변경되었습니다. 다시 확인하세요.",
             "Branch or commit changed after confirmation. Preview again.",
+        )
+    }
+
+    /// 명령은 성공했지만 결과 상태를 읽지 못했다 (일괄 병합·합치고 다시 push)
+    pub(crate) fn result_unread(error: &str) -> String {
+        tr!(
+            "명령은 완료되었으나 결과 상태를 확인하지 못했습니다: {error}",
+            "Command completed but the resulting status could not be read: {error}"
         )
     }
 
@@ -570,6 +586,9 @@ pub struct RepoResult {
     /// 일괄 명령(`BatchOp::RunCommand`)의 종료 코드·소요 시간·출력. 명령을 실행했을 때만
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<crate::folder_command::CommandOutput>,
+    /// 원격에 새 커밋이 있어 push 가 거부됐다 (일괄 push·`BatchOp::PullPush`). 서버 거부·인증 실패 같은 다른 실패에는 없다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_rejected: Option<crate::PushRejected>,
 }
 
 impl RepoResult {
@@ -588,6 +607,7 @@ impl RepoResult {
             cancelled: false,
             skipped_dirty: false,
             command: None,
+            push_rejected: None,
         }
     }
 
@@ -734,6 +754,27 @@ pub(crate) async fn run_git_env_cancel(
     env: &[(&str, &str)],
     cancel: Option<CancelToken>,
 ) -> (bool, String) {
+    ok_or_message(&run_git_output(inner, work_tree, args, network, env, cancel).await)
+}
+
+/// git 결과를 (성공, 메시지) 로: 성공이면 stdout, 실패면 URL 토큰을 가린 stderr
+pub(crate) fn ok_or_message(result: &Result<GitOutput, GitError>) -> (bool, String) {
+    match result {
+        Ok(out) if out.exit.success() => (true, out.stdout_lossy().trim().to_string()),
+        Ok(out) => (false, mgit_model::redact_text(out.exit.stderr.trim())),
+        Err(e) => (false, mgit_model::redact_text(&e.to_string())),
+    }
+}
+
+/// `run_git_env_cancel` 과 같은 명령을 돌리고 출력을 그대로 돌려준다 (stdout·stderr 를 함께 봐야 하는 작업)
+pub(crate) async fn run_git_output(
+    inner: &CoreInner,
+    work_tree: &Path,
+    args: &[String],
+    network: bool,
+    env: &[(&str, &str)],
+    cancel: Option<CancelToken>,
+) -> Result<GitOutput, GitError> {
     let mut req = GitRequest::new(work_tree, args.iter().cloned()).with_env(if network {
         EnvProfile::Network
     } else {
@@ -757,18 +798,7 @@ pub(crate) async fn run_git_env_cancel(
         };
         inner.report_auth(tag, stderr).await;
     }
-    match result {
-        Ok(out) => {
-            let ok = out.exit.success();
-            let msg = if ok {
-                out.stdout_lossy().trim().to_string()
-            } else {
-                mgit_model::redact_text(out.exit.stderr.trim())
-            };
-            (ok, msg)
-        }
-        Err(e) => (false, mgit_model::redact_text(&e.to_string())),
-    }
+    result
 }
 
 /// 문자열 슬라이스 → Vec<String>
@@ -839,18 +869,30 @@ async fn run_batch_one(
         r.branch_deletion = Some(result);
         return r;
     }
+    // 확인창이 승인한 저장소에만 하는 작업은 스캔한 경로가 그대로 작업 트리의 루트일 때만 돈다
+    if matches!(
+        &*op,
+        BatchOp::Merge { .. } | BatchOp::Rebase { .. } | BatchOp::PullPush { .. }
+    ) && d.work_tree != found.path
+    {
+        r.skip(pick(
+            "스캔 이후 저장소 경로가 변경되었습니다. 다시 확인하세요.",
+            "Repository location changed since scanning. Preview again.",
+        ));
+        return r;
+    }
+    if let BatchOp::PullPush { mode, targets } = &*op {
+        let Some(target) = targets.iter().find(|t| Path::new(&t.path) == found.path) else {
+            r.skip("No confirmed integration target");
+            return r;
+        };
+        return crate::folder_pull_push::execute(&inner, &d, target, *mode, cancel, r).await;
+    }
     if let BatchOp::Merge {
         reference, targets, ..
     }
     | BatchOp::Rebase { reference, targets } = &*op
     {
-        if d.work_tree != found.path {
-            r.skip(pick(
-                "스캔 이후 저장소 경로가 변경되었습니다. 다시 확인하세요.",
-                "Repository location changed since scanning. Preview again.",
-            ));
-            return r;
-        }
         let Some(target) = targets.iter().find(|t| Path::new(&t.path) == found.path) else {
             r.skip("No confirmed integration target");
             return r;
@@ -894,6 +936,7 @@ async fn run_batch_one(
             unreachable!("deletion handled above")
         }
         BatchOp::RunCommand { .. } => unreachable!("command handled above"),
+        BatchOp::PullPush { .. } => unreachable!("pull and push handled above"),
         BatchOp::DeleteBranch { name } => {
             if in_op {
                 r.skip(reason::in_progress());
@@ -1207,6 +1250,10 @@ async fn run_batch_one(
             commits,
         });
     }
+    // 업스트림으로 보낸 push 가 거부됐으면 병합·리베이스를 물을 수 있게 상태를 남긴다 (새 업스트림 게시는 합칠 곳이 없다)
+    if !ok && published.is_none() && matches!(&*op, BatchOp::Push { .. }) {
+        r.push_rejected = crate::folder_pull_push::rejected_push(runner, &d, &msg).await;
+    }
     if ok {
         r.upstream_set = published;
     }
@@ -1477,6 +1524,9 @@ impl Core {
                     .map(|t| PathBuf::from(&t.path))
                     .collect::<Vec<_>>(),
             ),
+            BatchOp::PullPush { targets, .. } => {
+                Some(targets.iter().map(|t| PathBuf::from(&t.path)).collect())
+            }
             _ => None,
         };
         if let Some(paths) = &integration_paths {

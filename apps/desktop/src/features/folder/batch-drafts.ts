@@ -27,6 +27,7 @@ export function rewritesWorkTree(op: BatchOp, currentBranch?: string | null): bo
     case 'rebase':
     case 'stashPush':
     case 'stashPop':
+    case 'pullPush':
       return true;
     case 'updateBranch':
       return currentBranch === undefined || currentBranch === op.name;

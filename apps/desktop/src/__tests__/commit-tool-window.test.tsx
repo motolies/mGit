@@ -964,7 +964,7 @@ describe('커밋 영역 (W14)', () => {
         .map((b) => b.closest('label')?.textContent),
     ).toEqual([
       `${copy.pushDirection('auth-service', 'feature/login-rate-limit', 'origin/feature/login-rate-limit')}${copy.pushCommits(4)}`,
-      `${copy.pushDirection('web-console', 'staging', 'origin/staging')}${copy.pushCommits(2)}`,
+      `${copy.pushDirection('web-console', 'staging', 'origin/staging')}${copy.pushCommits(2)} · ${copy.pushIncoming(2)}`,
     ]);
     act(() => fireEvent.submit(dialog.querySelector('form') as HTMLFormElement));
     await tick();
@@ -1008,7 +1008,7 @@ describe('커밋 영역 (W14)', () => {
         false,
       ],
       [
-        `${b.pushDirection('web-console', 'staging', 'origin/staging')}${b.pushCommits(2)}`,
+        `${b.pushDirection('web-console', 'staging', 'origin/staging')}${b.pushCommits(2)} · ${b.pushIncoming(2)}`,
         true,
         false,
       ],
@@ -1685,7 +1685,7 @@ describe('마지막 커밋에 합치기 (amend)', () => {
         .map((b) => b.closest('label')?.textContent),
     ).toEqual([
       `${S.folder.batch.pushDirection('auth-service', 'feature/login-rate-limit', 'origin/feature/login-rate-limit')}${S.folder.batch.pushCommits(3)}`,
-      `${S.folder.batch.pushDirection('web-console', 'staging', 'origin/staging')}${S.folder.batch.pushCommits(1)}`,
+      `${S.folder.batch.pushDirection('web-console', 'staging', 'origin/staging')}${S.folder.batch.pushCommits(1)} · ${S.folder.batch.pushIncoming(2)}`,
     ]);
   });
 

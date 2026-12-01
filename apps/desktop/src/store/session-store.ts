@@ -341,10 +341,15 @@ export type PendingHint =
     }
   | { kind: 'notFullyMerged'; name: string }
   | { kind: 'branchElsewhere'; path: string; name: string }
-  /** `spec` 은 거부된 push 그대로. 강제 push·합친 뒤 push 가 같은 대상으로 가게 한다 */
-  | { kind: 'nonFastForward'; spec: PushSpec }
-  /** pull 이 갈라져 거부됐다 (RM-03): 병합할지 리베이스할지 고른다. 아무것도 바뀌지 않았다 */
-  | { kind: 'pullDiverged' }
+  /**
+   * `spec` 은 거부된 push 그대로. 강제 push·합친 뒤 push 가 같은 대상으로 가게 한다. `mergeCommits` 는 업스트림에 없는 로컬
+   * 병합 커밋 수 (리베이스 경고) — 세기 전·없음·실패면 없다
+   */
+  | { kind: 'nonFastForward'; spec: PushSpec; mergeCommits?: number }
+  /**
+   * pull 이 갈라져 거부됐다 (RM-03): 병합할지 리베이스할지 고른다. 아무것도 바뀌지 않았다. `mergeCommits` 는 위와 같다
+   */
+  | { kind: 'pullDiverged'; mergeCommits?: number }
   /** 강제 push 가 lease 로 거부됐다 */
   | { kind: 'staleInfo'; spec: PushSpec }
   /**
@@ -1700,6 +1705,25 @@ export function createSessionStore(
       }
     };
 
+    /**
+     * 갈라진 이력 안내(push·pull 거부)에 로컬 병합 커밋 수를 채운다: 있고 안내가 아직 그대로면 바꾼다. 읽지 못하면 경고 없이
+     * 안내만 남는다
+     */
+    const fillMergeCommits = async () => {
+      const hint = get().pendingHint;
+      if (hint?.kind !== 'nonFastForward' && hint?.kind !== 'pullDiverged') {
+        return;
+      }
+      try {
+        const mergeCommits = await client.localMergeCommits(id);
+        if (mergeCommits > 0 && get().pendingHint === hint) {
+          set({ pendingHint: { ...hint, mergeCommits } });
+        }
+      } catch {
+        // 세지 못함: 안내는 경고 없이 그대로 둔다
+      }
+    };
+
     // 로컬 tag 목록 읽기의 차례 (늦게 온 옛 응답이 새 목록을 덮지 않게)
     let tagListSeq = 0;
 
@@ -1741,6 +1765,9 @@ export function createSessionStore(
         },
         (hint) => (ask && hint.kind === 'divergentBranches' ? { kind: 'pullDiverged' } : null),
       );
+      if (result === undefined) {
+        void fillMergeCommits();
+      }
       if (result === 'conflicts') {
         set({ lastOutcome: 'conflicts' });
       }
@@ -3664,6 +3691,9 @@ export function createSessionStore(
                 }
               : null,
         );
+        if (ok !== true) {
+          void fillMergeCommits();
+        }
         return ok === true;
       },
 

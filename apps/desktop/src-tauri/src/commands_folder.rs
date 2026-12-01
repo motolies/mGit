@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use mgit_core::{
     AmendPreview, AmendTarget, BatchMergeMode, BatchOp, BatchPullMode, FolderSettings, IndexTarget,
-    IndexWriteResult, IntegrationOutcome, IntegrationPreview, IntegrationTarget, SessionId,
-    SkipReason,
+    IndexWriteResult, IntegrationOutcome, IntegrationPreview, IntegrationTarget, PullPushMode,
+    PullPushTarget, PushRejected, SessionId, SkipReason,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -157,6 +157,12 @@ pub enum BatchOpDto {
     RunCommand {
         args: Vec<String>,
     },
+    /// 일괄 push 가 거부된 저장소를 고른 방식으로 업스트림과 합친 뒤 다시 push 한다. 충돌 없이 합쳐졌을 때만 push 하고
+    /// 강제 push 는 하지 않는다
+    PullPush {
+        mode: PullPushMode,
+        targets: Vec<PullPushTarget>,
+    },
 }
 
 /// 일괄 push 의 새 업스트림 게시 규칙. 고르지 않은 저장소는 `origin` 이 있으면 그것으로 보낸다
@@ -257,6 +263,7 @@ impl From<BatchOpDto> for BatchOp {
             },
             BatchOpDto::StashPop { batch } => BatchOp::StashPop { batch },
             BatchOpDto::RunCommand { args } => BatchOp::RunCommand { args },
+            BatchOpDto::PullPush { mode, targets } => BatchOp::PullPush { mode, targets },
         }
     }
 }
@@ -350,6 +357,10 @@ pub struct RepoResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub command: Option<CommandOutputDto>,
+    /// 원격에 새 커밋이 있어 push 가 거부됐다 (일괄 push·합치고 다시 push). 서버 거부·인증 실패 같은 다른 실패에는 없다
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub push_rejected: Option<PushRejected>,
 }
 
 /// 일괄 작업 결과
@@ -389,6 +400,7 @@ impl From<mgit_core::BatchResult> for BatchResult {
                     cancelled: r.cancelled.then_some(true),
                     skipped_dirty: r.skipped_dirty.then_some(true),
                     command: r.command.map(Into::into),
+                    push_rejected: r.push_rejected,
                 })
                 .collect(),
             succeeded: b.succeeded,

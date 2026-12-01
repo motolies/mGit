@@ -51,7 +51,8 @@ function countsSummary(result: BatchResult): string {
       (row) => row.ok && !row.skipped && row.integration === 'squashed',
     ).length;
     const conflicts = result.results.filter(
-      (row) => !row.skipped && row.integration === 'conflicts',
+      (row) =>
+        !row.skipped && (row.integration === 'conflicts' || row.integration === 'restoreConflicts'),
     ).length;
     return S.folder.integration.result(
       result.succeeded - prepared,
@@ -81,7 +82,7 @@ export function commandStateText(out: CommandOutput): string {
 /**
  * 저장소 한 줄의 상태 글자: 취소됐으면 그 사유(`취소됨`·`실행 중에 취소했습니다 …`), `건너뜀: 사유`, 일괄 명령이면 종료
  * 코드·소요 시간, `실패`, 옮겼으면 `master ← commit 3개`·`이미 최신`, push 가 업스트림을 새로 지정했으면 `업스트림 새로
- * 지정: origin/x`, 그 밖의 성공은 `완료`
+ * 지정: origin/x`, 그 밖의 성공은 `완료`. 거부된 push 와 합쳤지만 push 하지 못한 것은 `실패` 대신 그 사유다
  */
 export function repoResultState(r: RepoResult): string {
   const t = S.folder.batch;
@@ -94,11 +95,12 @@ export function repoResultState(r: RepoResult): string {
   }
   if (r.integration === 'conflicts') return S.folder.integration.conflicts;
   if (r.integration === 'squashed') return S.folder.integration.squashed;
+  if (r.integration === 'restoreConflicts') return S.folder.pushRejected.restoreConflicts;
   if (r.command) {
     return commandStateText(r.command);
   }
   if (!r.ok) {
-    return t.failed;
+    return pushFailureState(r) ?? t.failed;
   }
   if (r.moved) {
     return r.moved.commits > 0
@@ -109,6 +111,35 @@ export function repoResultState(r: RepoResult): string {
     return t.upstreamSet(r.upstreamSet);
   }
   return t.ok;
+}
+
+/** 거부된 push(합치기 전·뒤)와 합쳤지만 push 하지 못한 저장소의 상태 글자. 그런 실패가 아니면 null */
+function pushFailureState(r: RepoResult): string | null {
+  const t = S.folder.pushRejected;
+  const integrated = r.integration === 'clean';
+  if (r.pushRejected) {
+    return integrated ? t.rejectedAgain : t.rejected;
+  }
+  return integrated ? t.notPushed : null;
+}
+
+/**
+ * 건너뛰거나 실패한 저장소의 사유 (토스트): 건너뛴 사유, 거부는 짧은 사유만(git 원문은 작업 기록의 메시지에 있다), 합치기가
+ * 얽힌 실패는 상태와 메시지, 그 밖의 실패는 메시지
+ */
+function problemText(r: RepoResult): string {
+  if (r.branchDeletion) {
+    return [...branchDeletionLines(r.branchDeletion), ...(r.message ? [r.message] : [])].join(
+      ' · ',
+    );
+  }
+  if (r.skipped) {
+    return r.skipped;
+  }
+  if (r.pushRejected) {
+    return repoResultState(r);
+  }
+  return r.integration ? [repoResultState(r), r.message].filter(Boolean).join(' · ') : r.message;
 }
 
 /** 커밋하지 않은 변경으로 건너뛴 저장소 수 (pull·checkout·branch 업데이트, 코어 `skippedDirty`) */
@@ -129,10 +160,7 @@ export function batchNotice(result: BatchResult): {
 } {
   const problems = result.results
     .filter((r) => r.skipped || !r.ok)
-    .map(
-      (r) =>
-        `${r.name}: ${r.branchDeletion ? [...branchDeletionLines(r.branchDeletion), ...(r.message ? [r.message] : [])].join(' · ') : (r.skipped ?? (r.integration === 'conflicts' ? [repoResultState(r), r.message].filter(Boolean).join(' · ') : r.message))}`,
-    );
+    .map((r) => `${r.name}: ${problemText(r)}`);
   const updates = result.results
     .filter(
       (r) =>

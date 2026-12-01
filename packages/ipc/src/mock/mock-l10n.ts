@@ -83,6 +83,20 @@ export const mockReason = {
       '원격 브랜치에 포함된 커밋은 합칠 수 없습니다',
       'Cannot amend a commit contained in a remote branch',
     ),
+  /** 거부된 push: 업스트림이 아닌 곳으로 보내 여기서 합칠 수 없다 (코어 `push_elsewhere`) */
+  pushElsewhere: () =>
+    pick(
+      '푸시 대상이 업스트림과 다릅니다. 저장소 탭에서 직접 합치세요.',
+      'The push target differs from the upstream. Integrate it in the repository tab.',
+    ),
+  /** 합치고 다시 push: 충돌이 나 push 하지 않았다 (코어 `folder_pull_push::integrate`) */
+  notPushed: () => pick('푸시하지 않았습니다.', 'Not pushed.'),
+  /** 합치고 다시 push: 되돌리다 충돌이 나 push 하지 않았다 */
+  notPushedStashed: () =>
+    pick(
+      '푸시하지 않았습니다. 보관한 변경의 원본은 스태시에 있습니다.',
+      'Not pushed. Your original changes are in the stash.',
+    ),
   /** 일괄 stash 저장: 저장할 변경이 없다 (코어 `folder_stash::why::no_changes`) */
   noStashChanges: () => pick('스태시할 변경이 없습니다', 'No changes to stash'),
   /** 일괄 stash 저장: 미추적 파일만 있는데 넣지 않기로 했다 (코어 `why::untracked_only`) */

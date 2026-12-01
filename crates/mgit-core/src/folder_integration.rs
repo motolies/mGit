@@ -27,9 +27,12 @@ pub enum BatchMergeMode {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum IntegrationOutcome {
+    /// 충돌 없이 합쳤다. `BatchOp::PullPush` 에서 성공이 아닌 결과와 함께 오면 합쳤지만 push 를 끝내지 못한 것이다
     Clean,
     Conflicts,
     Squashed,
+    /// 합쳤지만 보관한 변경(`--autostash`)을 되돌리다 충돌이 났다. 원본은 스태시에 있다 (`BatchOp::PullPush`)
+    RestoreConflicts,
 }
 /// 확인창이 승인한 저장소·현재 브랜치·양쪽 커밋 스냅샷이다.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
@@ -188,6 +191,25 @@ impl Core {
         Ok(rows)
     }
 }
+/// 이력을 다시 쓰기 전에 branch 의 커밋을 백업한다. 만들지 못하면 그 사유를 돌려준다 (호출자는 리베이스하지 않는다).
+pub(crate) async fn backup_before_rebase(
+    inner: &CoreInner,
+    path: &Path,
+    branch: &str,
+    head: &str,
+    cancel: Option<CancelToken>,
+) -> Result<(), String> {
+    let (backup, _) = new_backup_name(branch);
+    let args = backup_ref_args(&backup, head, "rebase");
+    let (ok, message) = run_git_env_cancel(inner, path, &args, false, &[], cancel).await;
+    if ok {
+        return Ok(());
+    }
+    Err(tr!(
+        "리베이스 백업을 만들지 못했습니다: {message}",
+        "Could not create rebase backup: {message}"
+    ))
+}
 /// 호출자가 common_dir 쓰기 잠금을 쥐며, 이 함수는 중복으로 큐를 잠그지 않는다.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn execute(
@@ -222,18 +244,18 @@ pub(crate) async fn execute(
         result.cancel();
         return result;
     }
-    if mode.is_none() {
-        let (backup, _) = new_backup_name(&target.current_branch);
-        let args = backup_ref_args(&backup, &target.head, "rebase");
-        let (ok, message) =
-            run_git_env_cancel(inner, path, &args, false, &[], Some(cancel.clone())).await;
-        if !ok {
-            result.message = tr!(
-                "리베이스 백업을 만들지 못했습니다: {message}",
-                "Could not create rebase backup: {message}"
-            );
-            return result;
-        }
+    if mode.is_none()
+        && let Err(message) = backup_before_rebase(
+            inner,
+            path,
+            &target.current_branch,
+            &target.head,
+            Some(cancel.clone()),
+        )
+        .await
+    {
+        result.message = message;
+        return result;
     }
     if cancel.is_cancelled() {
         result.cancel();
@@ -287,10 +309,7 @@ pub(crate) async fn execute(
                 Ok(status) => status.summary().staged > 0,
                 Err(error) => {
                     result.ok = false;
-                    result.message = tr!(
-                        "명령은 완료되었으나 결과 상태를 확인하지 못했습니다: {error}",
-                        "Command completed but the resulting status could not be read: {error}"
-                    );
+                    result.message = reason::result_unread(&error.to_string());
                     return result;
                 }
             }

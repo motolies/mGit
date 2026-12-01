@@ -5,8 +5,9 @@
 // 기록을 어디로 보낼지(그 저장소를 품은 폴더 세션의 `folderCommandLogged`, 그 저장소를 연 세션의 `commandLogged`)는
 // `mock-client.ts` 가 정한다. 흉내 내지 않는 것: 읽기 명령(코어도 폴더로는 보내지 않는다), 충돌 해결의 보관 ref 쓰기
 // (`hash-object`·`mktree`·`commit-tree`·`update-ref`), 전역 `-c` 설정 인자, 일괄 작업 뒤의 상태 변화(push 해도 ahead 가
-// 그대로라 다시 하면 같은 결과다). 예외: pull·branch 업데이트(BR-09)가 옮긴 로컬 branch 는 ↓ 를 0 으로 만든다
-// (`applyMockBatchMoves` — 화면에서 업데이트 뒤 ↓ 가 사라지는 것을 보도록)
+// 그대로라 다시 하면 같은 결과다). 예외: pull·branch 업데이트(BR-09)가 옮긴 로컬 branch 는 ↓ 를 0 으로 만들고
+// (`applyMockBatchMoves` — 화면에서 업데이트 뒤 ↓ 가 사라지는 것을 보도록), 거부된 저장소를 합치고 다시 push 하면 ↑↓ 가
+// 0 이 된다 (`mock-pull-push.ts`)
 
 import { IpcClientError } from '../client';
 import type {
@@ -21,6 +22,7 @@ import type {
   IndexWriteResult,
   IntegrationPreview,
   OpKind,
+  PushRejected,
   RefLabel,
   RefMove,
   RepoResult,
@@ -30,6 +32,7 @@ import type {
 } from '../types';
 import { applyMockBranchDeletion, mockDeleteBranches } from './mock-branch-delete';
 import { mockReason, pick } from './mock-l10n';
+import { mockPullPushResult, mockPushReject, mockPushRejected } from './mock-pull-push';
 import {
   mockStashFind,
   mockStashMessage,
@@ -169,6 +172,10 @@ export function mockBatchLabel(op: BatchOp): string {
       const command = op.args.map((a) => (/[\s'"]/.test(a) ? `'${a}'` : a)).join(' ');
       return pick(`명령 실행: git ${command}`, `Run: git ${command}`);
     }
+    case 'pullPush':
+      return op.mode === 'merge'
+        ? pick('일괄 병합 후 푸시', 'Batch merge and push')
+        : pick('일괄 리베이스 후 푸시', 'Batch rebase and push');
   }
 }
 
@@ -314,14 +321,14 @@ function movedOf(repo: string, branch: string, commits: number): RefMove {
 }
 
 /**
- * 저장소 하나에 일괄 작업을 적용한 결과: 건너뜀(명령 없음), 돌린 명령 하나, 또는 branch 를 옮긴 명령들(pull·branch
- * 업데이트 — 결과의 `moved`)
+ * 저장소 하나에 일괄 작업을 적용한 결과: 건너뜀(명령 없음), 돌린 명령 하나(거부된 push 면 그 상태), 또는 branch 를 옮긴
+ * 명령들(pull·branch 업데이트 — 결과의 `moved`, 합치고 다시 push — `result` 가 성공과 다른 부분)
  */
 type BatchStep =
   | { skip: string; dirty?: true }
   | { failed: string }
-  | { command: MockCommand; upstreamSet?: string }
-  | { run: MockCommand[]; moved?: RefMove };
+  | { command: MockCommand; upstreamSet?: string; rejected?: PushRejected }
+  | { run: MockCommand[]; moved?: RefMove; result?: Partial<RepoResult> };
 
 /** 커밋하지 않은 변경으로 건너뜀 (코어 `RepoResult::skip_dirty` — 결과 알림이 stash 후 다시 실행을 안내한다) */
 function dirtySkip(): BatchStep {
@@ -360,6 +367,24 @@ function publishStep(
       `To ${url}\n * [new branch]      ${branch} -> ${branch}\nbranch '${branch}' set up to track '${remote}/${branch}'.`,
     ),
     upstreamSet: `${remote}/${branch}`,
+  };
+}
+
+/** 원격에 새 커밋이 있어 거부된 push 명령 */
+function rejectedPush(url: string, branch: string, key: string): MockCommand {
+  return {
+    args: ['push'],
+    status: 1,
+    stderr: [
+      `To ${url}`,
+      ` ! [rejected]        ${branch} -> ${branch} (fetch first)`,
+      `error: failed to push some refs to '${url}'`,
+      'hint: Updates were rejected because the remote contains work that you do not',
+      'hint: have locally. This is usually caused by another repository pushing to',
+      "hint: the same ref. If you want to integrate the remote changes, use 'git pull'",
+      'hint: before pushing again.',
+    ].join('\n'),
+    elapsedMs: elapsedOf(key, 700, 600),
   };
 }
 
@@ -449,22 +474,10 @@ function batchStep(
       if (ahead === 0) {
         return { skip: mockReason.nothingToPush() };
       }
-      if (behind > 0) {
+      if (behind > 0 || mockPushReject(name)) {
         return {
-          command: {
-            args: ['push'],
-            status: 1,
-            stderr: [
-              `To ${url}`,
-              ` ! [rejected]        ${branch} -> ${branch} (fetch first)`,
-              `error: failed to push some refs to '${url}'`,
-              'hint: Updates were rejected because the remote contains work that you do not',
-              'hint: have locally. This is usually caused by another repository pushing to',
-              "hint: the same ref. If you want to integrate the remote changes, use 'git pull'",
-              'hint: before pushing again.',
-            ].join('\n'),
-            elapsedMs: elapsedOf(key, 700, 600),
-          },
+          command: rejectedPush(url, branch ?? '', key),
+          rejected: mockPushRejected(summary, entries, branch ?? ''),
         };
       }
       return {
@@ -658,6 +671,54 @@ function batchStep(
       ];
       return { command: ran(args, elapsedOf(key, 40, 120)) };
     }
+    case 'pullPush': {
+      // 코어 `folder_pull_push::execute` 흉내: 진행 중·충돌 → 확인 뒤 바뀜 → 합칠 수 없음 → (백업) → pull → push
+      const target = op.targets.find((t) => t.path === repo);
+      if (!target) {
+        return { skip: 'No confirmed integration target' };
+      }
+      if (inOp || entries.some((e) => e.conflict)) {
+        return { skip: mockReason.inProgress() };
+      }
+      const state = mockPushRejected(summary, entries, branch ?? '');
+      if (!upstream || branch !== target.branch || state.upstream !== target.upstream) {
+        return { skip: mockReason.changedSincePreview() };
+      }
+      if (state.blocked !== null) {
+        return { skip: state.blocked };
+      }
+      const outcome = mockPushReject(name)?.outcome;
+      const conflicted = outcome === 'conflicts';
+      const run: MockCommand[] = [
+        ...(op.mode === 'rebase' && ahead > 0
+          ? [ran(['update-ref', `refs/mgit/backup/${branch}/mock`, shortOf(key)], 10)]
+          : []),
+        {
+          ...ran(
+            ['pull', '--no-edit', op.mode === 'merge' ? '--no-rebase' : '--rebase', '--autostash'],
+            elapsedOf(key, 520, 900),
+            `From ${url}`,
+          ),
+          status: conflicted ? 1 : 0,
+        },
+      ];
+      const push =
+        outcome === 'rejected'
+          ? rejectedPush(url, branch, key)
+          : {
+              ...ran(['push'], elapsedOf(`${key}:push`, 700, 900), `To ${url}`),
+              ...(outcome === 'pushFailed'
+                ? {
+                    status: 1,
+                    stderr: `To ${url}\n ! [remote rejected] ${branch} -> ${branch} (pre-receive hook declined)\nerror: failed to push some refs to '${url}'`,
+                  }
+                : {}),
+            };
+      if (!conflicted && outcome !== 'restoreConflicts') {
+        run.push(push);
+      }
+      return { run, result: mockPullPushResult(outcome, state, push.stderr) };
+    }
     case 'stashPop': {
       // 코어 `pop_one` 흉내: 진행 중·충돌 → 묶음 항목 없음 → oid 로 apply, 인덱스로 drop (목은 충돌을 흉내 내지 않는다)
       if (inOp || entries.some((e) => e.conflict)) {
@@ -694,6 +755,9 @@ export function mockFolderBatch(
   repos: readonly string[],
 ): MockBatchRun {
   if (op.kind === 'deleteBranch' && repos.length === 0) throw new Error('No deletion targets');
+  if (op.kind === 'pullPush' && op.targets.length === 0) {
+    throw new Error('No confirmed integration targets');
+  }
   if (op.kind === 'merge' || op.kind === 'rebase') {
     if (!op.targets.length) throw new Error('No confirmed integration targets');
     const preview = mockIntegrationPreview(
@@ -839,6 +903,7 @@ export function mockFolderBatch(
         skipped: null,
         message: '',
         ...(step.moved ? { moved: step.moved } : {}),
+        ...step.result,
       };
     }
     commands.push({ cwd: path, command: step.command });
@@ -850,6 +915,7 @@ export function mockFolderBatch(
       skipped: null,
       message: ok ? '' : step.command.stderr.trim(),
       ...(ok && step.upstreamSet ? { upstreamSet: step.upstreamSet } : {}),
+      ...(!ok && step.rejected ? { pushRejected: step.rejected } : {}),
     };
   });
   const skipped = results.filter((r) => r.skipped).length;

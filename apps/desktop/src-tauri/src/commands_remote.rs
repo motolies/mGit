@@ -230,6 +230,20 @@ pub async fn pull(
     Ok(outcome.into())
 }
 
+/// 현재 branch 의 업스트림에 없는 로컬 병합 커밋 수 (리베이스하면 사라진다). 업스트림이 없거나 분리 HEAD 면 0
+#[tauri::command]
+#[specta::specta]
+pub async fn local_merge_commits(
+    state: State<'_, AppState>,
+    session: u32,
+) -> Result<u32, IpcError> {
+    Ok(state
+        .core()?
+        .core
+        .local_merge_commits(SessionId(session))
+        .await?)
+}
+
 /// push (RM-04)
 #[tauri::command]
 #[specta::specta]

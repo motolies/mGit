@@ -1822,3 +1822,53 @@ async fn folder_batch_fetch_marks_tag_cache_stale_only_when_tags_change() {
     );
     assert!(cached(&core, session, "origin").await.stale);
 }
+
+/// 합치고 다시 push (`BatchOp::PullPush`)도 pull 이라 tag 를 받아 왔으면 열린 저장소 세션의 원격 tag 보고서가 오래됨이다
+#[tokio::test]
+async fn folder_pull_push_marks_tag_cache_stale_only_when_tags_change() {
+    for tagged in [false, true] {
+        let core = core().await;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("a");
+        std::fs::create_dir_all(&path).unwrap();
+        let mut a = TestRepo::at(&path);
+        a.git_ok(["init", "-q", "-b", "main"]);
+        a.commit("first");
+        let remote = a.add_bare_remote();
+        a.git_ok(["push", "-q", "-u", "origin", "main"]);
+        let mut b = TestRepo::init();
+        b.git_ok(["remote", "add", "origin", &remote.to_string_lossy()]);
+        b.git_ok(["fetch", "-q", "origin"]);
+        b.git_ok(["checkout", "-q", "-b", "main", "--track", "origin/main"]);
+        b.commit("remote");
+        b.git_ok(["push", "-q", "origin", "main"]);
+        if tagged {
+            b.tag("from-b", false);
+            b.git_ok(["push", "-q", "origin", "refs/tags/from-b"]);
+        }
+
+        let (session, _rx) = open(&core, &a).await;
+        let (fsink, _frx) = collector();
+        let folder = core.open_folder(root.path(), fsink).await.unwrap().session;
+        assert!(!check(&core, session, "origin").await.stale);
+        let target = mgit_core::PullPushTarget {
+            path: path.canonicalize().unwrap().to_string_lossy().into_owned(),
+            branch: "main".into(),
+            upstream: "refs/remotes/origin/main".into(),
+        };
+        let r = core
+            .folder_batch(
+                folder,
+                mgit_core::BatchOp::PullPush {
+                    mode: mgit_core::PullPushMode::Merge,
+                    targets: vec![target],
+                },
+                &[],
+            )
+            .await
+            .unwrap();
+        assert!(r.results.iter().all(|x| x.ok), "{r:?}");
+        assert_eq!(has_ref(&mut a, "refs/tags/from-b"), tagged);
+        assert_eq!(cached(&core, session, "origin").await.stale, tagged);
+    }
+}

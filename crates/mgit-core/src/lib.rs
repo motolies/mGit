@@ -32,10 +32,12 @@ mod folder_batch;
 mod folder_command;
 pub use folder_command::{COMMAND_STDERR_KEEP, COMMAND_STDOUT_MAX, CommandOutput};
 mod folder_integration;
+mod folder_pull_push;
 mod folder_stash;
 pub use folder_integration::{
     BatchMergeMode, IntegrationOutcome, IntegrationPreview, IntegrationTarget,
 };
+pub use folder_pull_push::{PullPushMode, PullPushTarget, PushRejected};
 pub use folder_stash::{StashBatch, StashBatchRepo};
 mod folder_branches;
 mod folder_index;

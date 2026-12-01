@@ -428,3 +428,63 @@ async fn amend_label_and_reasons_are_english() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// 일괄 push 거부의 사유와 합치고 다시 push 의 라벨·결과 문구가 영어다
+#[tokio::test]
+async fn rejected_push_texts_are_english() {
+    english();
+    let core = core().await;
+    let (root, mut a, _b) = two_repos("rejected");
+    // 두 번째 clone 이 원격을 앞세우고, 로컬도 한 커밋 앞선다. 보낼 곳을 다른 원격으로 바꾼다
+    let url = a.git_ok(["remote", "get-url", "origin"]).trim().to_string();
+    let mut other = TestRepo::init();
+    other.git_ok(["remote", "add", "origin", &url]);
+    other.git_ok(["fetch", "-q", "origin"]);
+    other.git_ok(["checkout", "-q", "-b", "main", "--track", "origin/main"]);
+    other.write_file("f1.txt", "remote\n");
+    other.stage(&["f1.txt"]);
+    other.commit_staged("remote change");
+    other.git_ok(["push", "-q", "origin", "main"]);
+    a.write_file("f1.txt", "local\n");
+    a.stage(&["f1.txt"]);
+    a.commit_staged("local change");
+    let (sink, _rx) = collector();
+    let fid = core.open_folder(&root, sink).await.unwrap().session;
+    let path = root.join("a").canonicalize().unwrap();
+
+    a.git_ok(["config", "push.default", "nothing"]);
+    let pull_push = |mode| BatchOp::PullPush {
+        mode,
+        targets: vec![mgit_core::PullPushTarget {
+            path: path.to_string_lossy().into_owned(),
+            branch: "main".into(),
+            upstream: "refs/remotes/origin/main".into(),
+        }],
+    };
+    let r = core
+        .folder_batch(fid, pull_push(mgit_core::PullPushMode::Rebase), &[])
+        .await
+        .unwrap();
+    assert_eq!(r.label, "Batch rebase and push");
+    assert_eq!(
+        r.results[0].skipped.as_deref(),
+        Some("The push target differs from the upstream. Integrate it in the repository tab.")
+    );
+
+    a.git_ok(["config", "--unset", "push.default"]);
+    for (key, value) in [("user.name", "mGit Test"), ("user.email", "t@mgit.invalid")] {
+        a.git_ok(["config", key, value]);
+    }
+    let r = core
+        .folder_batch(fid, pull_push(mgit_core::PullPushMode::Merge), &[])
+        .await
+        .unwrap();
+    assert_eq!(r.label, "Batch merge and push");
+    assert_eq!(
+        r.results[0].integration,
+        Some(mgit_core::IntegrationOutcome::Conflicts),
+        "{r:?}"
+    );
+    assert_eq!(r.results[0].message, "Not pushed.");
+    let _ = std::fs::remove_dir_all(&root);
+}

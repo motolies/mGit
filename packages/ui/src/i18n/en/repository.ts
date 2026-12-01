@@ -218,6 +218,8 @@ export const enRepository: Pick<
     pullRebaseNote:
       'Rebase: moves the local commits on top of the remote ones. Their hashes change.',
     pullAutostashNote: 'Uncommitted changes are set aside and then restored.',
+    rebaseDropsMerges: (n: number) =>
+      `${formatNumber(n)} merge ${plural(n, 'commit exists', 'commits exist')} only on local. Rebasing drops ${plural(n, 'it', 'them')} and flattens the history.`,
     pullConflictsNotPushed: 'Not pushed because of conflicts',
     pullConflictsNotPushedMessage: 'Resolve the conflicts, finish the operation, then push again.',
     pullRestoreConflicts: 'Integrated, but restoring your changes caused conflicts',
@@ -712,6 +714,23 @@ export const enRepository: Pick<
       conflicts: 'Stopped on conflicts — resolve and continue, or abort',
       squashed: 'Changes prepared — commit required',
     },
+    pushRejected: {
+      title: (n: number) =>
+        `Push rejected in ${formatNumber(n)} ${plural(n, 'repository', 'repositories')}`,
+      message:
+        'The remote has new commits. Choose how to integrate them, and the checked repositories are integrated and then pushed. A repository with conflicts or a failure is not pushed; others continue. Repositories already pushed are not pushed again.',
+      mode: 'Integrate by',
+      mergeCommits: (n: number) =>
+        `${formatNumber(n)} local merge ${plural(n, 'commit', 'commits')}`,
+      uncommitted: 'uncommitted changes',
+      rebaseNotice: (names: string) =>
+        `Rebasing drops the local merge commits and flattens the history (${names})`,
+      run: 'Integrate and push',
+      rejected: 'Rejected because the remote has new commits',
+      rejectedAgain: 'Integrated, but rejected again because the remote has more new commits',
+      notPushed: 'Integrated, but not pushed',
+      restoreConflicts: 'Integrated, but restoring your changes caused conflicts',
+    },
     title: (name: string) => `${name} dashboard`,
     repos: (n: number) => `${formatNumber(n)} ${plural(n, 'repository', 'repositories')}`,
     refresh: 'Refresh',
@@ -845,6 +864,10 @@ export const enRepository: Pick<
         `${name}: ${branch} → ${target}`,
       pushBranch: (name: string, branch: string) => `${name}: ${branch}`,
       pushCommits: (n: number) => `${formatNumber(n)} ${plural(n, 'commit', 'commits')}`,
+      // 업스트림에 있고 내게 없는 커밋 (마지막으로 받은 원격 정보 기준). 보낼 곳이 업스트림과 같을 때만 보인다
+      pushIncoming: (n: number) => `${formatNumber(n)} incoming ${plural(n, 'commit', 'commits')}`,
+      pushIncomingNote:
+        'Pushes may be rejected in repositories with incoming commits. If so, you choose how to integrate them',
       pushDiffers: (upstream: string) => `Differs from upstream (${upstream})`,
       pushTargetUnknown: (upstream: string | null) =>
         upstream === null ? 'Target unknown' : `Target unknown (upstream ${upstream})`,
@@ -992,6 +1015,7 @@ export const enRepository: Pick<
         commit: 'Batch commit',
         amend: 'Batch amend',
         runCommand: 'Batch command',
+        pullPush: 'Batch integrate and push',
       },
     },
     command: {

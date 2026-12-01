@@ -5,16 +5,14 @@
 
 mod common;
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use common::{collector, core, core_on, core_with, wait_finished, wait_for};
+use common::{collector, core, core_with, isolated_core, wait_finished, wait_for};
 use mgit_core::{
     CommitSpec, Core, CoreConfig, CoreError, CoreEvent, GitHint, InProgressOp, OpOutcome, PullMode,
     PullOutcome, PushSpec, SessionId,
 };
-use mgit_git::{RunnerConfig, TokioGitRunner};
-use mgit_testkit::{DeterministicEnv, Scenario, TestRepo, build};
+use mgit_testkit::{Scenario, TestRepo, build};
 
 /// 원격 bare 저장소를 둔 두 개의 clone 을 만든다: (origin 을 가진 repo, 같은 원격의 두 번째 clone)
 fn two_clones() -> (TestRepo, std::path::PathBuf, TestRepo) {
@@ -739,33 +737,6 @@ async fn auto_fetch_interval_changes_apply_to_open_tabs() {
     );
 }
 
-/// 사용자의 전역·시스템 git 설정(`pull.*`·`merge.*`·`rebase.*`)과 끊긴 코어. 테스트 저장소와 같은 설정을 읽는다
-async fn isolated_core(repo: &TestRepo) -> Core {
-    let (name, email) = DeterministicEnv::AUTHOR;
-    let vars = [
-        ("GIT_CONFIG_NOSYSTEM", "1"),
-        ("GIT_AUTHOR_NAME", name),
-        ("GIT_AUTHOR_EMAIL", email),
-        ("GIT_COMMITTER_NAME", name),
-        ("GIT_COMMITTER_EMAIL", email),
-    ];
-    let mut extra_env: Vec<(String, String)> = vars
-        .iter()
-        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-        .collect();
-    extra_env.push((
-        "GIT_CONFIG_GLOBAL".into(),
-        repo.env().config_global.to_string_lossy().into_owned(),
-    ));
-    let runner = TokioGitRunner::new(RunnerConfig {
-        extra_env,
-        ..RunnerConfig::default()
-    })
-    .await
-    .unwrap();
-    core_on(Arc::new(runner))
-}
-
 /// 저장소를 열고 첫 로드를 기다린다
 async fn open(core: &Core, repo: &TestRepo) -> SessionId {
     let (sink, mut rx) = collector();
@@ -1071,4 +1042,31 @@ async fn rebase_pull_backs_up_head_only_when_ahead() {
             "{mode:?}"
         );
     }
+}
+
+/// 로컬 병합 커밋 수: 업스트림에 없는 병합만 센다. 업스트림이 없거나 분리 HEAD 면 0 이다
+#[tokio::test]
+async fn local_merge_commits_counts_merges_missing_from_the_upstream() {
+    let mut a = diverged(false);
+    let core = isolated_core(&a).await;
+    let session = open(&core, &a).await;
+    assert_eq!(core.local_merge_commits(session).await.unwrap(), 0);
+
+    // 이미 올린 병합은 세지 않는다
+    a.git_ok(["reset", "-q", "--hard", "origin/main"]);
+    a.checkout_new("published");
+    a.commit("published");
+    a.checkout("main");
+    a.merge(&["published"], "merge published");
+    a.git_ok(["push", "-q", "--force", "origin", "main"]);
+    a.checkout_new("topic");
+    a.commit("topic");
+    a.checkout("main");
+    a.merge(&["topic"], "merge topic");
+    assert_eq!(core.local_merge_commits(session).await.unwrap(), 1);
+
+    a.git_ok(["branch", "-q", "--unset-upstream"]);
+    assert_eq!(core.local_merge_commits(session).await.unwrap(), 0);
+    a.git_ok(["checkout", "-q", "--detach"]);
+    assert_eq!(core.local_merge_commits(session).await.unwrap(), 0);
 }

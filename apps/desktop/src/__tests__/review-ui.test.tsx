@@ -519,6 +519,25 @@ describe('힌트 대화상자의 push 경로', () => {
     }
   });
 
+  it('로컬 병합 커밋이 있을 때만 리베이스하면 사라진다고 경고한다 (push·pull 거부)', () => {
+    for (const kind of ['nonFastForward', 'pullDiverged']) {
+      for (const [mergeCommits, shown] of [
+        [undefined, false],
+        [0, false],
+        [3, true],
+      ] as const) {
+        session({ kind, spec: toOrigin, mergeCommits }, tracking());
+        render(<HintDialogs />);
+        expect(body()?.includes(S.dialog.rebaseDropsMerges(3))).toBe(shown);
+        cleanup();
+      }
+    }
+    // 병합·리베이스 단추가 숨는 push 거부에는 보이지 않는다
+    session({ kind: 'nonFastForward', spec, mergeCommits: 3 }, tracking());
+    render(<HintDialogs />);
+    expect(body()).toBe(S.dialog.nonFastForwardManual);
+  });
+
   it('push 한 원격이 업스트림의 원격이 아니거나 업스트림이 없으면 병합·리베이스를 숨기고 직접 합치라고 안내한다', () => {
     const noUpstream = tracking({ unstaged: 1 });
     for (const label of noUpstream.refs.labels) {

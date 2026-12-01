@@ -19,6 +19,10 @@ function pickHint(st: SessionState) {
     uncommitted:
       (hint?.kind === 'nonFastForward' || hint?.kind === 'pullDiverged') &&
       st.status.summary.staged + st.status.summary.unstaged > 0,
+    mergeCommits:
+      hint?.kind === 'nonFastForward' || hint?.kind === 'pullDiverged'
+        ? (hint.mergeCommits ?? 0)
+        : 0,
     ahead: hint?.kind === 'pullDiverged' ? st.status.summary.ahead : 0,
     behind: hint?.kind === 'pullDiverged' ? st.status.summary.behind : 0,
     dismiss: st.dismissHint,
@@ -69,12 +73,19 @@ export function SessionHintDialogs({
   return <HintDialogsBody s={s} title={(t) => S.repoSession.hintTitle(repoName, t)} />;
 }
 
-/** 갈라진 이력 대화상자의 본문: 안내, 두 방식의 설명, 커밋하지 않은 변경이 있으면 보관 안내 */
-function integrationMessage(lead: string, uncommitted: boolean): string {
+/**
+ * 갈라진 이력 대화상자의 본문: 안내, 두 방식의 설명, 로컬 병합 커밋이 있으면 리베이스 경고, 커밋하지 않은 변경이 있으면 보관
+ * 안내
+ */
+function integrationMessage(
+  lead: string,
+  { mergeCommits, uncommitted }: Pick<ReturnType<typeof pickHint>, 'mergeCommits' | 'uncommitted'>,
+): string {
   return [
     lead,
     S.dialog.pullMergeNote,
     S.dialog.pullRebaseNote,
+    ...(mergeCommits > 0 ? [S.dialog.rebaseDropsMerges(mergeCommits)] : []),
     ...(uncommitted ? [S.dialog.pullAutostashNote] : []),
   ].join('\n');
 }
@@ -337,7 +348,7 @@ function HintDialogsBody({
           title={title(S.dialog.nonFastForward)}
           message={
             s.canIntegrate
-              ? integrationMessage(S.dialog.nonFastForwardMessage, s.uncommitted)
+              ? integrationMessage(S.dialog.nonFastForwardMessage, s)
               : S.dialog.nonFastForwardManual
           }
           confirmLabel={S.dialog.forcePush}
@@ -364,10 +375,7 @@ function HintDialogsBody({
         <ConfirmDialog
           open
           title={title(S.dialog.pullDiverged)}
-          message={integrationMessage(
-            S.dialog.pullDivergedMessage(s.ahead, s.behind),
-            s.uncommitted,
-          )}
+          message={integrationMessage(S.dialog.pullDivergedMessage(s.ahead, s.behind), s)}
           confirmLabel={S.dialog.pullMerge}
           secondaryLabel={S.dialog.pullRebase}
           onSecondary={() => {

@@ -302,6 +302,102 @@ describe('folder 장면의 일괄 작업과 폴더 콘솔 (W19 ②, WS-23)', () 
     ]);
   });
 
+  it('거부된 push 는 저장소 상태를 싣고, 합치고 다시 push 하면 명령 차례·결과·요약이 코어와 같다', async () => {
+    const { client, folder, repo, events } = await folderScene();
+    const web = repo('web-console');
+    const pushed = await client.folderBatch(folder, { kind: 'push' }, [repo('auth-service'), web]);
+    expect(pushed.results.map((r) => [r.name, r.pushRejected ?? null])).toEqual([
+      ['auth-service', null],
+      [
+        'web-console',
+        {
+          branch: 'staging',
+          upstream: 'refs/remotes/origin/staging',
+          blocked: null,
+          mergeCommits: 1,
+          uncommitted: true,
+        },
+      ],
+    ]);
+    const target = { path: web, branch: 'staging', upstream: 'refs/remotes/origin/staging' };
+    // 확인 뒤 branch 가 바뀌었으면 건너뛰고 명령이 없다
+    events.length = 0;
+    const changed = await client.folderBatch(
+      folder,
+      { kind: 'pullPush', mode: 'merge', targets: [{ ...target, branch: 'main' }] },
+      [web],
+    );
+    expect(changed.results[0]?.skipped).toBe(
+      '확인 이후 브랜치 또는 커밋이 변경되었습니다. 다시 확인하세요.',
+    );
+    expect(logged(events)).toEqual([]);
+    const done = await client.folderBatch(
+      folder,
+      { kind: 'pullPush', mode: 'rebase', targets: [target] },
+      [web],
+    );
+    expect(done.label).toBe('일괄 리베이스 후 푸시');
+    expect(done.results).toEqual([
+      {
+        path: web,
+        name: 'web-console',
+        ok: true,
+        skipped: null,
+        message: '',
+        integration: 'clean',
+      },
+    ]);
+    expect(brief(logged(events)).map(([, line]) => line.split(' ').slice(0, 4).join(' '))).toEqual([
+      expect.stringMatching(/^update-ref refs\/mgit\/backup\/staging\/mock/),
+      'pull --no-edit --rebase --autostash',
+      'push',
+    ]);
+    const row = (await client.folderSummaries(folder, [web])).find((s) => s.path === web);
+    expect([row?.ahead, row?.behind, row?.pushTarget]).toEqual([0, 0, undefined]);
+    // 빈 대상은 코어처럼 거부한다
+    await expect(
+      client.folderBatch(folder, { kind: 'pullPush', mode: 'merge', targets: [] }, []),
+    ).rejects.toBeTruthy();
+  });
+
+  it('거부 주입: 뒤처지지 않은 저장소도 거부되고, 합치고 다시 push 의 실패 모양을 고른다', async () => {
+    const { client, folder, repo, events } = await folderScene();
+    const auth = repo('auth-service');
+    const target = {
+      path: auth,
+      branch: 'feature/login-rate-limit',
+      upstream: 'refs/remotes/origin/feature/login-rate-limit',
+    };
+    const g = globalThis as { __mgitMockPushReject?: unknown };
+    const run = async (outcome: string) => {
+      events.length = 0;
+      g.__mgitMockPushReject = { 'auth-service': { outcome } };
+      const r = await client.folderBatch(
+        folder,
+        { kind: 'pullPush', mode: 'merge', targets: [target] },
+        [auth],
+      );
+      const x = r.results[0];
+      return [
+        x?.ok,
+        x?.integration,
+        x?.pushRejected !== undefined,
+        brief(logged(events)).map(([, line, code]) => `${line.split(' ')[0]}:${code}`),
+      ];
+    };
+    try {
+      g.__mgitMockPushReject = { 'auth-service': { blocked: '사유' } };
+      const pushed = await client.folderBatch(folder, { kind: 'push' }, [auth]);
+      expect(pushed.results[0]?.pushRejected).toMatchObject({ blocked: '사유' });
+      expect(await run('conflicts')).toEqual([false, 'conflicts', false, ['pull:1']]);
+      expect(await run('restoreConflicts')).toEqual([false, 'restoreConflicts', false, ['pull:0']]);
+      expect(await run('pushFailed')).toEqual([false, 'clean', false, ['pull:0', 'push:1']]);
+      expect(await run('rejected')).toEqual([false, 'clean', true, ['pull:0', 'push:1']]);
+    } finally {
+      g.__mgitMockPushReject = undefined;
+    }
+  });
+
   it('요약의 업스트림·push 대상: 브랜치 목록의 현재 branch 와 같은 업스트림이고, 대상은 보낼 commit 이 있을 때만 있다', async () => {
     const { client, folder, repo } = await folderScene();
     const summaries = await client.folderSummaries(folder);

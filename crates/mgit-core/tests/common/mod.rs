@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use mgit_core::{CommandLogRecord, Core, CoreConfig, CoreEvent, EventSink, SessionId};
 use mgit_git::{RunnerConfig, TokioGitRunner};
 use mgit_model::MemoryStore;
+use mgit_testkit::{DeterministicEnv, TestRepo};
 use mgit_watch::NotifyWatcher;
 use tokio::sync::mpsc;
 
@@ -25,6 +26,33 @@ pub async fn core_with(cfg: CoreConfig) -> Core {
 /// 주어진 러너로 코어를 만든다 (감시 없음 — 러너를 감싸 명령을 지켜보는 테스트)
 pub fn core_on(runner: Arc<dyn mgit_model::GitRunner>) -> Core {
     Core::new(runner, isolated_config(CoreConfig::default()))
+}
+
+/// 사용자의 전역·시스템 git 설정(`pull.*`·`merge.*`·`rebase.*`)과 끊긴 코어. 테스트 저장소와 같은 설정을 읽는다
+pub async fn isolated_core(repo: &TestRepo) -> Core {
+    let (name, email) = DeterministicEnv::AUTHOR;
+    let vars = [
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_AUTHOR_NAME", name),
+        ("GIT_AUTHOR_EMAIL", email),
+        ("GIT_COMMITTER_NAME", name),
+        ("GIT_COMMITTER_EMAIL", email),
+    ];
+    let mut extra_env: Vec<(String, String)> = vars
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+        .collect();
+    extra_env.push((
+        "GIT_CONFIG_GLOBAL".into(),
+        repo.env().config_global.to_string_lossy().into_owned(),
+    ));
+    let runner = TokioGitRunner::new(RunnerConfig {
+        extra_env,
+        ..RunnerConfig::default()
+    })
+    .await
+    .unwrap();
+    core_on(Arc::new(runner))
 }
 
 /// notify 감시자를 단 코어 (외부 변경 반영 테스트)

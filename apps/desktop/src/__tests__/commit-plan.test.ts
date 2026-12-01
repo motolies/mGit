@@ -590,6 +590,55 @@ describe('push 줄의 글자: 저장소 옆의 현재 branch 와 보낼 곳', ()
   });
 });
 
+describe('push 줄의 받을 커밋 수', () => {
+  const b = S.folder.batch;
+  const row = (extra: Partial<RepoSummary>) =>
+    summary('api', { ahead: 4, behind: 2, upstream: 'origin/main', ...extra });
+  const note = (of: RepoSummary) => pushRowText('api', of, pushTarget('api', of, ['ex'])).note;
+  const same = row({ pushTarget: 'origin/main' });
+  /** [요약, 보조 글자, 받을 커밋이 있는 줄인지] */
+  const table: [RepoSummary, string, boolean][] = [
+    [same, `${b.pushCommits(4)} · ${b.pushIncoming(2)}`, true],
+    [row({ pushTarget: 'origin/main', behind: 0 }), b.pushCommits(4), false],
+    [row({ pushTarget: 'origin/main', behind: null }), b.pushCommits(4), false],
+    // 보낼 곳이 업스트림과 다르거나 확인하지 못했으면 업스트림의 뒤처짐은 이 push 와 무관하다
+    [
+      row({ pushTarget: 'fork/main' }),
+      `${b.pushCommits(4)} · ${b.pushDiffers('origin/main')}`,
+      false,
+    ],
+    [row({}), `${b.pushCommits(4)} · ${b.pushTargetUnknown('origin/main')}`, false],
+    // 보낼 커밋이 없으면 push 하지 않는다 (받을 것만 있다)
+    [row({ ahead: 0 }), b.nothingToPush, false],
+  ];
+
+  it('보낼 것과 받을 것이 함께 있고 확인한 대상이 업스트림과 같을 때만 두 수를 보인다', () => {
+    expect(table.map(([of]) => note(of))).toEqual(table.map(([, text]) => text));
+    expect(note(same)).toBe('커밋 4개 · 받을 커밋 2개');
+  });
+
+  it('받을 커밋이 있는 줄이 하나라도 있으면 확인창이 안내를 더한다. 제외된 저장소는 세지 않는다', () => {
+    const targets = [{ path: '/f/api', name: 'api' }];
+    expect(table.map(([of]) => pushChecklist(targets, () => of, []).incoming)).toEqual(
+      table.map(([, , incoming]) => incoming),
+    );
+    expect(pushChecklist(targets, () => same, ['api']).incoming).toBe(false);
+    expect(pushChecklist(targets, () => undefined, []).incoming).toBe(false);
+  });
+
+  it('영어', () => {
+    setStringsLocale('en');
+    try {
+      expect(note(same)).toBe('4 commits · 2 incoming commits');
+      expect(note(row({ pushTarget: 'origin/main', behind: 1 }))).toBe(
+        '4 commits · 1 incoming commit',
+      );
+    } finally {
+      setStringsLocale('ko');
+    }
+  });
+});
+
 describe('커밋되지 않을 저장소의 접힌 한 줄 (W19)', () => {
   const t = S.commitTool;
   const one = t.skipLine('catalog-service', t.skip.inProgress);

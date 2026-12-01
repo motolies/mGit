@@ -139,6 +139,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands_remote::remote_set_url,
             commands_remote::fetch,
             commands_remote::pull,
+            commands_remote::local_merge_commits,
             commands_remote::push,
             commands_remote::list_stashes,
             commands_remote::stash_push,

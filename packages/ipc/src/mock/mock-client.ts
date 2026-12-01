@@ -67,6 +67,7 @@ import {
   mockGroupTopRejected,
 } from './mock-groups';
 import { pick } from './mock-l10n';
+import { applyMockPullPush } from './mock-pull-push';
 import {
   mockReplacePreview,
   mockReplaceText,
@@ -2382,6 +2383,8 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
           const { result, commands } = mockFolderBatch(folder.data, op, repos);
           // pull·branch 업데이트가 옮긴 branch 는 ↓ 를 0 으로 (BR-09) — 아래 folderChanged 로 다시 읽으면 보인다
           applyMockBatchMoves(folder.data, result.results);
+          // 합치고 다시 push 한 저장소는 ↑↓ 를 0 으로 — 아래 folderChanged 로 다시 읽으면 보인다
+          applyMockPullPush(folder.data, op, result.results);
           // 이름을 바꾼 branch 는 브랜치 목록·요약에서 새 이름으로 — 아래 folderChanged 로 다시 읽으면 보인다
           applyMockBatchRenames(folder.data, op, result.results);
           applyMockBatchDeletes(folder.data, op, result.results);

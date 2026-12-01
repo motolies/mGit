@@ -51,6 +51,8 @@ export function retryModeOf(op: BatchOp): RetryMode | null {
     case 'stashPop':
     // 일괄 명령은 같은 명령을 채운 입력 창을 다시 연다 (위험한 명령은 그 뒤 확인도 다시 묻는다)
     case 'runCommand':
+    // 합치고 다시 push 는 거부 때의 스냅샷으로만 실행하므로 push 확인창을 다시 연다 (또 거부되면 다시 묻는다)
+    case 'pullPush':
       return 'confirm';
     case 'deleteRemoteBranch':
     case 'deleteLocalBranches':
@@ -118,6 +120,9 @@ export async function retryFailed(
       return;
     case 'push':
       await flows.push(paths, { remotes: op.newUpstream?.remotes ?? [] });
+      return;
+    case 'pullPush':
+      await flows.push(paths);
       return;
     case 'createBranch': {
       const preset = { name: op.name, checkout: op.checkout };

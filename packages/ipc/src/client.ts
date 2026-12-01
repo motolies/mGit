@@ -368,6 +368,8 @@ export interface IpcClient {
   fetch(session: SessionId, remote: string | null, prune: boolean): Promise<void>;
   /** `autostash` 는 merge·rebase 에만 쓰인다. 갈라져 거부되면 `gitFailed`(hint `divergentBranches`) */
   pull(session: SessionId, mode: PullMode, autostash: boolean): Promise<PullOutcome>;
+  /** 현재 branch 의 업스트림에 없는 로컬 병합 커밋 수. 업스트림이 없거나 분리 HEAD 면 0 */
+  localMergeCommits(session: SessionId): Promise<number>;
   push(session: SessionId, spec: PushSpec): Promise<void>;
   listStashes(session: SessionId): Promise<StashEntry[]>;
   stashPush(
@@ -1205,6 +1207,7 @@ export function createTauriClient(): IpcClient {
     remoteSetUrl: (session, name, url) => voidCall(() => commands.remoteSetUrl(session, name, url)),
     fetch: (session, remote, prune) => voidCall(() => commands.fetch(session, remote, prune)),
     pull: (session, mode, autostash) => call(() => commands.pull(session, mode, autostash)),
+    localMergeCommits: (session) => call(() => commands.localMergeCommits(session)),
     push: (session, spec) => voidCall(() => commands.push(session, spec)),
     listStashes: (session) => call(() => commands.listStashes(session)),
     stashPush: (session, message, includeUntracked, stagedOnly, paths) =>

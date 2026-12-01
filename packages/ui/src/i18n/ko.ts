@@ -1412,6 +1412,8 @@ export const ko = {
     pullMergeNote: '병합: 로컬 커밋과 원격 커밋을 병합 커밋으로 잇습니다.',
     pullRebaseNote: '리베이스: 로컬 커밋을 원격 커밋 위로 옮깁니다. 로컬 커밋의 해시가 바뀝니다.',
     pullAutostashNote: '커밋하지 않은 변경은 잠시 보관했다가 되돌립니다.',
+    rebaseDropsMerges: (n: number) =>
+      `로컬에만 있는 병합 커밋이 ${n}개 있습니다. 리베이스하면 병합 커밋이 사라지고 한 줄 이력이 됩니다.`,
     pullConflictsNotPushed: '충돌이 나서 푸시하지 않았습니다.',
     pullConflictsNotPushedMessage: '충돌을 해결해 작업을 마친 뒤 다시 푸시하세요.',
     pullRestoreConflicts: '원격 변경은 합쳤지만 보관한 변경을 되돌리다 충돌이 났습니다.',
@@ -1925,6 +1927,23 @@ export const ko = {
       conflicts: '충돌로 중단됨 — 충돌 해결 후 계속하거나 중단하세요',
       squashed: '변경 준비됨 — 별도 커밋 필요',
     },
+    // 폴더 push 가 거부된 저장소 (원격에 새 커밋): 방식과 저장소를 고르면 합친 뒤 다시 push 한다. 방식의 설명·보관 안내는
+    // 저장소 탭의 거부 대화상자와 같은 글자(`dialog.pullMergeNote` 등)를 쓴다
+    pushRejected: {
+      title: (n: number) => `푸시가 거부된 저장소 ${n}개`,
+      message:
+        '원격에 새 커밋이 있습니다. 합칠 방식을 선택하면 체크한 저장소에서 합친 뒤 이어서 푸시합니다. 충돌이 나거나 실패한 저장소는 푸시하지 않고 다른 저장소는 계속합니다. 이미 푸시한 저장소는 다시 푸시하지 않습니다.',
+      mode: '합칠 방식',
+      mergeCommits: (n: number) => `로컬 병합 커밋 ${n}개`,
+      uncommitted: '커밋하지 않은 변경 있음',
+      rebaseNotice: (names: string) =>
+        `리베이스하면 로컬 병합 커밋이 사라지고 한 줄 이력이 됩니다 (${names})`,
+      run: '합치고 푸시',
+      rejected: '원격에 새 커밋이 있어 거부됨',
+      rejectedAgain: '합쳤지만 원격에 새 커밋이 또 있어 거부됨',
+      notPushed: '합쳤지만 푸시하지 못함',
+      restoreConflicts: '합쳤지만 보관한 변경을 되돌리다 충돌이 남',
+    },
     title: (name: string) => `${name} 대시보드`,
     repos: (n: number) => `저장소 ${n}개`,
     refresh: '새로고침',
@@ -2058,6 +2077,10 @@ export const ko = {
         `${name}: ${branch} → ${target}`,
       pushBranch: (name: string, branch: string) => `${name}: ${branch}`,
       pushCommits: (n: number) => `커밋 ${n}개`,
+      // 업스트림에 있고 내게 없는 커밋 (마지막으로 받은 원격 정보 기준). 보낼 곳이 업스트림과 같을 때만 보인다
+      pushIncoming: (n: number) => `받을 커밋 ${n}개`,
+      pushIncomingNote:
+        '받을 커밋이 있는 저장소는 푸시가 거부될 수 있습니다. 거부되면 합칠 방식을 묻습니다.',
       pushDiffers: (upstream: string) => `업스트림과 다름 (${upstream})`,
       pushTargetUnknown: (upstream: string | null) =>
         upstream === null ? '대상 확인 불가' : `대상 확인 불가 (업스트림 ${upstream})`,
@@ -2206,6 +2229,7 @@ export const ko = {
         commit: '일괄 커밋',
         amend: '일괄 커밋 합치기',
         runCommand: '일괄 명령 실행',
+        pullPush: '일괄 합치고 푸시',
       },
     },
     // 선택한 저장소들에 git 명령 실행 (MR-14): 개요 일괄 줄의 단추, 입력 창, 위험 확인, 작업 기록의 저장소별 출력

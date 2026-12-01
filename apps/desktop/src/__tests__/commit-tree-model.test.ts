@@ -11,12 +11,14 @@ import {
   entryCheck,
   expandableRowIds,
   fileMark,
+  fileRowId,
   fileTarget,
   opensStaged,
   ROOT_ROW_ID,
   repoRowId,
   rootToggle,
   rowToggle,
+  withFileExpanded,
 } from '../features/commit/commit-tree-model';
 
 /** 상태 항목 */
@@ -210,6 +212,33 @@ describe('트리 모양 (W8 공용 경로 트리 + W12 상태 문자)', () => {
     expect(commitTreeRows(repos, new Set(expandableRowIds(repos))).map((r) => r.name)).toEqual([
       'catalog',
     ]);
+  });
+
+  it('파일의 줄이 보이게 조상만 편다: 이름 앞부분만 같은 폴더·다른 저장소는 그대로, 뺄 것이 없으면 같은 목록', () => {
+    const dir = (repo: string, path: string) => `d:${repo}\u0000${path}`;
+    const kept = [dir(WEB, 'src/ap'), dir(WEB, 'src/api/v2'), dir(CAT, 'src'), repoRowId(CAT)];
+    expect(
+      withFileExpanded(
+        [ROOT_ROW_ID, repoRowId(WEB), dir(WEB, 'src'), dir(WEB, 'src/api'), ...kept],
+        WEB,
+        'src/api/orders.ts',
+      ),
+    ).toEqual(kept);
+    expect(withFileExpanded(kept, WEB, 'src/api/orders.ts')).toBe(kept);
+  });
+
+  it('조상을 펴면 그 파일의 줄이 나온다 (압축한 사슬의 줄도)', () => {
+    const repos = buildCommitRepos(
+      [changes(WEB, [st('a/b/c/x.ts', 'unmodified', 'modified')])],
+      [summary(WEB)],
+    );
+    const collapsed = expandableRowIds(repos);
+    const id = fileRowId(WEB, 'a/b/c/x.ts');
+    /** 접힌 목록에서 그 파일 줄이 보이는지 */
+    const shown = (ids: readonly string[]) =>
+      commitTreeRows(repos, new Set(ids), true).some((r) => r.id === id);
+    expect(shown([ROOT_ROW_ID, ...collapsed])).toBe(false);
+    expect(shown(withFileExpanded([ROOT_ROW_ID, ...collapsed], WEB, 'a/b/c/x.ts'))).toBe(true);
   });
 
   it('상태 문자·색은 프로젝트 트리 규칙 그대로이고, 삭제는 D 로 더한다', () => {

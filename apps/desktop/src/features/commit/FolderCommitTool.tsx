@@ -50,12 +50,14 @@ import {
   type CommitRow,
   commitTreeRows,
   expandableRowIds,
+  fileRowId,
   fileTarget,
   opensStaged,
   ROOT_ROW_ID,
   repoRowId,
   rootToggle,
   rowToggle,
+  withFileExpanded,
 } from './commit-tree-model';
 import { FolderCommitTree } from './FolderCommitTree';
 
@@ -69,6 +71,8 @@ import { FolderCommitTree } from './FolderCommitTree';
  *   한다(`writeIndexMany`). 실패와 건너뛴 충돌은 알림 하나에 저장소별 줄로 모은다.
  * - 파일을 누르면 그 저장소 세션으로 작업 트리 diff 탭을 연다 (`openDiff`). 충돌 파일은 머지 편집기 탭을 연다
  *   (`openConflict`, W15).
+ * - 편집기에서 보는 diff·충돌 파일이 바뀌면(F7 의 다음 파일, 다른 diff 탭) 그 줄을 고르고 접힌 조상을 펴서 보인다
+ *   (`commitReveal`). 키보드 포커스는 옮기지 않는다.
  * - 커밋 대상(저장소·파일 수)과 커밋되지 않을 저장소의 사유를 누르기 전에 보인다. 결과는 일괄 결과 토스트로 알리고,
  *   대상이 모두 커밋됐을 때만 메시지를 비운다. "Commit and Push…" 는 커밋된 저장소로 push 체크 목록을 연다.
  * - 저장소별 메시지: 커밋될 저장소가 둘 이상(또는 자기 메시지가 남은 저장소가 있음)이면 대상 줄을 눌러 저장소마다 공통
@@ -181,6 +185,22 @@ export function FolderCommitTool() {
       ),
     [busyRepos, clicked],
   );
+
+  // 보일 파일이 접힌 줄 안에 있으면 요청마다 한 번 조상을 편다 — 그 뒤 사용자가 접은 것은 다시 펴지 않는다
+  const pending = ws?.reveal ?? null;
+  const setCollapsed = ws?.setCollapsed;
+  const pendingSeq = pending?.seq ?? null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 요청(seq)마다 한 번만 돌린다 — 접힌 목록이 바뀌어도 다시 돌지 않는다
+  useEffect(() => {
+    if (pending === null || pending.path === null) {
+      return;
+    }
+    const before = collapsedIds ?? [];
+    const next = withFileExpanded(before, pending.repoPath, pending.path);
+    if (next !== before) {
+      setCollapsed?.(next);
+    }
+  }, [pendingSeq, setCollapsed]);
 
   if (!f || !ws) {
     return null;
@@ -505,12 +525,19 @@ export function FolderCommitTool() {
     </>
   );
 
-  // 작업 띠의 "충돌 해결"이 보이라고 한 저장소 줄 (W19). 줄이 아직 없으면(변경 목록을 읽는 중) 생길 때까지 기다린다
-  const pending = ws.reveal;
-  const revealIndex =
-    pending === null ? -1 : rows.findIndex((r) => r.id === repoRowId(pending.repoPath));
+  // 보이라고 한 줄: 작업 띠의 "충돌 해결"이면 저장소 줄(W19), 보는 diff 파일이 바뀌었으면 그 파일 줄. 줄이 아직 없으면
+  // (변경 목록을 읽는 중, 조상을 펴는 중) 생길 때까지 기다린다
+  const pendingId =
+    pending === null
+      ? null
+      : pending.path === null
+        ? repoRowId(pending.repoPath)
+        : fileRowId(pending.repoPath, pending.path);
+  const revealIndex = pendingId === null ? -1 : rows.findIndex((r) => r.id === pendingId);
   const reveal =
-    pending !== null && revealIndex >= 0 ? { index: revealIndex, seq: pending.seq } : null;
+    pending !== null && revealIndex >= 0
+      ? { index: revealIndex, seq: pending.seq, follow: pending.path !== null }
+      : null;
 
   return (
     <ToolWindowFrame title={S.commitTool.title} tools={tools}>

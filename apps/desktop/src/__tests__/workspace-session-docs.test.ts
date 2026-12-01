@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FileTarget } from '../store/session-store';
 import {
+  conflictDoc,
   createWorkspaceStore,
   fileViewDoc,
   OVERVIEW_DOC,
@@ -143,5 +144,72 @@ describe('워크스페이스의 세션 문서 (W14)', () => {
     expect(ws.getState().commitMessage).toBe('fix: 로그인');
     expect(ws.getState().commitCollapsed).toEqual(['r:/f/api']);
     expect(ws.getState().commitScrollTop()).toBe(120);
+  });
+});
+
+describe('보는 diff 파일의 Commit 트리 줄 보이기 요청', () => {
+  /** 저장소 둘의 diff 탭이 있고 API 의 a.ts 를 보는 폴더 워크스페이스 */
+  function viewing() {
+    const ws = createWorkspaceStore('folder');
+    ws.getState().setSessionDocs([diffDoc(API, 'a.ts'), diffDoc(WEB, 'w.ts')]);
+    ws.getState().revealDoc(worktreeDiffDocId(API));
+    return ws;
+  }
+  /** 요청을 처리한 것으로 하고 비운다 */
+  const ack = (ws: ReturnType<typeof viewing>) =>
+    ws.getState().ackCommitReveal(ws.getState().commitReveal?.seq ?? -1);
+
+  it('탭을 싣기만 해서는 요청하지 않고, 보기 시작하면 그 파일을 요청한다', () => {
+    const ws = createWorkspaceStore('folder');
+    ws.getState().setSessionDocs([diffDoc(API, 'a.ts')]);
+    expect(ws.getState().commitReveal).toBeNull();
+    ws.getState().revealDoc(worktreeDiffDocId(API));
+    expect(ws.getState().commitReveal).toMatchObject({ repoPath: API, path: 'a.ts' });
+  });
+
+  it('같은 탭의 파일이 바뀌거나(F7) 다른 저장소의 diff 탭으로 옮기면 새로 요청한다', () => {
+    const ws = viewing();
+    const first = ws.getState().commitReveal;
+    ws.getState().setSessionDocs([diffDoc(API, 'b.ts'), diffDoc(WEB, 'w.ts')]);
+    const second = ws.getState().commitReveal;
+    expect(second).toMatchObject({ repoPath: API, path: 'b.ts' });
+    expect(second?.seq).toBeGreaterThan(first?.seq ?? 0);
+    ws.getState().activateDoc(worktreeDiffDocId(WEB));
+    expect(ws.getState().commitReveal).toMatchObject({ repoPath: WEB, path: 'w.ts' });
+  });
+
+  it('충돌 탭으로 옮겨도 그 파일을 요청한다', () => {
+    const ws = viewing();
+    const conflict = conflictDoc({ repoPath: WEB, repoName: 'web', path: 'c.ts', draft: false });
+    ws.getState().setSessionDocs([diffDoc(API, 'a.ts'), conflict]);
+    ws.getState().revealDoc(conflict.id);
+    expect(ws.getState().commitReveal).toMatchObject({ repoPath: WEB, path: 'c.ts' });
+  });
+
+  it('처리한 뒤에는 staged 전환·다른 저장소 탭의 변화로 다시 요청하지 않는다', () => {
+    const ws = viewing();
+    ack(ws);
+    ws.getState().setSessionDocs([diffDoc(API, 'a.ts', true), diffDoc(WEB, 'w.ts')]);
+    expect(ws.getState().commitReveal).toBeNull();
+    ws.getState().setSessionDocs([diffDoc(API, 'a.ts', true), diffDoc(WEB, 'other.ts')]);
+    expect(ws.getState().commitReveal).toBeNull();
+  });
+
+  it('세션 문서가 아닌 탭으로 떠나면 남은 파일 요청을 비우고, 저장소 요청은 남긴다', () => {
+    const ws = viewing();
+    ws.getState().activateDoc(OVERVIEW_DOC.id);
+    expect(ws.getState().commitReveal).toBeNull();
+    ws.getState().activateDoc(worktreeDiffDocId(API));
+    ws.getState().revealCommitRepo(WEB);
+    ws.getState().activateDoc(OVERVIEW_DOC.id);
+    expect(ws.getState().commitReveal).toMatchObject({ repoPath: WEB, path: null });
+  });
+
+  it('저장소 탭은 요청하지 않는다 (그 탭의 변경 목록은 선택이 stage·되돌리기 대상이다)', () => {
+    const ws = createWorkspaceStore('repo');
+    ws.getState().setSessionDocs([diffDoc(API, 'a.ts')]);
+    ws.getState().revealDoc(worktreeDiffDocId(API));
+    expect(ws.getState().activeDocId).toBe(worktreeDiffDocId(API));
+    expect(ws.getState().commitReveal).toBeNull();
   });
 });

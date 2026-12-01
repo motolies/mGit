@@ -385,3 +385,128 @@ describe('작업 트리 diff 탭 (ED-05, 저장소당 하나)', () => {
     expect(tabs()).toEqual([S.workspace.overview, 'orders.tsweb-console']);
   });
 });
+
+describe('Commit 트리는 diff 의 현재 파일을 따라간다', () => {
+  /** 고른 줄의 글자 (없으면 null) */
+  const selected = () =>
+    document.querySelector('[data-panel="commit"] [role="treeitem"][aria-selected="true"]')
+      ?.textContent ?? null;
+  const pane = () => document.querySelector<HTMLElement>('[data-diff-pane]') as HTMLElement;
+  /** 도구 모음 단추로 파일을 옮긴다 */
+  const step = async (label: string) => {
+    act(() => {
+      fireEvent.click(editor().getByRole('button', { name: label }));
+    });
+    await tick();
+    await tick();
+  };
+  /** 다음·이전 변경 키. 포커스가 있는 곳에 보낸다 */
+  const f7 = async (shiftKey = false) => {
+    act(() => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'F7', shiftKey });
+    });
+    await tick();
+    await tick();
+  };
+  /** 줄을 눌러 접거나 편다 */
+  const toggleRow = (name: string) =>
+    act(() => {
+      fireEvent.click(crow(name));
+    });
+
+  it('F7 로 파일이 넘어가면 그 파일의 줄을 고르고, 포커스는 diff 에 남아 이어서 누를 수 있다', async () => {
+    const { ws } = await mountFolder();
+    await openRow('orders.ts');
+    expect(selected()).toContain('orders.ts');
+    act(() => pane().focus());
+    // 덩어리가 하나인 목 diff: 처음 덩어리에 서 있으면 다음은 다음 파일이다
+    for (let i = 0; i < 4 && !selected()?.includes('ko.json'); i++) await f7();
+    expect(editor().getByRole('tab', { selected: true }).textContent).toBe('ko.jsonweb-console');
+    expect(selected()).toContain('ko.json');
+    expect(pane().contains(document.activeElement)).toBe(true);
+    for (let i = 0; i < 4 && !selected()?.includes('orders.ts'); i++) await f7(true);
+    expect(selected()).toContain('orders.ts');
+    expect(ws()?.commitReveal).toBeNull();
+  });
+
+  it('다른 저장소의 diff 탭으로 옮기면 그 저장소의 파일을 고른다', async () => {
+    await mountFolder();
+    await openRow('rate-limit.yaml');
+    await openRow('orders.ts');
+    expect(selected()).toContain('orders.ts');
+    act(() => {
+      fireEvent.click(
+        editor()
+          .getAllByRole('tab')
+          .find((t) => t.textContent === 'rate-limit.yamlauth-service') as HTMLElement,
+      );
+    });
+    await tick();
+    expect(selected()).toContain('rate-limit.yaml');
+  });
+
+  it('접힌 폴더·저장소·루트 안의 파일이면 조상을 펴서 고르고, 그 뒤 다시 접은 것은 새로 읽어도 접힌 채다', async () => {
+    const { id, ws } = await mountFolder();
+    await openRow('orders.ts');
+    act(() =>
+      ws()?.setCommitCollapsed(['root', `r:${WEB}`, `d:${WEB}\u0000apps/console/src/shared/i18n`]),
+    );
+    expect(() => crow('ko.json')).toThrow();
+    await step(S.diff.nextFile);
+    expect(selected()).toContain('ko.json');
+    expect(ws()?.commitCollapsed).toEqual([]);
+    toggleRow('i18n');
+    expect(() => crow('ko.json')).toThrow();
+    await act(async () => {
+      await getFolderStore(id)?.getState().refresh();
+    });
+    await tick();
+    expect(() => crow('ko.json')).toThrow();
+  });
+
+  it('Commit 도구 창을 닫은 채 넘긴 파일은 다시 열 때 고른다', async () => {
+    await mountFolder();
+    await openRow('orders.ts');
+    act(() => useAppStore.setState({ leftTool: 'project' }));
+    await tick();
+    await step(S.diff.nextFile);
+    act(() => useAppStore.setState({ leftTool: 'commit' }));
+    await tick();
+    await tick();
+    expect(selected()).toContain('ko.json');
+  });
+
+  it('이미 따라간 파일은 도구 창을 다시 띄워도 접은 줄을 펴지 않는다', async () => {
+    const { ws } = await mountFolder();
+    await openRow('orders.ts');
+    act(() => ws()?.setCommitCollapsed([`r:${WEB}`]));
+    act(() => useAppStore.setState({ leftTool: 'project' }));
+    await tick();
+    act(() => useAppStore.setState({ leftTool: 'commit' }));
+    await tick();
+    expect(ws()?.commitCollapsed).toEqual([`r:${WEB}`]);
+  });
+
+  it('트리를 키보드로 다루는 중에는 선택을 빼앗지 않는다 (Space 가 다른 파일에 닿지 않게)', async () => {
+    const { session, ws } = await mountFolder();
+    await openRow('orders.ts');
+    const tree = document.querySelector<HTMLElement>('[data-panel="commit"] [role="tree"]');
+    act(() => tree?.focus());
+    act(() => {
+      fireEvent.click(crow('rate-limit.yaml').querySelector('[data-check]') as HTMLElement);
+    });
+    await tick();
+    expect(selected()).toContain('rate-limit.yaml');
+    // 늦게 열린 파일 (다른 저장소 세션의 슬롯이 바뀌어 보는 파일이 바뀐다)
+    await act(async () => {
+      await getSessionStore(session(WEB))
+        ?.getState()
+        .openFile('apps/console/src/shared/i18n/ko.json', false);
+    });
+    await tick();
+    expect(editor().getByRole('tab', { selected: true }).textContent).toBe('ko.jsonweb-console');
+    expect(selected()).toContain('rate-limit.yaml');
+    // 요청은 처리된 것으로 비운다 (나중에 갑자기 옮겨 가지 않게)
+    expect(ws()?.commitReveal).toBeNull();
+  });
+});

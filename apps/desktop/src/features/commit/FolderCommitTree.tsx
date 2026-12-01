@@ -43,10 +43,11 @@ export interface FolderCommitTreeProps {
   initialScrollTop?: number;
   onScrollTopChange?: (top: number) => void;
   /**
-   * 보일 줄 (W19, 작업 띠의 "충돌 해결" → 그 저장소 줄): `seq` 가 바뀔 때마다 그 줄을 고르고 맨 위로 스크롤한 뒤
-   * `onRevealed(seq)` 를 부른다
+   * 보일 줄: `seq` 가 바뀔 때마다 그 줄을 고르고 스크롤한 뒤 `onRevealed(seq)` 를 부른다. 작업 띠의 "충돌 해결"(W19,
+   * 저장소 줄)은 맨 위로, `follow`(편집기가 보는 파일의 줄)는 보이게만 스크롤한다. `follow` 는 트리에 키보드 포커스가
+   * 있으면 선택을 옮기지 않는다
    */
-  reveal?: { index: number; seq: number } | null;
+  reveal?: { index: number; seq: number; follow: boolean } | null;
   onRevealed?: (seq: number) => void;
 }
 
@@ -171,7 +172,9 @@ export function FolderCommitTree({
     }
   }, []);
 
-  // 보이라고 한 줄: 고르고 맨 위로 스크롤한 뒤 알린다 (마운트 직후의 요청도 — 기억한 스크롤 위치보다 뒤에 돈다)
+  // 보이라고 한 줄: 고르고 스크롤한 뒤 알린다 (마운트 직후의 요청도 — 기억한 스크롤 위치보다 뒤에 돈다). 트리를 키보드로
+  // 다루는 중이면 편집기를 따라가지 않는다: 여기서 연 파일은 이미 골라져 있고, 세션이 늦게 열리는 사이 ↓ 로 옮긴 선택을
+  // 되돌리면 Space(stage)가 다른 파일에 닿는다
   const revealSeq = reveal?.seq ?? null;
   const revealIndex = reveal?.index ?? -1;
   // biome-ignore lint/correctness/useExhaustiveDependencies: 요청(seq)마다 한 번만 돌린다 — 줄 목록이 바뀌어도 다시 돌지 않는다
@@ -180,8 +183,14 @@ export function FolderCommitTree({
     if (revealSeq === null || !row) {
       return;
     }
-    setSelectedId(row.id);
-    virtualizer.scrollToIndex(revealIndex, { align: 'start' });
+    const tree = treeRef.current;
+    if (!reveal?.follow) {
+      setSelectedId(row.id);
+      virtualizer.scrollToIndex(revealIndex, { align: 'start' });
+    } else if (tree === null || tree.ownerDocument.activeElement !== tree) {
+      setSelectedId(row.id);
+      scrollToRow(revealIndex);
+    }
     onRevealed?.(revealSeq);
   }, [revealSeq, revealIndex]);
 

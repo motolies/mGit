@@ -715,6 +715,19 @@ export function focusedEditorDoc(
   return allDocs(state).find((d) => d.id === state.activeDocId);
 }
 
+/**
+ * 왼쪽 그룹에서 보고 있는 세션 문서(작업 트리 diff·충돌)의 파일. 다른 문서를 보고 있으면 null. 세션 문서는 왼쪽에만
+ * 열리고 분할 중에도 왼쪽 본문은 계속 보이므로 지금 그룹은 가리지 않는다
+ */
+export function activeSessionFile(
+  state: Pick<WorkspaceState, 'sessionDocs' | 'activeDocId'>,
+): { repoPath: string; path: string } | null {
+  const doc = state.sessionDocs.find((d) => d.id === state.activeDocId);
+  return doc?.kind === 'worktreeDiff' || doc?.kind === 'conflict'
+    ? { repoPath: doc.repoPath, path: doc.path }
+    : null;
+}
+
 /** 그 그룹에서 문서를 다른 쪽 그룹에도 일반 탭으로 연다 (오른쪽으로 분할). 고정은 따라가지 않는다. 파일 문서가 아니면 그대로다 */
 export function docSplit(grouped: GroupedTabs, id: string, from: EditorGroupId): GroupedTabs {
   const source = from === 'main' ? grouped.main.docs : (grouped.split?.docs ?? []);
@@ -860,10 +873,12 @@ export interface WorkspaceState extends EditorTabs {
   /** Commit 도구 창 변경 트리에서 접은 행 id (저장소·디렉터리). 기본은 모두 펼침 */
   commitCollapsed: readonly string[];
   /**
-   * Commit 도구 창 변경 트리에 보일 저장소 (W19, 작업 띠의 "충돌 해결"). 트리가 그 저장소 줄까지 스크롤하고 알리면
-   * (`ackCommitReveal`) 빈다. 트리가 아직 없거나 변경 목록에 그 저장소가 아직 없으면 생길 때까지 남는다
+   * Commit 도구 창 변경 트리에 보일 줄. `path` 가 null 이면 저장소 줄(W19, 작업 띠의 "충돌 해결"), 아니면 그 파일 줄
+   * (폴더 탭에서 보는 diff·충돌 파일이 바뀌었다 — F7 의 다음 파일, 다른 저장소의 diff 탭). 트리가 그 줄까지 스크롤하고
+   * 알리면(`ackCommitReveal`) 빈다. 트리가 아직 없거나 변경 목록에 그 줄이 아직 없으면 생길 때까지 남는다. 파일 요청은
+   * 세션 문서가 아닌 탭으로 떠나면 사라진다
    */
-  commitReveal: { repoPath: string; seq: number } | null;
+  commitReveal: { repoPath: string; path: string | null; seq: number } | null;
   /**
    * 활성 저장소의 절대 경로 (WS-07). 프로젝트 트리에서 저장소(나 그 안의 항목)를 고르거나, 에디터 탭이
    * 활성화되면(그 문서의 저장소) 바뀐다. 저장소 밖의 항목·저장소 없는 문서(개요)는 바꾸지 않는다. 없으면 null.
@@ -1046,7 +1061,7 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
   const scrolls = new Map<string, number>();
   // Commit 도구 창 변경 트리의 스크롤 위치 (다시 그릴 값이 아니라 구독 상태 밖에 둔다)
   let commitScroll = 0;
-  // Commit 도구 창 "저장소 보이기" 요청 차례 (요청마다 오른다)
+  // Commit 도구 창 "줄 보이기" 요청 차례 (요청마다 오른다)
   let commitRevealSeq = 0;
   // 저장소 탭 로그의 스크롤 기준 (다시 그릴 값이 아니라 구독 상태 밖에 둔다)
   let logAnchor: GraphScrollAnchor | null = null;
@@ -1094,7 +1109,7 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
     tabs.activeDocId !== before.activeDocId
       ? settle(before.activeRepo, activeRepoAfter(tabs, before.activeRepo))
       : before.activeRepo;
-  return createStore<WorkspaceState>()((set, get) => ({
+  const store = createStore<WorkspaceState>()((set, get) => ({
     rootKind,
     ...initialTabs(rootKind),
     sessionDocs: [],
@@ -1363,7 +1378,7 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
 
     revealCommitRepo(repoPath) {
       commitRevealSeq += 1;
-      set({ commitReveal: { repoPath, seq: commitRevealSeq } });
+      set({ commitReveal: { repoPath, path: null, seq: commitRevealSeq } });
     },
 
     ackCommitReveal(seq) {
@@ -1561,4 +1576,27 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
       });
     },
   }));
+  // 폴더 탭: 보는 diff·충돌 파일이 바뀌면 Commit 트리에 그 줄을 보이게 한다. 활성 문서가 바뀌는 길이 여럿이라(탭 전환·
+  // 닫기·세션 슬롯) 결과만 견준다 — 같은 파일의 staged 전환·초안·새로고침은 요청하지 않는다
+  if (rootKind === 'folder') {
+    store.subscribe((state, before) => {
+      if (state.sessionDocs === before.sessionDocs && state.activeDocId === before.activeDocId) {
+        return;
+      }
+      const file = activeSessionFile(state);
+      if (file === null) {
+        if (state.commitReveal !== null && state.commitReveal.path !== null) {
+          store.setState({ commitReveal: null });
+        }
+        return;
+      }
+      const old = activeSessionFile(before);
+      if (old?.repoPath === file.repoPath && old.path === file.path) {
+        return;
+      }
+      commitRevealSeq += 1;
+      store.setState({ commitReveal: { ...file, seq: commitRevealSeq } });
+    });
+  }
+  return store;
 }

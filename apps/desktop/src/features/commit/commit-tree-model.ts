@@ -278,6 +278,11 @@ function nodeRowId(kind: 'd' | 'f', repoPath: string, path: string): string {
   return `${kind}:${repoPath}\u0000${path}`;
 }
 
+/** 파일 줄의 id (`path` 는 상태 항목의 경로 그대로) */
+export function fileRowId(repoPath: string, path: string): string {
+  return nodeRowId('f', repoPath, path);
+}
+
 /** 저장소들 위의 루트 줄. 세 상태는 커밋할 수 있는 저장소만 모은다 */
 function rootRow(repos: readonly CommitRepo[], expanded: boolean): CommitRootRow {
   const targets = repos.flatMap((r) =>
@@ -345,7 +350,7 @@ export function commitTreeRows(
           const check = entryCheck(node.item.entry);
           rows.push({
             kind: 'file',
-            id: nodeRowId('f', repo.path, node.item.entry.path),
+            id: fileRowId(repo.path, node.item.entry.path),
             depth,
             name: node.name,
             repoPath: repo.path,
@@ -394,6 +399,23 @@ export function withRepoExpanded(collapsed: readonly string[], repoPath: string)
   return collapsed.filter(
     (id) => id !== ROOT_ROW_ID && id !== repoRowId(repoPath) && !id.startsWith(dirs),
   );
+}
+
+/**
+ * 그 파일의 조상(루트·저장소·디렉터리) 줄만 접힌 목록에서 뺀다 (diff 로 보는 파일의 줄이 보이게). 같은 저장소의 다른
+ * 디렉터리와 다른 저장소의 접힘은 그대로다. 뺄 것이 없으면 받은 목록을 그대로 돌려준다
+ */
+export function withFileExpanded(
+  collapsed: readonly string[],
+  repoPath: string,
+  path: string,
+): readonly string[] {
+  const dirs = nodeRowId('d', repoPath, '');
+  const isAncestor = (id: string) =>
+    id === ROOT_ROW_ID ||
+    id === repoRowId(repoPath) ||
+    (id.startsWith(dirs) && path.startsWith(`${id.slice(dirs.length)}/`));
+  return collapsed.some(isAncestor) ? collapsed.filter((id) => !isAncestor(id)) : collapsed;
 }
 
 /** 모두 접기가 접는 줄의 id 전부 (저장소·디렉터리). 루트는 넣지 않는다 — 접으면 저장소 줄까지 사라진다 */

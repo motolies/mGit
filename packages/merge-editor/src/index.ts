@@ -13,7 +13,12 @@ export {
   pickSpec,
   remainingCount,
 } from './editor';
-export { MergeEditor, type MergeEditorProps, type MergeSaveOptions } from './MergeEditor';
+export {
+  MergeEditor,
+  type MergeEditorHandle,
+  type MergeEditorProps,
+  type MergeSaveOptions,
+} from './MergeEditor';
 export {
   type BlockRange,
   buildResultDoc,

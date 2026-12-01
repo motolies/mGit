@@ -2,9 +2,10 @@ import { EditorView } from '@codemirror/view';
 import type { ConflictDoc } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createRef } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { blocksOf } from '../editor';
-import { MergeEditor } from '../MergeEditor';
+import { MergeEditor, type MergeEditorHandle } from '../MergeEditor';
 
 const DOC: ConflictDoc = {
   eol: 'lf',
@@ -171,6 +172,126 @@ describe('MergeEditor 초안', () => {
     rerender(view({ ...DOC }));
     await flush();
     expect(resultView(container).state.doc.toString()).toBe('a\nMINE\nz');
+  });
+});
+
+describe('충돌 블록 사이 이동', () => {
+  /** 충돌 블록 셋이 있는 문서 */
+  const THREE: ConflictDoc = {
+    eol: 'lf',
+    trailingNewline: true,
+    blocks: [1, 2, 3].flatMap((n) => [
+      { kind: 'clean' as const, lines: [`c${n}`] },
+      {
+        kind: 'conflict' as const,
+        ours: [`O${n}`],
+        base: [`B${n}`],
+        theirs: [`T${n}`],
+        labels: ['main', 'base', 'other'],
+      },
+    ]),
+  };
+
+  /** 편집기를 열고 결과 뷰·명령 손잡이와, 커서가 있는 블록 번호(블록 시작이 아니면 null)를 준다 */
+  function open(initialText?: string) {
+    const handle = createRef<MergeEditorHandle>();
+    const { container } = render(
+      <MergeEditor
+        path="a.txt"
+        doc={THREE}
+        labels={LABELS}
+        initialText={initialText}
+        onSave={async () => true}
+        handle={handle}
+        nextTitle="다음 (F7)"
+      />,
+    );
+    const view = resultView(container);
+    const at = () => {
+      const { head } = view.state.selection.main;
+      return blocksOf(view.state).find((b) => b.from === head)?.index ?? null;
+    };
+    /** 손잡이로 옮기고 도착한 블록 번호 */
+    const move = (direction: 1 | -1) => {
+      let moved = false;
+      act(() => {
+        moved = handle.current?.moveBlock(direction) ?? false;
+      });
+      return moved ? at() : null;
+    };
+    return { view, at, move };
+  }
+
+  it('차례로 옮기고 끝에서 반대쪽으로 돌며, 결과 칸에 포커스를 준다', () => {
+    const { view, move } = open();
+    expect([move(1), move(1), move(1), move(1)]).toEqual([0, 1, 2, 0]);
+    expect([move(-1), move(-1)]).toEqual([2, 1]);
+    expect(document.activeElement).toBe(view.contentDOM);
+  });
+
+  it('미해결 블록이 남아 있으면 해결한 블록은 건너뛴다', () => {
+    const { view, move } = open();
+    act(() => pickOurs(view));
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    expect([move(1), move(1), move(1)]).toEqual([1, 2, 1]);
+    expect([move(-1), move(-1)]).toEqual([2, 1]);
+  });
+
+  it('도구 모음 단추도 같은 곳으로 옮기되 포커스는 옮기지 않고, 툴팁은 받은 것을 쓴다', () => {
+    const { view, at } = open();
+    act(() => pickOurs(view));
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    const next = screen.getByRole('button', { name: S.conflict.next });
+    expect(next.title).toBe('다음 (F7)');
+    act(() => next.focus());
+    fireEvent.click(next);
+    expect(at()).toBe(1);
+    expect(document.activeElement).toBe(next);
+  });
+
+  it('F8 은 받지 않는다', () => {
+    const { view, at } = open();
+    fireEvent.keyDown(view.contentDOM, { key: 'F8', code: 'F8', keyCode: 119 });
+    expect(at()).toBeNull();
+  });
+
+  it('남은 충돌 없이 마커만 남은 저장은 막되 커서를 옮기지 않는다', async () => {
+    const { view } = open();
+    act(() => fireEvent.click(screen.getByRole('button', { name: S.conflict.allOurs })));
+    const end = view.state.doc.length;
+    act(() =>
+      view.dispatch({ changes: { from: end, insert: '\n>>>>>>> x' }, selection: { anchor: 0 } }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: S.conflict.saveDirty }));
+    await flush();
+    expect(screen.getByRole('button', { name: S.conflict.saveAnyway })).toBeTruthy();
+    expect(view.state.selection.main.head).toBe(0);
+  });
+
+  it('모두 풀었으면 모든 블록 사이를 옮긴다', () => {
+    const { view, move } = open();
+    act(() => fireEvent.click(screen.getByRole('button', { name: S.conflict.allOurs })));
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    expect(screen.getByText(S.conflict.remaining(0))).toBeTruthy();
+    expect([move(1), move(1), move(1)]).toEqual([0, 1, 2]);
+  });
+
+  it('이어서 편집(블록 추적 없음)은 남은 충돌 마커로 옮긴다', () => {
+    const text =
+      'a\n<<<<<<< main\nx\n=======\ny\n>>>>>>> other\nb\n<<<<<<< main\np\n=======\nq\n>>>>>>> o';
+    const { view, move } = open(text);
+    const line = () => view.state.doc.lineAt(view.state.selection.main.head).number;
+    const lines = [1, 1, 1].map(() => {
+      move(1);
+      return line();
+    });
+    expect(lines).toEqual([2, 8, 2]);
+  });
+
+  it('옮길 곳이 없으면 아무것도 하지 않는다', () => {
+    const { view, move } = open('다 풀었다');
+    expect(move(1)).toBeNull();
+    expect(document.activeElement).not.toBe(view.contentDOM);
   });
 });
 

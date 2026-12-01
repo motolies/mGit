@@ -28,6 +28,8 @@ import {
   linesFor,
   type MergeDraft,
   markerLines,
+  openConflictCount,
+  openConflictStarts,
   type ResolutionKind,
   stripCr,
 } from './model';
@@ -253,6 +255,13 @@ export function remainingCount(state: EditorState): number {
   return blocksOf(state).filter((b) => b.kind === 'unresolved').length;
 }
 
+/** 남은 충돌 수. 블록 추적이 없으면 (이어서 편집) 텍스트의 마커로 센다 */
+export function openCount(state: EditorState): number {
+  return blocksOf(state).length > 0
+    ? remainingCount(state)
+    : openConflictCount(state.doc.toString());
+}
+
 /** 블록 i 를 `kind` 로 바꾸는 트랜잭션 (없으면 null). 빈 블록·빈 선택의 줄바꿈을 정리한다 */
 export function pickSpec(
   state: EditorState,
@@ -342,24 +351,31 @@ export function applyCustom(view: EditorView, index: number, lines: readonly str
   }
 }
 
-/** 다음/이전 미해결 블록으로 이동 (F8 / Shift-F8, CF-09) */
-export function gotoConflict(view: EditorView, delta: 1 | -1): boolean {
-  const unresolved = blocksOf(view.state).filter((b) => b.kind === 'unresolved');
-  if (unresolved.length === 0) {
-    return false;
+/**
+ * 옮겨 다니며 멈출 위치 (문서 순서): 미해결 블록이 남아 있으면 그 블록들, 다 풀었으면 모든 블록이다. 블록 추적이 없으면 (이어서
+ * 편집) 텍스트에 남은 충돌 마커의 시작 줄이다
+ */
+function conflictStops(state: EditorState): number[] {
+  const blocks = blocksOf(state);
+  if (blocks.length === 0) {
+    return openConflictStarts(state.doc.toString());
   }
+  const unresolved = blocks.filter((b) => b.kind === 'unresolved');
+  return (unresolved.length > 0 ? unresolved : blocks).map((b) => b.from).sort((a, b) => a - b);
+}
+
+/** 커서에서 다음/이전 충돌 블록으로 옮긴다 (CF-09). 끝에 닿으면 반대쪽 끝으로 돈다. 멈출 곳이 없으면 false */
+export function gotoConflict(view: EditorView, delta: 1 | -1): boolean {
+  const at = conflictStops(view.state);
   const head = view.state.selection.main.head;
-  const sorted = [...unresolved].sort((a, b) => a.from - b.from);
   const target =
-    delta === 1
-      ? (sorted.find((b) => b.from > head) ?? sorted[0])
-      : ([...sorted].reverse().find((b) => b.from < head) ?? sorted[sorted.length - 1]);
-  if (!target) {
+    delta === 1 ? (at.find((n) => n > head) ?? at[0]) : (at.findLast((n) => n < head) ?? at.at(-1));
+  if (target === undefined) {
     return false;
   }
   view.dispatch({
-    selection: { anchor: target.from },
-    effects: EditorView.scrollIntoView(target.from, { y: 'center' }),
+    selection: { anchor: target },
+    effects: EditorView.scrollIntoView(target, { y: 'center' }),
   });
   return true;
 }
@@ -468,8 +484,6 @@ export function createMergeExtensions(
     syntaxHighlighting(classHighlighter),
     mergeTheme,
     keymap.of([
-      { key: 'F8', run: (v) => gotoConflict(v, 1) },
-      { key: 'Shift-F8', run: (v) => gotoConflict(v, -1) },
       { key: 'Mod-s', run: (v) => opts.onSave?.(v) ?? false },
       ...historyKeymap,
       ...defaultKeymap,

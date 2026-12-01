@@ -259,7 +259,10 @@ export function focusTargetIn(panel: HTMLElement): HTMLElement {
         !element.matches(':disabled, [aria-disabled="true"]'),
     );
   return (
-    visible('[data-primary-focus="content"], [role="tabpanel"] .cm-content') ??
+    // 병합 창의 읽기 전용 옆 칸은 포커스를 받지 못하므로 건너뛴다 (결과 칸이 받는다)
+    visible(
+      '[data-primary-focus="content"], [role="tabpanel"] .cm-content:not([contenteditable="false"])',
+    ) ??
     visible('[data-primary-focus]') ??
     visible(`[role="tabpanel"] [tabindex="0"]${notSeparator}`) ??
     visible(`[tabindex="0"]${notSeparator}`) ??

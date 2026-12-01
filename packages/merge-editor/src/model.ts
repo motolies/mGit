@@ -256,7 +256,12 @@ export function markerLineNumbers(text: string): number[] {
   return out;
 }
 
+/** 텍스트에 남은 충돌 블록의 시작 위치 (문자 오프셋. 블록 추적이 없는 "이어서" 편집용) */
+export function openConflictStarts(text: string): number[] {
+  return [...text.matchAll(/^<{7}( .*)?$/gm)].map((m) => m.index);
+}
+
 /** 텍스트에 남은 충돌 블록 수 (블록 추적이 없는 "이어서" 편집용) */
 export function openConflictCount(text: string): number {
-  return text.split('\n').filter((line) => /^<{7}( .*)?$/.test(line)).length;
+  return openConflictStarts(text).length;
 }

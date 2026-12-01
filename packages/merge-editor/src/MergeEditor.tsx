@@ -1,8 +1,17 @@
 import { StateEffect } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import type { AutoSuggestion, BlockClass, ConflictDoc, SideLabels } from '@mgit/ipc';
-import { Button, formatShortcut, S, ToolButton } from '@mgit/ui';
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, S, ToolButton } from '@mgit/ui';
+import {
+  type CSSProperties,
+  type Ref,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   applyCustom,
   applyPick,
@@ -11,13 +20,12 @@ import {
   createSideExtensions,
   gotoConflict,
   languageFor,
-  remainingCount,
+  openCount,
 } from './editor';
 import styles from './MergeEditor.module.css';
 import {
   type MergeDraft,
   markerLineNumbers,
-  openConflictCount,
   plainDoc,
   type ResolutionKind,
   sideDoc,
@@ -32,6 +40,12 @@ const DRAFT_THROTTLE_MS = 250;
 export interface MergeSaveOptions {
   /** 충돌 마커가 남아 있어도 저장한다 (마커가 내용인 fixture 등) */
   allowConflictMarkers: boolean;
+}
+
+/** 편집기 밖(충돌 화면의 명령)에서 부르는 동작 */
+export interface MergeEditorHandle {
+  /** 다음(1)·이전(-1) 충돌 블록으로 옮기고 결과 칸에 포커스를 준다. 옮길 곳이 없으면 false */
+  moveBlock: (direction: 1 | -1) => boolean;
 }
 
 export interface MergeEditorProps {
@@ -58,6 +72,10 @@ export interface MergeEditorProps {
   classLabel?: (c: BlockClass) => string;
   /** 줄 고르기 (CF-14): 호출자가 UI 를 띄우고 `apply` 로 결과 줄을 넘긴다 */
   onLinePick?: (index: number, apply: (lines: string[]) => void) => void;
+  handle?: Ref<MergeEditorHandle>;
+  /** 이전·다음 단추의 툴팁 (재지정한 단축키를 붙인다). 없으면 단추 이름 */
+  previousTitle?: string;
+  nextTitle?: string;
 }
 
 /** 한 열의 CodeMirror 뷰를 담는 컨테이너 */
@@ -95,6 +113,9 @@ export function MergeEditor({
   auto,
   classLabel,
   onLinePick,
+  handle,
+  previousTitle,
+  nextTitle,
 }: MergeEditorProps) {
   const [hideBase, setHideBase] = useState(false);
   const [remaining, setRemaining] = useState(0);
@@ -153,7 +174,10 @@ export function MergeEditor({
     const markers = markerLineNumbers(text);
     if (markers.length > 0 && !allowMarkers) {
       setMarkerLeft(markers);
-      gotoConflict(v, 1);
+      // 남은 충돌이 없는데 마커만 남았으면(직접 편집) 옮기지 않는다. 줄 번호를 알림으로 보인다
+      if (openCount(v.state) > 0) {
+        gotoConflict(v, 1);
+      }
       return false;
     }
     setMarkerLeft([]);
@@ -211,9 +235,6 @@ export function MergeEditor({
         return true;
       },
     });
-    /** 남은 충돌 수. 블록 추적이 없으면 텍스트의 마커로 센다 */
-    const remainingOf = (state: EditorView['state']) =>
-      blocksOf(state).length > 0 ? remainingCount(state) : openConflictCount(state.doc.toString());
     let draftPending = false;
     let draftTimer: ReturnType<typeof setTimeout> | null = null;
     /** 밀린 편집을 초안으로 알린다 */
@@ -255,7 +276,7 @@ export function MergeEditor({
             noteEdit();
           }
           if (u.docChanged || u.transactions.some((t) => t.effects.length > 0)) {
-            setRemaining(remainingOf(u.state));
+            setRemaining(openCount(u.state));
           }
           // 이전·다음·블록 단추·실행 취소는 결과 칸을 코드로 옮긴다. 그때도 옆 칸이 따라오게 한다
           if (u.docChanged || u.selectionSet) {
@@ -275,7 +296,7 @@ export function MergeEditor({
     const base = make('base');
     const theirs = make('theirs');
     views.current = { ours, base, theirs, result };
-    setRemaining(remainingOf(result.state));
+    setRemaining(openCount(result.state));
 
     // 구문 강조는 비동기로 붙인다
     let cancelled = false;
@@ -331,6 +352,21 @@ export function MergeEditor({
     for (const view of Object.values(views.current)) view.requestMeasure();
   }, [fontSize, fontKey]);
 
+  useImperativeHandle(
+    handle,
+    () => ({
+      moveBlock: (direction) => {
+        const v = views.current.result;
+        if (!v || !gotoConflict(v, direction)) {
+          return false;
+        }
+        v.focus();
+        return true;
+      },
+    }),
+    [],
+  );
+
   /** 자동 결합 제안을 미해결 블록에 적용 (CF-15) */
   const applyAuto = () => {
     const v = views.current.result;
@@ -381,17 +417,17 @@ export function MergeEditor({
         <span className={styles.remaining} data-done={remaining === 0 ? 'true' : 'false'}>
           {S.conflict.remaining(remaining)}
         </span>
-        {/* F8 은 결과 칸이 직접 받는 고정 키다 */}
+        {/* 단추는 포커스를 옮기지 않는다 — 옮기면 Space 로 이어 누를 때 결과 칸에 글자가 들어간다 */}
         <ToolButton
           icon="arrowUp"
           label={S.conflict.prev}
-          title={`${S.conflict.prev} (${formatShortcut('shift+f8')})`}
+          title={previousTitle}
           onClick={() => views.current.result && gotoConflict(views.current.result, -1)}
         />
         <ToolButton
           icon="arrowDown"
           label={S.conflict.next}
-          title={`${S.conflict.next} (${formatShortcut('f8')})`}
+          title={nextTitle}
           onClick={() => views.current.result && gotoConflict(views.current.result, 1)}
         />
         <span className={styles.sep} />

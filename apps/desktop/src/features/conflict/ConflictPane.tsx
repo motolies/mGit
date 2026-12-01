@@ -1,8 +1,10 @@
 import type { ConflictPayload, SessionId } from '@mgit/ipc';
-import { conflictBlocks, MergeEditor } from '@mgit/merge-editor';
+import { conflictBlocks, MergeEditor, type MergeEditorHandle } from '@mgit/merge-editor';
 import { Button, ConfirmDialog, formatDateTime, S, shortHash } from '@mgit/ui';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { registerCommand } from '../../command-registry';
 import { EditorZoomControls, useEditorZoom } from '../../components/EditorZoom';
+import { useCommandTitle } from '../../components/use-command-shortcut';
 import { type SessionState, useAppStore, useSession, useSessionOf } from '../../store';
 import { conflictDraftKey } from '../../store/workspace-store';
 import styles from './ConflictPane.module.css';
@@ -161,6 +163,43 @@ function ConflictPaneBody({
   // 초안을 버리면 편집기를 새로 연다
   const [editorEpoch, setEditorEpoch] = useState(0);
   const path = s.conflict?.path ?? null;
+  const merge = useRef<MergeEditorHandle>(null);
+  const previousTitle = useCommandTitle('diff.previousHunk', S.conflict.prev);
+  const nextTitle = useCommandTitle('diff.nextHunk', S.conflict.next);
+  const opened = s.conflict !== null;
+  // 다음/이전 변경(F7 / ⇧F7)은 diff 와 같은 명령이다. 이 화면에서는 충돌 블록 사이를 옮긴다 (한쪽 선택 화면에서는 꺼진다).
+  // 결과 칸은 입력 칸이라 그 안에서도 받게 한다
+  useLayoutEffect(() => {
+    const el = zoomRef.current;
+    if (!opened || !el) {
+      return;
+    }
+    const cleanups = (
+      [
+        ['diff.nextHunk', 1],
+        ['diff.previousHunk', -1],
+      ] as const
+    ).map(([id, direction]) =>
+      registerCommand(id, el, {
+        enabled: () => merge.current !== null,
+        run: () => merge.current?.moveBlock(direction),
+        whileTyping: true,
+      }),
+    );
+    // 읽기 전용 옆 칸은 포커스를 받지 못하는데 CodeMirror 가 누르기의 기본 동작도 막아 포커스가 body 로 빠진다. 화면 자신이
+    // 대신 받아 명령이 끊기지 않게 한다. 편집기 본문에 주면 입력 칸으로 보여 Esc 가 탭을 닫지 못한다
+    const keepFocus = (event: MouseEvent) => {
+      const inEditor = event.target instanceof Element && event.target.closest('.cm-editor');
+      if (inEditor && !el.contains(document.activeElement)) {
+        el.focus({ preventScroll: true });
+      }
+    };
+    el.addEventListener('mousedown', keepFocus);
+    return () => {
+      el.removeEventListener('mousedown', keepFocus);
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [opened]);
 
   if (!s.conflict) {
     return <div className={styles.empty}>{s.loading ? S.conflict.loading : ''}</div>;
@@ -177,7 +216,7 @@ function ConflictPaneBody({
   /** 답을 기억한다 */
   const answer = (worktree: boolean) => setChoice(path === null ? null : { path, worktree });
   return (
-    <div ref={zoomRef} className={styles.pane}>
+    <div ref={zoomRef} className={styles.pane} tabIndex={-1}>
       <header className={styles.header}>
         <EditorZoomControls />
         {docMode ? null : <Button onClick={s.close}>← {S.conflict.back}</Button>}
@@ -235,6 +274,9 @@ function ConflictPaneBody({
               fontSize={zoom.fontSize}
               fontKey={zoom.fontKey}
               key={`${path}:${useWorktree ? 'wt' : 'doc'}:${editorEpoch}`}
+              handle={merge}
+              previousTitle={previousTitle}
+              nextTitle={nextTitle}
               path={path ?? ''}
               doc={doc}
               labels={payload.labels}

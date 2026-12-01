@@ -153,7 +153,9 @@ export function handleGlobalKey(e: KeyboardEvent, ctx: GlobalKeyContext): void {
     e.preventDefault();
     return;
   }
-  if (typing && action.input !== 'allow') {
+  const handler =
+    action.scope && action.scope !== 'global' ? resolveCommand(action.id, target) : undefined;
+  if (typing && action.input !== 'allow' && !handler?.whileTyping) {
     if (
       action.input === 'deny' ||
       (!e.metaKey && !e.ctrlKey && !e.altKey && e.key !== 'Escape') ||
@@ -165,8 +167,6 @@ export function handleGlobalKey(e: KeyboardEvent, ctx: GlobalKeyContext): void {
   if (action.id === 'app.palette') captureCommandTarget();
   // 메인에 보이는 명령이면 메인을 앞으로 가져온다
   if (other && !FIND_WINDOW_OWN_COMMANDS.has(action.id)) raiseMain();
-  const handler =
-    action.scope && action.scope !== 'global' ? resolveCommand(action.id, target) : undefined;
   const enabled = handler ? handler.enabled() : action.enabled;
   const reason = handler ? handler.reason?.() : action.disabledReason;
   if (enabled) handler ? handler.run() : action.run();

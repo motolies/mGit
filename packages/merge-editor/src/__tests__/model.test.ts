@@ -1,6 +1,14 @@
 import type { ConflictDoc } from '@mgit/ipc';
 import { describe, expect, it } from 'vitest';
-import { buildResultDoc, markerLineNumbers, plainDoc, sideDoc, toFileText } from '../model';
+import {
+  buildResultDoc,
+  markerLineNumbers,
+  openConflictCount,
+  openConflictStarts,
+  plainDoc,
+  sideDoc,
+  toFileText,
+} from '../model';
 
 const DOC: ConflictDoc = {
   eol: 'lf',
@@ -103,6 +111,14 @@ describe('sideDoc / markerLineNumbers', () => {
     expect(markerLineNumbers('x\n<<<<<<< a\ny\n=======\n>>>>>>> b\n<<<<<<<< eight\n')).toEqual([
       2, 5,
     ]);
+  });
+
+  it('남은 충돌 블록의 시작 위치는 `<` 마커 줄의 처음이다', () => {
+    const text = 'a\n<<<<<<< main\nx\n=======\ny\n>>>>>>> other\n <<<<<<< 아님\n<<<<<<<\nz';
+    const starts = openConflictStarts(text);
+    expect(starts).toEqual([2, text.indexOf('\n<<<<<<<\n') + 1]);
+    expect(openConflictCount(text)).toBe(2);
+    expect(openConflictStarts('충돌 없음')).toEqual([]);
   });
 
   it('정상 문서에 있을 수 있는 ======= · ||||||| 줄은 마커로 세지 않는다', () => {

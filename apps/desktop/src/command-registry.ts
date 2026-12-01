@@ -5,6 +5,8 @@ export interface CommandHandler {
   enabled: () => boolean;
   run: () => void;
   reason?: () => string | undefined;
+  /** 이 영역의 입력 칸(편집기 본문 등)에서 눌러도 받는다. 글자가 되는 키는 입력 칸이 먼저 처리하므로 빼앗지 않는다 */
+  whileTyping?: boolean;
 }
 
 const handlers = new Map<string, Map<HTMLElement, CommandHandler>>();

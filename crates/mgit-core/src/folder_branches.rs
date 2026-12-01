@@ -74,7 +74,7 @@ pub struct FolderBranches {
 }
 
 /// 업스트림 전체 이름을 짧은 이름으로 (`refs/remotes/origin/main` → `origin/main`)
-fn short_upstream(full: &str) -> String {
+pub(crate) fn short_upstream(full: &str) -> String {
     full.strip_prefix("refs/remotes/")
         .or_else(|| full.strip_prefix("refs/heads/"))
         .unwrap_or(full)

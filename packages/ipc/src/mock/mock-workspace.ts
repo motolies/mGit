@@ -907,6 +907,7 @@ function folderData(
             ? null
             : BASE_TIME * 1000 - spec.fetchedMinutesAgo * 60_000,
         error: spec.error,
+        ...(failed ? {} : pushFields(spec.branch, spec.sync?.[0])),
         // 코어처럼 업스트림이 없는 branch 에서만 원격 이름을 읽는다 (장면의 원격은 모두 origin)
         ...(!failed && spec.sync === null && spec.branch !== null ? { remotes: ['origin'] } : {}),
         // 코어처럼 stash 가 있을 때만 수를 싣는다 (상태를 못 읽은 줄은 없다)
@@ -1194,6 +1195,18 @@ export function mockFolderEntries(data: MockFolderData, repo: string): StatusEnt
   return [...(data.folderChanges.find((row) => row.path === repo)?.entries ?? [])];
 }
 
+/**
+ * 요약 줄의 업스트림과 push 대상 칸: 장면의 branch 는 모두 같은 이름의 `origin/<branch>` 를 추적한다. 코어처럼 업스트림이
+ * 있을 때만 이름을, 보낼 commit 이 있을 때만 push 대상을 싣는다
+ */
+function pushFields(branch: string | null | undefined, ahead: number | null | undefined) {
+  if (!branch || ahead === null || ahead === undefined) {
+    return {};
+  }
+  const upstream = `origin/${branch}`;
+  return ahead > 0 ? { upstream, pushTarget: upstream } : { upstream };
+}
+
 /** 요약 줄에서 그 저장소의 업스트림 상태 (요약·변경 줄·세션 상태가 같은 수를 쓴다) */
 function trackOf(row: RepoSummary | undefined) {
   const ahead = row?.ahead ?? null;
@@ -1221,7 +1234,10 @@ export function setMockFolderEntries(
     return;
   }
   const bump = committed && before.ahead !== null && before.ahead !== undefined;
-  const row: RepoSummary = bump ? { ...before, ahead: (before.ahead ?? 0) + 1 } : { ...before };
+  const ahead = (before.ahead ?? 0) + 1;
+  const row: RepoSummary = bump
+    ? { ...before, ahead, ...pushFields(before.branch, ahead) }
+    : { ...before };
   const summary = summarize(entries, trackOf(row), 0);
   row.changed = summary.staged + summary.unstaged + summary.untracked + summary.conflicted;
   row.conflicted = summary.conflicted;

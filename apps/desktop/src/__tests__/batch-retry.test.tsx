@@ -54,8 +54,8 @@ function summary(name: string, extra: Partial<RepoSummary> = {}): RepoSummary {
 
 /** api·auth 는 보낼 commit 이 있고, web 은 업스트림 없이 origin 이 아닌 원격이 둘이다 */
 const SUMMARIES = [
-  summary('api'),
-  summary('auth'),
+  summary('api', { upstream: 'origin/main', pushTarget: 'origin/main' }),
+  summary('auth', { upstream: 'origin/main', pushTarget: 'origin/main' }),
   summary('web', { ahead: null, behind: null, remotes: ['team', 'fork'] }),
 ];
 
@@ -249,8 +249,14 @@ describe('작업 기록의 "실패한 저장소만 다시 실행"', () => {
         .getAllByRole<HTMLInputElement>('checkbox')
         .map((box) => [box.closest('label')?.textContent, box.checked]),
     ).toEqual([
-      [S.folder.batch.pushCommits('api', 1), true],
-      [S.folder.batch.pushChoose('web', 'main'), true],
+      [
+        `${S.folder.batch.pushDirection('api', 'main', 'origin/main')}${S.folder.batch.pushCommits(1)}`,
+        true,
+      ],
+      [
+        `${S.folder.batch.pushBranch('web', 'main')}${S.folder.batch.pushSetsUpstream} · ${S.folder.batch.pushChooseBelow}`,
+        true,
+      ],
     ]);
     expect(
       within(open).getByRole<HTMLSelectElement>('combobox', {

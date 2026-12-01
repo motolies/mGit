@@ -13,12 +13,13 @@ pub fn parse_status_v2(output: &[u8]) -> Result<WorkTreeStatus, ParseError> {
         records.pop();
     }
     let mut status = WorkTreeStatus::default();
+    let mut counted = false;
     let mut i = 0;
     while i < records.len() {
         let rec = records[i];
         i += 1;
         match rec.first() {
-            Some(b'#') => parse_header(rec, &mut status),
+            Some(b'#') => counted |= parse_header(rec, &mut status),
             Some(b'1') => status.entries.push(parse_ordinary(rec, i - 1)?),
             Some(b'2') => {
                 let orig = records.get(i).copied().unwrap_or_default();
@@ -31,17 +32,20 @@ pub fn parse_status_v2(output: &[u8]) -> Result<WorkTreeStatus, ParseError> {
             _ => {} // 빈 레코드나 모르는 형식은 건너뛴다
         }
     }
+    // git 은 업스트림 ref 가 있으면 동기 상태여도 `branch.ab` 를 낸다. 커밋도 업스트림도 있는데 없으면 그 ref 가 없는 것이다
+    let branch = &mut status.branch;
+    branch.upstream_gone = branch.oid.is_some() && branch.upstream.is_some() && !counted;
     Ok(status)
 }
 
-/// `# branch.*`, `# stash N` 헤더
-fn parse_header(rec: &[u8], status: &mut WorkTreeStatus) {
+/// `# branch.*`, `# stash N` 헤더. 앞섬·뒤처짐(`branch.ab`)이면 참
+fn parse_header(rec: &[u8], status: &mut WorkTreeStatus) -> bool {
     let text = String::from_utf8_lossy(rec);
     let Some(rest) = text.strip_prefix("# ") else {
-        return;
+        return false;
     };
     let Some((key, value)) = rest.split_once(' ') else {
-        return;
+        return false;
     };
     match key {
         "branch.oid" => {
@@ -63,6 +67,7 @@ fn parse_header(rec: &[u8], status: &mut WorkTreeStatus) {
         "stash" => status.stash_count = value.parse().unwrap_or(0),
         _ => {}
     }
+    key == "branch.ab"
 }
 
 /// 공백으로 `n` 개 필드를 떼고 나머지를 경로로 돌려준다
@@ -240,6 +245,32 @@ mod tests {
         assert_eq!(st.branch.head.as_deref(), Some("main"));
         let st = parse_status_v2(&z(&["# branch.head (detached)"])).unwrap();
         assert_eq!(st.branch.head, None);
+    }
+
+    /// 업스트림이 있는데 `branch.ab` 가 없으면 그 ref 가 사라진 것이다. unborn·분리 HEAD·업스트림 없음과 헷갈리지 않는다
+    #[test]
+    fn upstream_without_ab_is_gone() {
+        const OID: &str = "# branch.oid 9a137b0f0ae7b9d0f2c1a7f1c1b8e5a6d4c3b2a1";
+        let gone = |records: &[&str]| parse_status_v2(&z(records)).unwrap().branch.upstream_gone;
+        assert!(gone(&[
+            OID,
+            "# branch.head feature/한글-정산",
+            "# branch.upstream origin/feature/한글-정산",
+        ]));
+        // 동기 상태도 `branch.ab` 를 낸다
+        assert!(!gone(&[
+            OID,
+            "# branch.head main",
+            "# branch.upstream origin/main",
+            "# branch.ab +0 -0",
+        ]));
+        assert!(!gone(&[
+            "# branch.oid (initial)",
+            "# branch.head main",
+            "# branch.upstream origin/main",
+        ]));
+        assert!(!gone(&[OID, "# branch.head main"]));
+        assert!(!gone(&[OID, "# branch.head (detached)"]));
     }
 
     #[test]

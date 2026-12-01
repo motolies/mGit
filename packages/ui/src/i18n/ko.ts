@@ -2036,13 +2036,19 @@ export const ko = {
       pushTitle: '저장소마다 현재 브랜치를 업스트림으로 푸시',
       pushMessage: (scope: string) => `${scope}. 체크한 저장소에만 푸시합니다.`,
       pushNone: '보낼 커밋이 있는 저장소가 없습니다.',
-      pushCommits: (name: string, n: number) => `${name}: 커밋 ${n}개`,
-      pushSkip: (name: string, why: string) => `${name}: 건너뜀 (${why})`,
-      pushUnknown: (name: string) => `${name}: 상태를 아직 모름 (실행할 때 확인)`,
+      // 줄의 글자는 저장소 옆의 현재 브랜치와 보낼 곳이다. 대상은 git 설정이 정한 실제 push 대상이고(꺼진 줄은 업스트림),
+      // 정하지 못하면 화살표가 없다. 나머지(커밋 수·사유)는 옆의 흐린 보조 글자다
+      pushDirection: (name: string, branch: string, target: string) =>
+        `${name}: ${branch} → ${target}`,
+      pushBranch: (name: string, branch: string) => `${name}: ${branch}`,
+      pushCommits: (n: number) => `커밋 ${n}개`,
+      pushDiffers: (upstream: string) => `업스트림과 다름 (${upstream})`,
+      pushTargetUnknown: (upstream: string | null) =>
+        upstream === null ? '대상 확인 불가' : `대상 확인 불가 (업스트림 ${upstream})`,
       // 업스트림이 없는 브랜치 (사용자 결정 "origin 자동 + 예외만 선택"): origin 이 있으면 그것을 새 업스트림으로 보이고,
       // origin 이 없으면 바로 아래 고르는 칸에서 원격을 고른다 (원격이 하나뿐이면 미리 골라 둔다)
-      pushPublish: (name: string, target: string) => `${name}: 업스트림 새로 지정 → ${target}`,
-      pushChoose: (name: string, branch: string) => `${name}: 업스트림 새로 지정 (${branch})`,
+      pushSetsUpstream: '업스트림 새로 지정',
+      pushChooseBelow: '아래에서 원격 선택',
       pushRemote: (name: string) => `${name}: 보낼 원격`,
       pushRemoteNone: '고르지 않음 (건너뜀)',
       pushRemoteNote:
@@ -2053,6 +2059,7 @@ export const ko = {
       unknownState: '상태를 아직 모름',
       noUpstream: '업스트림 없음',
       nothingToPush: '보낼 커밋 없음',
+      upstreamGone: '원격에 업스트림 브랜치가 없음',
       detached: '분리된 HEAD',
       noRemotes: '원격 없음',
       excluded: '제외됨 (폴더 설정)',

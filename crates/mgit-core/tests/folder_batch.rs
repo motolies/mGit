@@ -5,12 +5,19 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{collector, core, core_watching, wait_for};
+use common::{collector, core, core_on, core_watching, wait_for};
 use mgit_core::{
     BatchOp, BatchPullMode, CoreEvent, FolderSettings, NewUpstream, PushRemote, RepoCommitMessage,
+    RepoSummary,
+};
+use mgit_git::{RunnerConfig, TokioGitRunner};
+use mgit_model::{
+    BoxFuture, GitError, GitOutput, GitRequest, GitRunner, GitStream, GitVersion, OutputSink,
 };
 use mgit_testkit::TestRepo;
 
@@ -1427,4 +1434,806 @@ async fn folder_settings_stay_under_the_folder_path_key() {
     let stored: FolderSettings =
         serde_json::from_str(&core.store().setting_get(&key).unwrap().unwrap()).unwrap();
     assert_eq!(stored.concurrency, 5);
+}
+
+// ── 일괄 push 의 대상 표시 (요약의 `upstream`·`upstream_gone`·`push_target`) ──────────────────
+
+/// push 대상 시험에 쓰는 branch 이름 (한글·`/`)
+const TOPIC: &str = "feature/정산-수수료";
+
+/// 설정 조합 하나. `setup` 뒤에 commit 을 하나 더 만들어 요약의 대상과 실제 일괄 push 가 간 곳을 견준다
+struct PushCase {
+    name: &'static str,
+    setup: fn(&mut TestRepo),
+    /// 요약의 `push_target` (화면의 `→ 대상`). 정하지 못하면 `None`
+    target: Option<&'static str>,
+    /// 일괄 push 뒤 새 commit 을 받은 곳 (`원격/branch`, branch 가 아니면 `원격:ref 전체 이름`)
+    sent: &'static [&'static str],
+    /// git 이 성공으로 끝내는지
+    ok: bool,
+}
+
+/// `push.default` 를 정한다 (사용자 전역 설정이 시험에 섞이지 않게 조합마다 저장소에 적는다)
+fn push_default(repo: &mut TestRepo, mode: &str) {
+    repo.git_ok(["config", "push.default", mode]);
+}
+
+/// `TOPIC` 을 만들고 같은 이름으로 origin 에 올려 추적한다
+fn published_topic(repo: &mut TestRepo) {
+    repo.checkout_new(TOPIC);
+    repo.git_ok(["push", "-q", "-u", "origin", TOPIC]);
+}
+
+/// 이름이 다른 `origin/main` 을 추적하는 `TOPIC` (`git checkout -b x origin/main`)
+fn topic_on_main(repo: &mut TestRepo) {
+    repo.git_ok(["checkout", "-q", "-b", TOPIC, "--track", "origin/main"]);
+}
+
+/// 저장소가 보낼 수 있는 곳마다 그 ref → commit. 이름 붙은 원격은 push 주소로 묻고, 이름 없는 원격(`url`)은 branch 의
+/// `pushRemote` 주소로, 로컬 업스트림(`.`)은 이 저장소에 묻는다. 원격 추적 ref 를 믿지 않고 받은 쪽에 직접 묻는다
+fn received(repo: &mut TestRepo) -> BTreeMap<String, String> {
+    let mut places: Vec<(String, String)> = Vec::new();
+    for name in repo.git_ok(["remote"]).lines() {
+        let url = repo.git_ok(["remote", "get-url", "--push", name]);
+        places.push((name.to_string(), url.trim().to_string()));
+    }
+    let branch = repo.git_ok(["branch", "--show-current"]);
+    let key = format!("branch.{}.pushRemote", branch.trim());
+    let out = repo.git(["config", "--get", &key]);
+    let push_remote = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if push_remote.contains(".git") {
+        places.push(("url".into(), push_remote));
+    }
+    let mut refs = BTreeMap::new();
+    for (name, url) in places {
+        for line in repo.git_ok(["ls-remote", &url]).lines() {
+            let Some((oid, full)) = line.split_once('\t') else {
+                continue;
+            };
+            // bare 저장소의 HEAD 는 기본 branch 를 되풀이한 것이다
+            if full == "HEAD" {
+                continue;
+            }
+            let label = match full.strip_prefix("refs/heads/") {
+                Some(branch) => format!("{name}/{branch}"),
+                None => format!("{name}:{full}"),
+            };
+            refs.insert(label, oid.to_string());
+        }
+    }
+    let local = repo.git_ok([
+        "for-each-ref",
+        "--format=%(refname:short)%09%(objectname)",
+        "refs/heads",
+    ]);
+    for line in local.lines() {
+        if let Some((short, oid)) = line.split_once('\t')
+            && short != branch.trim()
+        {
+            refs.insert(format!("./{short}"), oid.to_string());
+        }
+    }
+    refs
+}
+
+/// git 설정 조합표. 모든 조합은 origin·fork 원격에 main 이 올라가 있고 main 이 `origin/main` 을 추적하는 데서 시작한다
+fn push_cases() -> Vec<PushCase> {
+    fn case(
+        name: &'static str,
+        setup: fn(&mut TestRepo),
+        target: Option<&'static str>,
+        sent: &'static [&'static str],
+        ok: bool,
+    ) -> PushCase {
+        PushCase {
+            name,
+            setup,
+            target,
+            sent,
+            ok,
+        }
+    }
+    vec![
+        case(
+            "simple-same",
+            |r| {
+                push_default(r, "simple");
+                published_topic(r);
+            },
+            Some("origin/feature/정산-수수료"),
+            &["origin/feature/정산-수수료"],
+            true,
+        ),
+        // 이름이 다른 업스트림: git 이 거부한다
+        case(
+            "simple-other-name",
+            |r| {
+                push_default(r, "simple");
+                topic_on_main(r);
+            },
+            None,
+            &[],
+            false,
+        ),
+        // triangular: git 은 같은 이름으로 fork 에 보내지만 `@{push}` 는 정하지 못한다
+        case(
+            "simple-push-remote",
+            |r| {
+                push_default(r, "simple");
+                r.git_ok(["config", "branch.main.pushRemote", "fork"]);
+            },
+            None,
+            &["fork/main"],
+            true,
+        ),
+        case(
+            "simple-push-default-remote",
+            |r| {
+                push_default(r, "simple");
+                r.git_ok(["config", "remote.pushDefault", "fork"]);
+            },
+            None,
+            &["fork/main"],
+            true,
+        ),
+        case(
+            "upstream-same",
+            |r| {
+                push_default(r, "upstream");
+                published_topic(r);
+            },
+            Some("origin/feature/정산-수수료"),
+            &["origin/feature/정산-수수료"],
+            true,
+        ),
+        case(
+            "upstream-other-name",
+            |r| {
+                push_default(r, "upstream");
+                topic_on_main(r);
+            },
+            Some("origin/main"),
+            &["origin/main"],
+            true,
+        ),
+        // `@{push}` 는 업스트림이라고 답하지만 git push 는 거부한다
+        case(
+            "upstream-push-remote",
+            |r| {
+                push_default(r, "upstream");
+                r.git_ok(["config", "branch.main.pushRemote", "fork"]);
+            },
+            None,
+            &[],
+            false,
+        ),
+        case(
+            "upstream-push-default-remote",
+            |r| {
+                push_default(r, "upstream");
+                topic_on_main(r);
+                r.git_ok(["config", "remote.pushDefault", "fork"]);
+            },
+            None,
+            &[],
+            false,
+        ),
+        case(
+            "current-same",
+            |r| {
+                push_default(r, "current");
+                published_topic(r);
+            },
+            Some("origin/feature/정산-수수료"),
+            &["origin/feature/정산-수수료"],
+            true,
+        ),
+        case(
+            "current-other-name-published",
+            |r| {
+                push_default(r, "current");
+                topic_on_main(r);
+                r.git_ok(["push", "-q", "origin", TOPIC]);
+            },
+            Some("origin/feature/정산-수수료"),
+            &["origin/feature/정산-수수료"],
+            true,
+        ),
+        // 원격에 아직 없는 branch: matching 은 보내지 않고 current 는 만든다. `@{push}` 로는 둘을 가를 수 없다
+        case(
+            "current-other-name-new",
+            |r| {
+                push_default(r, "current");
+                topic_on_main(r);
+            },
+            None,
+            &["origin/feature/정산-수수료"],
+            true,
+        ),
+        case(
+            "current-push-remote",
+            |r| {
+                push_default(r, "current");
+                r.git_ok(["config", "branch.main.pushRemote", "fork"]);
+            },
+            Some("fork/main"),
+            &["fork/main"],
+            true,
+        ),
+        // mirror 원격은 다른 ref 도 함께 보내지만 현재 branch 는 보인 곳으로 간다
+        case(
+            "current-mirror-remote",
+            |r| {
+                push_default(r, "current");
+                r.git_ok(["config", "branch.main.pushRemote", "fork"]);
+                r.git_ok(["config", "remote.fork.mirror", "true"]);
+            },
+            Some("fork/main"),
+            &["fork/main"],
+            true,
+        ),
+        case(
+            "current-push-default-remote",
+            |r| {
+                push_default(r, "current");
+                r.git_ok(["config", "remote.pushDefault", "fork"]);
+            },
+            Some("fork/main"),
+            &["fork/main"],
+            true,
+        ),
+        case(
+            "current-push-default-remote-new",
+            |r| {
+                push_default(r, "current");
+                published_topic(r);
+                r.git_ok(["config", "remote.pushDefault", "fork"]);
+            },
+            None,
+            &["fork/feature/정산-수수료"],
+            true,
+        ),
+        case(
+            "matching-same",
+            |r| {
+                push_default(r, "matching");
+                published_topic(r);
+            },
+            Some("origin/feature/정산-수수료"),
+            &["origin/feature/정산-수수료"],
+            true,
+        ),
+        case(
+            "matching-other-name-published",
+            |r| {
+                push_default(r, "matching");
+                topic_on_main(r);
+                r.git_ok(["push", "-q", "origin", TOPIC]);
+            },
+            Some("origin/feature/정산-수수료"),
+            &["origin/feature/정산-수수료"],
+            true,
+        ),
+        // 성공하지만 이 branch 는 보내지 않는다
+        case(
+            "matching-other-name-new",
+            |r| {
+                push_default(r, "matching");
+                topic_on_main(r);
+            },
+            None,
+            &[],
+            true,
+        ),
+        case(
+            "nothing",
+            |r| {
+                push_default(r, "nothing");
+                published_topic(r);
+            },
+            None,
+            &[],
+            false,
+        ),
+        case(
+            "refspec-rename-published",
+            |r| {
+                push_default(r, "simple");
+                published_topic(r);
+                r.git_ok([
+                    "push",
+                    "-q",
+                    "origin",
+                    "HEAD:refs/heads/nwkim/feature/정산-수수료",
+                ]);
+                r.git_ok([
+                    "config",
+                    "remote.origin.push",
+                    "refs/heads/*:refs/heads/nwkim/*",
+                ]);
+            },
+            Some("origin/nwkim/feature/정산-수수료"),
+            &["origin/nwkim/feature/정산-수수료"],
+            true,
+        ),
+        // refspec 이 정한 곳은 원격에 없어도 만든다 (matching 과 헷갈리지 않는다)
+        case(
+            "refspec-rename-new",
+            |r| {
+                push_default(r, "matching");
+                topic_on_main(r);
+                r.git_ok([
+                    "config",
+                    "remote.origin.push",
+                    "refs/heads/*:refs/heads/nwkim/*",
+                ]);
+            },
+            Some("origin/nwkim/feature/정산-수수료"),
+            &["origin/nwkim/feature/정산-수수료"],
+            true,
+        ),
+        // Gerrit 꼴: 원격 추적 ref 로 나타낼 수 없는 곳
+        case(
+            "refspec-gerrit",
+            |r| {
+                push_default(r, "simple");
+                published_topic(r);
+                r.git_ok(["config", "remote.origin.push", "refs/heads/*:refs/for/*"]);
+            },
+            None,
+            &["origin:refs/for/feature/정산-수수료"],
+            true,
+        ),
+        case(
+            "refspec-not-covering",
+            |r| {
+                push_default(r, "simple");
+                published_topic(r);
+                r.git_ok([
+                    "config",
+                    "remote.origin.push",
+                    "refs/heads/main:refs/heads/main",
+                ]);
+            },
+            None,
+            &[],
+            true,
+        ),
+        case(
+            "refspec-head",
+            |r| {
+                push_default(r, "simple");
+                published_topic(r);
+                r.git_ok(["config", "remote.origin.push", "HEAD"]);
+            },
+            None,
+            &["origin/feature/정산-수수료"],
+            true,
+        ),
+        // 한 branch 를 두 곳으로: 첫 곳만 보인다 (보인 곳으로 가는 것은 맞다)
+        case(
+            "refspec-two",
+            |r| {
+                push_default(r, "simple");
+                r.git_ok([
+                    "config",
+                    "remote.origin.push",
+                    "refs/heads/main:refs/heads/main",
+                ]);
+                r.git_ok([
+                    "config",
+                    "--add",
+                    "remote.origin.push",
+                    "refs/heads/main:refs/heads/copy",
+                ]);
+            },
+            Some("origin/main"),
+            &["origin/copy", "origin/main"],
+            true,
+        ),
+        case(
+            "local-upstream-simple",
+            |r| {
+                push_default(r, "simple");
+                r.git_ok(["checkout", "-q", "-b", TOPIC, "--track", "main"]);
+            },
+            None,
+            &[],
+            false,
+        ),
+        // 로컬 branch 업스트림: git 은 이 저장소의 main 을 옮긴다. 원격 branch 처럼 보이지 않게 대상을 두지 않는다
+        case(
+            "local-upstream-upstream",
+            |r| {
+                push_default(r, "upstream");
+                r.git_ok(["checkout", "-q", "-b", TOPIC, "--track", "main"]);
+            },
+            None,
+            &["./main"],
+            true,
+        ),
+        // 이름 없는 원격(주소)으로 보내면 원격 추적 ref 가 없다
+        case(
+            "url-push-remote",
+            |r| {
+                push_default(r, "current");
+                let url = r.git_ok(["remote", "get-url", "fork"]);
+                r.git_ok(["remote", "remove", "fork"]);
+                r.git_ok(["config", "branch.main.pushRemote", url.trim()]);
+            },
+            None,
+            &["url/main"],
+            true,
+        ),
+        case(
+            "push-url",
+            |r| {
+                push_default(r, "simple");
+                let url = r.add_bare_remote_named("writable");
+                r.git_ok(["push", "-q", "writable", "main"]);
+                r.git_ok(["remote", "remove", "writable"]);
+                r.git_ok([
+                    "remote",
+                    "set-url",
+                    "--push",
+                    "origin",
+                    &url.to_string_lossy(),
+                ]);
+            },
+            Some("origin/main"),
+            &["origin/main"],
+            true,
+        ),
+        // 추적 ref 의 자리가 원격 이름과 다르다: 그대로 줄여 보이면 fork 로 가는 것처럼 보인다
+        case(
+            "fetch-refspec-elsewhere",
+            |r| {
+                push_default(r, "simple");
+                r.git_ok(["config", "--unset-all", "remote.fork.fetch"]);
+                r.git_ok([
+                    "config",
+                    "remote.origin.fetch",
+                    "+refs/heads/*:refs/remotes/fork/*",
+                ]);
+                r.git_ok(["fetch", "-q", "origin"]);
+            },
+            None,
+            &["origin/main"],
+            true,
+        ),
+        // 추적 ref 의 이름이 원격 branch 이름과 다르다
+        case(
+            "fetch-refspec-renamed",
+            |r| {
+                push_default(r, "upstream");
+                r.git_ok([
+                    "config",
+                    "remote.origin.fetch",
+                    "+refs/heads/*:refs/remotes/origin/pr/*",
+                ]);
+                r.git_ok(["fetch", "-q", "origin"]);
+            },
+            None,
+            &["origin/main"],
+            true,
+        ),
+        // 짧은 이름이 겹치는 로컬 branch·tag 가 있어도 업스트림과 대상이 같은 이름으로 보인다
+        case(
+            "ambiguous-short-name",
+            |r| {
+                push_default(r, "simple");
+                r.branch("origin/main");
+                r.tag("origin/main", false);
+            },
+            Some("origin/main"),
+            &["origin/main"],
+            true,
+        ),
+        case(
+            "remote-name-with-slash",
+            |r| {
+                push_default(r, "simple");
+                let url = r.git_ok(["remote", "get-url", "fork"]);
+                r.git_ok(["remote", "add", "팀/포크", url.trim()]);
+                r.checkout_new(TOPIC);
+                r.git_ok(["push", "-q", "-u", "팀/포크", TOPIC]);
+                r.git_ok(["remote", "remove", "fork"]);
+            },
+            Some("팀/포크/feature/정산-수수료"),
+            &["팀/포크/feature/정산-수수료"],
+            true,
+        ),
+    ]
+}
+
+/// 조합 하나의 저장소를 `<root>/<이름>` 에 만든다: 원격 둘에 올린 main 에서 시작해 설정을 바꾸고 보낼 commit 하나를 더한다
+fn prepare_push_case(case: &PushCase, root: &std::path::Path) -> TestRepo {
+    let mut repo = init_at(&root.join(case.name));
+    repo.commit("base");
+    repo.add_bare_remote();
+    repo.git_ok(["push", "-q", "-u", "origin", "main"]);
+    repo.add_bare_remote_named("fork");
+    repo.git_ok(["push", "-q", "fork", "main"]);
+    (case.setup)(&mut repo);
+    repo.commit("보낼 커밋");
+    repo
+}
+
+/// 요약이 보이는 대상과 실제 일괄 push 가 간 곳을 git 설정 조합마다 견준다. 화면에 `→ 대상` 을 보였으면 push 가 성공했을 때
+/// 반드시 그곳으로 가야 하고, 확신할 수 없는 조합은 대상이 비어 있어야 한다
+#[tokio::test]
+async fn push_target_matches_where_batch_push_goes() {
+    let core = core().await;
+    let root = std::env::temp_dir().join(format!("mgit-batch-target-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let cases = push_cases();
+    // 저장소가 많아 준비만 나눠 돌린다
+    let mut repos: Vec<TestRepo> = Vec::new();
+    for chunk in cases.chunks(8) {
+        std::thread::scope(|scope| {
+            let ready: Vec<_> = chunk
+                .iter()
+                .map(|case| scope.spawn(|| prepare_push_case(case, &root)))
+                .collect();
+            repos.extend(ready.into_iter().map(|handle| handle.join().unwrap()));
+        });
+    }
+    let (sink, _rx) = collector();
+    let opened = core.open_folder(&root, sink).await.unwrap();
+    assert_eq!(opened.repos.len(), cases.len());
+    let summaries = core.folder_summaries(opened.session, &[]).await.unwrap();
+    let summary_of = |name: &str| summaries.iter().find(|s| s.name == name).unwrap();
+    let before: Vec<(String, BTreeMap<String, String>)> = repos
+        .iter_mut()
+        .map(|repo| (head_of(repo), received(repo)))
+        .collect();
+    let result = core
+        .folder_batch(
+            opened.session,
+            BatchOp::Push {
+                new_upstream: Some(NewUpstream::default()),
+            },
+            &[],
+        )
+        .await
+        .unwrap();
+    let mut wrong: Vec<String> = Vec::new();
+    for ((case, repo), (head, before)) in cases.iter().zip(repos.iter_mut()).zip(before) {
+        let summary = summary_of(case.name);
+        assert!(
+            summary.ahead.is_some_and(|n| n > 0),
+            "{}: {summary:?}",
+            case.name
+        );
+        assert!(summary.upstream.is_some(), "{}: {summary:?}", case.name);
+        assert!(!summary.upstream_gone, "{}", case.name);
+        let row = result.results.iter().find(|r| r.name == case.name).unwrap();
+        let sent: Vec<String> = received(repo)
+            .into_iter()
+            .filter(|(place, oid)| *oid == head && before.get(place) != Some(oid))
+            .map(|(place, _)| place)
+            .collect();
+        if summary.push_target.as_deref() != case.target {
+            wrong.push(format!(
+                "{}: 표시 {:?}, 기대 {:?}",
+                case.name, summary.push_target, case.target
+            ));
+        }
+        if row.skipped.is_some() || row.ok != case.ok || sent != case.sent {
+            wrong.push(format!(
+                "{}: 실제 {sent:?} ok={} skipped={:?} ({}), 기대 {:?} ok={}",
+                case.name, row.ok, row.skipped, row.message, case.sent, case.ok
+            ));
+        }
+        // 핵심 불변식: 보인 대상은 실제로 받은 곳이다 (git 이 거부했으면 어디에도 가지 않았으니 보이지 않아야 한다)
+        if let Some(target) = &summary.push_target
+            && !sent.contains(target)
+        {
+            wrong.push(format!("{}: 보인 대상 {target} 이 받지 않음", case.name));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // 업스트림과 대상은 같은 규칙으로 줄여, 같은 곳이면 같은 글자다
+    for name in ["simple-same", "ambiguous-short-name", "upstream-other-name"] {
+        let s = summary_of(name);
+        assert_eq!(s.upstream, s.push_target, "{name}");
+    }
+    let fork = summary_of("current-push-remote");
+    assert_eq!(fork.upstream.as_deref(), Some("origin/main"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 보낼 수 없는 저장소의 요약: 사라진 업스트림은 `upstream_gone` 으로 구분되고, unborn branch 는 원격을 읽지 않아 게시할 수
+/// 있는 것처럼 보이지 않는다. 일괄 push 도 같은 저장소를 건너뛴다
+#[tokio::test]
+async fn summary_marks_gone_upstream_and_unborn_branch() {
+    let core = core().await;
+    let root = std::env::temp_dir().join(format!("mgit-batch-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    // gone: 추적하던 원격 branch 가 지워졌다
+    let mut gone = init_at(&root.join("gone"));
+    gone.commit("g1");
+    gone.add_bare_remote();
+    published_topic(&mut gone);
+    gone.git_ok(["push", "-q", "origin", "--delete", TOPIC]);
+    gone.commit("g2");
+    // unborn: 커밋이 없고 업스트림도 없다
+    let mut unborn = init_at(&root.join("unborn"));
+    unborn.add_bare_remote();
+    // unborn-tracking: 빈 저장소를 clone 한 것처럼 업스트림 설정만 있다
+    let mut tracking = init_at(&root.join("unborn-tracking"));
+    tracking.add_bare_remote();
+    tracking.git_ok(["config", "branch.main.remote", "origin"]);
+    tracking.git_ok(["config", "branch.main.merge", "refs/heads/main"]);
+    // synced: 보낼 것이 없다 (대상을 따로 읽지 않는다)
+    let mut synced = init_at(&root.join("synced"));
+    synced.commit("s1");
+    synced.add_bare_remote();
+    synced.git_ok(["push", "-q", "-u", "origin", "main"]);
+    // detached: 분리 HEAD
+    let mut detached = init_at(&root.join("detached"));
+    detached.commit("d1");
+    detached.git_ok(["checkout", "-q", "--detach"]);
+
+    let (sink, _rx) = collector();
+    let opened = core.open_folder(&root, sink).await.unwrap();
+    let summaries = core.folder_summaries(opened.session, &[]).await.unwrap();
+    let of = |name: &str| -> &RepoSummary { summaries.iter().find(|s| s.name == name).unwrap() };
+
+    let s = of("gone");
+    assert_eq!(s.upstream.as_deref(), Some("origin/feature/정산-수수료"));
+    assert!(s.upstream_gone);
+    assert_eq!((s.ahead, s.push_target.as_deref()), (Some(0), None));
+    let s = of("unborn");
+    assert_eq!(s.branch.as_deref(), Some("main"));
+    assert_eq!(
+        (s.upstream.as_deref(), s.upstream_gone, s.remotes.as_deref()),
+        (None, false, None)
+    );
+    let s = of("unborn-tracking");
+    assert_eq!(
+        (s.upstream.as_deref(), s.upstream_gone, s.ahead),
+        (Some("origin/main"), false, Some(0))
+    );
+    let s = of("synced");
+    assert_eq!(
+        (
+            s.upstream.as_deref(),
+            s.upstream_gone,
+            s.push_target.as_deref()
+        ),
+        (Some("origin/main"), false, None)
+    );
+    let s = of("detached");
+    assert_eq!(
+        (
+            s.upstream.as_deref(),
+            s.upstream_gone,
+            s.push_target.as_deref()
+        ),
+        (None, false, None)
+    );
+
+    let r = core
+        .folder_batch(
+            opened.session,
+            BatchOp::Push {
+                new_upstream: Some(NewUpstream::default()),
+            },
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!((r.succeeded, r.skipped, r.failed), (0, 5, 0), "{r:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 돌린 git 명령의 인자를 적고 진짜 러너로 넘기는 러너
+#[derive(Debug)]
+struct Recording {
+    inner: TokioGitRunner,
+    seen: Mutex<Vec<String>>,
+}
+
+impl Recording {
+    /// 요청 하나의 인자를 적는다
+    fn note(&self, req: &GitRequest) {
+        self.seen.lock().unwrap().push(req.display_args().join(" "));
+    }
+
+    /// 적어 둔 것을 꺼내고 비운다
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.seen.lock().unwrap())
+    }
+}
+
+impl GitRunner for Recording {
+    fn version(&self) -> &GitVersion {
+        self.inner.version()
+    }
+
+    fn run<'a>(&'a self, req: GitRequest) -> BoxFuture<'a, Result<GitOutput, GitError>> {
+        self.note(&req);
+        self.inner.run(req)
+    }
+
+    fn run_observed<'a>(
+        &'a self,
+        req: GitRequest,
+        sink: Arc<dyn OutputSink>,
+    ) -> BoxFuture<'a, Result<GitOutput, GitError>> {
+        self.note(&req);
+        self.inner.run_observed(req, sink)
+    }
+
+    fn stream<'a>(
+        &'a self,
+        req: GitRequest,
+    ) -> BoxFuture<'a, Result<Box<dyn GitStream>, GitError>> {
+        self.note(&req);
+        self.inner.stream(req)
+    }
+}
+
+/// 요약은 보낼 commit 이 있는 저장소에서만 명령 하나를 더 돌린다 (`for-each-ref` 한 번)
+#[tokio::test]
+async fn summary_reads_push_target_with_one_command_only_when_ahead() {
+    let recording = Arc::new(Recording {
+        inner: TokioGitRunner::new(RunnerConfig::default()).await.unwrap(),
+        seen: Mutex::new(Vec::new()),
+    });
+    let core = core_on(Arc::clone(&recording) as Arc<dyn GitRunner>);
+    let root = std::env::temp_dir().join(format!("mgit-batch-cost-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let mut ahead = init_at(&root.join("ahead"));
+    ahead.commit("a1");
+    ahead.add_bare_remote();
+    ahead.git_ok(["push", "-q", "-u", "origin", "main"]);
+    ahead.commit("a2");
+    let mut synced = init_at(&root.join("synced"));
+    synced.commit("s1");
+    synced.add_bare_remote();
+    synced.git_ok(["push", "-q", "-u", "origin", "main"]);
+    let mut local = init_at(&root.join("local"));
+    local.commit("l1");
+    let mut unborn = init_at(&root.join("unborn"));
+    unborn.add_bare_remote();
+
+    let (sink, _rx) = collector();
+    let opened = core.open_folder(&root, sink).await.unwrap();
+    let mut counts = BTreeMap::new();
+    for repo in &opened.repos {
+        recording.take();
+        let path = std::slice::from_ref(&repo.path);
+        core.folder_summaries(opened.session, path).await.unwrap();
+        let seen = recording.take();
+        let reads = seen.iter().filter(|a| a.contains("for-each-ref")).count();
+        let remotes = seen.iter().filter(|a| a.starts_with("remote")).count();
+        let name = repo
+            .path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        counts.insert(name, (seen.len(), reads, remotes));
+    }
+    let base = counts["synced"].0;
+    assert_eq!(counts["ahead"], (base + 1, 1, 0), "{counts:?}");
+    assert_eq!(
+        (counts["synced"].1, counts["synced"].2),
+        (0, 0),
+        "{counts:?}"
+    );
+    // 업스트림이 없는 branch 는 예전처럼 원격 이름만 한 번 읽는다
+    assert_eq!(counts["local"], (base + 1, 0, 1), "{counts:?}");
+    // unborn 은 원격도 읽지 않는다
+    assert_eq!(
+        (counts["unborn"].1, counts["unborn"].2),
+        (0, 0),
+        "{counts:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

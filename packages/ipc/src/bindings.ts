@@ -3651,6 +3651,15 @@ export type RepoSummary_Deserialize = {
 	 *  기존 프런트 코드·목이 이 필드 없이 `RepoSummary` 를 만들기 때문이다
 	 */
 	remotes?: string[] | null,
+	/**  현재 branch 의 업스트림 짧은 이름 (`origin/main`). 업스트림이 없으면 빠진다 */
+	upstream?: string | null,
+	/**  업스트림이 설정돼 있지만 그 ref 가 없으면 참 (아니면 빠진다). 이때 `ahead` 0 은 동기 상태라는 뜻이 아니다 */
+	upstreamGone?: boolean | null,
+	/**
+	 *  인자 없는 `git push` 가 현재 branch 를 보낼 곳 (`fork/main`). 보낼 commit 이 있을 때만 읽고, 하나로 확인하지
+	 *  못하면 빠진다 (업스트림과 같다고 보지 않는다)
+	 */
+	pushTarget?: string | null,
 	/**
 	 *  stash 항목 수 (0 이면 빠진다). 워크트리는 주 저장소와 같은 수다. TS 선택 필드인 것은 기존 프런트 코드·목이 이 필드
 	 *  없이 `RepoSummary` 를 만들기 때문이다
@@ -3679,6 +3688,15 @@ export type RepoSummary_Serialize = {
 	 *  기존 프런트 코드·목이 이 필드 없이 `RepoSummary` 를 만들기 때문이다
 	 */
 	remotes?: string[],
+	/**  현재 branch 의 업스트림 짧은 이름 (`origin/main`). 업스트림이 없으면 빠진다 */
+	upstream?: string,
+	/**  업스트림이 설정돼 있지만 그 ref 가 없으면 참 (아니면 빠진다). 이때 `ahead` 0 은 동기 상태라는 뜻이 아니다 */
+	upstreamGone?: boolean,
+	/**
+	 *  인자 없는 `git push` 가 현재 branch 를 보낼 곳 (`fork/main`). 보낼 commit 이 있을 때만 읽고, 하나로 확인하지
+	 *  못하면 빠진다 (업스트림과 같다고 보지 않는다)
+	 */
+	pushTarget?: string,
 	/**
 	 *  stash 항목 수 (0 이면 빠진다). 워크트리는 주 저장소와 같은 수다. TS 선택 필드인 것은 기존 프런트 코드·목이 이 필드
 	 *  없이 `RepoSummary` 를 만들기 때문이다

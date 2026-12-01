@@ -6,8 +6,8 @@ import type {
   RepoSummary,
   StatusEntry,
 } from '@mgit/ipc';
-import { S } from '@mgit/ui';
-import { describe, expect, it } from 'vitest';
+import { S, setStringsLocale } from '@mgit/ui';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   type AmendState,
   amendPlaceholder,
@@ -30,9 +30,9 @@ import { batchNotice, batchSummary, repoResultState } from '../features/folder/b
 import {
   checkedPaths,
   pushChecklist,
-  pushPlanLine,
   pushRemoteKey,
   pushRequest,
+  pushRowText,
   pushTarget,
 } from '../features/folder/FolderBatchBar';
 import type { AmendEntry } from '../store/folder-store';
@@ -379,16 +379,20 @@ describe('마지막 커밋에 합치기 (amend)', () => {
 
 describe('Push 체크 목록 (W14 사용자 요구)', () => {
   const byName = new Map([
-    ['api', summary('api', { ahead: 3 })],
+    ['api', summary('api', { ahead: 3, upstream: 'origin/main', pushTarget: 'origin/main' })],
     ['auth', summary('auth', { ahead: null })],
-    ['web', summary('web', { ahead: 0 })],
+    ['web', summary('web', { ahead: 0, upstream: 'origin/main' })],
     ['broken', summary('broken', { ahead: 2, error: 'x' })],
-    ['ex', summary('ex', { ahead: 5 })],
+    ['ex', summary('ex', { ahead: 5, upstream: 'origin/main', pushTarget: 'fork/main' })],
   ]);
   const of = (path: string) => byName.get(path.replace('/f/', ''));
 
   it('올라갈 commit 이 있는 저장소만 체크할 수 있고, 제외·업스트림 없음·보낼 것 없음·상태 모름은 사유 줄이다', () => {
-    expect(pushTarget('api', of('/f/api'), [])).toEqual({ kind: 'push', commits: 3 });
+    expect(pushTarget('api', of('/f/api'), [])).toEqual({
+      kind: 'push',
+      commits: 3,
+      target: 'origin/main',
+    });
     expect(pushTarget('ex', of('/f/ex'), ['ex'])).toEqual({
       kind: 'skip',
       why: S.folder.batch.excluded,
@@ -409,24 +413,38 @@ describe('Push 체크 목록 (W14 사용자 요구)', () => {
       name,
     }));
     const plan = pushChecklist(targets, of, ['ex']);
-    expect(plan.candidates).toEqual([
-      { path: '/f/api', label: S.folder.batch.pushCommits('api', 3) },
-    ]);
-    // W19: 건너뛸 저장소는 사유 줄이 아니라 같은 목록의 꺼진 칸(이름 + 사유)이다
     const b = S.folder.batch;
+    const api = b.pushDirection('api', 'main', 'origin/main');
+    expect(plan.candidates).toEqual([{ path: '/f/api', label: api }]);
+    // W19: 건너뛸 저장소는 사유 줄이 아니라 같은 목록의 꺼진 칸(글자 + 사유)이다
     expect(plan.skipped).toEqual([
       { path: '/f/auth', name: 'auth', why: b.noUpstream },
       { path: '/f/web', name: 'web', why: b.nothingToPush },
       { path: '/f/broken', name: 'broken', why: b.unknownState },
       { path: '/f/ex', name: 'ex', why: b.excluded },
     ]);
-    // 한 목록은 대상 순서를 지킨다. 체크할 수 있는 줄의 글자는 지금처럼 `이름: commit N개`
+    // 한 목록은 대상 순서를 지킨다. 글자는 저장소 옆의 branch 와 보낼 곳이다 (꺼진 칸의 화살표는 업스트림)
     expect(plan.rows).toEqual([
-      { path: '/f/api', label: pushPlanLine('api', of('/f/api'), ['ex']), why: null },
-      { path: '/f/auth', label: 'auth', why: b.noUpstream },
-      { path: '/f/web', label: 'web', why: b.nothingToPush },
-      { path: '/f/broken', label: 'broken', why: b.unknownState },
-      { path: '/f/ex', label: 'ex', why: b.excluded },
+      { path: '/f/api', label: api, note: b.pushCommits(3), disabled: false },
+      {
+        path: '/f/auth',
+        label: b.pushBranch('auth', 'main'),
+        note: b.noUpstream,
+        disabled: true,
+      },
+      {
+        path: '/f/web',
+        label: b.pushDirection('web', 'main', 'origin/main'),
+        note: b.nothingToPush,
+        disabled: true,
+      },
+      { path: '/f/broken', label: 'broken', note: b.unknownState, disabled: true },
+      {
+        path: '/f/ex',
+        label: b.pushDirection('ex', 'main', 'origin/main'),
+        note: b.excluded,
+        disabled: true,
+      },
     ]);
   });
 
@@ -437,6 +455,138 @@ describe('Push 체크 목록 (W14 사용자 요구)', () => {
     ];
     expect(checkedPaths(candidates, { '/f/a': true, '/f/b': false })).toEqual(['/f/a']);
     expect(checkedPaths(candidates, { '/f/a': false, '/f/b': false })).toEqual([]);
+  });
+});
+
+describe('push 줄의 글자: 저장소 옆의 현재 branch 와 보낼 곳', () => {
+  const long = 'feature/PD-12345-결제-수단별-정산-금액을-저장소마다-나누어-계산하는-긴-브랜치-이름';
+  const tracked = (name: string, extra: Partial<RepoSummary> = {}) =>
+    summary(name, { upstream: 'origin/main', ...extra });
+  /** [저장소, 요약, 글자(ko·en 공통), 보조 글자 ko, 보조 글자 en] — 계획의 행 상태별 표 */
+  const table: [string, RepoSummary | undefined, string, string, string][] = [
+    [
+      'hrm-rs',
+      tracked('hrm-rs', {
+        branch: 'feature/x',
+        ahead: 4,
+        upstream: 'origin/feature/x',
+        pushTarget: 'origin/feature/x',
+      }),
+      'hrm-rs: feature/x → origin/feature/x',
+      '커밋 4개',
+      '4 commits',
+    ],
+    [
+      '정산',
+      tracked('정산', {
+        branch: long,
+        ahead: 1,
+        upstream: `팀-미러/${long}`,
+        pushTarget: `팀-미러/${long}`,
+      }),
+      `정산: ${long} → 팀-미러/${long}`,
+      '커밋 1개',
+      '1 commit',
+    ],
+    [
+      'api',
+      tracked('api', { ahead: 2, pushTarget: 'fork/main' }),
+      'api: main → fork/main',
+      '커밋 2개 · 업스트림과 다름 (origin/main)',
+      '2 commits · Differs from upstream (origin/main)',
+    ],
+    // 대상을 확인하지 못했으면 업스트림을 화살표로 보이지 않는다
+    [
+      'api',
+      tracked('api', { branch: 'feature/x', ahead: 2 }),
+      'api: feature/x',
+      '커밋 2개 · 대상 확인 불가 (업스트림 origin/main)',
+      '2 commits · Target unknown (upstream origin/main)',
+    ],
+    [
+      'api',
+      summary('api', { ahead: 1 }),
+      'api: main',
+      '커밋 1개 · 대상 확인 불가',
+      '1 commit · Target unknown',
+    ],
+    [
+      'common-lib',
+      summary('common-lib', { branch: 'feature/x', ahead: null, remotes: ['origin'] }),
+      'common-lib: feature/x → origin/feature/x',
+      '업스트림 새로 지정',
+      'Sets upstream',
+    ],
+    [
+      'one',
+      summary('one', { ahead: null, remotes: ['upstream'] }),
+      'one: main',
+      '업스트림 새로 지정 · 아래에서 원격 선택',
+      'Sets upstream · choose a remote below',
+    ],
+    [
+      'carrier-sch',
+      tracked('carrier-sch'),
+      'carrier-sch: main → origin/main',
+      '보낼 커밋 없음',
+      'No commits to push',
+    ],
+    [
+      'x',
+      tracked('x', { branch: 'feature/y', upstream: 'origin/feature/y', upstreamGone: true }),
+      'x: feature/y → origin/feature/y',
+      '원격에 업스트림 브랜치가 없음',
+      'Upstream branch missing on remote',
+    ],
+    [
+      'ex',
+      tracked('ex', { ahead: 3, pushTarget: 'fork/main' }),
+      'ex: main → origin/main',
+      '제외됨 (폴더 설정)',
+      'Excluded (folder settings)',
+    ],
+    [
+      'lonely',
+      summary('lonely', { ahead: null, remotes: [] }),
+      'lonely: main',
+      '원격 없음',
+      'No remotes',
+    ],
+    // 원격 목록을 못 읽었거나 커밋이 없는 branch (코어가 원격을 읽지 않는다)
+    ['new', summary('new', { ahead: null }), 'new: main', '업스트림 없음', 'No upstream'],
+    [
+      'billing',
+      summary('billing', { branch: null, detached: true, ahead: null }),
+      'billing',
+      '분리된 HEAD',
+      'Detached HEAD',
+    ],
+    [
+      'infra',
+      summary('infra', { branch: null, ahead: null, error: 'x' }),
+      'infra',
+      '상태를 아직 모름',
+      'Status not known yet',
+    ],
+    ['ghost', undefined, 'ghost', '상태를 아직 모름', 'Status not known yet'],
+  ];
+
+  afterEach(() => setStringsLocale('ko'));
+
+  it.each(['ko', 'en'] as const)('행 상태별 글자와 보조 글자 (%s)', (language) => {
+    setStringsLocale(language);
+    for (const [name, row, label, ko, en] of table) {
+      const target = pushTarget(name, row, ['ex']);
+      expect(pushRowText(name, row, target)).toEqual({ label, note: language === 'ko' ? ko : en });
+    }
+  });
+
+  it('체크할 수 있는 줄은 대상을 확인하지 못해도 그대로이고, 사라진 업스트림·커밋 없는 branch 는 꺼진 칸이다', () => {
+    const rows = table.map(([name, row]) => [name, row] as const);
+    const enabled = rows
+      .filter(([name, row]) => !['skip', 'unknown'].includes(pushTarget(name, row, ['ex']).kind))
+      .map(([name]) => name);
+    expect(enabled).toEqual(['hrm-rs', '정산', 'api', 'api', 'api', 'common-lib', 'one']);
   });
 });
 
@@ -466,7 +616,7 @@ describe('업스트림이 없는 branch 의 일괄 push (사용자 결정 "origi
     ['lonely', noUpstream('lonely', [])],
     ['head', noUpstream('head', ['origin'], { branch: null, detached: true })],
     ['unread', noUpstream('unread', null)],
-    ['api', summary('api', { ahead: 2 })],
+    ['api', summary('api', { ahead: 2, upstream: 'origin/main', pushTarget: 'origin/main' })],
   ]);
   const of = (path: string) => byName.get(path.replace('/f/', ''));
 
@@ -494,8 +644,6 @@ describe('업스트림이 없는 branch 의 일괄 push (사용자 결정 "origi
     expect(pushTarget('unread', of('/f/unread'), [])).toEqual({ kind: 'skip', why: b.noUpstream });
     // 제외가 먼저다
     expect(pushTarget('solo', of('/f/solo'), ['solo'])).toEqual({ kind: 'skip', why: b.excluded });
-    expect(pushPlanLine('solo', of('/f/solo'), [])).toBe(b.pushPublish('solo', 'origin/main'));
-    expect(pushPlanLine('many', of('/f/many'), [])).toBe(b.pushChoose('many', 'main'));
   });
 
   it('체크 목록: 게시할 줄은 체크할 수 있고, origin 이 없는 줄에는 원격 칸이 붙는다', () => {
@@ -507,22 +655,39 @@ describe('업스트림이 없는 branch 의 일괄 push (사용자 결정 "origi
     expect(plan.publishes).toBe(true);
     expect(plan.candidates.map((c) => c.path)).toEqual(['/f/api', '/f/solo', '/f/one', '/f/many']);
     expect(plan.rows).toEqual([
-      { path: '/f/api', label: b.pushCommits('api', 2), why: null },
-      { path: '/f/solo', label: b.pushPublish('solo', 'origin/main'), why: null },
+      {
+        path: '/f/api',
+        label: b.pushDirection('api', 'main', 'origin/main'),
+        note: b.pushCommits(2),
+        disabled: false,
+      },
+      {
+        path: '/f/solo',
+        label: b.pushDirection('solo', 'main', 'origin/main'),
+        note: b.pushSetsUpstream,
+        disabled: false,
+      },
       {
         path: '/f/one',
-        label: b.pushChoose('one', 'main'),
-        why: null,
+        label: b.pushBranch('one', 'main'),
+        note: `${b.pushSetsUpstream} · ${b.pushChooseBelow}`,
+        disabled: false,
         remote: { repo: 'one', options: ['upstream'], initial: 'upstream' },
       },
       {
         path: '/f/many',
-        label: b.pushChoose('many', 'main'),
-        why: null,
+        label: b.pushBranch('many', 'main'),
+        note: `${b.pushSetsUpstream} · ${b.pushChooseBelow}`,
+        disabled: false,
         remote: { repo: 'many', options: ['team', 'fork'], initial: null },
       },
-      { path: '/f/lonely', label: 'lonely', why: b.noRemotes },
-      { path: '/f/head', label: 'head', why: b.detached },
+      {
+        path: '/f/lonely',
+        label: b.pushBranch('lonely', 'main'),
+        note: b.noRemotes,
+        disabled: true,
+      },
+      { path: '/f/head', label: 'head', note: b.detached, disabled: true },
     ]);
     // 업스트림이 있는 저장소만이면 안내를 더하지 않는다
     expect(pushChecklist([{ path: '/f/api', name: 'api' }], of, []).publishes).toBe(false);

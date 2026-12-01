@@ -79,6 +79,8 @@ function summary(name: string, ahead: number | null): RepoSummary {
     op: null,
     lastFetch: null,
     error: null,
+    ...(ahead === null ? {} : { upstream: 'origin/main' }),
+    ...(ahead !== null && ahead > 0 ? { pushTarget: 'origin/main' } : {}),
   };
 }
 
@@ -334,10 +336,12 @@ describe('툴바의 Fetch·Pull·Push (WS-09)', () => {
     const b = S.folder.batch;
     const boxes = within(open).getAllByRole<HTMLInputElement>('checkbox');
     expect(boxes.map((x) => [x.closest('label')?.textContent, x.checked, x.disabled])).toEqual([
-      [b.pushCommits('api', 3), true, false],
-      [`auth${b.noUpstream}`, false, true],
-      [`web${b.nothingToPush}`, false, true],
+      [`${b.pushDirection('api', 'main', 'origin/main')}${b.pushCommits(3)}`, true, false],
+      [`${b.pushBranch('auth', 'main')}${b.noUpstream}`, false, true],
+      [`${b.pushDirection('web', 'main', 'origin/main')}${b.nothingToPush}`, false, true],
     ]);
+    // 저장소 옆 글자가 길고 저장소가 많을 수 있어 이 창만 넓고 목록이 창 높이까지 쓴다
+    expect([open.dataset.size, open.dataset.list]).toEqual(['wide', 'tall']);
     // 사유는 꺼진 칸의 설명이고, 목록은 "대상 저장소" 묶음 하나다. 사유 줄은 설명 글에 더는 없다
     const auth = boxes[1] as HTMLInputElement;
     expect(document.getElementById(auth.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
@@ -345,6 +349,11 @@ describe('툴바의 Fetch·Pull·Push (WS-09)', () => {
     );
     expect(within(open).getByRole('group', { name: b.repoGroup(3) })).toBeTruthy();
     expect(open.querySelector('p')?.textContent).not.toContain(b.noUpstream);
+    // 체크할 수 있는 칸의 보조 글자(커밋 수)도 그 칸의 설명이다
+    const api = boxes[0] as HTMLInputElement;
+    expect(document.getElementById(api.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+      b.pushCommits(3),
+    );
     act(() => fireEvent.click(within(open).getByRole('button', { name: S.confirm.cancel })));
     await tick();
     expect(folderBatch).not.toHaveBeenCalled();
@@ -375,14 +384,15 @@ describe('툴바의 Fetch·Pull·Push (WS-09)', () => {
     await tick();
     let open = dialog() as HTMLDialogElement;
     expect(open.querySelector('p')?.textContent).toContain(b.pushPublishNote);
+    const choose = `${b.pushSetsUpstream} · ${b.pushChooseBelow}`;
     expect(
       within(open)
         .getAllByRole<HTMLInputElement>('checkbox')
         .map((x) => [x.closest('label')?.textContent, x.checked, x.disabled]),
     ).toEqual([
-      [b.pushChoose('api', 'main'), true, false],
-      [b.pushPublish('auth', 'origin/main'), true, false],
-      [b.pushChoose('web', 'main'), true, false],
+      [`${b.pushBranch('api', 'main')}${choose}`, true, false],
+      [`${b.pushDirection('auth', 'main', 'origin/main')}${b.pushSetsUpstream}`, true, false],
+      [`${b.pushBranch('web', 'main')}${choose}`, true, false],
     ]);
     // 원격 칸: 체크 칸 바로 아래, 하나뿐이면 미리 골라 두고 여럿이면 비워 둔다. 고르지 않으면 건너뛴다는 설명이 붙는다
     const apiRemote = within(open).getByRole<HTMLSelectElement>('combobox', {
@@ -420,7 +430,9 @@ describe('툴바의 Fetch·Pull·Push (WS-09)', () => {
     open = dialog() as HTMLDialogElement;
     act(() =>
       fireEvent.click(
-        within(open).getByRole('checkbox', { name: b.pushChoose('web', 'main') }) as HTMLElement,
+        within(open).getByRole('checkbox', {
+          name: (text) => text.startsWith(b.pushBranch('web', 'main')),
+        }) as HTMLElement,
       ),
     );
     act(() => fireEvent.submit(open.querySelector('form') as HTMLFormElement));

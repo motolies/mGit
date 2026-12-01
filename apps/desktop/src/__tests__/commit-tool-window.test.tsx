@@ -963,8 +963,8 @@ describe('커밋 영역 (W14)', () => {
         .getAllByRole('checkbox')
         .map((b) => b.closest('label')?.textContent),
     ).toEqual([
-      S.folder.batch.pushCommits('auth-service', 4),
-      S.folder.batch.pushCommits('web-console', 2),
+      `${copy.pushDirection('auth-service', 'feature/login-rate-limit', 'origin/feature/login-rate-limit')}${copy.pushCommits(4)}`,
+      `${copy.pushDirection('web-console', 'staging', 'origin/staging')}${copy.pushCommits(2)}`,
     ]);
     act(() => fireEvent.submit(dialog.querySelector('form') as HTMLFormElement));
     await tick();
@@ -997,9 +997,21 @@ describe('커밋 영역 (W14)', () => {
         .getAllByRole<HTMLInputElement>('checkbox')
         .map((x) => [x.closest('label')?.textContent, x.checked, x.disabled]),
     ).toEqual([
-      [b.pushCommits('auth-service', 4), true, false],
-      [b.pushPublish('design-system-hotfix', 'origin/hotfix/token-contrast'), true, false],
-      [b.pushCommits('web-console', 2), true, false],
+      [
+        `${b.pushDirection('auth-service', 'feature/login-rate-limit', 'origin/feature/login-rate-limit')}${b.pushCommits(4)}`,
+        true,
+        false,
+      ],
+      [
+        `${b.pushDirection('design-system-hotfix', 'hotfix/token-contrast', 'origin/hotfix/token-contrast')}${b.pushSetsUpstream}`,
+        true,
+        false,
+      ],
+      [
+        `${b.pushDirection('web-console', 'staging', 'origin/staging')}${b.pushCommits(2)}`,
+        true,
+        false,
+      ],
     ]);
     expect(dialog.querySelector('p')?.textContent).toContain(b.pushPublishNote);
     act(() => fireEvent.submit(dialog.querySelector('form') as HTMLFormElement));
@@ -1258,7 +1270,9 @@ describe('저장소별 메시지·이 저장소만 커밋', () => {
       within(dialog)
         .getAllByRole('checkbox')
         .map((x) => x.closest('label')?.textContent),
-    ).toEqual([b.pushPublish('design-system-hotfix', 'origin/hotfix/token-contrast')]);
+    ).toEqual([
+      `${b.pushDirection('design-system-hotfix', 'hotfix/token-contrast', 'origin/hotfix/token-contrast')}${b.pushSetsUpstream}`,
+    ]);
     act(() => fireEvent.submit(dialog.querySelector('form') as HTMLFormElement));
     await tick();
     expect(batch).toHaveBeenLastCalledWith(id, { kind: 'push', newUpstream: { remotes: [] } }, [
@@ -1670,8 +1684,8 @@ describe('마지막 커밋에 합치기 (amend)', () => {
         .getAllByRole('checkbox')
         .map((b) => b.closest('label')?.textContent),
     ).toEqual([
-      S.folder.batch.pushCommits('auth-service', 3),
-      S.folder.batch.pushCommits('web-console', 1),
+      `${S.folder.batch.pushDirection('auth-service', 'feature/login-rate-limit', 'origin/feature/login-rate-limit')}${S.folder.batch.pushCommits(3)}`,
+      `${S.folder.batch.pushDirection('web-console', 'staging', 'origin/staging')}${S.folder.batch.pushCommits(1)}`,
     ]);
   });
 

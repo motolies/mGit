@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { type IpcClient, toIpcError } from '../client';
 import { createMockClient } from '../mock/mock-client';
 import { createMockRecorder, mockBatchLabel, mockIndexCommand } from '../mock/mock-console';
+import { createMockScene, type MockFolderData, setMockFolderEntries } from '../mock/mock-workspace';
 import type { CommandLogRecord, SessionEvent } from '../types';
 
 /** 폴더 장면을 열고 저장소 경로·폴더 이벤트를 준다 */
@@ -299,6 +300,35 @@ describe('folder 장면의 일괄 작업과 폴더 콘솔 (W19 ②, WS-23)', () 
       ['design-system', '보낼 commit 없음'],
       ['design-system-hotfix', '업스트림 없음'],
     ]);
+  });
+
+  it('요약의 업스트림·push 대상: 브랜치 목록의 현재 branch 와 같은 업스트림이고, 대상은 보낼 commit 이 있을 때만 있다', async () => {
+    const { client, folder, repo } = await folderScene();
+    const summaries = await client.folderSummaries(folder);
+    const { branches } = await client.folderBranches(folder, []);
+    for (const s of summaries) {
+      const own = branches
+        .filter((b) => !b.remote && b.name === s.branch)
+        .flatMap((b) => b.repos)
+        .find((r) => r.path === s.path && r.current);
+      // 워크트리는 원 저장소의 브랜치 목록에 흡수된다
+      if (own) {
+        expect([s.name, s.upstream ?? null]).toEqual([s.name, own.upstream ?? null]);
+      }
+      expect([s.name, s.pushTarget !== undefined]).toEqual([s.name, (s.ahead ?? 0) > 0]);
+      expect([s.name, s.upstream !== undefined]).toEqual([s.name, typeof s.ahead === 'number']);
+    }
+    // 보낼 commit 이 없던 저장소도 커밋하면 대상이 생긴다
+    const data = createMockScene('folder').folder as MockFolderData;
+    const gateway = repo('api-gateway');
+    const row = () => data.folderSummaries.find((s) => s.path === gateway);
+    expect([row()?.ahead, row()?.upstream, row()?.pushTarget]).toEqual([
+      0,
+      'origin/development',
+      undefined,
+    ]);
+    setMockFolderEntries(data, gateway, [], true);
+    expect([row()?.ahead, row()?.pushTarget]).toEqual([1, 'origin/development']);
   });
 
   it('push 새 업스트림: 업스트림이 없는 branch 는 origin 으로 게시하고(-u), 분리 HEAD 는 건너뛴다. 고른 원격이 없으면 건너뛴다', async () => {

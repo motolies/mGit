@@ -155,6 +155,9 @@ pub struct BranchHeader {
     pub head: Option<String>,
     /// 업스트림 짧은 이름 (`origin/main`)
     pub upstream: Option<String>,
+    /// 업스트림이 설정돼 있지만 그 ref 가 없다 (원격에서 지워졌거나 아직 만들지 않음). 앞섬·뒤처짐을 셀 수 없어
+    /// `ahead`·`behind` 가 0 이다
+    pub upstream_gone: bool,
     pub ahead: u32,
     pub behind: u32,
 }

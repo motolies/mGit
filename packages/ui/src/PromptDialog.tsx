@@ -108,6 +108,13 @@ export interface PromptDialogProps {
    * 그리지 않는다 (지금까지의 모양)
    */
   notice?: (values: Readonly<Record<string, string | boolean>>) => string | null;
+  /** 여러 줄 칸이 없어도 폭을 넓게 정한다 (체크 줄이 긴 목록). 기본은 false — 여러 줄 칸이 있을 때만 넓다 */
+  wide?: boolean;
+  /**
+   * 묶음 목록이 내용만큼 자라고 창 높이까지 쓴다 (대상이 많은 체크 목록). 창이 낮으면 목록만 스크롤하고 제목·설명·단추는
+   * 남는다. 기본은 false — 목록 높이를 정해 두고 그 안에서 스크롤한다
+   */
+  tallList?: boolean;
   onConfirm: (values: Record<string, string | boolean>) => void;
   onCancel: () => void;
 }
@@ -205,6 +212,8 @@ export function PromptDialog({
   onSecondary,
   validate,
   notice,
+  wide = false,
+  tallList = false,
   onConfirm,
   onCancel,
 }: PromptDialogProps) {
@@ -238,8 +247,8 @@ export function PromptDialog({
   const invalid = validate ? validate(values) : null;
   const valid = filled && invalid === null;
   const warning = notice ? notice(values) : null;
-  // 여러 줄 칸이 있으면 대화상자 폭을 넓게 정한다 (없으면 내용 폭에 맞추는 지금 모양)
-  const wide = fields.some((f) => f.type === 'textarea');
+  // 여러 줄 칸이 있거나 부르는 쪽이 정하면 대화상자 폭을 넓게 정한다 (아니면 내용 폭에 맞추는 지금 모양)
+  const sizedWide = wide || fields.some((f) => f.type === 'textarea');
 
   /** 묶음의 켜진 체크 칸(`keys`)을 모두 체크하거나 모두 푼다. 끈 칸은 건드리지 않는다 (늘 빈 칸) */
   const setGroup = (keys: readonly string[], checked: boolean) =>
@@ -295,12 +304,20 @@ export function PromptDialog({
                   }
                 }}
               />
-              {f.label}
-              {f.note ? (
-                <span id={noteId} className={styles.note}>
-                  {f.note}
-                </span>
-              ) : null}
+              {/* 글자와 보조 글자를 한 흐름에 두어, 길면 칸 오른쪽에서 줄을 바꾼다 (사이의 `wbr` 은 줄 바꿀 자리) */}
+              <span className={styles.checkText}>
+                {f.note ? (
+                  <>
+                    <span className={styles.checkLabel}>{f.label}</span>
+                    <wbr />
+                    <span id={noteId} className={styles.note}>
+                      {f.note}
+                    </span>
+                  </>
+                ) : (
+                  f.label
+                )}
+              </span>
             </span>
           ) : (
             <>
@@ -378,7 +395,8 @@ export function PromptDialog({
     <dialog
       ref={ref}
       className={styles.dialog}
-      data-size={wide ? 'wide' : undefined}
+      data-size={sizedWide ? 'wide' : undefined}
+      data-list={tallList ? 'tall' : undefined}
       // 제목이 대화상자의 이름, 설명이 설명이 된다 (W19 ③)
       aria-labelledby={titleId}
       aria-describedby={message ? messageId : undefined}

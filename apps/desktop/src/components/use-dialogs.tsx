@@ -33,6 +33,10 @@ interface PromptSpec {
   validate?: PromptValidate;
   /** 지금 값에 따른 막지 않는 경고 한 줄 (없으면 그리지 않는다) */
   notice?: (values: Readonly<Record<string, string | boolean>>) => string | null;
+  /** 폭을 넓게 정한다 (기본 false, 체크 줄이 긴 목록) */
+  wide?: boolean;
+  /** 묶음 목록이 내용만큼 자라고 창 높이까지 쓴다 (기본 false, 대상이 많은 체크 목록) */
+  tallList?: boolean;
 }
 
 /**
@@ -112,6 +116,8 @@ export function useDialogs() {
         danger={promptSpec?.danger}
         validate={promptSpec?.validate}
         notice={promptSpec?.notice}
+        wide={promptSpec?.wide}
+        tallList={promptSpec?.tallList}
         onConfirm={(values) => {
           setPromptSpec(null);
           promptResolve.current?.(values);

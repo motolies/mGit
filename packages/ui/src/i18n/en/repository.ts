@@ -830,14 +830,19 @@ export const enRepository: Pick<
       pushTitle: 'Push current branch to upstream in each repository',
       pushMessage: (scope: string) => `${scope}. Pushes only to checked repositories`,
       pushNone: 'No repositories have commits to push',
-      pushCommits: (name: string, n: number) =>
-        `${name}: ${formatNumber(n)} ${plural(n, 'commit', 'commits')}`,
-      pushSkip: (name: string, why: string) => `${name}: skipped (${why})`,
-      pushUnknown: (name: string) => `${name}: status not known yet (checked on run)`,
+      // 줄의 글자는 저장소 옆의 현재 브랜치와 보낼 곳이다. 대상은 git 설정이 정한 실제 push 대상이고(꺼진 줄은 업스트림),
+      // 정하지 못하면 화살표가 없다. 나머지(커밋 수·사유)는 옆의 흐린 보조 글자다
+      pushDirection: (name: string, branch: string, target: string) =>
+        `${name}: ${branch} → ${target}`,
+      pushBranch: (name: string, branch: string) => `${name}: ${branch}`,
+      pushCommits: (n: number) => `${formatNumber(n)} ${plural(n, 'commit', 'commits')}`,
+      pushDiffers: (upstream: string) => `Differs from upstream (${upstream})`,
+      pushTargetUnknown: (upstream: string | null) =>
+        upstream === null ? 'Target unknown' : `Target unknown (upstream ${upstream})`,
       // 업스트림이 없는 브랜치 (사용자 결정 "origin 자동 + 예외만 선택"): origin 이 있으면 그것을 새 업스트림으로 보이고,
       // origin 이 없으면 바로 아래 고르는 칸에서 원격을 고른다 (원격이 하나뿐이면 미리 골라 둔다)
-      pushPublish: (name: string, target: string) => `${name}: set upstream → ${target}`,
-      pushChoose: (name: string, branch: string) => `${name}: set upstream (${branch})`,
+      pushSetsUpstream: 'Sets upstream',
+      pushChooseBelow: 'choose a remote below',
       pushRemote: (name: string) => `${name}: remote to push to`,
       pushRemoteNone: 'None (skip)',
       pushRemoteNote:
@@ -848,6 +853,7 @@ export const enRepository: Pick<
       unknownState: 'Status not known yet',
       noUpstream: 'No upstream',
       nothingToPush: 'No commits to push',
+      upstreamGone: 'Upstream branch missing on remote',
       detached: 'Detached HEAD',
       noRemotes: 'No remotes',
       excluded: 'Excluded (folder settings)',

@@ -804,6 +804,105 @@ describe('PromptDialog 여러 줄 입력 크기 (메시지 수정 대화상자)'
     expect(document.querySelector('dialog')?.dataset.size).toBeUndefined();
   });
 
+  it('부르는 쪽이 `wide` 를 주면 여러 줄 칸이 없어도 넓다 (기본은 아니다)', async () => {
+    const { rerender } = render(
+      <PromptDialog
+        open
+        wide
+        title="t"
+        fields={[{ key: 'name', label: '이름' }]}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    await tick();
+    expect(document.querySelector('dialog')?.dataset.size).toBe('wide');
+    rerender(
+      <PromptDialog
+        open
+        title="t"
+        fields={[{ key: 'name', label: '이름' }]}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    expect(document.querySelector('dialog')?.dataset.size).toBeUndefined();
+  });
+
+  it('체크 줄: 글자와 보조 글자는 한 흐름이라 길면 칸 오른쪽에서 줄을 바꾸고, 공백 없는 긴 이름도 끊는다', () => {
+    const branch = `feature/${'가나다라'.repeat(20)}${'a'.repeat(80)}`;
+    const label = `정산: ${branch} → origin/${branch}`;
+    render(
+      <PromptDialog
+        open
+        title="t"
+        fields={[
+          { key: 'a', label, type: 'checkbox', note: '커밋 4개' },
+          { key: 'b', label: '메모 없음', type: 'checkbox' },
+        ]}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    const [first, second] = screen.getAllByRole<HTMLInputElement>('checkbox');
+    const text = first?.nextElementSibling;
+    expect(text?.textContent).toBe(`${label}커밋 4개`);
+    expect(text?.classList.contains(styles.checkText as string)).toBe(true);
+    expect(
+      document.getElementById(first?.getAttribute('aria-describedby') ?? '')?.textContent,
+    ).toBe('커밋 4개');
+    expect(second?.nextElementSibling?.textContent).toBe('메모 없음');
+    expect(second?.getAttribute('aria-describedby')).toBeNull();
+    const block = cssBlock('.checkText');
+    expect(block).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(block).toMatch(/min-width:\s*0/);
+  });
+
+  it('부르는 쪽이 `tallList` 를 줄 때만 목록이 창 높이까지 쓴다 (넓은 대화상자·여러 줄 칸만으로는 아니다)', async () => {
+    const list: PromptField[] = [
+      { key: 'a', label: 'a', type: 'checkbox', group: '대상' },
+      { key: 'b', label: 'b', type: 'checkbox', group: '대상' },
+    ];
+    const at = (props: { tallList?: boolean; wide?: boolean; fields?: PromptField[] }) => (
+      <PromptDialog
+        open
+        title="t"
+        fields={props.fields ?? list}
+        tallList={props.tallList}
+        wide={props.wide}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />
+    );
+    const { rerender } = render(at({ tallList: true }));
+    await tick();
+    const open = () => document.querySelector('dialog') as HTMLDialogElement;
+    expect([open().dataset.list, open().dataset.size]).toEqual(['tall', undefined]);
+    rerender(at({}));
+    expect(open().dataset.list).toBeUndefined();
+    rerender(at({ wide: true }));
+    expect([open().dataset.list, open().dataset.size]).toEqual([undefined, 'wide']);
+    rerender(at({ fields: [messageField] }));
+    expect([open().dataset.list, open().dataset.size]).toEqual([undefined, 'wide']);
+  });
+
+  it('스타일: 목록 높이는 정해져 있고(240px), 창 높이까지 쓰는 목록만 그 제한이 없다. 닫힌 대화상자에는 display 를 주지 않는다', () => {
+    expect(cssBlock('\n.groupBody')).toMatch(/max-height:\s*240px/);
+    const tall = '.dialog[data-list="tall"]';
+    const body = cssBlock(`${tall} .groupBody`);
+    expect(body).toMatch(/max-height:\s*none/);
+    expect(body).toMatch(/min-height:\s*0/);
+    expect(cssBlock(`${tall} .group`)).toMatch(/min-height:\s*0/);
+    expect(cssBlock(`${tall} .form`)).toMatch(/min-height:\s*0/);
+    // WebKit: flex 인 묶음의 제목이 폭 가득 늘어나 구획 선을 가리지 않게
+    expect(cssBlock(`${tall} .groupTitle`)).toMatch(/width:\s*fit-content/);
+    // 줄이 `auto` 면 대화상자의 최대 높이를 넘기고, 닫힌 `<dialog>` 에 display 를 주면 닫혀도 보인다
+    expect(cssBlock(`${tall}[open]`)).toMatch(/grid-template-rows:\s*minmax\(0, 1fr\)/);
+    expect(cssBlock(tall)).toBe('');
+    // 넓은 대화상자(여러 줄 칸)에는 높이 규칙을 얹지 않는다
+    expect(cssBlock('.dialog[data-size="wide"]')).not.toMatch(/height/);
+  });
+
   it('스타일: 넓은 대화상자는 폭을 정하고, 여러 줄 칸은 칸 폭을 채우며 세로로만·창 안에서만 늘어난다', () => {
     const wide = cssBlock('.dialog[data-size="wide"]');
     expect(wide).toMatch(/(^|\s)width:\s*\d+px/m);

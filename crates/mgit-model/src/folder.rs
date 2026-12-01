@@ -47,6 +47,15 @@ pub struct RepoSummary {
     /// 업스트림이 있거나 분리 HEAD 이거나 원격 목록을 읽지 못했으면 `None` (빈 목록은 원격이 하나도 없다는 뜻)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remotes: Option<Vec<String>>,
+    /// 현재 branch 의 업스트림 짧은 이름 (`origin/main`). 업스트림이 없거나 상태를 못 읽었으면 `None`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<String>,
+    /// 업스트림이 설정돼 있지만 그 ref 가 없다. 이때 `ahead`·`behind` 는 0 이지만 동기 상태라는 뜻이 아니다
+    pub upstream_gone: bool,
+    /// 인자 없는 `git push` 가 현재 branch 를 보낼 곳의 짧은 이름 (`fork/main`). 보낼 commit 이 있을 때만 읽는다.
+    /// git 설정으로 하나로 정해지지 않거나 확인하지 못했으면 `None` — 업스트림과 같다고 보지 않는다
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub push_target: Option<String>,
     /// stash 항목 수. 요약이 이미 돌리는 `git status --show-stash` 의 `# stash <N>` 머리를 그대로 쓴다 (명령을 더 돌리지
     /// 않는다). git 이 `refs/stash` 의 reflog 항목을 세는 값이라 `git stash list` 의 줄 수와 같고, 워크트리끼리는 함께
     /// 쓰는 목록이라 같은 수가 나온다. 상태를 못 읽었으면 0

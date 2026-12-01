@@ -80,10 +80,11 @@ export function integrationRepoKey(path: string): string {
  * 일괄 push 에서 저장소 하나의 처지 (WS-09): 올라갈 commit 이 있다 / 업스트림이 없어 새로 지정해 게시한다(origin 자동,
  * 또는 원격을 고른다) / 건너뛴다(사유) / 상태를 모른다. 코어의 규칙(폴더 설정의 제외 → 업스트림이 있으면 보낼 commit 없음,
  * 없으면 분리 HEAD·원격 없음 → `upstream_remote`)을 요약으로 미리 본다. 실제 판단은 실행할 때 코어가 다시 한다. 요약이
- * 아직 없거나 실패했으면 모른다
+ * 아직 없거나 실패했으면 모른다. `push` 의 `target` 은 git 설정이 정한 실제 대상이고, 확인하지 못했으면 null 이다 (그래도
+ * 보낼 수는 있다)
  */
 export type PushTarget =
-  | { kind: 'push'; commits: number }
+  | { kind: 'push'; commits: number; target: string | null }
   | { kind: 'publish'; branch: string; remote: string }
   | { kind: 'choose'; branch: string; remotes: string[]; initial: string | null }
   | { kind: 'skip'; why: string }
@@ -105,15 +106,17 @@ export function pushTarget(
   if (summary.ahead === null || summary.ahead === undefined) {
     return newUpstreamTarget(summary);
   }
-  return summary.ahead === 0
-    ? { kind: 'skip', why: t.nothingToPush }
-    : { kind: 'push', commits: summary.ahead };
+  if (summary.ahead === 0) {
+    // 사라진 업스트림은 앞섬을 셀 수 없어 0 이다 (보낼 것이 없다는 뜻이 아니다)
+    return { kind: 'skip', why: summary.upstreamGone ? t.upstreamGone : t.nothingToPush };
+  }
+  return { kind: 'push', commits: summary.ahead, target: summary.pushTarget ?? null };
 }
 
 /**
  * 업스트림이 없는 저장소의 처지 (사용자 결정 "origin 자동 + 예외만 선택", 코어 `upstream_remote` 를 고르기 전 값으로).
- * 분리 HEAD·원격이 없으면 건너뛴다. 원격 목록을 읽지 못했으면 예전처럼 업스트림 없음으로 건너뛴다. origin 이 있으면
- * 그것으로 게시하고, 없으면 원격을 고르게 한다 — 하나뿐이면 그것을 미리 골라 두고, 여럿이면 비워 둔다
+ * 분리 HEAD·원격이 없으면 건너뛴다. 원격 목록을 읽지 못했거나 커밋이 없는 branch 면 업스트림 없음으로 건너뛴다. origin 이
+ * 있으면 그것으로 게시하고, 없으면 원격을 고르게 한다 — 하나뿐이면 그것을 미리 골라 두고, 여럿이면 비워 둔다
  */
 function newUpstreamTarget(summary: RepoSummary): PushTarget {
   const t = S.folder.batch;
@@ -139,28 +142,52 @@ function newUpstreamTarget(summary: RepoSummary): PushTarget {
   };
 }
 
+/** 줄의 글자: `이름: branch → 대상` / 대상이 없으면 `이름: branch` / branch 도 없으면 이름 */
+function pushLabel(name: string, branch: string | null, target: string | null): string {
+  const t = S.folder.batch;
+  if (branch === null) {
+    return name;
+  }
+  return target === null ? t.pushBranch(name, branch) : t.pushDirection(name, branch, target);
+}
+
 /**
- * push 처지를 한 줄로 (`이름: commit N개` / `이름: 업스트림 새로 지정 → origin/<b>` / `이름: 업스트림 새로 지정 (<b>)` /
- * `이름: 건너뜀 (사유)` / `이름: 상태를 아직 모름`)
+ * push 처지를 한 줄로: 글자(저장소 옆의 현재 branch 와 보낼 곳)와 흐린 보조 글자(커밋 수·사유). 보낼 줄의 화살표는 git
+ * 설정이 정한 실제 대상이다 — 업스트림과 다르면 함께 알리고, 확인하지 못했으면 화살표를 빼고 업스트림만 알린다. 건너뛸
+ * 줄의 화살표는 업스트림이다 (보낼 것이 없어 대상을 읽지 않는다)
  */
-export function pushPlanLine(
+export function pushRowText(
   name: string,
   summary: RepoSummary | undefined,
-  excluded: readonly string[],
-): string {
+  target: PushTarget,
+): { label: string; note: string } {
   const t = S.folder.batch;
-  const target = pushTarget(name, summary, excluded);
+  const branch = summary?.branch ?? null;
+  const upstream = summary?.upstream ?? null;
   switch (target.kind) {
-    case 'push':
-      return t.pushCommits(name, target.commits);
+    case 'push': {
+      const commits = t.pushCommits(target.commits);
+      const label = pushLabel(name, branch, target.target);
+      if (target.target === null) {
+        return { label, note: `${commits} · ${t.pushTargetUnknown(upstream)}` };
+      }
+      const differs = upstream !== null && upstream !== target.target;
+      return { label, note: differs ? `${commits} · ${t.pushDiffers(upstream)}` : commits };
+    }
     case 'publish':
-      return t.pushPublish(name, `${target.remote}/${target.branch}`);
+      return {
+        label: pushLabel(name, target.branch, `${target.remote}/${target.branch}`),
+        note: t.pushSetsUpstream,
+      };
     case 'choose':
-      return t.pushChoose(name, target.branch);
+      return {
+        label: pushLabel(name, target.branch, null),
+        note: `${t.pushSetsUpstream} · ${t.pushChooseBelow}`,
+      };
     case 'skip':
-      return t.pushSkip(name, target.why);
+      return { label: pushLabel(name, branch, upstream), note: target.why };
     case 'unknown':
-      return t.pushUnknown(name);
+      return { label: name, note: t.unknownState };
   }
 }
 
@@ -187,13 +214,23 @@ export interface PushRemoteChoice {
   initial: string | null;
 }
 
+/** push 체크 목록의 줄 하나 */
+export interface PushRow {
+  path: string;
+  /** 저장소 옆의 현재 branch 와 보낼 곳 */
+  label: string;
+  /** 흐린 보조 글자 (커밋 수, 꺼진 칸의 사유) */
+  note: string;
+  /** 체크할 수 없는 칸인지 */
+  disabled: boolean;
+  /** 있으면 원격을 고르는 칸이 따라 붙는다 */
+  remote?: PushRemoteChoice;
+}
+
 /** push 체크 목록 */
 export interface PushChecklist {
-  /**
-   * 대상 순서의 모든 줄 (한 목록으로 보인다). `why` 가 있으면 꺼진 칸이다. `remote` 가 있으면 원격을 고르는 칸이 따라
-   * 붙는다
-   */
-  rows: { path: string; label: string; why: string | null; remote?: PushRemoteChoice }[];
+  /** 대상 순서의 모든 줄 (한 목록으로 보인다) */
+  rows: PushRow[];
   /** 체크할 수 있는 줄 (처음엔 체크됨) */
   candidates: PushCandidate[];
   /** 체크할 수 없는 줄 */
@@ -203,42 +240,35 @@ export interface PushChecklist {
 }
 
 /**
- * push 체크 목록 (W14 사용자 요구, W19): 올라갈 commit 이 있는 저장소는 체크할 수 있는 줄(처음엔 체크됨, 글자 = `이름:
- * commit N개`), 업스트림이 없는 저장소는 새 업스트림을 보이는 체크할 수 있는 줄(`이름: 업스트림 새로 지정 → origin/<b>`,
- * origin 이 없으면 원격을 고르는 칸이 붙는다), 건너뛸 저장소(분리 HEAD·원격 없음·보낼 commit 없음·제외됨·상태 모름)는 같은
- * 목록의 꺼진 칸(글자 = 이름, 옆에 사유). 대상 순서를 지킨다
+ * push 체크 목록 (W14 사용자 요구, W19): 줄마다 저장소 옆에 현재 branch 와 보낼 곳을 보인다 (`pushRowText`). 올라갈
+ * commit 이 있는 저장소와 업스트림이 없어 새로 지정할 저장소는 체크할 수 있는 줄이고(처음엔 체크됨, origin 이 없으면 원격을
+ * 고르는 칸이 붙는다), 건너뛸 저장소(분리 HEAD·원격 없음·보낼 commit 없음·업스트림 사라짐·제외됨·상태 모름)는 같은 목록의
+ * 꺼진 칸이다. 대상 순서를 지킨다
  */
 export function pushChecklist(
   targets: readonly { path: string; name: string }[],
   summaryOf: (path: string) => RepoSummary | undefined,
   excluded: readonly string[],
 ): PushChecklist {
-  const t = S.folder.batch;
-  const rows: PushChecklist['rows'] = [];
+  const rows: PushRow[] = [];
   const candidates: PushCandidate[] = [];
   const skipped: PushSkipped[] = [];
   let publishes = false;
   for (const { path, name } of targets) {
     const summary = summaryOf(path);
     const target = pushTarget(name, summary, excluded);
+    const { label, note } = pushRowText(name, summary, target);
     if (target.kind === 'skip' || target.kind === 'unknown') {
-      const why = target.kind === 'skip' ? target.why : t.unknownState;
-      skipped.push({ path, name, why });
-      rows.push({ path, label: name, why });
+      skipped.push({ path, name, why: note });
+      rows.push({ path, label, note, disabled: true });
       continue;
     }
-    const label = pushPlanLine(name, summary, excluded);
     candidates.push({ path, label });
+    const row: PushRow = { path, label, note, disabled: false };
     if (target.kind === 'choose') {
-      rows.push({
-        path,
-        label,
-        why: null,
-        remote: { repo: name, options: target.remotes, initial: target.initial },
-      });
-    } else {
-      rows.push({ path, label, why: null });
+      row.remote = { repo: name, options: target.remotes, initial: target.initial };
     }
+    rows.push(row);
     publishes ||= target.kind !== 'push';
   }
   return { rows, candidates, skipped, publishes };
@@ -604,11 +634,12 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
   };
 
   /**
-   * push (WS-09, W14·W19): 항상 저장소 체크 목록을 거친다 (checkout 체크 목록과 같은 부품·같은 묶음 모양). 올라갈
-   * commit 이 있는 저장소와 업스트림이 없어 새로 지정할 저장소는 체크된 채로, 건너뛸 저장소는 같은 목록에 꺼진 칸과
-   * 사유로 보인다. origin 이 없는 저장소는 체크 칸 아래에서 원격을 고른다. 체크한 저장소만 명시 목록으로 넘기고, 하나도
-   * 체크하지 않으면 확인 단추가 꺼진다 (빈 목록이 "전부"로 가지 않게 — 확인이 와도 다시 거른다). 요약은 부른 순간의
-   * 스토어 값을 읽는다 (커밋 직후 Commit and Push 가 부를 때 오른 ahead·새 branch 를 보도록)
+   * push (WS-09, W14·W19): 항상 저장소 체크 목록을 거친다 (checkout 체크 목록과 같은 부품·같은 묶음 모양). 줄마다 저장소
+   * 옆에 현재 branch 와 보낼 곳이 보인다 (글자가 길고 저장소가 많아 이 창만 폭을 넓히고 목록을 창 높이까지 쓴다). 올라갈 commit 이 있는 저장소와 업스트림이 없어
+   * 새로 지정할 저장소는 체크된 채로, 건너뛸 저장소는 같은 목록에 꺼진 칸과 사유로 보인다. origin 이 없는 저장소는 체크 칸
+   * 아래에서 원격을 고른다. 체크한 저장소만 명시 목록으로 넘기고, 하나도 체크하지 않으면 확인 단추가 꺼진다 (빈 목록이
+   * "전부"로 가지 않게 — 확인이 와도 다시 거른다). 요약은 부른 순간의 스토어 값을 읽는다 (커밋 직후 Commit and Push 가
+   * 부를 때 오른 ahead·새 branch 를 보도록)
    */
   const push = async (
     paths: readonly string[] = selectedNow(),
@@ -634,6 +665,8 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
     };
     const v = await dialogs.prompt({
       title: t.pushTitle,
+      wide: true,
+      tallList: true,
       message: [
         plan.candidates.length > 0 ? t.pushMessage(describe(paths)) : t.pushNone,
         ...(plan.publishes ? [t.pushPublishNote] : []),
@@ -643,9 +676,9 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
           key: r.path,
           label: r.label,
           type: 'checkbox' as const,
-          initial: r.why === null,
-          disabled: r.why !== null,
-          ...(r.why !== null ? { note: r.why } : {}),
+          initial: !r.disabled,
+          disabled: r.disabled,
+          note: r.note,
           group,
         },
         ...(r.remote

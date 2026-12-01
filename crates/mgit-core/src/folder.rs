@@ -7,8 +7,8 @@ use std::time::UNIX_EPOCH;
 
 use mgit_git::bulk_reads;
 use mgit_git::cmd::{
-    Discovered, discover, head_state, in_progress_op, list_refs, list_remotes, scan_repos,
-    scanned_repo_status,
+    Discovered, branch_push, discover, head_state, in_progress_op, list_refs, list_remotes,
+    scan_repos, scanned_repo_status,
 };
 use mgit_l10n::{pick, tr};
 use mgit_model::{
@@ -22,6 +22,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use crate::core::{Core, CoreInner};
 use crate::error::CoreError;
 use crate::events::{CoreEvent, EventSink, SessionId};
+use crate::folder_branches::short_upstream;
 use crate::folder_timeline::TimelineState;
 use crate::fs_tree::FsSpace;
 use crate::group::{self, GroupId, GroupMount, GroupView};
@@ -472,6 +473,9 @@ async fn summarize(inner: &CoreInner, repo: FolderRepo) -> RepoSummary {
         last_fetch: None,
         error: None,
         remotes: None,
+        upstream: None,
+        upstream_gone: false,
+        push_target: None,
         stash_count: 0,
     };
     let runner = inner.runner();
@@ -492,11 +496,25 @@ async fn summarize(inner: &CoreInner, repo: FolderRepo) -> RepoSummary {
             let b = &status.branch;
             summary.branch = b.head.clone();
             summary.detached = b.head.is_none() && b.oid.is_some();
+            summary.upstream = b.upstream.clone();
+            summary.upstream_gone = b.upstream_gone;
             if b.upstream.is_some() {
                 summary.ahead = Some(b.ahead);
                 summary.behind = Some(b.behind);
-            } else if b.head.is_some() {
-                // 일괄 push 가 새 업스트림을 둘 원격을 미리 보이게 한다. 업스트림이 있는 branch 는 읽지 않는다
+                // 일괄 push 가 보낼 곳을 미리 보이게 한다. 업스트림도 같은 출력에서 같은 규칙으로 줄인다 — status 의 짧은
+                // 이름은 겹치는 ref 가 있으면 길어져(`remotes/origin/main`) 같은 곳이 다르게 보인다
+                if b.ahead > 0
+                    && let Some(head) = &b.head
+                    && let Ok(Some(push)) = branch_push(runner, &d.work_tree, head).await
+                {
+                    if let Some(full) = &push.upstream {
+                        summary.upstream = Some(short_upstream(full));
+                    }
+                    summary.push_target = push.target.as_deref().map(short_upstream);
+                }
+            } else if b.head.is_some() && b.oid.is_some() {
+                // 일괄 push 가 새 업스트림을 둘 원격을 미리 보이게 한다. 업스트림이 있는 branch 는 읽지 않는다. 커밋이 없는
+                // (unborn) branch 는 게시할 것이 없어 읽지 않는다
                 summary.remotes = remote_names(runner, &d.work_tree).await.ok();
             }
         }

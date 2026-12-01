@@ -742,6 +742,15 @@ export const enRepository: Pick<
       worktree: 'Worktree',
       submodule: 'Submodule',
     },
+    sync: {
+      upstream: 'Upstream',
+      toPush: (n: number) => `${formatNumber(n)} ${plural(n, 'commit', 'commits')} to push`,
+      toPull: (n: number) => `${formatNumber(n)} ${plural(n, 'commit', 'commits')} to pull`,
+      compared: (upstream: string, detail: string) => `${upstream}: ${detail}`,
+      even: (upstream: string) => `${upstream}: up to date`,
+      diverged: (upstream: string, ahead: number, behind: number) =>
+        `${upstream}: ${formatNumber(ahead)} to push, ${formatNumber(behind)} to pull (diverged)`,
+    },
     never: 'Never',
     empty: 'No repositories in this folder',
     openHint: 'Double-click to open',

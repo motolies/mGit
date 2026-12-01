@@ -1955,6 +1955,16 @@ export const ko = {
       worktree: '워크트리',
       submodule: '서브모듈',
     },
+    // 개요 표의 앞섬/뒤처짐 칸: 칩의 보조 기술 이름과 칸 툴팁
+    sync: {
+      upstream: '업스트림',
+      toPush: (n: number) => `보낼 커밋 ${n}개`,
+      toPull: (n: number) => `받을 커밋 ${n}개`,
+      compared: (upstream: string, detail: string) => `${upstream} 기준 ${detail}`,
+      even: (upstream: string) => `${upstream} 기준 차이 없음`,
+      diverged: (upstream: string, ahead: number, behind: number) =>
+        `${upstream} 기준 보낼 커밋 ${ahead}개, 받을 커밋 ${behind}개 (갈라짐)`,
+    },
     never: '없음',
     empty: '하위 저장소가 없습니다.',
     openHint: '더블클릭으로 열기',

@@ -84,8 +84,8 @@ function hex(rgb: Rgb): string {
 export function repositoryRosterKey(paths: readonly string[]): string {
   return JSON.stringify([...new Set(paths)].sort());
 }
-/** 집합과 개수에 기반한 결정적인 시작점이다. */
-function hash(text: string): number {
+/** 문자열의 결정적인 해시(FNV-1a)이다. 팔레트의 시작점과 브랜치 색의 선호 칸에 쓴다. */
+export function textHash(text: string): number {
   let n = 2166136261;
   for (const c of text) {
     n = Math.imul(n ^ (c.codePointAt(0) ?? 0), 16777619);
@@ -104,7 +104,7 @@ export function repositoryPalette(count: number, roster: string): RepositoryPale
   const known = cache.get(key);
   if (known) return known;
   if (size === 0) return { light: [], dark: [] };
-  const seed = hash(key);
+  const seed = textHash(key);
   let randomState = seed;
   // hue와 명도가 같은 수열에 묶이지 않도록 독립된 결정적 난수 표본을 사용한다.
   const random = () => {

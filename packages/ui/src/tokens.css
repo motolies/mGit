@@ -98,6 +98,17 @@
   --graph-lane-8: #868e96;
   --graph-lane-9: #a61e4d;
 
+  /* 개요 표의 브랜치 이름 글자 (store/branch-colors.ts 가 칸을 준다). 0 은 --vcs-branch 와 같은 값이고,
+     --bg·--bg-hover 위 4.5:1 과 서로의 거리를 contrast-table.test.ts 가 지킨다 */
+  --branch-color-0: #8c5a00;
+  --branch-color-1: #0c7573;
+  --branch-color-2: #7a1aa4;
+  --branch-color-3: #455113;
+  --branch-color-4: #74274c;
+  --branch-color-5: #413dc6;
+  --branch-color-6: #a74660;
+  --branch-color-7: #0d4d71;
+
   --badge-head-bg: #2f6feb;
   --badge-head-fg: #ffffff;
   --badge-local-bg: #d3f9d8;
@@ -172,6 +183,15 @@
   --graph-lane-7: #91a7ff;
   --graph-lane-8: #adb5bd;
   --graph-lane-9: #f783ac;
+
+  --branch-color-0: #e0a653;
+  --branch-color-1: #2dd8d3;
+  --branch-color-2: #ba8cd5;
+  --branch-color-3: #b7d34e;
+  --branch-color-4: #fe6cb0;
+  --branch-color-5: #b8c3ff;
+  --branch-color-6: #fca9ba;
+  --branch-color-7: #34acf2;
 
   --badge-head-bg: #6ea8fe;
   --badge-head-fg: #0d1117;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { contrastRatio, mixSrgb, resolveColor, rgbOf, themeTokens } from '../contrast';
+import { repositoryLab } from '../repository-colors';
 import tokensCss from '../tokens.css?raw';
 
 // 폴더 화면과 공용 부품에서 실제로 쓰는 글자색 × 배경색 짝 (LF-06, W19 ③).
@@ -38,6 +39,11 @@ const STATUS = [
   '--status-deleted',
 ] as const;
 
+/** 개요 표의 브랜치 색 토큰 (`store/branch-colors.ts` 의 칸 수와 같다) */
+const BRANCH_COLORS = Array.from({ length: 8 }, (_, i) => `--branch-color-${i}`);
+/** 개요 표 앞섬/뒤처짐 칩의 배경 (`Dashboard.module.css`) */
+const chipBg = (color: string) => `mix(${color} 14%, --bg)`;
+
 const CONTRAST_PAIRS: readonly Pair[] = [
   ...on('--fg', ['--bg-group'], 'text', '섹션 제목'),
   ...on('--control-border', PLAIN, 'ui', '입력·일반 버튼 경계'),
@@ -62,6 +68,11 @@ const CONTRAST_PAIRS: readonly Pair[] = [
   ...on('--vcs-branch', PLAIN, 'text', '저장소 행의 브랜치·동기 표시'),
   ...on('--vcs-incoming', PLAIN, 'text', '브랜치 트리 ⇣N'),
   ...on('--vcs-outgoing', PLAIN, 'text', '브랜치 트리 ⇡N'),
+  // 개요 표: 브랜치 이름 글자(줄 hover 포함)와 앞섬/뒤처짐 칩의 글자
+  ...BRANCH_COLORS.flatMap((t) => on(t, ['--bg', '--bg-hover'], 'text', '개요 표의 브랜치 이름')),
+  ...['--vcs-outgoing', '--vcs-incoming'].flatMap((t) =>
+    on(t, [chipBg(t)], 'text', '개요 표의 앞섬·뒤처짐 칩'),
+  ),
   // 위험 글자: 콘솔의 실패 명령줄·트리의 작업 배지·오류 안내·개요 표의 오류 줄·Commit 창 오류
   ...on('--danger', PLAIN, 'text', '실패 명령줄·작업 배지·오류 안내'),
   ...on('--success', ['--bg', '--bg-panel'], 'text', '일괄 작업 결과의 성공 글자'),
@@ -166,6 +177,23 @@ describe('폴더 화면·공용 부품의 대비 표 (LF-06, W19 ③)', () => {
       for (const token of ['--success', '--danger-fg', '--accent-fill']) {
         expect(THEMES[theme].get(token), `${theme} ${token}`).toMatch(/^#[0-9a-f]{6}$/i);
       }
+    }
+  });
+
+  it.each(['light', 'dark'] as const)('%s 테마: 브랜치 색은 서로 알아볼 만큼 멀다', (theme) => {
+    const labs = BRANCH_COLORS.map((t) => repositoryLab(resolveColor(t, THEMES[theme])));
+    const near = labs.flatMap((a, i) =>
+      labs.slice(i + 1).flatMap((b, j) => {
+        const distance = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+        return distance < 0.12 ? [`${i}-${i + 1 + j}: ${distance.toFixed(3)}`] : [];
+      }),
+    );
+    expect(near).toEqual([]);
+  });
+
+  it('브랜치 색 0번은 프로젝트 트리의 브랜치 색과 같다', () => {
+    for (const theme of ['light', 'dark'] as const) {
+      expect(THEMES[theme].get('--branch-color-0')).toBe(THEMES[theme].get('--vcs-branch'));
     }
   });
 

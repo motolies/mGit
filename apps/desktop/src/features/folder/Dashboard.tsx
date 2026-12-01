@@ -7,6 +7,7 @@ import { GroupMissingMembers } from '../group/GroupMissingMembers';
 import { opBadgeText } from '../project/project-rows';
 import styles from './Dashboard.module.css';
 import { FolderBatchBar } from './FolderBatchBar';
+import { BranchCell, SyncCell } from './OverviewCells';
 import { useSelectedRepos } from './use-selected-repos';
 
 /** 대시보드 필터 단추의 순서 (하나만 고른다) */
@@ -33,6 +34,7 @@ export function Dashboard() {
     id: st.id,
     name: st.name,
     summaries: st.summaries,
+    branchColors: st.branchColors,
     error: st.error,
     filter: st.filter,
     sort: st.sort,
@@ -200,16 +202,12 @@ export function Dashboard() {
                       <span className={styles.kind}>{S.folder.kind[r.kind]}</span>
                     ) : null}
                   </td>
-                  <td>{r.detached ? S.status.detached : (r.branch ?? '')}</td>
+                  <BranchCell summary={r} colors={f.branchColors} />
                   <td className={styles.num} data-hot={r.changed > 0 ? 'true' : 'false'}>
                     {r.changed > 0 ? r.changed : ''}
                     {r.conflicted > 0 ? ` (${S.status.conflicted(r.conflicted)})` : ''}
                   </td>
-                  <td className={styles.num}>
-                    {r.ahead === null || r.ahead === undefined
-                      ? ''
-                      : `${S.status.ahead(r.ahead)} ${S.status.behind(r.behind ?? 0)}`}
-                  </td>
+                  <SyncCell summary={r} />
                   <td className={styles.num}>
                     {(r.stashCount ?? 0) > 0 ? formatNumber(r.stashCount ?? 0) : ''}
                   </td>

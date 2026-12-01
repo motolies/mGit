@@ -37,6 +37,7 @@ import {
 } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { createStore, type StoreApi } from 'zustand';
+import { assignBranchColors, type BranchColors } from './branch-colors';
 import { commandFailed, type FolderLogEntry, prependCapped } from './command-log';
 import { type ContainingEntry, createContainingLoader } from './containing-loader';
 import { describeError } from './errors';
@@ -446,6 +447,8 @@ export interface FolderState {
   name: string;
   repos: FoundRepo[];
   summaries: RepoSummary[];
+  /** 개요 표의 브랜치 색 칸. 필터 전 전체 요약으로 정해 필터·정렬·다시 읽기가 색을 바꾸지 않는다 */
+  branchColors: BranchColors;
   /**
    * 브랜치 목록 (PF-03). 아직 못 읽었으면 null. 통합 타임라인과 무관하게 폴더를 열자마자 읽으므로
    * 로그 로드가 끝나기 전에도 브랜치 트리를 그릴 수 있다 (BT-06)
@@ -1123,7 +1126,10 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
         const next = partial
           ? mergeByRepo(get().summaries, summaries.value, asked)
           : shareRows(get().summaries, summaries.value, repoKey);
-        if (next !== get().summaries) patch.summaries = next;
+        if (next !== get().summaries) {
+          patch.summaries = next;
+          patch.branchColors = assignBranchColors(next, get().branchColors);
+        }
         patch.refreshedAt = Date.now();
         patch.error = null;
       } else {
@@ -1747,6 +1753,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       name: opened.group?.name ?? nameOf(opened.path),
       repos: opened.repos,
       summaries: [],
+      branchColors: new Map(),
       branches: null,
       loading: false,
       error: null,

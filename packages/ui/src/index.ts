@@ -54,6 +54,7 @@ export {
   repositoryPalette,
   repositoryRosterKey,
   repositorySlotCount,
+  textHash,
   useRepositoryPalette,
 } from './repository-colors';
 export { S, type Strings, setStringsLocale } from './strings';

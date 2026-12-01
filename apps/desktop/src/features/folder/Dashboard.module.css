@@ -128,6 +128,51 @@
   font-weight: 600;
 }
 
+/* 브랜치 이름: 칸 색(--branch-color)을 받으면 굵게. 긴 이름은 잘라 뒤의 열을 밀지 않고, 전체 이름은 툴팁에 있다 */
+.branch {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  color: var(--branch-color, inherit);
+}
+
+.branch[data-branch-color] {
+  font-weight: 600;
+}
+
+/* 앞섬/뒤처짐: 보낼 것은 늘 1열, 받을 것은 늘 2열이라 한쪽만 있어도 줄끼리 자리가 맞는다 */
+.sync {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(44px, auto));
+  column-gap: 4px;
+  vertical-align: bottom;
+}
+
+/* 배경은 불투명하게 섞는다 — transparent 와 섞으면 줄 hover 배경이 비쳐 4.5:1 에 못 미친다. hover 줄에서는 칩 배경이
+   거의 안 보이므로 테두리를 더한다 */
+.chip {
+  justify-self: start;
+  padding: 0 5px;
+  border-radius: 4px;
+  line-height: 16px;
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
+}
+
+.chip[data-dir="outgoing"] {
+  grid-column: 1;
+  color: var(--vcs-outgoing);
+  background: color-mix(in srgb, var(--vcs-outgoing) 14%, var(--bg));
+}
+
+.chip[data-dir="incoming"] {
+  grid-column: 2;
+  color: var(--vcs-incoming);
+  background: color-mix(in srgb, var(--vcs-incoming) 14%, var(--bg));
+}
+
 /* 키보드 포커스 (W19 ③): all: unset 이 지운 링을 다시 그린다. 줄은 아래에서 배경으로 */
 .filter:focus-visible,
 .th:focus-visible {

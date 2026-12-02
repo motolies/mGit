@@ -314,6 +314,19 @@ describe('탭 줄의 키', () => {
     expect(close).toHaveBeenCalledTimes(1);
     expect(useAppStore.getState().toasts.at(-1)?.title).toBe(S.toolbar.pinnedCloseTitle);
   });
+
+  it('하위 줄의 첫 칸은 보이지 않게 고정된 탭이라 Delete 로 닫지 않고, 윗줄의 같은 탭은 닫는다', () => {
+    const close = vi.fn(async () => {});
+    act(() => useAppStore.setState({ requestCloseTabs: close }));
+    render(<SessionTabs />);
+    act(() => tabOf(child(), S.toolbar.rootTabName('nexkr', S.toolbar.rootTab.folder)).focus());
+    press('Delete');
+    press('Backspace');
+    expect(close).not.toHaveBeenCalled();
+    act(() => tabOf(top(), 'nexkr').focus());
+    press('Delete');
+    expect(close).toHaveBeenCalledWith(1, 'this');
+  });
 });
 
 describe('고정', () => {
@@ -373,11 +386,31 @@ describe('탭 메뉴', () => {
     expect(close).toHaveBeenCalledWith(4, 'siblings');
   });
 
-  it('고정한 탭이 있으면 모두 닫기가 고정을 남긴다고 적고, 하위 줄의 첫 칸은 상단 탭과 같은 메뉴다', () => {
+  it('고정한 탭이 있으면 상단 탭의 모두 닫기가 고정을 남긴다고 적는다', () => {
     act(() => useAppStore.setState({ tabPinned: new Set([5]), sessionOrder: [5, 1, 2, 3, 4, 6] }));
     render(<SessionTabs />);
-    const root = tabOf(child(), S.toolbar.rootTabName('nexkr', S.toolbar.rootTab.folder));
-    expect(openMenu(root).map(([label]) => label)).toContain(S.toolbar.closeAllUnpinned);
+    expect(openMenu(tabOf(top(), 'nexkr')).map(([label]) => label)).toContain(
+      S.toolbar.closeAllUnpinned,
+    );
+  });
+
+  /** 하위 줄의 첫 칸(세트 자신) */
+  const rootCell = () => tabOf(child(), S.toolbar.rootTabName('nexkr', S.toolbar.rootTab.folder));
+
+  it('하위 줄의 첫 칸은 보이지 않게 고정된 탭이라 고정한 탭 빼고 모두 닫기 하나뿐이고, 하위 탭만 닫는다', () => {
+    const close = vi.fn(async () => {});
+    act(() => useAppStore.setState({ requestCloseTabs: close }));
+    render(<SessionTabs />);
+    // 고정한 탭이 하나도 없어도 첫 칸 자신이 고정이라 같은 이름이다
+    expect(openMenu(rootCell())).toEqual([[S.toolbar.closeAllUnpinned, false]]);
+    fireEvent.click(screen.getByRole('menuitem', { name: S.toolbar.closeAllUnpinned }));
+    expect(close).toHaveBeenCalledWith(1, 'children');
+  });
+
+  it('하위 탭이 모두 고정이면 첫 칸의 모두 닫기는 닫을 것이 없어 꺼진다', () => {
+    act(() => useAppStore.setState({ tabPinned: new Set([2, 3, 4]) }));
+    render(<SessionTabs />);
+    expect(openMenu(rootCell())).toEqual([[S.toolbar.closeAllUnpinned, true]]);
   });
 });
 

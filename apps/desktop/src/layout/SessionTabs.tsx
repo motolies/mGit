@@ -282,7 +282,8 @@ export function SessionTabs() {
     if (hasModifier(e)) return;
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
-      void close(() => closeByKey(id));
+      // 하위 줄의 첫 칸은 보이지 않게 고정된 탭이라 단축키로 닫지 않는다
+      if (row === 'top' || id !== activeRoot) void close(() => closeByKey(id));
       return;
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -388,9 +389,11 @@ export function SessionTabs() {
     );
   };
 
-  /** 탭 메뉴. 하위 탭에는 세트 밖을 닫는 항목이 없다 */
+  /**
+   * 탭 메뉴. 하위 탭에는 세트 밖을 닫는 항목이 없다. 하위 줄의 첫 칸은 세트 자신이라 보이지 않게 고정된 탭으로 보아, 옮기거나
+   * 고정하지 않고 고정하지 않은 하위 탭만 닫아 세트를 처음 연 모습으로 돌리는 항목 하나만 둔다 (세트 자체는 윗줄 탭에서 닫는다)
+   */
   const menu = ({ row, id }: { row: TabRow; id: SessionId }): MenuItem[] => {
-    const child = row === 'child' && id !== activeRoot;
     const targets = (mode: SessionCloseMode) =>
       sessionCloseTargets(order, sessions, id, mode, pinned);
     const item = (mode: SessionCloseMode, label: string): MenuItem => ({
@@ -398,6 +401,10 @@ export function SessionTabs() {
       disabled: closing || targets(mode).length === 0,
       onSelect: () => void close(() => closeTabs(id, mode)),
     });
+    if (row === 'child' && id === activeRoot) {
+      return [item('children', S.toolbar.closeAllUnpinned)];
+    }
+    const child = row === 'child';
     const canStep = (delta: -1 | 1) => stepTab(order, sessions, pinned, id, delta) !== order;
     const hasChildren = tabSubtree(order, sessions, id).length > 1;
     return menuGroups([

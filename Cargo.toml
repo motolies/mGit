@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.24"
+version = "0.1.25"
 edition = "2024"
 rust-version = "1.90" # tauri 2.12 MSRV
 license = "MIT"
@@ -63,6 +63,13 @@ unwrap_used = "warn"
 
 [profile.release]
 debug = "line-tables-only" # 벤치 프로파일링용
+
+# target/ 이 커지지 않게 디버그 정보는 우리 코드의 줄 번호만 남기고 외부 크레이트는 뺀다 (변수까지 볼 때는 CARGO_PROFILE_DEV_DEBUG=true)
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 # 개발 빌드에서도 파일에서 찾기가 쓸 만하게, 찾기에 쓰는 크레이트만 최적화한다 (우리 코드의 디버깅에는 영향이 없다)
 [profile.dev.package]

@@ -189,11 +189,17 @@ function runner(root, overrides = {}) {
   return { run, calls };
 }
 
-/** 릴리스 명령의 테스트 환경을 만든다. */
+/** 릴리스 명령의 테스트 환경을 만든다. 산출물 정리는 실제로 돌리지 않고 부른 기록만 남긴다. */
 function context(root, overrides = {}) {
   const fake = runner(root, overrides);
+  const cleans = [];
   return {
     ...fake,
+    cleans,
+    clean: (target) => {
+      cleans.push(target);
+      return { deleted: 0 };
+    },
     root,
     platform: 'darwin',
     arch: 'arm64',
@@ -549,6 +555,76 @@ test('all resumes a failed build without changing its existing commit or tag', (
   assert.equal(git(root, 'rev-parse', 'HEAD'), before);
   assert.equal(git(root, 'rev-parse', 'v1.2.3'), tag);
   assert.throws(() => main(['all'], context(root)), /Release already exists/);
+});
+
+// ⑬ 정리는 결과 게시와 릴리스 잠금 해제가 끝난 뒤 한 번만 돈다. all 도 같은 지점을 지난다.
+test('successful packaging cleans build artifacts once after publishing and unlocking', () => {
+  const root = fixture();
+  const ctx = context(root);
+  const seen = [];
+  ctx.clean = (target) => {
+    seen.push({
+      target,
+      published: fs.existsSync(path.join(root, 'release/v1.2.3/manifest.json')),
+      locked: fs.existsSync(path.join(root, 'release/.release.lock')),
+    });
+    return { deleted: 3 };
+  };
+  main(['tag'], ctx);
+  const result = main(['macos'], ctx);
+  assert.deepEqual(seen, [{ target: root, published: true, locked: false }]);
+  assert.deepEqual(result.artifacts, { deleted: 3 });
+  const other = fixture();
+  const all = context(other);
+  assert.equal(main(['all', '2.3.4'], all).output, 'release/v2.3.4');
+  assert.deepEqual(all.cleans, [other]);
+});
+
+// ⑭ 이미 게시한 릴리스는 정리 실패로 실패하지 않는다.
+test('a failing cleanup only warns and keeps the release successful', (t) => {
+  const warn = t.mock.method(console, 'error', () => {});
+  const root = fixture();
+  const ctx = context(root);
+  ctx.clean = () => {
+    throw new Error('disk busy');
+  };
+  main(['tag'], ctx);
+  const result = main(['macos'], ctx);
+  assert.equal(result.output, 'release/v1.2.3');
+  assert.deepEqual(result.artifacts, { error: 'disk busy' });
+  assert.equal(fs.existsSync(path.join(root, 'release/v1.2.3/manifest.json')), true);
+  assert.match(String(warn.mock.calls.at(-1).arguments[0]), /Warning: .*disk busy/);
+});
+
+// ⑮ 미리 보기·검사·태그와 실패한 패키징은 산출물을 지우지 않는다.
+test('dry-run, check, tag and failed packaging never clean', () => {
+  const root = fixture();
+  const ctx = context(root);
+  main(['tag', '--dry-run'], ctx);
+  main(['tag'], ctx);
+  main(['check'], ctx);
+  main(['macos', '--dry-run'], ctx);
+  main(['all', '--dry-run'], ctx);
+  assert.deepEqual(ctx.cleans, []);
+  const failed = context(root, { signatureFailure: true });
+  assert.throws(() => main(['macos'], failed), /invalid signature/);
+  assert.throws(() => main(['all'], failed), /invalid signature/);
+  assert.deepEqual(failed.cleans, []);
+});
+
+// ⑯ --keep-artifacts 는 macos 와 all 모두에서 정리를 건너뛴다.
+test('--keep-artifacts skips the cleanup for macos and all', () => {
+  const root = fixture();
+  const ctx = context(root);
+  main(['tag'], ctx);
+  const result = main(['macos', '--keep-artifacts'], ctx);
+  assert.equal(result.output, 'release/v1.2.3');
+  assert.equal(result.artifacts, undefined);
+  assert.deepEqual(ctx.cleans, []);
+  const other = fixture();
+  const all = context(other);
+  assert.equal(main(['all', '2.3.4', '--keep-artifacts'], all).output, 'release/v2.3.4');
+  assert.deepEqual(all.cleans, []);
 });
 
 // 환경 오염을 발견하면 버전 파일·커밋·태그 생성 전에 실패해야 한다.

@@ -1,7 +1,7 @@
 {
   "name": "mgit",
   "private": true,
-  "version": "0.1.24",
+  "version": "0.1.25",
   "type": "module",
   "packageManager": "pnpm@11.20.0",
   "scripts": {
@@ -29,7 +29,10 @@
     "release": "bash scripts/release.sh",
     "dev:web": "node scripts/dev.mjs --web",
     "dev:test": "node scripts/dev.mjs --test",
-    "test:runtime": "node --test scripts/__tests__/dev.test.mjs"
+    "test:runtime": "node --test scripts/__tests__/dev.test.mjs",
+    "artifacts:status": "node scripts/artifacts.mjs status",
+    "artifacts:clean": "node scripts/artifacts.mjs clean",
+    "test:artifacts": "node --test scripts/__tests__/artifacts.test.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.3",

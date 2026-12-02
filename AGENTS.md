@@ -16,3 +16,16 @@
 - 스쿼시·rebase·reset 처럼 이력을 다시 쓰기 전에 손으로 남기는 백업 ref 는 `refs/mgit/backup/<branch>/<epoch 초>` 로 만듭니다. 예: `git update-ref "refs/mgit/backup/feat/x/$(date +%s)" <해시>`. 앱의 **백업** 묶음에 보이고 로그에는 보이지 않습니다.
 - `refs/backup/…` 처럼 다른 이름은 앱 어디에도 보이지 않아 잊히므로 쓰지 않습니다.
 - 이 백업은 30일이 지나면 앱이 알림 없이 지웁니다. 더 오래 남길 이력은 `git bundle create` 로 저장소 밖에 보존합니다.
+
+# 빌드 산출물
+
+- 빌드·검사 산출물은 **작업 중인 checkout 의 `target/` 안에만** 둡니다. 임시 `CARGO_TARGET_DIR` 는 `<현재 checkout>/target/tmp/<이름>` 으로 지정합니다. 세션 scratchpad·`/tmp`·메인 checkout 의 `target/` 에 만들지 않습니다.
+- 검사 로그·QA 앱 같은 임시 파일도 `target/tmp/` 아래에 둡니다. `target/` 바로 아래에 새 이름을 만들지 않습니다.
+- `target/` 을 손으로 지우거나 `cargo clean` 을 실행하지 않습니다. `target/runtime/` 에 개발 앱의 DB·설정이 있습니다. 정리는 `pnpm artifacts:clean` 으로만 합니다.
+- `target/shared/` 와 `target/runtime/` 의 앱 데이터는 어떤 정리에서도 지우지 않습니다. 다른 워크트리의 `target/`·`node_modules/` 와 저장소 밖 캐시(`~/.cargo`, pnpm store)도 건드리지 않습니다.
+- 워크트리를 끝내면 `git worktree remove` 가 그 워크트리의 `target/`·`node_modules/` 를 함께 지웁니다. 제거한 뒤 메인에서 `pnpm artifacts:clean` 을 실행해 남은 폴더와 오래된 테스트 찌꺼기를 정리합니다.
+- 워크트리를 남겨 두고 쉬게 할 때는 그 워크트리에서 `pnpm artifacts:clean --all` 을 실행합니다. 지울 목록은 `--dry-run` 을 붙여 먼저 봅니다.
+- `pnpm release:macos`·`pnpm release` 는 성공하면 그 checkout 의 `target/` 을 전체 정리합니다. 남기려면 `--keep-artifacts` 를 붙입니다.
+- 정리 도구가 사용 중이라 건너뛴 항목은 강제로 지우지 않습니다. `pnpm artifacts:status` 로 확인하고 보고합니다.
+
+상세는 [빌드·테스트 9절](docs/빌드-테스트.md#9-빌드-산출물-관리)을 따릅니다.

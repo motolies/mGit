@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cleanArtifacts, processAlive } from './artifacts.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const JSON_MANIFESTS = [
@@ -367,16 +368,6 @@ function buildEnvironment(env, identity, targetDir) {
   return result;
 }
 
-/** 프로세스가 살아 있는지. 신호를 보낼 권한이 없을 뿐(EPERM)이면 프로세스는 있는 것이다. */
-function processAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
-}
-
 /**
  * 릴리스 잠금을 잡고 { fd, lock }을 돌려준다. 잠금 파일에는 이 프로세스의 PID를 적는다.
  * 남은 잠금의 PID가 끝난 프로세스면 잠금을 넘겨받고, 살아 있거나 PID를 읽을 수 없으면(옛 빈 잠금 포함)
@@ -518,8 +509,30 @@ function packageMacos(ctx, info) {
   }
 }
 
+/** 릴리스 뒤 전체 정리의 기본 구현. 항목 줄은 stderr 로 보내 stdout 의 JSON 결과를 지킨다. */
+function cleanReleaseArtifacts(root) {
+  const { mode, deleted, deletedKB, skipped, skippedKB, failed } = cleanArtifacts({
+    root,
+    all: true,
+    log: (line) => console.error(line),
+  });
+  if (failed) console.error(`Warning: ${failed} build artifact items could not be removed.`);
+  return { mode, deleted, deletedKB, skipped, skippedKB, failed };
+}
+
+/** 게시를 마친 checkout 의 `target/` 을 정리한다. 실패해도 이미 게시한 릴리스는 성공으로 두고 경고만 남긴다. */
+function cleanAfterRelease(ctx) {
+  try {
+    return ctx.clean(ctx.root);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`Warning: build artifact cleanup failed: ${message}`);
+    return { error: message };
+  }
+}
+
 /** 버전 변경만 커밋하고 기존 검증·태그·패키징 단계를 순서대로 재사용한다. */
-function releaseAll(ctx, requested, dryRun) {
+function releaseAll(ctx, requested, dryRun, keepArtifacts) {
   const version = requested === undefined ? checkVersions(ctx.root) : validateVersion(requested);
   cleanHead(ctx.run, ctx.root);
   if (ctx.platform !== 'darwin' || ctx.arch !== 'arm64')
@@ -562,7 +575,7 @@ function releaseAll(ctx, requested, dryRun) {
   }
   if (!exists) main(['tag'], ctx);
   main(['check'], ctx);
-  return main(['macos'], ctx);
+  return main(keepArtifacts ? ['macos', '--keep-artifacts'] : ['macos'], ctx);
 }
 
 /** 릴리스 준비·검사·로컬 태그·macOS 패키징의 공통 진입점이다. */
@@ -574,19 +587,23 @@ export function main(args, options = {}) {
     platform: process.platform,
     arch: process.arch,
     now: new Date(),
+    clean: cleanReleaseArtifacts,
     ...options,
   };
   const dryRun = args.includes('--dry-run');
-  const values = args.filter((value) => value !== '--dry-run');
+  const keepArtifacts = args.includes('--keep-artifacts');
+  const values = args.filter((value) => value !== '--dry-run' && value !== '--keep-artifacts');
   const [action, versionArg, ...rest] = values;
   if (
     !['prepare', 'check', 'tag', 'macos', 'all'].includes(action) ||
     rest.length ||
     (!['prepare', 'all'].includes(action) && versionArg !== undefined)
   )
-    throw new Error('Usage: release.mjs prepare X.Y.Z|check|tag|macos|all [X.Y.Z] [--dry-run]');
+    throw new Error(
+      'Usage: release.mjs prepare X.Y.Z|check|tag|macos|all [X.Y.Z] [--dry-run] [--keep-artifacts]',
+    );
   checkReleaseEnvironment(ctx.root, ctx.env);
-  if (action === 'all') return releaseAll(ctx, versionArg, dryRun);
+  if (action === 'all') return releaseAll(ctx, versionArg, dryRun, keepArtifacts);
   if (action === 'prepare') {
     const updates = versionUpdates(ctx.root, versionArg);
     if (!dryRun) {
@@ -618,7 +635,9 @@ export function main(args, options = {}) {
   const identity = checkIdentity(ctx.run, ctx.root, ctx.now);
   const info = { action, version, tag, commit, identity, dryRun };
   if (action === 'check' || dryRun) return { ...info, output: `release/${tag}`, target: TARGET };
-  return packageMacos(ctx, info);
+  // 정리는 게시와 릴리스 잠금 해제가 끝난 뒤에 한 번만 한다
+  const result = packageMacos(ctx, info);
+  return keepArtifacts ? result : { ...result, artifacts: cleanAfterRelease(ctx) };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

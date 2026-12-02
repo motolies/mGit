@@ -44,6 +44,39 @@ export function rehypeSourceLines() {
   };
 }
 
+/** 누른 글자 위치: 노드와 그 안의 오프셋 (브라우저의 caret 조회 결과) */
+export interface CaretPlace {
+  node: Node;
+  offset: number;
+}
+
+/** 다른 블록을 담는 요소. 자식 사이에 구조용 줄바꿈이 있어 글자 위치로 줄을 셀 수 없다 */
+const CONTAINERS = 'ul, ol, blockquote, table, thead, tbody, tr, div';
+
+/**
+ * 미리보기에서 누른 자리의 원문 줄(1부터). `element` 는 누른 자리의 가장 안쪽 `[data-line]` 요소다. 기본은 그 요소의 시작
+ * 줄이고, 여러 줄 요소는 누른 글자 위치까지의 줄바꿈 수를 더해 누른 줄까지 간다 — 코드 블록과, 누른 글자가 그 요소에 바로
+ * 속한 글일 때(여러 줄 문단)만이다. 다른 블록을 담는 요소(목록·인용·표·다이어그램 블록)는 시작 줄을 쓴다. 펜스 코드 블록은
+ * 펜스 줄만큼 한 줄 더한다. 줄 정보가 없으면 null
+ */
+export function sourceLineAt(element: HTMLElement, caret: CaretPlace | null): number | null {
+  const start = Number(element.dataset.line);
+  if (!Number.isInteger(start) || start < 1) return null;
+  const last = Math.max(start, Number(element.dataset.endLine) || start);
+  if (!caret || last === start || !element.contains(caret.node)) return start;
+  const code = element.tagName === 'PRE';
+  const from = caret.node instanceof Element ? caret.node : caret.node.parentElement;
+  if (!code && (element.matches(CONTAINERS) || from?.closest('[data-line]') !== element))
+    return start;
+  const range = element.ownerDocument.createRange();
+  range.setStart(element, 0);
+  range.setEnd(caret.node, caret.offset);
+  const before = range.toString().split('\n').length - 1;
+  // 펜스 코드 블록의 줄 범위는 펜스 줄을 포함해 내용 줄 수보다 길다. 들여쓴 코드 블록은 같다
+  const fence = code && last - start + 1 > (element.textContent ?? '').split('\n').length ? 1 : 0;
+  return Math.max(start, Math.min(last, start + fence + before));
+}
+
 /**
  * 원문 줄의 미리보기 위치. 요소마다 (시작 줄, 위)와 (끝 다음 줄, 아래)를 점으로 놓고 앞뒤 점 사이를 줄 비율로 잇는다 —
  * 여러 줄 문단·코드의 중간 줄, 블록 사이 빈 줄, 중첩 목록을 같은 식으로 다룬다. 같은 줄의 점은 더 안쪽(아래)을 쓴다.

@@ -6,8 +6,12 @@ import type { DiffFindState } from './use-diff-find';
 /** 개수를 읽어 주기까지 기다리는 시간 (ms). 입력·연속 이동 중에는 마지막 것만 읽는다 */
 const ANNOUNCE_DELAY_MS = 300;
 
-/** diff 찾기 줄: 검색어 → `n / 전체` 이동. 모양은 로그의 찾기 줄(`GraphSearch`)과 맞춘다. Esc 는 diff 칸이 받는다 */
+/**
+ * 찾기 줄: 검색어 → `n / 전체` 이동. 모양은 로그의 찾기 줄(`GraphSearch`)과 맞춘다. Esc 는 이 줄을 둔 칸이 받는다. diff 와
+ * Markdown 미리보기가 함께 쓰며, 미리보기는 `label` 로 줄의 이름만 바꾼다
+ */
 export function DiffFindBar({
+  label = S.diff.findBar,
   state,
   onChange,
   current,
@@ -18,6 +22,8 @@ export function DiffFindBar({
   onClose,
   inputRef,
 }: {
+  /** 찾기 줄의 이름 (보조 기술이 읽는다) */
+  label?: string;
   state: DiffFindState;
   onChange: (patch: Partial<DiffFindState>) => void;
   /** 현재 일치의 차례 (1부터, 없으면 0) */
@@ -39,7 +45,7 @@ export function DiffFindBar({
     return () => clearTimeout(timer);
   }, [status]);
   return (
-    <search className={styles.bar} aria-label={S.diff.findBar}>
+    <search className={styles.bar} aria-label={label}>
       <input
         ref={inputRef}
         type="text"

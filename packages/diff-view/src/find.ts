@@ -51,15 +51,22 @@ function searchable(row: DiffRow): { side: DiffMatch['side']; text: string }[] {
 }
 
 /**
- * 행 목록에서 글자를 찾는다. 원문에서 바로 찾아 위치가 어긋나지 않는다(소문자로 바꿔 찾으면 길이가 달라지는 글자가 있다).
- * `@@` 머리 줄과 "개행 없음" 표시는 찾지 않고, 나란히·통합 보기의 전체 수는 같다
+ * 검색어를 글자 그대로 찾는 정규식. 원문에서 바로 찾아 위치가 어긋나지 않는다(소문자로 바꿔 찾으면 길이가 달라지는 글자가
+ * 있다). diff 와 Markdown 미리보기의 찾기가 함께 쓴다. 검색어가 비어 있으면 쓰지 않는다
  */
-export function findMatches(rows: readonly DiffRow[], query: DiffFindQuery): DiffMatches {
-  if (query.text === '') return NO_MATCHES;
-  const pattern = new RegExp(
+export function literalPattern(query: DiffFindQuery): RegExp {
+  return new RegExp(
     query.text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'),
     query.caseSensitive ? 'gu' : 'giu',
   );
+}
+
+/**
+ * 행 목록에서 글자를 찾는다. `@@` 머리 줄과 "개행 없음" 표시는 찾지 않고, 나란히·통합 보기의 전체 수는 같다
+ */
+export function findMatches(rows: readonly DiffRow[], query: DiffFindQuery): DiffMatches {
+  if (query.text === '') return NO_MATCHES;
+  const pattern = literalPattern(query);
   const list: DiffMatch[] = [];
   const byRow = new Map<number, DiffMatch[]>();
   for (const [index, row] of rows.entries()) {

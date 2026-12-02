@@ -103,6 +103,35 @@ function selectedTextAt(target: HTMLElement): string | null {
   return null;
 }
 
+/** 편집 동작 하나의 메뉴 항목. 실패하면(클립보드 거부 등) 알림으로 알린다 */
+function actionItem(label: string, action: () => void | Promise<void>): MenuItem {
+  return {
+    label,
+    onSelect: () => {
+      void Promise.resolve()
+        .then(action)
+        .catch((error: unknown) => {
+          useAppStore.getState().notice({
+            kind: 'error',
+            title: S.textContext.error,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        });
+    },
+  };
+}
+
+/**
+ * 우클릭한 본문에 걸친 선택을 복사하는 항목 (선택이 없으면 빈 목록). 자기 메뉴를 가진 본문(Markdown 미리보기)이 공용 메뉴와
+ * 같은 규칙으로 복사를 넣을 때 쓴다
+ */
+export function selectionCopyItems(target: HTMLElement): MenuItem[] {
+  const selected = selectedTextAt(target);
+  return selected
+    ? [actionItem(S.textContext.copy, () => navigator.clipboard.writeText(selected))]
+    : [];
+}
+
 /** 가장 바깥 영역은 기본 Reload를 막고 텍스트 영역에는 편집 메뉴를 제공한다. */
 export function TextContextMenu({ children }: { children: ReactNode }) {
   useEffect(() => {
@@ -139,24 +168,7 @@ export function TextContextMenu({ children }: { children: ReactNode }) {
       items={(adapter) => [
         ...(Object.keys(labels) as (keyof TextContextAdapter)[]).flatMap((key): MenuItem[] => {
           const action = adapter[key];
-          return action
-            ? [
-                {
-                  label: labels[key],
-                  onSelect: () => {
-                    void Promise.resolve()
-                      .then(action)
-                      .catch((error: unknown) => {
-                        useAppStore.getState().notice({
-                          kind: 'error',
-                          title: S.textContext.error,
-                          message: error instanceof Error ? error.message : String(error),
-                        });
-                      });
-                  },
-                },
-              ]
-            : [];
+          return action ? [actionItem(labels[key], action)] : [];
         }),
         ...((adapter as TextContextAdapter & { editorMenu?: MenuItem[] }).editorMenu ?? []),
       ]}

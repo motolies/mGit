@@ -647,6 +647,11 @@ export const enWorkspace: Pick<
     localLink: 'Link is outside the root or unsupported',
     // 분할 보기의 편집기 우클릭 메뉴: 미리보기를 커서 줄로 한 번 스크롤한다
     syncPreview: 'Sync preview to current line',
+    // 미리보기 우클릭 메뉴: 편집기를 누른 자리의 원문 줄로 옮긴다 (미리보기 전용 보기에서는 분할로 바꾼다)
+    revealSource: 'Go to this line in editor',
+    // 미리보기 안에서 글자를 찾는 줄(⌘F)과, 미리보기 전용 보기에서 그 줄을 여는 도구 모음 단추
+    find: 'Find',
+    findBar: 'Find in preview',
     imageErrors: {
       missing: 'File not found',
       denied: 'Access denied',

@@ -492,6 +492,7 @@ export function FileEditor({
   const [ratio, setRatio] = useState(viewState.ratio);
   const [horizontal, setHorizontal] = useState(false);
   const body = useRef<HTMLDivElement>(null);
+  const previewPane = useRef<HTMLDivElement>(null);
   const previewControls = useRef<PreviewControls>(null);
   const [previewText, setPreviewText] = useState(() => doc.state.doc.toString());
   const previewVisible = markdown && mode !== 'edit' && !!source;
@@ -515,8 +516,11 @@ export function FileEditor({
     );
     view.focus();
   };
-  const find = () => {
-    switchMode('edit');
+  /** 미리보기 안에서 찾는다. 보기 모드는 그대로 둔다 */
+  const findInPreview = () => previewControls.current?.openFind();
+  /** 편집기의 찾기·바꾸기 창을 연다. 편집기가 숨은 미리보기 전용 보기에서만 편집 보기로 바꾼다 */
+  const findInEditor = () => {
+    if (previewVisible && mode === 'preview') switchMode('edit');
     requestAnimationFrame(() => {
       const view = viewRef.current;
       if (view) {
@@ -524,6 +528,31 @@ export function FileEditor({
         view.requestMeasure();
       }
     });
+  };
+  /**
+   * 미리보기에서 고른 원문 줄로 이 편집기의 커서를 옮겨 가운데에 보이고 포커스를 준다. 같은 문서를 두 그룹이 열 수 있어
+   * 공유 요청(`fileEditors.reveal`)이 아니라 이 화면에 직접 한다. 미리보기 전용 보기면 분할로 바꾸고, 폭이 줄어 다시 흐른
+   * 미리보기도 그 줄에 맞춘다. 미리보기는 조금 늦은 초안일 수 있어 줄은 지금 문서 안으로 자른다
+   */
+  const revealSource = (line: number) => {
+    const view = viewRef.current;
+    // 조합 중에 선택을 옮기면 조합이 깨진다
+    if (!view || doc.composing) return;
+    if (mode === 'preview') {
+      flushSync(() => switchMode('split'));
+      previewControls.current?.revealLine(line);
+    }
+    syncState(view);
+    const target = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
+    // 보여 달라는 위치가 되돌릴 자리보다 먼저다
+    pendingScroll.current = null;
+    view.dispatch({
+      selection: { anchor: target.from },
+      effects: EditorView.scrollIntoView(target.from, { y: 'center' }),
+      userEvent: 'select',
+    });
+    // 메뉴가 열린 동안에는 포커스가 메뉴에 갇히고, 닫히면 열기 전 자리(미리보기)로 돌아간다. 그 뒤에 옮긴다
+    requestAnimationFrame(() => viewRef.current?.focus());
   };
   useEffect(() => {
     setMode(viewState.mode);
@@ -560,6 +589,8 @@ export function FileEditor({
     view?.requestMeasure();
   }, [doc, mode, horizontal, ratio]);
   const highlighting = canHighlight(doc.state.doc.lines, doc.state.doc.length);
+  /** 도구 모음의 찾기가 미리보기 안의 찾기인지: 미리보기만 보이고 그 안에 원문이 그려져 있을 때 */
+  const previewOnlyFind = previewVisible && mode === 'preview' && highlighting;
 
   useLayoutEffect(() => {
     if (!host.current) return;
@@ -688,7 +719,15 @@ export function FileEditor({
           event.preventDefault();
           event.stopPropagation();
           if (key === 's') void (doc.explicitSave?.() ?? fileEditors.save(doc));
-          else find();
+          // 찾기는 누른 쪽에서 한다: 미리보기 칸 안이거나 미리보기만 보일 때는 미리보기에서. 큰 문서는 미리보기에 원문이 없어
+          // 편집기에서 찾는다. 바꾸기(⌘H)는 편집기 것이다
+          else if (
+            key === 'f' &&
+            highlighting &&
+            (mode === 'preview' || previewPane.current?.contains(event.target as Node))
+          )
+            findInPreview();
+          else findInEditor();
         }
       }}
     >
@@ -744,11 +783,12 @@ export function FileEditor({
             >
               {formatting ? S.fileEditor.formatting : S.fileEditor.format}
             </Button>
+            {/* 미리보기만 보일 때는 미리보기 안에서 찾는다 (바꾸기는 편집기에만 있다) */}
             <ToolButton
               icon="search"
-              label={S.fileEditor.findReplace}
-              title={`${S.fileEditor.findReplace} (${formatShortcut('mod+f')})`}
-              onClick={find}
+              label={previewOnlyFind ? S.markdown.find : S.fileEditor.findReplace}
+              title={`${previewOnlyFind ? S.markdown.find : S.fileEditor.findReplace} (${formatShortcut('mod+f')})`}
+              onClick={previewOnlyFind ? findInPreview : findInEditor}
             />
           </ToolGroup>
         </div>
@@ -887,7 +927,7 @@ export function FileEditor({
           />
         ) : null}
         {previewVisible ? (
-          <div className={styles.preview}>
+          <div className={styles.preview} ref={previewPane}>
             <DocMarkdownPreview
               doc={doc}
               zoomPercent={zoom.zoomPercent}
@@ -896,6 +936,7 @@ export function FileEditor({
               viewState={viewState}
               refreshKey={String(refreshEpoch)}
               onOpenPath={onOpenPath}
+              onRevealSource={revealSource}
               controls={previewControls}
             />
           </div>

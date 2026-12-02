@@ -7,6 +7,7 @@ import {
   type CSSProperties,
   createContext,
   isValidElement,
+  type MouseEvent,
   type ReactNode,
   type Ref,
   type SyntheticEvent,
@@ -26,7 +27,10 @@ import ReactMarkdown, {
   type ExtraProps,
 } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { ContextMenuArea, type MenuItem, menuGroups } from '../../../components/ContextMenu';
+import { selectionCopyItems } from '../../../components/TextContextMenu';
 import { FocusTier, onFocusRefresh } from '../../../store/focus-refresh';
+import { DiffFindBar } from '../../diff/DiffFindBar';
 import { canHighlight, countLines } from '../FileView';
 import { remarkLocalLinks } from './local-links';
 import styles from './MarkdownPreview.module.css';
@@ -34,11 +38,14 @@ import { MermaidBlock } from './MermaidBlock';
 import type { MermaidTheme } from './mermaid-renderer';
 import { localFilePath, type MarkdownViewState } from './preview-state';
 import {
+  type CaretPlace,
   type LineAttributes,
   lineAttributes,
   previewLineTop,
   rehypeSourceLines,
+  sourceLineAt,
 } from './source-lines';
+import { type PreviewScroll, usePreviewFind } from './use-preview-find';
 
 export interface PreviewSource {
   client: IpcClient;
@@ -49,6 +56,13 @@ export interface PreviewSource {
 export interface PreviewControls {
   /** 원문 줄(1부터)이 세로 가운데에 오게 한 번 스크롤한다 */
   revealLine(line: number): void;
+  /** 미리보기 안의 찾기 줄을 열고 칸에 포커스를 준다 (큰 문서라 본문을 생략했으면 아무 일도 하지 않는다) */
+  openFind(): void;
+}
+/** 미리보기 우클릭 메뉴의 재료: 우클릭한 순간의 선택을 복사하는 항목과, 편집기로 옮길 원문 줄 */
+interface PreviewMenuTarget {
+  copy: MenuItem[];
+  line: number | null;
 }
 type ImageCache = Map<string, Promise<FsImage>>;
 
@@ -318,6 +332,32 @@ function PreviewCode({ node, children }: ComponentProps<'pre'> & ExtraProps) {
 }
 
 /**
+ * 본문 좌표(본문 위 끝에서 잰 세로 거리)와 스크롤 위치를 잇는 값. 위치를 본문 높이에 대한 비율로 바꿔 쓰므로 확대(CSS
+ * zoom)한 본문의 좌표와 스크롤 좌표의 차이를 받지 않는다. 잴 수 없으면 null
+ */
+function scrollMetrics(section: HTMLElement | null, body: HTMLElement | null) {
+  if (!section || !body) return null;
+  const base = body.getBoundingClientRect();
+  if (base.height === 0) return null;
+  const style = getComputedStyle(section);
+  const before = Number.parseFloat(style.paddingTop) || 0;
+  const after = Number.parseFloat(style.paddingBottom) || 0;
+  return { section, base, before, height: section.scrollHeight - before - after };
+}
+
+/** 화면 좌표의 글자 위치. 표준 조회가 없으면 WebKit 의 옛 조회를 쓰고, 둘 다 없으면 null */
+function caretAt(x: number, y: number): CaretPlace | null {
+  const lookup = document as {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    caretRangeFromPoint?: (x: number, y: number) => Range | null;
+  };
+  const position = lookup.caretPositionFromPoint?.(x, y);
+  if (position) return { node: position.offsetNode, offset: position.offset };
+  const range = lookup.caretRangeFromPoint?.(x, y);
+  return range ? { node: range.startContainer, offset: range.startOffset } : null;
+}
+
+/**
  * HTML은 실행하지 않고 현재 초안을 GFM으로 표시한다. 그림 캐시는 새로고침(`refreshKey`)·진입·포커스마다 교체해 모두 다시
  * 읽는다. 문서의 다시 확인 신호(`checkKey` — 2초 검사·원문 교체)에는 보이는 그림의 파일 표지만 묻고 바뀐 그림만 다시
  * 읽는다 (본문은 다시 그리지 않는다)
@@ -330,6 +370,7 @@ export function MarkdownPreview({
   checkKey = 0,
   zoomPercent = 100,
   onOpenPath,
+  onRevealSource,
   controls,
 }: {
   text: string;
@@ -340,8 +381,11 @@ export function MarkdownPreview({
   zoomPercent?: number;
   /** 로컬 파일 링크를 누르면 루트 기준 경로로 부른다. 주지 않으면 로컬 링크는 글자로만 보인다 */
   onOpenPath?: (path: string) => void;
+  /** 우클릭 메뉴에서 고른 원문 줄(1부터)로 편집기를 옮긴다. 주지 않으면 그 항목이 없다 */
+  onRevealSource?: (line: number) => void;
   controls?: Ref<PreviewControls>;
 }) {
+  const frame = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const restoreTarget = useRef<number | null>(viewState.scrollTop);
@@ -380,15 +424,48 @@ export function MarkdownPreview({
     if (content.current) observer.observe(content.current);
     return () => observer.disconnect();
   }, [viewState]);
-  // 일회성 호출이다 — 상태로 받으면 다시 마운트될 때 예전 줄로 튄다. 위치는 본문 높이에 대한 비율로 계산해 확대(CSS zoom)한
-  // 본문의 좌표와 스크롤 좌표의 차이를 받지 않는다
+  /** 본문 좌표가 화면 세로 가운데에 오게 한 번 스크롤한다. 저장된 자리 복원은 그만둔다 */
+  const centerOn = useCallback((top: number) => {
+    const metrics = scrollMetrics(host.current, content.current);
+    if (!metrics) return;
+    restoreTarget.current = null;
+    metrics.section.scrollTop =
+      metrics.before +
+      (top / metrics.base.height) * metrics.height -
+      metrics.section.clientHeight / 2;
+  }, []);
+  const scroll = useMemo<PreviewScroll>(
+    () => ({
+      viewTop() {
+        const metrics = scrollMetrics(host.current, content.current);
+        if (!metrics || metrics.height <= 0) return 0;
+        return (
+          ((metrics.section.scrollTop - metrics.before) / metrics.height) * metrics.base.height
+        );
+      },
+      center: centerOn,
+    }),
+    [centerOn],
+  );
+  // 큰 문서는 본문을 그리지 않는다 (안내 문구만). 그 안에서는 찾을 것이 없다
+  const readable = useMemo(() => canHighlight(countLines(text), text.length), [text]);
+  const finder = usePreviewFind({
+    frame,
+    host,
+    content,
+    resetKey: viewState,
+    enabled: readable,
+    scroll,
+  });
+  const openFind = useRef(finder.openFind);
+  openFind.current = finder.openFind;
+  // 일회성 호출이다 — 상태로 받으면 다시 마운트될 때 예전 줄로 튄다
   useImperativeHandle(
     controls,
     () => ({
       revealLine(line) {
-        const section = host.current;
         const body = content.current;
-        if (!section || !body) return;
+        if (!body) return;
         const base = body.getBoundingClientRect();
         const marks = [...body.querySelectorAll<HTMLElement>('[data-line]')].map((element) => {
           const rect = element.getBoundingClientRect();
@@ -400,16 +477,11 @@ export function MarkdownPreview({
           };
         });
         const top = previewLineTop(marks, line);
-        if (top === null || base.height === 0) return;
-        const style = getComputedStyle(section);
-        const before = Number.parseFloat(style.paddingTop) || 0;
-        const after = Number.parseFloat(style.paddingBottom) || 0;
-        const height = section.scrollHeight - before - after;
-        restoreTarget.current = null;
-        section.scrollTop = before + (top / base.height) * height - section.clientHeight / 2;
+        if (top !== null) centerOn(top);
       },
+      openFind: () => openFind.current(),
     }),
-    [],
+    [centerOn],
   );
   // 열기 함수는 렌더마다 새로 올 수 있다. 본문 구성의 재료로 두면 그때마다 코드·그림·Mermaid 가 다시 마운트된다
   const openPath = useRef(onOpenPath);
@@ -501,7 +573,7 @@ export function MarkdownPreview({
     }
     return (
       <>
-        {canHighlight(countLines(text), text.length) ? (
+        {readable ? (
           <ReactMarkdown
             skipHtml
             remarkPlugins={[remarkGfm, remarkLocalLinks]}
@@ -516,7 +588,7 @@ export function MarkdownPreview({
         )}
       </>
     );
-  }, [text, baseComponents]);
+  }, [text, readable, baseComponents]);
   const previousZoom = useRef(zoomPercent);
   // 본문 확대 전의 읽던 상대 위치를 보존하며 초기 복원 대상도 함께 조정한다.
   useLayoutEffect(() => {
@@ -532,28 +604,78 @@ export function MarkdownPreview({
   const releaseRestore = (event: SyntheticEvent<HTMLElement>) => {
     if (event.currentTarget.contains(event.target as Node)) restoreTarget.current = null;
   };
+  /** 우클릭한 자리의 메뉴 재료. 단추·원문 펼치기 위와 줄 정보가 없는 곳(큰 문서 안내)에는 이동 항목이 없다 */
+  const menuTarget = (event: MouseEvent): PreviewMenuTarget | null => {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const body = content.current;
+    if (!target || !body?.contains(target)) return null;
+    const marked =
+      onRevealSource && !target.closest('button, summary')
+        ? target.closest<HTMLElement>('[data-line]')
+        : null;
+    return {
+      copy: selectionCopyItems(target),
+      line:
+        marked && body.contains(marked)
+          ? sourceLineAt(marked, caretAt(event.clientX, event.clientY))
+          : null,
+    };
+  };
   return (
-    <section
-      // biome-ignore lint/a11y/noNoninteractiveTabindex: 미리보기 스크롤과 문서 저장 단축키를 위해 포커스를 받는다.
-      tabIndex={0}
-      className={styles.preview}
-      ref={host}
-      aria-label={S.markdown.preview}
-      onPointerDown={releaseRestore}
-      onWheel={releaseRestore}
-      onKeyDown={releaseRestore}
-      onScroll={(event) => {
-        if (restoreTarget.current === null) viewState.scrollTop = event.currentTarget.scrollTop;
-        else if (Math.abs(event.currentTarget.scrollTop - restoreTarget.current) > 1)
-          event.currentTarget.scrollTop = restoreTarget.current;
-      }}
-    >
-      <div
-        ref={content}
-        style={{ zoom: zoomPercent / 100, '--preview-zoom': zoomPercent / 100 } as CSSProperties}
+    // biome-ignore lint/a11y/noStaticElementInteractions: 찾기 줄과 본문이 함께 쓰는 키(다음·이전·닫기)를 한곳에서 받는다.
+    <div className={styles.frame} ref={frame} onKeyDown={finder.onKeyDown}>
+      {finder.find.open ? (
+        <DiffFindBar
+          label={S.markdown.findBar}
+          state={finder.find}
+          onChange={finder.update}
+          current={finder.summary.current}
+          total={finder.summary.total}
+          truncated={finder.summary.truncated}
+          contextOnly={false}
+          onStep={finder.step}
+          onClose={finder.closeFind}
+          inputRef={finder.input}
+        />
+      ) : null}
+      {/* 본문만 감싼다 — 찾기 줄의 입력칸은 공용 메뉴(붙여넣기 등)를 그대로 쓴다 */}
+      <ContextMenuArea<PreviewMenuTarget>
+        className={styles.menuArea}
+        resolveTarget={menuTarget}
+        items={({ copy, line }) =>
+          menuGroups([
+            copy,
+            line === null
+              ? []
+              : [{ label: S.markdown.revealSource, onSelect: () => onRevealSource?.(line) }],
+          ])
+        }
       >
-        <PreviewTheme value={theme}>{rendered}</PreviewTheme>
-      </div>
-    </section>
+        <section
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: 미리보기 스크롤과 문서 저장 단축키를 위해 포커스를 받는다.
+          tabIndex={0}
+          className={styles.preview}
+          ref={host}
+          aria-label={S.markdown.preview}
+          onPointerDown={releaseRestore}
+          onWheel={releaseRestore}
+          onKeyDown={releaseRestore}
+          onScroll={(event) => {
+            if (restoreTarget.current === null) viewState.scrollTop = event.currentTarget.scrollTop;
+            else if (Math.abs(event.currentTarget.scrollTop - restoreTarget.current) > 1)
+              event.currentTarget.scrollTop = restoreTarget.current;
+          }}
+        >
+          <div
+            ref={content}
+            style={
+              { zoom: zoomPercent / 100, '--preview-zoom': zoomPercent / 100 } as CSSProperties
+            }
+          >
+            <PreviewTheme value={theme}>{rendered}</PreviewTheme>
+          </div>
+        </section>
+      </ContextMenuArea>
+    </div>
   );
 }

@@ -1,8 +1,9 @@
 import { createNullClient } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MarkdownPreview,
   type PreviewControls,
@@ -392,4 +393,281 @@ it('본문 밖 포털의 휠·누르기·키는 저장된 자리 복원을 그�
   region.scrollTop = 80;
   fireEvent.scroll(region);
   expect(viewState.scrollTop).toBe(80);
+});
+
+/** CSS Custom Highlight API 흉내: 이름마다 범위 집합 (jsdom 에는 없다) */
+class FakeHighlight extends Set<AbstractRange> {
+  priority = 0;
+}
+const bar = () => document.querySelector(`search[aria-label="${S.markdown.findBar}"]`);
+const input = () => screen.getByRole('textbox', { name: S.diff.findQuery }) as HTMLInputElement;
+const count = () => bar()?.querySelector('[aria-hidden]')?.textContent;
+const type = (text: string) => fireEvent.change(input(), { target: { value: text } });
+const region = () => screen.getByRole('region', { name: S.markdown.preview });
+
+describe('미리보기에서 찾기', () => {
+  let registry = new Map<string, FakeHighlight>();
+  /** 일치가 든 문단·제목의 화면 위치 (jsdom 에는 배치가 없다) */
+  let tops = new WeakMap<Element, number>();
+  beforeEach(() => {
+    registry = new Map();
+    tops = new WeakMap();
+    vi.stubGlobal('Highlight', FakeHighlight);
+    vi.stubGlobal('CSS', { highlights: registry });
+    Range.prototype.getBoundingClientRect = function (this: Range) {
+      const block = this.startContainer.parentElement?.closest('p, h1, pre');
+      const top = (block && tops.get(block)) ?? 0;
+      return { top, bottom: top + 20, left: 0, right: 10, width: 10, height: 20 } as DOMRect;
+    };
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.getSelection()?.removeAllRanges();
+    Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect');
+  });
+
+  /** 미리보기를 그리고 찾기 줄을 연다 */
+  function open(text: string, extra: Partial<ComponentProps<typeof MarkdownPreview>> = {}) {
+    const controls = { current: null as PreviewControls | null };
+    const { props, rerender, container } = fixture('');
+    const show = (more: Partial<ComponentProps<typeof MarkdownPreview>> = {}) =>
+      rerender(<MarkdownPreview {...props} {...extra} text={text} {...more} controls={controls} />);
+    show();
+    act(() => controls.current?.openFind());
+    return { props, show, container, controls };
+  }
+  /** 본문 1000px, 보이는 높이 200px, 문단은 100·500·900px 자리 */
+  function layout(container: HTMLElement) {
+    Object.defineProperty(region(), 'scrollHeight', { value: 1000 });
+    Object.defineProperty(region(), 'clientHeight', { value: 200 });
+    (region().firstElementChild as HTMLElement).getBoundingClientRect = () =>
+      ({ top: 0, height: 1000 }) as DOMRect;
+    [...container.querySelectorAll('p')].forEach((element, i) => {
+      tops.set(element, 100 + i * 400);
+    });
+  }
+  const three = 'foo 하나\n\nfoo 둘\n\nfoo 셋';
+
+  it('찾기 줄을 열면 칸에 포커스가 가고, 입력하는 동안에는 개수와 강조만 바뀐다', () => {
+    const { container } = open(three);
+    layout(container);
+    expect(bar()).not.toBeNull();
+    expect(document.activeElement).toBe(input());
+    type('foo');
+    expect(count()).toBe('0 / 3');
+    expect(registry.get('mgit-find')?.size).toBe(3);
+    expect(registry.has('mgit-find-current')).toBe(false);
+    expect(region().scrollTop).toBe(0);
+    type('없는 글');
+    expect(count()).toBe(S.diff.findNone);
+    expect(registry.size).toBe(0);
+  });
+  it('인라인 요소에 걸친 글자도 찾고 대소문자는 단추로 가린다', () => {
+    open('Foo **bar** foo');
+    type('foo bar');
+    expect(count()).toBe('0 / 1');
+    type('foo');
+    expect(count()).toBe('0 / 2');
+    fireEvent.click(screen.getByRole('button', { name: S.find.matchCase }));
+    expect(count()).toBe('0 / 1');
+  });
+  it('Enter·⌘G·F3 은 다음, ⇧ 는 이전 일치를 가운데로 옮기고 끝에서 돌아온다', () => {
+    const { container } = open(three);
+    layout(container);
+    type('foo');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(count()).toBe('1 / 3');
+    expect(registry.get('mgit-find-current')?.size).toBe(1);
+    // 일치의 가운데(110) 가 보이는 높이(200)의 가운데에 온다
+    expect(region().scrollTop).toBe(10);
+    expect(fireEvent.keyDown(region(), { key: 'g', ctrlKey: true })).toBe(false);
+    expect(count()).toBe('2 / 3');
+    expect(region().scrollTop).toBe(410);
+    fireEvent.keyDown(region(), { key: 'F3' });
+    expect(count()).toBe('3 / 3');
+    expect(region().scrollTop).toBe(810);
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(count()).toBe('1 / 3');
+    fireEvent.keyDown(input(), { key: 'Enter', shiftKey: true });
+    expect(count()).toBe('3 / 3');
+    fireEvent.keyDown(region(), { key: 'g', ctrlKey: true, shiftKey: true });
+    expect(count()).toBe('2 / 3');
+    expect(registry.get('mgit-find')?.size).toBe(3);
+  });
+  it('현재 항목이 없으면 지금 보이는 곳에서 이어 간다', () => {
+    const { container } = open(three);
+    layout(container);
+    fireEvent.wheel(region());
+    region().scrollTop = 400;
+    type('foo');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(count()).toBe('2 / 3');
+    // 검색어가 바뀌면 현재 항목이 없어지고, 이전은 보이는 곳 바로 위의 일치다
+    type('FOO');
+    expect(count()).toBe('0 / 3');
+    region().scrollTop = 400;
+    fireEvent.keyDown(input(), { key: 'Enter', shiftKey: true });
+    expect(count()).toBe('1 / 3');
+  });
+  it('Esc 는 찾기 줄을 닫고 강조를 지우며 포커스를 본문으로 돌린다', () => {
+    open(three);
+    type('foo');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(fireEvent.keyDown(input(), { key: 'Escape' })).toBe(false);
+    expect(bar()).toBeNull();
+    expect(registry.size).toBe(0);
+    expect(document.activeElement).toBe(region());
+    // 닫힌 뒤의 Esc 는 이 칸 것이 아니다 (탭 닫기 등 앱의 몫)
+    expect(fireEvent.keyDown(region(), { key: 'Escape' })).toBe(true);
+  });
+  it('닫은 뒤의 ⌘G 는 찾기 줄을 다시 열고 그 글자로 옮긴다', () => {
+    const { container } = open(three);
+    layout(container);
+    type('foo');
+    fireEvent.keyDown(input(), { key: 'Escape' });
+    fireEvent.keyDown(region(), { key: 'g', ctrlKey: true });
+    expect(bar()).not.toBeNull();
+    expect(input().value).toBe('foo');
+    expect(count()).toBe('1 / 3');
+  });
+  it('본문에서 한 줄로 고른 글자를 검색어로 삼는다', () => {
+    const { controls, container } = open('foo **bar** foo');
+    fireEvent.keyDown(input(), { key: 'Escape' });
+    const range = document.createRange();
+    range.selectNodeContents(container.querySelector('strong') as HTMLElement);
+    // 선택은 범위 하나만 갖는다 — 남은 것을 비우고 넣는다
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    expect(window.getSelection()?.toString()).toBe('bar');
+    act(() => controls.current?.openFind());
+    expect(input().value).toBe('bar');
+    expect(count()).toBe('0 / 1');
+  });
+  it('본문이 바뀌면 다시 찾고, 같은 자리의 현재 항목은 지킨다', async () => {
+    const { show, container } = open('foo 하나\n\nfoo 둘');
+    layout(container);
+    type('foo');
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    expect(count()).toBe('1 / 2');
+    show({ text: three });
+    await waitFor(() => expect(count()).toBe('1 / 3'));
+    expect(registry.get('mgit-find')?.size).toBe(3);
+    expect(registry.get('mgit-find-current')?.size).toBe(1);
+    show({ text: '바뀐 글\n\nfoo 둘' });
+    await waitFor(() => expect(count()).toBe('0 / 1'));
+    expect(registry.has('mgit-find-current')).toBe(false);
+  });
+  it('펼친 원문만 찾는다 (여닫으면 다시 찾는다)', async () => {
+    open(three);
+    type('foo');
+    const details = document.createElement('details');
+    details.innerHTML = '<summary>원문</summary><pre><code>foo</code></pre>';
+    region().firstElementChild?.append(details);
+    await waitFor(() => expect(registry.get('mgit-find')?.size).toBe(3));
+    expect(count()).toBe('0 / 3');
+    details.setAttribute('open', '');
+    await waitFor(() => expect(count()).toBe('0 / 4'));
+    details.removeAttribute('open');
+    await waitFor(() => expect(count()).toBe('0 / 3'));
+  });
+  it('문서가 바뀌면 찾기 줄을 닫는다', () => {
+    const { show, props } = open(three);
+    type('foo');
+    show({ viewState: { ...props.viewState } });
+    expect(bar()).toBeNull();
+    expect(registry.size).toBe(0);
+  });
+  it('미리보기가 사라지면 강조를 지운다', () => {
+    open(three);
+    type('foo');
+    expect(registry.get('mgit-find')?.size).toBe(3);
+    cleanup();
+    expect(registry.size).toBe(0);
+  });
+  it('큰 문서는 본문이 없어 찾기 줄을 열지 않는다', () => {
+    open(`# 큰 문서\n${'x'.repeat(128 * 1024)}`);
+    expect(bar()).toBeNull();
+    expect(fireEvent.keyDown(region(), { key: 'g', ctrlKey: true })).toBe(true);
+    expect(bar()).toBeNull();
+  });
+  it('포털로 뜬 대화상자의 키는 찾기 줄을 움직이지 않는다', () => {
+    const { container } = open(`${three}\n\n\`\`\`mermaid\ngraph\n\`\`\``);
+    layout(container);
+    type('foo');
+    const portal = screen.getByTestId('portal');
+    expect(fireEvent.keyDown(portal, { key: 'Escape' })).toBe(true);
+    expect(fireEvent.keyDown(portal, { key: 'g', ctrlKey: true })).toBe(true);
+    expect(bar()).not.toBeNull();
+    expect(count()).toBe('0 / 3');
+  });
+  it('한글 조합 중의 Enter·Esc 는 옮기거나 닫지 않는다', () => {
+    open(three);
+    type('foo');
+    fireEvent.keyDown(input(), { key: 'Enter', isComposing: true });
+    expect(count()).toBe('0 / 3');
+    fireEvent.keyDown(input(), { key: 'Escape', isComposing: true });
+    expect(bar()).not.toBeNull();
+  });
+});
+
+describe('미리보기 우클릭 메뉴', () => {
+  afterEach(() => {
+    window.getSelection()?.removeAllRanges();
+    vi.restoreAllMocks();
+  });
+  const text = '# 제목\n\n첫 문단\n\n둘째 문단 [링크](https://a.test)';
+  /** 이동 함수를 준 미리보기 */
+  function menu(source = text) {
+    const onRevealSource = vi.fn();
+    const { props, rerender } = fixture('');
+    rerender(<MarkdownPreview {...props} text={source} onRevealSource={onRevealSource} />);
+    return onRevealSource;
+  }
+  const item = () => screen.queryByRole('menuitem', { name: S.markdown.revealSource });
+
+  it('누른 자리의 원문 줄로 편집기를 옮기는 항목을 낸다 (링크 위에서도)', () => {
+    const onRevealSource = menu();
+    fireEvent.contextMenu(screen.getByText('첫 문단'));
+    fireEvent.click(item() as HTMLElement);
+    expect(onRevealSource).toHaveBeenCalledWith(3);
+    fireEvent.contextMenu(screen.getByRole('link', { name: '링크' }));
+    fireEvent.click(item() as HTMLElement);
+    expect(onRevealSource).toHaveBeenLastCalledWith(5);
+    fireEvent.contextMenu(screen.getByRole('heading', { name: '제목' }));
+    fireEvent.click(item() as HTMLElement);
+    expect(onRevealSource).toHaveBeenLastCalledWith(1);
+  });
+  it('이동 함수가 없으면 항목이 없고 기본 메뉴도 막는다', () => {
+    fixture(text);
+    expect(fireEvent.contextMenu(screen.getByText('첫 문단'))).toBe(false);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+  it('고른 글자가 있으면 복사를 함께 낸다', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    menu();
+    const paragraph = screen.getByText('첫 문단');
+    const range = document.createRange();
+    range.selectNodeContents(paragraph);
+    window.getSelection()?.addRange(range);
+    fireEvent.contextMenu(paragraph);
+    expect(item()).not.toBeNull();
+    fireEvent.click(screen.getByRole('menuitem', { name: S.textContext.copy }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('첫 문단'));
+  });
+  it('큰 문서의 안내 문구에는 이동 항목이 없다', () => {
+    menu(`# 큰 문서\n${'x'.repeat(128 * 1024)}`);
+    expect(fireEvent.contextMenu(screen.getByText(S.markdown.tooLarge))).toBe(false);
+    expect(item()).toBeNull();
+  });
+  it('찾기 줄의 입력칸은 이 메뉴의 영역이 아니다', () => {
+    const controls = { current: null as PreviewControls | null };
+    const { props, rerender } = fixture('');
+    rerender(
+      <MarkdownPreview {...props} text={text} onRevealSource={vi.fn()} controls={controls} />,
+    );
+    act(() => controls.current?.openFind());
+    expect(input().closest('[data-context-area]')).toBeNull();
+    expect(region().closest('[data-context-area]')).not.toBeNull();
+  });
 });

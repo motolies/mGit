@@ -2,7 +2,7 @@ import { undo } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
 import { createNullClient, type FsEditableFile, type FsSaveResult } from '@mgit/ipc';
 import { S } from '@mgit/ui';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { editorContextItems } from '../features/workspace/editor/editor-context';
@@ -100,6 +100,16 @@ function syncItem(container: HTMLElement) {
     .find((entry) => entry.label === S.markdown.syncPreview);
   return { view, item };
 }
+
+/** 미리보기의 찾기 줄 (testing-library 는 search 요소의 역할을 모른다) */
+const previewFind = () => document.querySelector(`search[aria-label="${S.markdown.findBar}"]`);
+const previewRegion = () => screen.getByRole('region', { name: S.markdown.preview });
+const pressed = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-pressed');
+/** 다음 프레임까지 보낸다 (찾기 창 열기·미룬 포커스·메뉴 닫힘 뒤처리) */
+const settle = () =>
+  act(async () => {
+    vi.advanceTimersByTime(50);
+  });
 
 describe('미리보기 동기화', () => {
   it('분할 보기에만 항목이 있고, 큰 문서에서는 꺼진다', async () => {
@@ -223,27 +233,62 @@ describe('Markdown editor lifecycle', () => {
     });
     expect(doc.state.doc.toString()).toBe('# Original\n');
   });
-  it('saves and opens find from the preview side of split mode', async () => {
-    const { doc, save } = await fixture();
+  it('saves and finds inside the preview from the preview side of split mode', async () => {
+    const { doc, save, container } = await fixture();
     edit(doc, '# Split draft');
     fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
     await act(async () => {
-      fireEvent.keyDown(screen.getByRole('region', { name: S.markdown.preview }), {
-        key: 's',
-        metaKey: true,
-      });
+      fireEvent.keyDown(previewRegion(), { key: 's', metaKey: true });
     });
     expect(save).toHaveBeenCalledTimes(1);
-    fireEvent.keyDown(screen.getByRole('region', { name: S.markdown.preview }), {
-      key: 'f',
-      ctrlKey: true,
-    });
-    await act(async () => {
-      vi.advanceTimersByTime(20);
-    });
-    expect(screen.getByRole('button', { name: S.markdown.edit }).getAttribute('aria-pressed')).toBe(
-      'true',
-    );
+    fireEvent.keyDown(previewRegion(), { key: 'f', ctrlKey: true });
+    await settle();
+    // 보기는 그대로이고 미리보기 안의 찾기 줄이 열린다 (편집기의 찾기 창이 아니다)
+    expect(pressed(S.markdown.split)).toBe('true');
+    expect(previewFind()).not.toBeNull();
+    expect(previewFind()?.contains(document.activeElement)).toBe(true);
+    expect(container.querySelector('.cm-search')).toBeNull();
+    // 찾기 줄의 칸에서 다시 눌러도 미리보기 찾기다
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'f', ctrlKey: true });
+    await settle();
+    expect(container.querySelector('.cm-search')).toBeNull();
+    expect(pressed(S.markdown.split)).toBe('true');
+  });
+  it('분할 보기의 편집기 밖(도구 모음)·바꾸기 키는 보기를 바꾸지 않고 편집기 찾기 창을 연다', async () => {
+    const { doc, container } = await fixture();
+    edit(doc, '# Split draft');
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    fireEvent.click(screen.getByRole('button', { name: S.fileEditor.findReplace }));
+    await settle();
+    expect(container.querySelector('.cm-search')).not.toBeNull();
+    expect(pressed(S.markdown.split)).toBe('true');
+    expect(previewFind()).toBeNull();
+    // 미리보기 쪽에서 누른 바꾸기(⌘H)도 편집기 것이다
+    fireEvent.keyDown(previewRegion(), { key: 'h', ctrlKey: true });
+    await settle();
+    expect(pressed(S.markdown.split)).toBe('true');
+    expect(previewFind()).toBeNull();
+  });
+  it('미리보기만 볼 때 바꾸기 키는 편집 보기로 바꿔 편집기 찾기 창을 연다', async () => {
+    const { doc, container } = await fixture();
+    edit(doc, '# Draft');
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.preview }));
+    fireEvent.keyDown(previewRegion(), { key: 'h', ctrlKey: true });
+    await settle();
+    expect(pressed(S.markdown.edit)).toBe('true');
+    expect(container.querySelector('.cm-search')).not.toBeNull();
+  });
+  it('큰 문서는 미리보기에 원문이 없어 찾기가 편집기로 간다', async () => {
+    const { doc, container } = await fixture();
+    edit(doc, `# 큰 문서\n${'x'.repeat(128 * 1024)}`);
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.preview }));
+    // 단추도 미리보기 찾기가 아니라 찾기·바꾸기다
+    expect(screen.queryByRole('button', { name: S.markdown.find })).toBeNull();
+    fireEvent.keyDown(previewRegion(), { key: 'f', ctrlKey: true });
+    await settle();
+    expect(previewFind()).toBeNull();
+    expect(pressed(S.markdown.edit)).toBe('true');
+    expect(container.querySelector('.cm-search')).not.toBeNull();
   });
   it('debounces preview 300ms and pauses during Korean IME composition', async () => {
     const { doc } = await fixture();
@@ -287,14 +332,20 @@ describe('Markdown editor lifecycle', () => {
     await act(async () => fileEditors.refresh(doc));
     expect(doc.status).toBe('conflict');
     expect(screen.getByRole('heading', { name: 'Draft' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: S.fileEditor.findReplace }));
-    await act(async () => {
-      vi.advanceTimersByTime(20);
-    });
-    expect(screen.getByTestId('file-editor').hidden).toBe(false);
-    expect(screen.getByRole('button', { name: S.markdown.edit }).getAttribute('aria-pressed')).toBe(
-      'true',
-    );
+    // 미리보기만 볼 때의 찾기 단추는 미리보기 안에서 찾는다 (보기는 그대로, 편집기는 숨은 채)
+    expect(screen.queryByRole('button', { name: S.fileEditor.findReplace })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.find }));
+    await settle();
+    expect(previewFind()).not.toBeNull();
+    expect(screen.getByTestId('file-editor').hidden).toBe(true);
+    expect(pressed(S.markdown.preview)).toBe('true');
+    // 편집기에 포커스가 없는 미리보기 전용 보기의 ⌘F 도 같다
+    fireEvent.keyDown(previewRegion(), { key: 'Escape' });
+    expect(previewFind()).toBeNull();
+    fireEvent.keyDown(previewRegion(), { key: 'f', ctrlKey: true });
+    await settle();
+    expect(previewFind()).not.toBeNull();
+    expect(pressed(S.markdown.preview)).toBe('true');
   });
   it('미리보기가 연 모달 안의 ⌘S·⌘F·⌘H 는 문서를 저장하거나 찾지 않는다', async () => {
     const { doc, save, container } = await fixture();
@@ -309,8 +360,108 @@ describe('Markdown editor lifecycle', () => {
         });
     expect(save).not.toHaveBeenCalled();
     expect(container.querySelector('.cm-search')).toBeNull();
+    expect(previewFind()).toBeNull();
     expect(
       screen.getByRole('button', { name: S.markdown.preview }).getAttribute('aria-pressed'),
     ).toBe('true');
+  });
+});
+
+describe('미리보기에서 편집기로 이동', () => {
+  // 포커스를 받은 편집기가 다음 프레임에 화면을 잴 때 쓴다 (jsdom 에는 없다)
+  beforeEach(() => {
+    Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(Range.prototype, 'getClientRects');
+  });
+  const text = '# 제목\n\n첫 문단\n\n둘째 문단\n\n셋째 문단';
+  /** 편집기의 커서 줄 */
+  const cursor = (view: EditorView) => view.state.doc.lineAt(view.state.selection.main.head).number;
+  /** 미리보기의 그 글자를 우클릭해 이동 항목을 고른다 (실제 메뉴를 거친다) */
+  async function reveal(label: string) {
+    fireEvent.contextMenu(within(previewRegion()).getByText(label));
+    fireEvent.click(screen.getByRole('menuitem', { name: S.markdown.revealSource }));
+    await settle();
+  }
+
+  it('분할 보기에서는 보기를 두고 편집기의 커서와 포커스를 그 줄로 옮긴다', async () => {
+    const { doc, container } = await fixture();
+    edit(doc, text);
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    const { view } = syncItem(container);
+    const scroll = vi.spyOn(EditorView, 'scrollIntoView');
+    previewRegion().focus();
+    await reveal('둘째 문단');
+    expect(cursor(view)).toBe(5);
+    expect(view.state.selection.main.empty).toBe(true);
+    expect(scroll).toHaveBeenCalledWith(doc.state.doc.line(5).from, { y: 'center' });
+    // 메뉴가 닫히며 열기 전 자리(미리보기)로 돌아가는 포커스보다 뒤에 편집기로 옮긴다
+    expect(view.contentDOM.contains(document.activeElement)).toBe(true);
+    expect(pressed(S.markdown.split)).toBe('true');
+    scroll.mockRestore();
+  });
+  it('미리보기만 볼 때는 분할로 바꾸고 미리보기도 그 줄에 맞춘다', async () => {
+    const { doc, container } = await fixture();
+    edit(doc, text);
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.preview }));
+    expect(screen.getByTestId('file-editor').hidden).toBe(true);
+    const region = previewRegion();
+    Object.defineProperty(region, 'scrollHeight', { value: 1000 });
+    Object.defineProperty(region, 'clientHeight', { value: 200 });
+    const target = within(region).getByText('셋째 문단');
+    const rects = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        return {
+          top: this === target ? 700 : 0,
+          left: 0,
+          width: 900,
+          height: this === region.firstElementChild ? 1000 : 10,
+        } as DOMRect;
+      });
+    await reveal('셋째 문단');
+    rects.mockRestore();
+    const { view } = syncItem(container);
+    expect(pressed(S.markdown.split)).toBe('true');
+    expect(screen.getByTestId('file-editor').hidden).toBe(false);
+    expect(cursor(view)).toBe(7);
+    expect(view.contentDOM.contains(document.activeElement)).toBe(true);
+    expect(region.scrollTop).toBe(600);
+  });
+  it('미리보기가 아직 옛 초안이면 줄을 지금 문서 안으로 자른다', async () => {
+    const { doc, container } = await fixture();
+    edit(doc, text);
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    // 다시 그리기(0.3초) 전: 미리보기는 7줄짜리 옛 글, 문서는 2줄
+    edit(doc, '# 제목\n짧은 글');
+    const { view } = syncItem(container);
+    // 옮기지 않은 것과 구분되게 커서를 첫 줄에 둔다
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    expect(cursor(view)).toBe(1);
+    fireEvent.contextMenu(within(previewRegion()).getByText('셋째 문단'));
+    fireEvent.click(screen.getByRole('menuitem', { name: S.markdown.revealSource }));
+    await act(async () => {
+      vi.advanceTimersByTime(20);
+    });
+    expect(cursor(view)).toBe(2);
+  });
+  it('한글 조합 중에는 옮기지 않는다', async () => {
+    const { doc, container } = await fixture();
+    edit(doc, text);
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    const { view } = syncItem(container);
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    act(() => fileEditors.composition(doc, true));
+    await reveal('둘째 문단');
+    expect(cursor(view)).toBe(1);
+    act(() => fileEditors.composition(doc, false));
+  });
+  it('큰 문서의 미리보기에는 이동 항목이 없다', async () => {
+    const { doc } = await fixture();
+    edit(doc, `# 큰 문서\n${'x'.repeat(128 * 1024)}`);
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    fireEvent.contextMenu(within(previewRegion()).getByText(S.markdown.tooLarge));
+    expect(screen.queryByRole('menuitem', { name: S.markdown.revealSource })).toBeNull();
   });
 });

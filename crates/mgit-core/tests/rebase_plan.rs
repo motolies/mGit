@@ -174,7 +174,7 @@ async fn reword_and_squash_into_parent_without_editor() {
     let c = oid_of(&mut repo, "C");
     core.reword_commit(opened.session, &c, "C2").await.unwrap();
     assert_eq!(subjects(&mut repo), ["C2", "B", "A", "commit 1"]);
-    // 가운데 커밋 reword → fixup=reword + autosquash, 내용은 그대로
+    // 가운데 커밋 reword → pick + exec amend 플랜, 내용은 그대로
     let a = oid_of(&mut repo, "A");
     core.reword_commit(opened.session, &a, "A2\n\nwhy")
         .await
@@ -196,6 +196,303 @@ async fn reword_and_squash_into_parent_without_editor() {
         core.squash_into_parent(opened.session, &root).await,
         Err(CoreError::Invalid(_))
     ));
+}
+
+/// `#` 로 시작하는 두 커밋을 `pick` + `squash` 로 합치면 멈추지 않고 두 메시지를 모두 남긴다
+#[tokio::test]
+async fn squash_keeps_hash_messages() {
+    let mut repo = build(Scenario::Linear(1));
+    repo.checkout_new("topic");
+    let first = repo.commit("#101 first change");
+    let second = repo.commit("#102 second change");
+    let core = common::isolated_core(&repo).await;
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    let plan = RebasePlan {
+        onto: Some("main".into()),
+        steps: vec![
+            RebaseStep {
+                oid: first,
+                action: RebaseAction::Pick,
+            },
+            RebaseStep {
+                oid: second,
+                action: RebaseAction::Squash,
+            },
+        ],
+        autostash: false,
+        update_refs: false,
+        exec: None,
+    };
+    assert_eq!(
+        core.rebase_interactive(opened.session, &plan)
+            .await
+            .unwrap(),
+        OpOutcome::Clean
+    );
+    assert!(core.repo_state(opened.session).unwrap().op.is_none());
+    assert_eq!(subjects(&mut repo), ["#101 first change", "commit 1"]);
+    assert_eq!(
+        repo.git_ok(["log", "-1", "--format=%B"]).trim_end(),
+        "#101 first change\n\n#102 second change"
+    );
+}
+
+/// `main` 의 `conflict.txt` 와 부딪힐 준비: `main` 에 base 와 충돌 쪽 커밋을 두고, base 에서 `topic` 을 갈라 체크아웃한다
+fn topic_from_base() -> mgit_testkit::TestRepo {
+    let mut repo = build(Scenario::Linear(1));
+    repo.write_file("conflict.txt", "line1\nline2\nline3\n");
+    repo.stage(&["conflict.txt"]);
+    repo.commit_staged("base");
+    repo.checkout_new("topic");
+    repo.checkout("main");
+    repo.write_file("conflict.txt", "line1\nMAIN\nline3\n");
+    repo.stage(&["conflict.txt"]);
+    repo.commit_staged("main change");
+    repo.checkout("topic");
+    repo
+}
+
+/// `conflict.txt` 를 고쳐 `main` 과 충돌하는 커밋을 만든다
+fn conflicting_commit(repo: &mut mgit_testkit::TestRepo, message: &str) -> mgit_core::Oid {
+    repo.write_file("conflict.txt", &format!("line1\n{message}\nline3\n"));
+    repo.stage(&["conflict.txt"]);
+    repo.commit_staged(message)
+}
+
+/// 열린 저장소에서 충돌을 해결하고 stage 한다
+async fn resolve(
+    core: &mgit_core::Core,
+    session: mgit_core::SessionId,
+    repo: &mut mgit_testkit::TestRepo,
+) {
+    repo.write_file("conflict.txt", "line1\nRESOLVED\nline3\n");
+    core.stage(session, &["conflict.txt".into()]).await.unwrap();
+}
+
+/// 커밋의 전체 메시지 (끝 줄바꿈 제외)
+fn body(repo: &mut mgit_testkit::TestRepo, rev: &str) -> String {
+    repo.git_ok(["log", "-1", "--format=%B", rev])
+        .trim_end()
+        .to_string()
+}
+
+/// fixup 이 충돌로 멈춘 뒤 계속해도 앞 커밋의 `#` 메시지가 남는다
+#[tokio::test]
+async fn fixup_conflict_continue_keeps_hash_message() {
+    let mut repo = topic_from_base();
+    let first = repo.commit("#101 first change");
+    let fix = conflicting_commit(&mut repo, "fix");
+    let core = common::isolated_core(&repo).await;
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    let plan = RebasePlan {
+        onto: Some("main".into()),
+        steps: vec![
+            RebaseStep {
+                oid: first,
+                action: RebaseAction::Pick,
+            },
+            RebaseStep {
+                oid: fix,
+                action: RebaseAction::Fixup,
+            },
+        ],
+        autostash: false,
+        update_refs: false,
+        exec: None,
+    };
+    assert_eq!(
+        core.rebase_interactive(opened.session, &plan)
+            .await
+            .unwrap(),
+        OpOutcome::Conflicts
+    );
+    resolve(&core, opened.session, &mut repo).await;
+    assert_eq!(
+        core.op_continue(opened.session, false).await.unwrap(),
+        OpOutcome::Clean
+    );
+    assert!(core.repo_state(opened.session).unwrap().op.is_none());
+    assert_eq!(
+        subjects(&mut repo),
+        ["#101 first change", "main change", "base", "commit 1"]
+    );
+    assert_eq!(body(&mut repo, "HEAD"), "#101 first change");
+    assert_eq!(repo.read_file("conflict.txt"), "line1\nRESOLVED\nline3\n");
+}
+
+/// `edit` 에서 멈춘 커밋에 변경을 stage 만 하고 계속하면(git 이 그 커밋을 고쳐 쓴다) `#` 메시지가 남는다
+#[tokio::test]
+async fn edit_stop_with_staged_change_keeps_hash_message() {
+    let mut repo = build(Scenario::Linear(1));
+    repo.checkout_new("topic");
+    let first = repo.commit("#101 first change");
+    let second = repo.commit("#102 second change");
+    let core = common::isolated_core(&repo).await;
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    let plan = RebasePlan {
+        onto: Some("main".into()),
+        steps: vec![
+            RebaseStep {
+                oid: first,
+                action: RebaseAction::Edit,
+            },
+            RebaseStep {
+                oid: second,
+                action: RebaseAction::Pick,
+            },
+        ],
+        autostash: false,
+        update_refs: false,
+        exec: None,
+    };
+    let r = core.rebase_interactive(opened.session, &plan).await;
+    assert!(
+        core.repo_state(opened.session).unwrap().op.is_some(),
+        "{r:?}"
+    );
+    repo.write_file("edited.txt", "edited\n");
+    core.stage(opened.session, &["edited.txt".into()])
+        .await
+        .unwrap();
+    assert_eq!(
+        core.op_continue(opened.session, false).await.unwrap(),
+        OpOutcome::Clean
+    );
+    assert!(core.repo_state(opened.session).unwrap().op.is_none());
+    assert_eq!(
+        subjects(&mut repo),
+        ["#102 second change", "#101 first change", "commit 1"]
+    );
+    assert_eq!(
+        repo.git_ok(["show", "--name-only", "--format=", "HEAD~1"])
+            .lines()
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>(),
+        ["edited.txt", "f2.txt"]
+    );
+}
+
+/// 충돌한 커밋을 건너뛴 뒤 이어지는 `squash` 도 두 `#` 메시지를 남긴다 (건너뛰기도 시작과 같은 주석 문자열을 쓴다)
+#[tokio::test]
+async fn skip_then_squash_keeps_hash_messages() {
+    let mut repo = topic_from_base();
+    let skipped = conflicting_commit(&mut repo, "skipped");
+    let first = repo.commit("#101 first change");
+    let second = repo.commit("#102 second change");
+    let core = common::isolated_core(&repo).await;
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    let plan = RebasePlan {
+        onto: Some("main".into()),
+        steps: vec![
+            RebaseStep {
+                oid: skipped,
+                action: RebaseAction::Pick,
+            },
+            RebaseStep {
+                oid: first,
+                action: RebaseAction::Pick,
+            },
+            RebaseStep {
+                oid: second,
+                action: RebaseAction::Squash,
+            },
+        ],
+        autostash: false,
+        update_refs: false,
+        exec: None,
+    };
+    assert_eq!(
+        core.rebase_interactive(opened.session, &plan)
+            .await
+            .unwrap(),
+        OpOutcome::Conflicts
+    );
+    assert_eq!(
+        core.op_skip(opened.session).await.unwrap(),
+        OpOutcome::Clean
+    );
+    assert!(core.repo_state(opened.session).unwrap().op.is_none());
+    assert_eq!(
+        subjects(&mut repo),
+        ["#101 first change", "main change", "base", "commit 1"]
+    );
+    assert_eq!(
+        body(&mut repo, "HEAD"),
+        "#101 first change\n\n#102 second change"
+    );
+}
+
+/// 터미널에서 todo 의 `line` 번째 `pick` 을 `action` 으로 바꿔 `rebase -i main` 을 시작한다
+/// (BSD·GNU sed 모두 `-i.bak` 을 받는다). git 의 종료 결과를 돌려준다
+fn external_rebase_i(repo: &mut mgit_testkit::TestRepo, line: u32, action: &str) -> bool {
+    let editor = format!("sequence.editor=sed -i.bak -e '{line}s/^pick/{action}/'");
+    repo.git(["-c", editor.as_str(), "rebase", "-i", "main"])
+        .status
+        .success()
+}
+
+/// 터미널에서 시작한 `rebase -i` 가 `edit` 로 멈춘 것(충돌 힌트 없음)을 앱에서 계속해도 성공한다.
+/// (git 2.54 는 편집기 뒤 todo 의 주석 줄을 지우므로 남은 todo 에 `#` 도움말 줄이 없다)
+#[tokio::test]
+async fn externally_started_interactive_rebase_edit_continues() {
+    let mut repo = build(Scenario::Linear(1));
+    repo.checkout_new("topic");
+    repo.commit("A");
+    repo.commit("B");
+    assert!(external_rebase_i(&mut repo, 1, "edit"));
+    assert_eq!(subjects(&mut repo)[0], "A");
+
+    let core = common::isolated_core(&repo).await;
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    assert!(core.repo_state(opened.session).unwrap().op.is_some());
+    assert_eq!(
+        core.op_continue(opened.session, false).await.unwrap(),
+        OpOutcome::Clean
+    );
+    assert!(core.repo_state(opened.session).unwrap().op.is_none());
+    assert_eq!(subjects(&mut repo), ["B", "A", "commit 1"]);
+}
+
+/// 터미널에서 시작한 `squash` 가 충돌로 멈춘 것을 앱에서 계속하면 지금과 같다: git 이 `#` 로 쓴 스쿼시 머리말이
+/// 지워진다 (앱 주석 문자열을 주입하면 머리말이 메시지에 남는다)
+#[tokio::test]
+async fn externally_started_squash_conflict_continues_as_before() {
+    let mut repo = topic_from_base();
+    repo.commit("first");
+    conflicting_commit(&mut repo, "second");
+    assert!(
+        !external_rebase_i(&mut repo, 2, "squash"),
+        "충돌이 나야 한다"
+    );
+    let squash =
+        std::fs::read_to_string(repo.path().join(".git/rebase-merge/message-squash")).unwrap();
+    assert!(squash.starts_with("# "), "{squash}");
+
+    let core = common::isolated_core(&repo).await;
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    resolve(&core, opened.session, &mut repo).await;
+    assert_eq!(
+        core.op_continue(opened.session, false).await.unwrap(),
+        OpOutcome::Clean
+    );
+    assert!(core.repo_state(opened.session).unwrap().op.is_none());
+    assert_eq!(body(&mut repo, "HEAD"), "first\n\nsecond");
 }
 
 /// c0 - target - merge(topic) - top. 머지 커밋에서만 들어간 파일(evil)이 있다

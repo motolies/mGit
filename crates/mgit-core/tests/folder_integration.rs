@@ -3,7 +3,7 @@
 mod common;
 use common::{collector, core};
 use mgit_core::{
-    BatchMergeMode, BatchOp, IntegrationOutcome, IntegrationPreview, IntegrationTarget,
+    BatchMergeMode, BatchOp, IntegrationOutcome, IntegrationPreview, IntegrationTarget, OpOutcome,
 };
 use mgit_testkit::TestRepo;
 use std::path::Path;
@@ -174,6 +174,64 @@ async fn rebase_backs_up_head_and_refuses_stale_dirty_detached_or_missing_target
         core.folder_integration_preview(f.session, "HEAD", &[])
             .await
             .is_err()
+    );
+}
+
+/// 일괄 리베이스가 충돌로 멈춘 저장소를 앱에서 계속하면 `#` 로 시작하는 내 메시지 줄이 남는다
+#[tokio::test]
+async fn rebase_conflict_continue_keeps_hash_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("b");
+    std::fs::create_dir_all(&path).unwrap();
+    let mut b = TestRepo::at(&path);
+    b.git_ok(["init", "-q", "-b", "main"]);
+    b.write_file("shared", "base\n");
+    b.commit("base");
+    b.git_ok(["checkout", "-q", "-b", "topic"]);
+    b.write_file("shared", "source\n");
+    b.commit("source");
+    b.git_ok(["checkout", "-q", "main"]);
+    b.write_file("shared", "local\n");
+    b.commit("#300 local change\n\nbody line");
+    let core = common::isolated_core(&b).await;
+    let (sink, _) = collector();
+    let f = core.open_folder(dir.path(), sink).await.unwrap();
+    let plan = targets(
+        core.folder_integration_preview(f.session, "refs/heads/topic", &[])
+            .await
+            .unwrap(),
+    );
+    assert_eq!(plan.len(), 1);
+    let result = core
+        .folder_batch(
+            f.session,
+            BatchOp::Rebase {
+                reference: "refs/heads/topic".into(),
+                targets: plan,
+            },
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        result.results[0].integration,
+        Some(IntegrationOutcome::Conflicts)
+    );
+
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(b.path(), sink).await.unwrap();
+    common::wait_finished(&mut rx, opened.session).await;
+    b.write_file("shared", "resolved\n");
+    core.stage(opened.session, &["shared".into()])
+        .await
+        .unwrap();
+    assert_eq!(
+        core.op_continue(opened.session, false).await.unwrap(),
+        OpOutcome::Clean
+    );
+    assert_eq!(
+        b.git_ok(["log", "-1", "--format=%B"]).trim_end(),
+        "#300 local change\n\nbody line"
     );
 }
 

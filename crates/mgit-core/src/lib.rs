@@ -120,7 +120,7 @@ pub use fs_tree::{
 pub use fs_tree::{
     FsConflictKind, FsDecisionAction, FsLocation, FsOperationDecision, FsOperationItem,
     FsOperationKind, FsOperationOutcome, FsOperationPlan, FsOperationProgress, FsOperationRequest,
-    FsOperationResult, FsOperations, FsOutcomeStatus, FsSource, FsTrash,
+    FsOperationResult, FsOperations, FsOutcomeStatus, FsRecoveryWarning, FsSource, FsTrash,
 };
 pub use group::{
     GROUP_KEY_PREFIX, GROUP_NAME_MAX_CHARS, GROUPS_SETTING_KEY, GroupDef, GroupId, GroupMember,

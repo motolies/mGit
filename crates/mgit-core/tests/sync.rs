@@ -1015,6 +1015,47 @@ async fn pull_failure_after_autostash_restores_uncommitted_changes() {
     }
 }
 
+/// 앱에서 시작한 pull 이 충돌로 멈춘 뒤 계속하면 rebase 는 `#` 로 시작하는 내 메시지 줄을 남기고,
+/// merge 는 git 의 충돌 힌트를 남기지 않는다 (`pull` 이 띄운 rebase·merge 도 같은 주석 문자열을 쓴다)
+#[tokio::test]
+async fn pull_conflict_continue_keeps_hash_lines_and_drops_hints() {
+    for mode in [PullMode::Rebase, PullMode::Merge] {
+        let mut a = behind();
+        a.write_file("shared.txt", &SHARED.replacen('1', "local", 1));
+        a.commit("#300 local change\n\nbody line");
+        let core = isolated_core(&a).await;
+        let session = open(&core, &a).await;
+        assert_eq!(
+            core.pull(session, mode, false, None).await.unwrap(),
+            PullOutcome::Conflicts,
+            "{mode:?}"
+        );
+        a.write_file("shared.txt", "resolved\n");
+        core.stage(session, &["shared.txt".into()]).await.unwrap();
+        assert_eq!(
+            core.op_continue(session, false).await.unwrap(),
+            OpOutcome::Clean,
+            "{mode:?}"
+        );
+        assert!(core.repo_state(session).unwrap().op.is_none(), "{mode:?}");
+        let message = a.git_ok(["log", "-1", "--format=%B"]);
+        assert!(!message.contains("Conflicts"), "{mode:?}: {message:?}");
+        assert!(
+            !message.contains(mgit_model::APP_COMMENT_STRING),
+            "{mode:?}: {message:?}"
+        );
+        if mode == PullMode::Rebase {
+            assert_eq!(message.trim_end(), "#300 local change\n\nbody line");
+        } else {
+            assert!(message.starts_with("Merge branch 'main'"), "{message:?}");
+            assert_eq!(
+                a.git_ok(["log", "-1", "--format=%B", "HEAD^1"]).trim_end(),
+                "#300 local change\n\nbody line"
+            );
+        }
+    }
+}
+
 /// rebase pull 은 다시 쓸 내 커밋이 있을 때만 원래 HEAD 를 백업한다 (SF-04)
 #[tokio::test]
 async fn rebase_pull_backs_up_head_only_when_ahead() {

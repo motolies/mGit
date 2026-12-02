@@ -69,7 +69,14 @@ describe('목의 명령 기록 재료 (W19 ②)', () => {
       'restore',
       '--staged',
       '--',
-      '.',
+      ':(literal).',
+    ]);
+    expect(mockIndexCommand('unstage', paths, { ran: true, skipped: [] })?.args).toEqual([
+      'restore',
+      '--staged',
+      '--',
+      ':(literal)a b.txt',
+      ':(literal)dir',
     ]);
     expect(
       mockIndexCommand('stage', paths, {

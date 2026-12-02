@@ -97,7 +97,7 @@ pub fn detect_commit_graph(common_dir: &Path) -> CommitGraphStatus {
     CommitGraphStatus { present }
 }
 
-/// 스캔에서 들어가지 않는 디렉터리 이름 (빌드 산출물·의존성)
+/// 저장소가 아니면 스캔이 들어가지 않는 디렉터리 이름 (빌드 산출물·의존성). 그 자체가 저장소면 찾는다
 pub const SCAN_SKIP_DIRS: &[&str] = &[
     "node_modules",
     "target",
@@ -155,8 +155,15 @@ pub fn is_gone(error: &std::io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
-/// `root` 아래 `max_depth` 까지 저장소를 찾는다 (REPO-06, MR-01). 저장소 안으로는 들어가지 않고
-/// `SCAN_SKIP_DIRS`·숨김 폴더는 건너뛴다. 경로 순으로 정렬
+/// 저장소가 아닌 폴더일 때 스캔이 내려가지 않는 이름인지 (숨김 이름·`SCAN_SKIP_DIRS`)
+fn skips_descent(name: &str) -> bool {
+    name.starts_with('.') || SCAN_SKIP_DIRS.contains(&name)
+}
+
+/// `root` 아래 `max_depth` 까지 저장소를 찾는다 (REPO-06, MR-01). 폴더마다 저장소인지 먼저 보므로
+/// `build`·`vendor`·`.github` 같은 이름이라도 그 자체가 저장소면 어느 깊이에서든 찾는다. 저장소 안으로는
+/// 들어가지 않고, 저장소가 아닌 숨김 폴더·`SCAN_SKIP_DIRS` 이름 폴더로도 내려가지 않는다
+/// (`node_modules/pkg`·`.terraform/modules/m` 은 찾지 않는다). 경로 순으로 정렬
 pub fn scan_repos(root: &Path, max_depth: u32) -> Vec<FoundRepo> {
     scan_repos_report(root, max_depth).repos
 }
@@ -204,12 +211,9 @@ pub fn scan_repos_report(root: &Path, max_depth: u32) -> RepoScan {
             if !ft.is_dir() || ft.is_symlink() {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || SCAN_SKIP_DIRS.contains(&name.as_str()) {
-                continue;
-            }
             match classify_repo_dir(&path) {
                 Some(kind) => out.repos.push(FoundRepo { path, kind }),
+                None if skips_descent(&entry.file_name().to_string_lossy()) => {}
                 None => frontier.push((path, depth + 1)),
             }
         }
@@ -274,5 +278,54 @@ mod tests {
         assert_eq!(paths(&scan), vec![a]);
         assert_eq!(scan.unreadable, vec![locked]);
         assert_eq!(scan_repos(&root, 3).len(), 2, "되돌리면 다시 찾는다");
+    }
+
+    /// 저장소인지 먼저 본다: 제외·숨김 이름이라도 그 자체가 저장소면 어느 깊이에서든 찾고,
+    /// 저장소가 아닌 그런 폴더로는 내려가지 않는다
+    #[test]
+    fn scan_finds_repos_named_like_skipped_or_hidden_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let mut expected = vec![
+            fake_repo(&root, "build"),
+            fake_repo(&root, "vendor"),
+            fake_repo(&root, "dist"),
+            fake_repo(&root, ".github"),
+            fake_repo(&root, "team/.github"),
+            fake_repo(&root, "team/apps/.config"),
+        ];
+        expected.sort();
+        for below_skipped in [
+            "node_modules/pkg",
+            "target/x",
+            ".terraform/modules/m",
+            ".git/modules/x",
+        ] {
+            fake_repo(&root, below_skipped);
+        }
+        let scan = scan_repos_report(&root, 3);
+        assert_eq!(paths(&scan), expected);
+        assert!(scan.unreadable.is_empty(), "{scan:?}");
+    }
+
+    /// 깊이 1 스캔은 멀티 저장소 판별(`find_child_repos`)과 같은 저장소를 찾는다
+    #[test]
+    fn depth_one_scan_matches_child_repos() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        for rel in [
+            "a",
+            "build",
+            "dist",
+            ".github",
+            "node_modules/pkg",
+            "plain/b",
+        ] {
+            fake_repo(&root, rel);
+        }
+        std::fs::create_dir_all(root.join(".cache")).unwrap();
+        let children = find_child_repos(&root);
+        assert_eq!(children.len(), 4, "{children:?}");
+        assert_eq!(paths(&scan_repos_report(&root, 1)), children);
     }
 }

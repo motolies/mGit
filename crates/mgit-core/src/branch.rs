@@ -316,6 +316,8 @@ impl Core {
         let msg = message.or(if sign { Some(name) } else { None });
         if let Some(msg) = msg {
             args.push(if sign { "-s".into() } else { "-a".into() });
+            // `git tag` 의 기본 정리(`strip`)는 편집기가 없어도 `#` 로 시작하는 줄을 지운다. 받은 메시지 그대로 남긴다
+            args.push("--cleanup=whitespace".into());
             args.push("-F".into());
             args.push("-".into());
             spec_stdin = Some(msg.as_bytes().to_vec());

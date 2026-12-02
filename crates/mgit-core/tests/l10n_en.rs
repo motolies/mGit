@@ -8,11 +8,13 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{collector, core, wait_finished, wait_for};
 use mgit_core::{
-    AmendTarget, BatchOp, CheckoutTarget, CoreError, CoreEvent, GitError, gitignore_templates,
+    AmendTarget, BatchOp, CheckoutTarget, CoreError, CoreEvent, FsLocation, FsOperationKind,
+    FsOperationRequest, FsOperations, FsSource, FsTrash, GitError, gitignore_templates,
 };
 use mgit_l10n::Lang;
 use mgit_testkit::{Scenario, TestRepo, build};
@@ -487,4 +489,132 @@ async fn rejected_push_texts_are_english() {
     );
     assert_eq!(r.results[0].message, "Not pushed.");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 테스트 휴지통 (이 테스트의 작업은 휴지통을 부르지 않는다)
+struct NoTrash;
+
+impl FsTrash for NoTrash {
+    /// 부르면 실패한다
+    fn trash(&self, _path: &Path) -> Result<(), String> {
+        Err("unexpected trash".into())
+    }
+}
+
+/// 파일 작업(Project 트리)의 입력 검사·계획 항목·실행 오류와 재시작 복구 경고가 영어다. 복구 경고는 앱 시작 때
+/// (언어 적용 전) 만들어 두고 화면이 요청할 때 문구가 되므로, 만든 뒤에 정한 언어를 따른다
+#[tokio::test]
+async fn file_operation_texts_are_english() {
+    english();
+    let core = Arc::new(core().await);
+    let mut repo = build(Scenario::Linear(1));
+    repo.write_file("dir/x.txt", "x\n");
+    repo.write_file("dir/y.txt", "old\n");
+    repo.write_file("y.txt", "y\n");
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    let session = opened.session.0;
+    let at = |path: &str| FsLocation {
+        session,
+        path: path.into(),
+    };
+    let from = |path: &str| FsSource::Session {
+        session,
+        path: path.into(),
+    };
+    let request =
+        |kind, sources: Vec<FsSource>, destination: Option<FsLocation>| FsOperationRequest {
+            kind,
+            sources,
+            destination,
+        };
+    let temp = tempfile::tempdir().unwrap();
+    let ops = FsOperations::new(temp.path().join("journal"), Arc::new(NoTrash));
+
+    // 계획 전체를 거부하는 입력 검사
+    let err = ops.grant(vec![], false).unwrap_err();
+    assert_eq!(err.to_string(), "Select 1 to 1,000 files");
+    let err = ops
+        .prepare(
+            &core,
+            request(
+                FsOperationKind::Rename,
+                vec![from("y.txt"), from("dir/x.txt")],
+                Some(at("z.txt")),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "Rename one item at a time");
+
+    // 계획 항목의 오류: 폴더를 자기 하위로 복사
+    let plan = ops
+        .prepare(
+            &core,
+            request(FsOperationKind::Copy, vec![from("dir")], Some(at("dir"))),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        plan.items[0].error.as_deref(),
+        Some("Cannot move or copy a folder into its own subfolder")
+    );
+    ops.cancel(&plan.id);
+
+    // 실행 오류: 만료된 계획, 충돌을 고르지 않은 실행
+    let err = ops.execute(core.clone(), "nope", vec![]).await.unwrap_err();
+    assert_eq!(err.to_string(), "The file operation plan has expired");
+    let plan = ops
+        .prepare(
+            &core,
+            request(FsOperationKind::Copy, vec![from("y.txt")], Some(at("dir"))),
+        )
+        .await
+        .unwrap();
+    let result = ops.execute(core.clone(), &plan.id, vec![]).await.unwrap();
+    assert_eq!(
+        result.items[0].error.as_deref(),
+        Some("An item with the same name exists. Choose overwrite, merge, rename, or skip")
+    );
+
+    // 재시작 복구 경고: 앱을 올리기 전 배치의 기록 둘 (목적지와 복구본이 모두 남음 · 경로가 맞지 않음)
+    let dir = temp.path().canonicalize().unwrap();
+    let journal = dir.join("recovery");
+    std::fs::create_dir_all(&journal).unwrap();
+    let backup = dir.join(".mgit-fs-backup-1-2-3");
+    std::fs::write(&backup, "old").unwrap();
+    std::fs::write(dir.join("kept.txt"), "new").unwrap();
+    let record = |stage: PathBuf| {
+        serde_json::json!({
+            "stage": stage,
+            "backup": backup,
+            "destination": dir.join("kept.txt"),
+            "destination_root": null,
+            "phase": "completed",
+        })
+        .to_string()
+    };
+    std::fs::write(
+        journal.join("1.json"),
+        record(dir.join(".mgit-fs-stage-1-2-3")),
+    )
+    .unwrap();
+    std::fs::write(journal.join("2.json"), record(dir.join("elsewhere/x"))).unwrap();
+    let mut warnings: Vec<String> = FsOperations::new(journal.clone(), Arc::new(NoTrash))
+        .recover()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    warnings.sort();
+    assert_eq!(
+        warnings,
+        [
+            format!("Kept the backup: {}", backup.display()),
+            format!(
+                "The recovery record has invalid paths: {}",
+                journal.join("2.json").display()
+            ),
+        ]
+    );
 }

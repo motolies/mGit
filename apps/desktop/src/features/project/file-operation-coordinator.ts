@@ -74,7 +74,10 @@ function affectedDocuments(plan: FsOperationPlan): EditorFile[] {
   );
 }
 
-/** 영향 문서의 저장을 완료한 뒤 변경된 revision을 반영하여 계획을 다시 계산한다. */
+/**
+ * 영향 문서의 저장을 완료한 뒤 변경된 revision을 반영하여 계획을 다시 계산한다. 영향받는 열린 문서가 없으면 저장할 초안도
+ * 바뀔 revision 도 없으므로 예비 계획을 그대로 쓴다 (+c — 폴더 전체 훑기를 두 번 하지 않는다)
+ */
 export async function prepareFileOperation(
   client: IpcClient,
   request: FsOperationRequest,
@@ -82,6 +85,7 @@ export async function prepareFileOperation(
   const preliminary = await client.fsPrepareOperation(request);
   await fileEditors.settleOpening();
   const docs = affectedDocuments(preliminary);
+  if (docs.length === 0) return preliminary;
   try {
     if (
       !(await guardFileEditorClose(

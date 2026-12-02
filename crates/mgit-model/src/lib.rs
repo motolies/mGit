@@ -38,7 +38,10 @@ pub use diff::{
     BinaryInfo, ChangedFile, DiffChange, DiffLine, FileDiff, Hunk, LineKind, LineSelection,
     MarkerHit,
 };
-pub use env::{EnvProfile, LOCAL_ENV_VARS, NON_LITERAL_COMMANDS};
+pub use env::{
+    APP_COMMENT_STRING, COMMENT_STRING_COMMANDS, EnvProfile, KEEP_REPO_COMMENT_STRING,
+    LOCAL_ENV_VARS, NON_LITERAL_COMMANDS,
+};
 pub use error::{GitError, ParseError};
 pub use folder::{
     CloneSpec, FoundRepo, GitignoreTemplate, RepoKind, RepoSummary, SubmoduleInfo, SubmoduleStatus,

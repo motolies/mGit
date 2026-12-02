@@ -16,8 +16,8 @@ use mgit_git::cmd::{
 use mgit_git::patch::build_partial_patch;
 use mgit_l10n::{pick, tr};
 use mgit_model::{
-    BackupRecord, DiffOptions, EnvProfile, FileDiff, FileState, GitRequest, InProgressOp, LineKind,
-    LineSelection, MarkerHit, Oid, StatusEntry, now_millis,
+    BackupRecord, DiffLine, DiffOptions, EnvProfile, FileDiff, FileState, GitRequest, Hunk,
+    InProgressOp, LineKind, LineSelection, MarkerHit, Oid, StatusEntry, now_millis,
 };
 
 use crate::core::Core;
@@ -75,28 +75,35 @@ pub(crate) enum IndexOp {
     Unstage,
 }
 
-/// stage·unstage 의 쓰기 명령 (세션·폴더 공용 본체). `paths` 는 git 에 넘길 경로(`.` 은 전부)이고 러너의
-/// `GIT_LITERAL_PATHSPECS=1` 로 글자 그대로 해석된다 (디렉터리면 그 아래 전부).
+/// stage·unstage 의 쓰기 명령 (세션·폴더 공용 본체). `paths` 는 git 에 넘길 경로(`.` 은 전부)이고 글자 그대로
+/// 해석된다 (디렉터리면 그 아래 전부). `add`·`rm` 은 러너의 `GIT_LITERAL_PATHSPECS=1` 로, `restore` 는 훅을 돌려 그 환경을
+/// 받지 않으므로(`NON_LITERAL_COMMANDS`) 경로마다 붙인 `:(literal)` 접두로 그렇다.
 ///
 /// `from_stdin` 이 거짓이면 경로를 `--` 뒤 인자로 넘긴다 (세션용 그대로). 참이면 `--pathspec-from-file=-
 /// --pathspec-file-nul` 로 stdin 에 NUL 로 끊어 넘긴다 — 폴더 화면이 충돌 파일을 피하려 대상을 파일 하나하나로
-/// 풀었을 때 그 수가 인자 길이 상한을 넘지 않게. 같은 리터럴 규칙이 적용된다
+/// 풀었을 때 그 수가 인자 길이 상한을 넘지 않게. stdin 항목도 인자와 같은 pathspec 이라 같은 리터럴 규칙이 적용된다
 pub(crate) fn index_write(
     op: IndexOp,
     has_head: bool,
     paths: &[String],
     from_stdin: bool,
 ) -> WriteSpec {
-    let mut args: Vec<String> = match (op, has_head) {
-        (IndexOp::Stage, _) => vec!["add".into(), "-A".into()],
-        (IndexOp::Unstage, true) => vec!["restore".into(), "--staged".into()],
-        (IndexOp::Unstage, false) => {
-            vec!["rm".into(), "-r".into(), "-q".into(), "--cached".into()]
-        }
+    let (mut args, restore): (Vec<String>, bool) = match (op, has_head) {
+        (IndexOp::Stage, _) => (vec!["add".into(), "-A".into()], false),
+        (IndexOp::Unstage, true) => (vec!["restore".into(), "--staged".into()], true),
+        (IndexOp::Unstage, false) => (
+            vec!["rm".into(), "-r".into(), "-q".into(), "--cached".into()],
+            false,
+        ),
+    };
+    let paths: Vec<String> = if restore {
+        paths.iter().map(|p| literal_pathspec(p)).collect()
+    } else {
+        paths.to_vec()
     };
     if !from_stdin {
         args.push("--".into());
-        args.extend(paths.iter().cloned());
+        args.extend(paths);
         return WriteSpec::new(args);
     }
     args.extend([
@@ -104,11 +111,18 @@ pub(crate) fn index_write(
         "--pathspec-file-nul".into(),
     ]);
     let mut list = Vec::new();
-    for p in paths {
+    for p in &paths {
         list.extend_from_slice(p.as_bytes());
         list.push(0);
     }
     WriteSpec::new(args).with_stdin(list)
+}
+
+/// 리터럴 환경을 받지 않는 `restore`(훅을 돌려 `NON_LITERAL_COMMANDS` 에 있다)에 넘길 경로. `:(literal)` 접두를 붙여
+/// `app/[id]/x` 가 글롭으로 `app/i/x` 까지 건드리거나 `:memory:` 가 pathspec 마법으로 읽히지 않게 한다
+/// (선례 `stash`·`conflict`). `:(literal).` 도 `.` 처럼 전부를 뜻한다
+fn literal_pathspec(path: &str) -> String {
+    format!(":(literal){path}")
 }
 
 /// 화면의 diff 옵션에 맞춘 `git apply` 인자. 문맥 0줄 hunk 는 `--unidiff-zero` 가 있어야 적용된다
@@ -118,6 +132,107 @@ fn apply_flags(opts: &DiffOptions) -> Vec<String> {
     } else {
         Vec::new()
     }
+}
+
+/// 공백 무시 diff 의 문맥 줄은 새 쪽 내용이라 공백·끝 줄바꿈이 index 와 다를 수 있다 (`-w` 는 `b` 와 `b\n` 을 같은
+/// 줄로 본다). 정방향 패치는 index 에 맞아야 하므로 문맥 줄을 index 의 같은 줄로 바꾸고, 끝 줄바꿈 없음 표시도 index
+/// 에 맞춘다: index 가 줄바꿈 없이 끝나면 그 마지막 줄에만 달고, 다른 문맥 줄에서는 뗀다. 그래서 끝 줄바꿈만 다른
+/// 차이는 index 에 들어가지 않는다. 표시 달린 문맥 줄 뒤에 결과 쪽 줄이 오면 `build_partial_patch` 가 두 줄로 쪼갠다
+fn align_context_with_index(diff: &mut FileDiff, index: &str) {
+    // 줄바꿈으로 끝나면 `split` 의 마지막 조각은 빈 문자열이고, 아니면 마지막 조각이 줄바꿈 없는 마지막 줄이다
+    let open_end = !index.is_empty() && !index.ends_with('\n');
+    let lines: Vec<&str> = index.split('\n').collect();
+    for line in diff.hunks.iter_mut().flat_map(|h| h.lines.iter_mut()) {
+        if line.kind == LineKind::Context
+            && let Some(i) = line.old_no.and_then(|n| n.checked_sub(1))
+            && let Some(old) = lines.get(i as usize)
+        {
+            line.text = (*old).to_string();
+            line.no_newline = open_end && i as usize + 1 == lines.len();
+        }
+    }
+}
+
+/// hunk 에서 패치를 적용할 대상 쪽(정방향 old, 역방향 new)의 (시작, 줄 수)
+fn target_side(hunk: &Hunk, reverse: bool) -> (u32, u32) {
+    if reverse {
+        (hunk.new_start, hunk.new_lines)
+    } else {
+        (hunk.old_start, hunk.old_lines)
+    }
+}
+
+/// 대상 쪽 줄 수가 0 인 hunk, 곧 대상에 넣기만 하는 hunk 가 있는지. 없으면 대상 원문을 읽을 필요가 없다
+fn has_target_inserts(diff: &FileDiff, reverse: bool) -> bool {
+    diff.hunks.iter().any(|h| target_side(h, reverse).1 == 0)
+}
+
+/// 공백 무시 + 문맥 0줄 화면에서 대상(`target` 원문)의 줄바꿈 없는 마지막 줄 바로 뒤에 넣기만 하는 hunk 는 끝 줄바꿈
+/// 표시를 실을 문맥 줄이 없어, 그대로 적용하면 넣은 줄이 그 마지막 줄에 붙는다 (`a\nb` 에 `c` → `a\nbc`). 그런 hunk
+/// 맨 앞에 대상의 마지막 줄을 표시 달린 문맥 줄로 끼워 넣고 시작·줄 수를 맞춘다 (대상 쪽은 시작 그대로·줄 수 1, 반대쪽은
+/// 시작 −1·줄 수 +1). 그러면 `build_partial_patch` 가 그 줄을 원래 쪽(표시)과 결과 쪽(줄바꿈) 두 줄로 쪼갠다.
+/// 바꾼 hunk 가 있으면 그 hunk 의 줄 선택 번호를 한 칸씩 민 사본을 돌려준다 (hunk 전체 선택은 그대로). 화면이 보낸
+/// 번호와 IPC 는 바뀌지 않는다
+fn anchor_inserts_after_open_end(
+    diff: &mut FileDiff,
+    selection: &[LineSelection],
+    target: &str,
+    reverse: bool,
+) -> Option<Vec<LineSelection>> {
+    if target.is_empty() || target.ends_with('\n') {
+        return None;
+    }
+    let last_no = u32::try_from(target.split('\n').count()).ok()?;
+    let last = target.rsplit('\n').next().unwrap_or(target);
+    let mut anchored = HashSet::new();
+    for (k, hunk) in diff.hunks.iter_mut().enumerate() {
+        if target_side(hunk, reverse) != (last_no, 0) {
+            continue;
+        }
+        let (old_no, new_no) = if reverse {
+            (hunk.old_start.saturating_sub(1), last_no)
+        } else {
+            (last_no, hunk.new_start.saturating_sub(1))
+        };
+        hunk.lines.insert(
+            0,
+            DiffLine {
+                kind: LineKind::Context,
+                old_no: Some(old_no),
+                new_no: Some(new_no),
+                text: last.to_string(),
+                no_newline: true,
+            },
+        );
+        if reverse {
+            hunk.new_lines = 1;
+            hunk.old_start = old_no;
+            hunk.old_lines += 1;
+        } else {
+            hunk.old_lines = 1;
+            hunk.new_start = new_no;
+            hunk.new_lines += 1;
+        }
+        anchored.insert(k as u32);
+    }
+    if anchored.is_empty() {
+        return None;
+    }
+    Some(
+        selection
+            .iter()
+            .map(|s| {
+                if anchored.contains(&s.hunk) {
+                    LineSelection {
+                        hunk: s.hunk,
+                        lines: s.lines.iter().map(|i| i + 1).collect(),
+                    }
+                } else {
+                    s.clone()
+                }
+            })
+            .collect(),
+    )
 }
 
 /// UTF-8 이 아닌 줄은 문자열로 읽는 순간 바이트를 잃어 패치로 되돌릴 수 없다
@@ -168,8 +283,9 @@ impl RollbackPlan {
     }
 }
 
-/// Rollback 의 git 쓰기 하나: 경로는 stdin 으로 NUL 로 끊어 넘긴다. `born` 은 HEAD 가 있을 때의 명령이다.
-/// 경로가 없으면 `None`
+/// Rollback 의 git 쓰기 하나: 경로는 stdin 으로 NUL 로 끊어 넘긴다. `born` 은 HEAD 가 있을 때의 `restore` 명령이고
+/// 리터럴 환경을 받지 않으므로 경로마다 `:(literal)` 을 붙인다. HEAD 가 없을 때의 `rm --cached` 는 러너의 리터럴 환경
+/// 그대로라 접두가 없다. 경로가 없으면 `None`
 fn rollback_write(paths: &[String], born: &[&str], has_head: bool) -> Option<WriteSpec> {
     if paths.is_empty() {
         return None;
@@ -186,6 +302,11 @@ fn rollback_write(paths: &[String], born: &[&str], has_head: bool) -> Option<Wri
     ]);
     let mut list = Vec::new();
     for p in paths {
+        let p = if has_head {
+            literal_pathspec(p)
+        } else {
+            p.clone()
+        };
         list.extend_from_slice(p.as_bytes());
         list.push(0);
     }
@@ -558,10 +679,13 @@ impl Core {
         };
         refuse_non_utf8(&diff, path)?;
         let mut diff = diff;
-        if opts.ignore_whitespace && !unstage {
-            self.align_context_with_index(session, path, &mut diff)
-                .await?;
-        }
+        let shifted = if opts.ignore_whitespace {
+            self.fit_ws_diff_to_index(&s.info.work_tree, path, &mut diff, selection, unstage)
+                .await
+        } else {
+            None
+        };
+        let selection = shifted.as_deref().unwrap_or(selection);
         let Some(patch) = build_partial_patch(&diff, selection, unstage) else {
             return Ok(()); // 고른 변경이 없다
         };
@@ -577,32 +701,30 @@ impl Core {
         Ok(())
     }
 
-    /// 공백 무시 diff 의 문맥 줄은 새 쪽 내용이라 공백이 index 와 다를 수 있다. 정방향 패치는 index 에
-    /// 맞아야 하므로 문맥 줄을 index 의 같은 줄로 바꾼다
-    async fn align_context_with_index(
+    /// 공백 무시 화면의 diff 를 패치를 적용할 index 에 맞춘다 (stage·unstage 의 대상은 index 다). stage(정방향)는 문맥
+    /// 줄을 index 에 맞추고(`align_context_with_index`), 두 방향 모두 index 의 줄바꿈 없는 마지막 줄 뒤에 넣기만 하는
+    /// hunk 에 기준 줄을 붙인다(`anchor_inserts_after_open_end`). 줄 선택 번호를 민 사본이 생기면 돌려준다.
+    /// index 에 없는 파일(새 파일)은 문맥 줄도 기준 줄도 없으니 그대로 둔다
+    async fn fit_ws_diff_to_index(
         &self,
-        session: SessionId,
+        work_tree: &Path,
         path: &str,
         diff: &mut FileDiff,
-    ) -> Result<(), CoreError> {
-        let s = self.inner().get(session)?;
-        // index 에 없는 새 파일은 문맥 줄이 없다
-        let Ok(bytes) = show_stage(self.inner().runner(), &s.info.work_tree, 0, path).await else {
-            return Ok(());
-        };
-        let text = String::from_utf8_lossy(&bytes);
-        let lines: Vec<&str> = text.split('\n').collect();
-        for line in diff.hunks.iter_mut().flat_map(|h| h.lines.iter_mut()) {
-            if line.kind == LineKind::Context
-                && let Some(old) = line
-                    .old_no
-                    .and_then(|n| n.checked_sub(1))
-                    .and_then(|i| lines.get(i as usize))
-            {
-                line.text = (*old).to_string();
-            }
+        selection: &[LineSelection],
+        unstage: bool,
+    ) -> Option<Vec<LineSelection>> {
+        // unstage 의 문맥 줄은 이미 index 쪽이라, 넣기만 하는 hunk 가 없으면 index 를 읽지 않는다
+        if unstage && !has_target_inserts(diff, true) {
+            return None;
         }
-        Ok(())
+        let bytes = show_stage(self.inner().runner(), work_tree, 0, path)
+            .await
+            .ok()?;
+        let index = String::from_utf8_lossy(&bytes);
+        if !unstage {
+            align_context_with_index(diff, &index);
+        }
+        anchor_inserts_after_open_end(diff, selection, &index, unstage)
     }
 
     /// 작업 트리 변경을 버린다 (CHG-04). 지우기 전 사본을 백업하고 백업 id 목록을 돌려준다.
@@ -658,8 +780,9 @@ impl Core {
             }
         }
         if !tracked.is_empty() {
+            // `restore` 는 리터럴 환경을 받지 않으므로 경로마다 `:(literal)` 을 붙인다
             let mut args: Vec<String> = vec!["restore".into(), "--worktree".into(), "--".into()];
-            args.extend(tracked);
+            args.extend(tracked.iter().map(|p| literal_pathspec(p)));
             self.run_write(session, WriteSpec::new(args)).await?;
         } else {
             self.inner()
@@ -716,6 +839,23 @@ impl Core {
             return Ok(None);
         };
         refuse_non_utf8(&diff, path)?;
+        let mut diff = diff;
+        // 공백 무시 화면: 작업 트리(대상)의 줄바꿈 없는 마지막 줄 뒤에 되살리는 hunk 에 기준 줄을 붙인다. 백업하기 전에
+        // 패치를 확정한다. 링크는 따라가지 않는다 (diff 의 내용은 링크 대상 경로다)
+        let shifted = if opts.ignore_whitespace && has_target_inserts(&diff, true) {
+            let abs = s.info.work_tree.join(path);
+            std::fs::symlink_metadata(&abs)
+                .is_ok_and(|m| m.is_file())
+                .then(|| std::fs::read(&abs).ok())
+                .flatten()
+                .and_then(|bytes| {
+                    let work = String::from_utf8_lossy(&bytes);
+                    anchor_inserts_after_open_end(&mut diff, selection, &work, true)
+                })
+        } else {
+            None
+        };
+        let selection = shifted.as_deref().unwrap_or(selection);
         let Some(patch) = build_partial_patch(&diff, selection, true) else {
             return Ok(None);
         };
@@ -1127,7 +1267,8 @@ mod tests {
         );
     }
 
-    /// Rollback 의 쓰기: index 만 푸는 것과 작업 트리까지 되돌리는 것을 나눈다. HEAD 가 없으면 둘 다 `rm --cached` 다
+    /// Rollback 의 쓰기: index 만 푸는 것과 작업 트리까지 되돌리는 것을 나눈다. HEAD 가 없으면 둘 다 `rm --cached` 다.
+    /// `restore` 의 stdin 경로에는 `:(literal)` 이 붙고, 리터럴 환경으로 도는 `rm --cached` 에는 붙지 않는다
     #[test]
     fn rollback_writes_leave_the_work_tree_alone_when_only_unstaging() {
         let plan = RollbackPlan {
@@ -1138,14 +1279,13 @@ mod tests {
         let unstage = plan.unstage_write(true).unwrap();
         let args = args_of(&unstage);
         assert!(!args.contains(&"--worktree".to_string()), "{args:?}");
-        assert_eq!(unstage.stdin.as_deref(), Some(&b"keep.txt\0"[..]));
+        assert_eq!(unstage.stdin.as_deref(), Some(&b":(literal)keep.txt\0"[..]));
         let restore = plan.restore_write(true).unwrap();
         assert!(args_of(&restore).contains(&"--worktree".to_string()));
-        assert_eq!(restore.stdin.as_deref(), Some(&b"a\nb.txt\0"[..]));
-        assert_eq!(
-            args_of(&plan.unstage_write(false).unwrap())[..2],
-            ["rm", "--cached"]
-        );
+        assert_eq!(restore.stdin.as_deref(), Some(&b":(literal)a\nb.txt\0"[..]));
+        let unborn = plan.unstage_write(false).unwrap();
+        assert_eq!(args_of(&unborn)[..2], ["rm", "--cached"]);
+        assert_eq!(unborn.stdin.as_deref(), Some(&b"keep.txt\0"[..]));
         assert!(RollbackPlan::default().unstage_write(true).is_none());
         assert!(RollbackPlan::default().restore_write(true).is_none());
     }
@@ -1187,7 +1327,8 @@ mod tests {
             .collect()
     }
 
-    /// 인자로 넘기면 세션용 그대로다: `--` 뒤에 경로, stdin·환경 없음 (러너의 리터럴 pathspec 이 그대로 적용)
+    /// 인자로 넘기면 세션용 그대로다: `--` 뒤에 경로, stdin·환경 없음. `add`·`rm` 은 러너의 리터럴 pathspec 이 그대로
+    /// 적용되어 접두가 없고, 리터럴 환경을 받지 않는 `restore` 는 경로마다 `:(literal)` 이 붙는다
     #[test]
     fn index_write_as_arguments_keeps_session_arguments() {
         let paths = vec!["a b.txt".to_string(), "-x".to_string(), ":odd".to_string()];
@@ -1200,22 +1341,25 @@ mod tests {
         let unstage = index_write(IndexOp::Unstage, true, &paths, false);
         assert_eq!(
             args_of(&unstage),
-            ["restore", "--staged", "--", "a b.txt", "-x", ":odd"]
+            [
+                "restore",
+                "--staged",
+                "--",
+                ":(literal)a b.txt",
+                ":(literal)-x",
+                ":(literal):odd"
+            ]
         );
         let unborn = index_write(IndexOp::Unstage, false, &[".".into()], false);
         assert_eq!(args_of(&unborn), ["rm", "-r", "-q", "--cached", "--", "."]);
     }
 
     /// stdin 으로 넘기면 경로마다 NUL 로 끝맺어 `--pathspec-from-file=- --pathspec-file-nul` 로 준다 (줄바꿈이 든
-    /// 이름도 한 경로다). 인자에는 경로가 없다
+    /// 이름도 한 경로다). 인자에는 경로가 없다. 접두 규칙은 인자로 넘길 때와 같다
     #[test]
     fn index_write_from_stdin_lists_paths_nul_terminated() {
-        let spec = index_write(
-            IndexOp::Unstage,
-            true,
-            &["a\nb.txt".into(), "dir/*".into()],
-            true,
-        );
+        let paths = ["a\nb.txt".to_string(), "dir/*".to_string()];
+        let spec = index_write(IndexOp::Unstage, true, &paths, true);
         assert_eq!(
             args_of(&spec),
             [
@@ -1225,7 +1369,18 @@ mod tests {
                 "--pathspec-file-nul"
             ]
         );
-        assert_eq!(spec.stdin.as_deref(), Some(&b"a\nb.txt\0dir/*\0"[..]));
+        assert_eq!(
+            spec.stdin.as_deref(),
+            Some(&b":(literal)a\nb.txt\0:(literal)dir/*\0"[..])
+        );
         assert!(spec.env.is_empty());
+        for (op, has_head) in [(IndexOp::Stage, true), (IndexOp::Unstage, false)] {
+            let spec = index_write(op, has_head, &paths, true);
+            assert_eq!(
+                spec.stdin.as_deref(),
+                Some(&b"a\nb.txt\0dir/*\0"[..]),
+                "{op:?} {has_head}"
+            );
+        }
     }
 }

@@ -500,6 +500,117 @@ async fn empty_targets_do_nothing_and_repeated_writes_are_idempotent() {
     assert_eq!(porcelain(&mut a), before);
 }
 
+/// 폴더 unstage 를 인자로 넘기는 길(`restore --staged -- 경로`): 글롭 문자가 든 파일·폴더만 풀고(`d1` 은 stage 유지),
+/// `post-checkout` 훅에 `GIT_LITERAL_PATHSPECS` 를 물려주지 않는다. 글롭 `d[1]` 은 폴더로 가리키면 `d1/in.txt` 전체와
+/// 맞지 않아 새지 않지만, 파일 `d[1]/in.txt` 는 `d1/in.txt` 와 맞아 새므로 둘 다 본다
+#[cfg(unix)]
+#[tokio::test]
+async fn folder_unstage_by_arguments_keeps_glob_paths_literal_and_hook_env_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = root_of(&dir);
+    let path_a = root.join("a");
+    let mut a = repo_at(&path_a);
+    a.write_file("d[1]/in.txt", "1\n");
+    a.write_file("d[1]/more.txt", "1\n");
+    a.write_file("d1/in.txt", "1\n");
+    a.git_ok(["add", "-A"]);
+    a.commit_staged("seed");
+    a.write_file("d[1]/in.txt", "2\n");
+    a.write_file("d[1]/more.txt", "2\n");
+    a.write_file("d1/in.txt", "2\n");
+    a.git_ok(["add", "-A"]);
+    let log = common::record_hook_env(&mut a, "post-checkout");
+    let core = common::isolated_core(&a).await;
+    let (fid, _rx) = open_folder(&core, &root).await;
+
+    let r = core
+        .folder_unstage(fid, &path_a, &paths(&["d[1]/in.txt"]))
+        .await
+        .unwrap();
+    assert!(r.ran && r.skipped.is_empty(), "{r:?}");
+    assert_eq!(
+        sorted(porcelain(&mut a)),
+        rows(&[
+            (" M", "d[1]/in.txt"),
+            ("M ", "d[1]/more.txt"),
+            ("M ", "d1/in.txt")
+        ]),
+        "파일 하나만 풀린다: `d1/in.txt` 는 stage 그대로"
+    );
+    core.folder_unstage(fid, &path_a, &paths(&["d[1]"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        sorted(porcelain(&mut a)),
+        rows(&[
+            (" M", "d[1]/in.txt"),
+            (" M", "d[1]/more.txt"),
+            ("M ", "d1/in.txt")
+        ]),
+        "폴더: `d1` 은 stage 그대로"
+    );
+    assert_eq!(common::hook_env_lines(&log), ["unset", "unset"]);
+}
+
+/// 폴더 unstage 를 stdin 으로 넘기는 길(대상 안에 충돌 파일이 있어 파일 하나하나로 풀 때): `d[1]/in.txt` 만 풀고
+/// (`d1/in.txt` 는 stage 유지, 충돌 파일은 그대로), 훅 환경을 물려주지 않는다
+#[cfg(unix)]
+#[tokio::test]
+async fn folder_unstage_from_stdin_keeps_glob_paths_literal_and_hook_env_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = root_of(&dir);
+    let path_a = root.join("a");
+    let mut a = repo_at(&path_a);
+    a.write_file("d[1]/in.txt", "1\n");
+    a.write_file("d1/in.txt", "1\n");
+    a.write_file("d[1]/c.txt", "1\n2\n3\n");
+    a.git_ok(["add", "-A"]);
+    a.commit_staged("seed");
+    a.checkout_new("other");
+    a.write_file("d[1]/c.txt", "1\nTHEIRS\n3\n");
+    a.git_ok(["add", "-A"]);
+    a.commit_staged("theirs");
+    a.checkout("main");
+    a.write_file("d[1]/c.txt", "1\nOURS\n3\n");
+    a.git_ok(["add", "-A"]);
+    a.commit_staged("ours");
+    assert!(!a.git(["merge", "--no-edit", "other"]).status.success());
+    a.write_file("d[1]/in.txt", "2\n");
+    a.write_file("d1/in.txt", "2\n");
+    a.git_ok(["add", "--", ":(literal)d[1]/in.txt", "d1/in.txt"]);
+    let log = common::record_hook_env(&mut a, "post-checkout");
+    let core = common::isolated_core(&a).await;
+    let (fid, _rx) = open_folder(&core, &root).await;
+
+    let r = core
+        .folder_unstage(fid, &path_a, &paths(&["d[1]"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        r,
+        IndexWriteResult {
+            ran: true,
+            skipped: unmerged(&["d[1]/c.txt"])
+        }
+    );
+    let restore = commands_with(&core, &path_a, "restore").pop().unwrap();
+    assert!(
+        restore.args.iter().any(|x| x == "--pathspec-from-file=-"),
+        "stdin 길을 탄다: {:?}",
+        restore.args
+    );
+    assert_eq!(
+        sorted(porcelain(&mut a)),
+        rows(&[
+            ("UU", "d[1]/c.txt"),
+            (" M", "d[1]/in.txt"),
+            ("M ", "d1/in.txt")
+        ]),
+        "`d1/in.txt` 는 stage 그대로"
+    );
+    assert_eq!(common::hook_env_lines(&log), ["unset"]);
+}
+
 // ── 충돌 경로 보호 ──────────────────────────────────────────────────────────────
 
 /// 충돌 중인 저장소: 충돌 파일을 직접 가리키든, 그 파일을 품은 디렉터리든, 전부든 충돌 파일은 unmerged 로

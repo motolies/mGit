@@ -359,6 +359,66 @@ test('successful packaging verifies embedded app, preserves symlinks, and refuse
   assert.equal(fs.existsSync(path.join(root, 'release/.release.lock')), false);
 });
 
+/** 이미 끝난 프로세스의 PID (자식 프로세스를 돌려 끝낸 뒤의 번호) */
+function deadPid() {
+  const child = spawnSync(process.execPath, ['-e', '']);
+  assert.equal(child.status, 0);
+  return child.pid;
+}
+
+/** release 폴더에 잠금 파일과 남은 staging 폴더를 만든다 */
+function leftover(root, lockText, stagings) {
+  const releases = path.join(root, 'release');
+  fs.mkdirSync(releases, { recursive: true });
+  for (const name of stagings) {
+    fs.mkdirSync(path.join(releases, name), { recursive: true });
+    fs.writeFileSync(path.join(releases, name, 'partial'), 'partial');
+  }
+  fs.writeFileSync(path.join(releases, '.release.lock'), lockText);
+  return path.join(releases, '.release.lock');
+}
+
+test('packaging takes over a lock left by a dead process and removes its staging folders', () => {
+  const root = fixture();
+  const lock = leftover(root, `${deadPid()}\n`, ['.staging-v1.2.3-old', '.staging-v1.2.0-old']);
+  // 빌드하는 동안 잠금에는 이 프로세스의 PID 가 적혀 있다
+  let held;
+  const ctx = context(root, { bundle: () => (held = fs.readFileSync(lock, 'utf8')) });
+  main(['tag'], ctx);
+  assert.equal(main(['macos'], ctx).output, 'release/v1.2.3');
+  assert.equal(held, `${process.pid}\n`);
+  assert.deepEqual(fs.readdirSync(path.join(root, 'release')), ['v1.2.3']);
+});
+
+test('packaging refuses a lock held by a live process and names its PID and path', () => {
+  const root = fixture();
+  const lock = leftover(root, `${process.pid}\n`, ['.staging-v1.2.3-live']);
+  const ctx = context(root);
+  main(['tag'], ctx);
+  assert.throws(
+    () => main(['macos'], ctx),
+    (error) => error.message.includes(`PID ${process.pid}`) && error.message.includes(lock),
+  );
+  assert.equal(fs.readFileSync(lock, 'utf8'), `${process.pid}\n`);
+  assert.equal(fs.existsSync(path.join(root, 'release/.staging-v1.2.3-live/partial')), true);
+  assert.equal(
+    ctx.calls.some((call) => call.program === 'pnpm'),
+    false,
+  );
+});
+
+test('packaging refuses a lock without an owner PID instead of guessing', () => {
+  const root = fixture();
+  const lock = leftover(root, '', []);
+  const ctx = context(root);
+  main(['tag'], ctx);
+  assert.throws(
+    () => main(['macos'], ctx),
+    (error) => /no owner PID/.test(error.message) && error.message.includes(lock),
+  );
+  assert.equal(fs.existsSync(lock), true);
+});
+
 for (const [name, overrides, expected] of [
   ['bad signature', { signatureFailure: true }, /invalid signature/],
   ['wrong certificate', { certificate: Buffer.from('other cert') }, /certificate/],

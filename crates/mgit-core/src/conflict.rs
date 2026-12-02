@@ -435,9 +435,11 @@ impl Core {
             ConflictSide::Ours => "--ours",
             ConflictSide::Theirs => "--theirs",
         };
+        // `checkout` 은 훅 때문에 리터럴 env 를 쓰지 않으므로 경로에 매직으로 글롭을 끈다
+        let literal = format!(":(literal){path}");
         self.run_write(
             session,
-            WriteSpec::new(["checkout", flag, "--", path]).skip_refresh(),
+            WriteSpec::new(["checkout", flag, "--", &literal]).skip_refresh(),
         )
         .await?;
         self.run_write(session, WriteSpec::new(["add", "--", path]))
@@ -507,9 +509,10 @@ impl Core {
                 } else {
                     "--theirs"
                 };
+                let literal = format!(":(literal){path}");
                 self.run_write(
                     session,
-                    WriteSpec::new(["checkout", flag, "--", path]).skip_refresh(),
+                    WriteSpec::new(["checkout", flag, "--", &literal]).skip_refresh(),
                 )
                 .await?;
             }
@@ -532,7 +535,8 @@ impl Core {
         check_path(path)?;
         match mode {
             UnresolveMode::Remake => {
-                self.run_write(session, WriteSpec::new(["checkout", "-m", "--", path]))
+                let literal = format!(":(literal){path}");
+                self.run_write(session, WriteSpec::new(["checkout", "-m", "--", &literal]))
                     .await?;
             }
             UnresolveMode::KeepWorktree => {

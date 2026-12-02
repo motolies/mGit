@@ -635,7 +635,7 @@ export const commands = {
 	fsClipboardWrite: (sources: FsSource[], cut: boolean) => __TAURI_INVOKE<null>("fs_clipboard_write", { sources, cut }),
 	/**  Finder clipboard는 항상 복사이며 자체 marker와 changeCount가 일치할 때만 cut을 유지한다. */
 	fsClipboardRead: () => __TAURI_INVOKE<FsClipboard | null>("fs_clipboard_read"),
-	/**  자동으로 복구하지 못한 이전 작업의 경로를 한 번 전달한다. */
+	/**  자동으로 복구하지 못한 이전 작업의 경로를 한 번 전달한다. 문구는 요청받은 지금의 언어로 만든다. */
 	fsRecoveryWarnings: () => __TAURI_INVOKE<string[]>("fs_recovery_warnings"),
 	/**  찾기 창을 보이고 앞으로 가져온다 */
 	findWindowShow: () => __TAURI_INVOKE<void>("find_window_show"),

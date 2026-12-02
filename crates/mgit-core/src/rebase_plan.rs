@@ -1,7 +1,8 @@
 //! 인터랙티브 리베이스 (MRG-07) 와 빠른 이력 수정 (MRG-09).
 //!
 //! 편집기를 띄우지 않는다: todo 는 미리 만들어 `GIT_SEQUENCE_EDITOR="cp <todo>"` 로 주입하고,
-//! reword 는 `pick` 뒤 `exec git commit --amend -F <msg>` 로, autosquash 는 `GIT_SEQUENCE_EDITOR=true` 로 돈다
+//! reword 는 `pick` 뒤 `exec git commit --amend -F <msg>` 로 돈다. 빠른 수정(reword·squash_into_parent)도 같은 플랜을 쓴다.
+//! squash 가 합친 메시지의 `#` 로 시작하는 줄은 러너가 주입하는 앱 주석 문자열(`APP_COMMENT_STRING`) 덕에 남는다
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};

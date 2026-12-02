@@ -358,11 +358,10 @@ impl Core {
         if other_path != keep_path && other_full.is_file() {
             std::fs::remove_file(&other_full)?;
         }
-        self.run_write(
-            session,
-            WriteSpec::new(["checkout", "-m", "--", &keep_path]),
-        )
-        .await?;
+        // `checkout` 은 훅 때문에 리터럴 env 를 쓰지 않으므로 경로에 매직으로 글롭을 끈다
+        let literal = format!(":(literal){keep_path}");
+        self.run_write(session, WriteSpec::new(["checkout", "-m", "--", &literal]))
+            .await?;
         Ok(keep_path)
     }
 

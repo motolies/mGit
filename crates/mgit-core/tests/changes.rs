@@ -5,6 +5,7 @@
 
 mod common;
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use common::{collector, core, wait_finished, wait_for};
@@ -285,6 +286,161 @@ async fn partial_stage_of_new_file_and_no_newline() {
     );
     assert_eq!(repo.git_ok(["show", ":n.txt"]), "a\nb\nc");
 }
+
+/// `base` 를 커밋한 저장소를 연다. 끝 줄바꿈을 그대로 둔다
+async fn repo_with_text(core: &mgit_core::Core, base: &str) -> (TestRepo, mgit_core::SessionId) {
+    let mut repo = build(Scenario::Linear(1));
+    repo.write_file("f.txt", base);
+    repo.stage(&["f.txt"]);
+    repo.commit_staged("base");
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    (repo, opened.session)
+}
+
+/// 고른 줄 번호만 담은 선택 (hunk 0)
+fn picked(lines: &[u32]) -> Vec<LineSelection> {
+    vec![LineSelection {
+        hunk: 0,
+        lines: lines.to_vec(),
+    }]
+}
+
+/// 리뷰 재현: 끝 줄바꿈 없는 `a\nb` 뒤에 `c` 를 더하고 `+c` 만 stage 하면 index 는 `a\nb\nc` 여야 한다
+/// (`b` 와 `c` 가 한 줄로 붙으면 안 된다)
+#[tokio::test]
+async fn partial_stage_after_a_last_line_without_newline_keeps_lines_apart() {
+    let core = core().await;
+    let (mut repo, session) = repo_with_text(&core, "a\nb").await;
+    repo.write_file("f.txt", "a\nb\nc");
+    core.refresh(session).await.unwrap();
+    let d = core
+        .work_tree_diff(session, "f.txt", false, true)
+        .await
+        .unwrap()
+        .unwrap();
+    let shape: Vec<(LineKind, &str, bool)> = d.hunks[0]
+        .lines
+        .iter()
+        .map(|l| (l.kind, l.text.as_str(), l.no_newline))
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            (LineKind::Context, "a", false),
+            (LineKind::Del, "b", true),
+            (LineKind::Add, "b", false),
+            (LineKind::Add, "c", true),
+        ]
+    );
+    core.stage_lines(
+        session,
+        "f.txt",
+        &picked(&[3]),
+        false,
+        DiffOptions::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(repo.git_ok(["show", ":f.txt"]), "a\nb\nc");
+    assert_eq!(repo.read_file("f.txt"), "a\nb\nc");
+}
+
+/// 부분 적용 경로
+#[derive(Clone, Copy, Debug)]
+enum PartialPath {
+    /// HEAD → 작업 트리 diff 를 index 에 정방향으로
+    Stage,
+    /// HEAD → index diff 를 index 에 역방향으로
+    Unstage,
+    /// index → 작업 트리 diff 를 작업 트리에 역방향으로
+    Discard,
+}
+
+/// HEAD `a\nb`(끝 줄바꿈 없음)를 `a\nB\nc`(끝 줄바꿈 없음)로 바꾼 diff 는 ` a`, `-b`(표시), `+B`, `+c`(표시) 다.
+/// 줄 고르기마다 실제 `git apply` 결과가 줄 단위 의미(고른 변경만 반영, 끝 줄바꿈 없음은 그 쪽 마지막 줄만)와 같은지 본다
+async fn check_no_newline_selections(path: PartialPath, cases: &[(&[u32], &str)]) {
+    let core = core().await;
+    // 틀린 경우를 모두 모아 한 번에 보여 준다
+    let mut wrong = Vec::new();
+    for &(lines, expect) in cases {
+        let (mut repo, session) = repo_with_text(&core, "a\nb").await;
+        repo.write_file("f.txt", "a\nB\nc");
+        if matches!(path, PartialPath::Unstage) {
+            repo.stage(&["f.txt"]);
+        }
+        core.refresh(session).await.unwrap();
+        let staged = matches!(path, PartialPath::Unstage);
+        let d = core
+            .work_tree_diff(session, "f.txt", staged, true)
+            .await
+            .unwrap()
+            .unwrap();
+        let marks: Vec<bool> = d.hunks[0].lines.iter().map(|l| l.no_newline).collect();
+        assert_eq!(marks, [false, true, false, true], "{path:?}");
+        let selection = picked(lines);
+        let opts = DiffOptions::default();
+        let applied = match path {
+            PartialPath::Stage | PartialPath::Unstage => {
+                let unstage = matches!(path, PartialPath::Unstage);
+                core.stage_lines(session, "f.txt", &selection, unstage, opts)
+                    .await
+                    .map(|()| repo.git_ok(["show", ":f.txt"]))
+            }
+            PartialPath::Discard => core
+                .discard_lines(session, "f.txt", &selection, opts)
+                .await
+                .map(|_| repo.read_file("f.txt")),
+        };
+        let got = applied.unwrap_or_else(|e| format!("오류: {e}"));
+        if got != expect {
+            wrong.push(format!("{lines:?}: {got:?} (기대 {expect:?})"));
+        }
+    }
+    assert!(wrong.is_empty(), "{path:?}\n{}", wrong.join("\n"));
+}
+
+/// stage: 고르지 않은 `-b` 는 남고, 그 뒤에 고른 `+` 줄이 오면 `b` 에 줄바꿈이 붙는다
+#[tokio::test]
+async fn partial_stage_selections_around_a_last_line_without_newline() {
+    check_no_newline_selections(
+        PartialPath::Stage,
+        &[
+            (&[3], "a\nb\nc"),
+            (&[2], "a\nb\nB\n"),
+            (&[2, 3], "a\nb\nB\nc"),
+            (&[1], "a\n"),
+            (&[1, 2], "a\nB\n"),
+            (&[1, 3], "a\nc"),
+            (&[1, 2, 3], "a\nB\nc"),
+        ],
+    )
+    .await;
+}
+
+/// unstage: 고른 `-b` 를 되살릴 때 그 뒤에 남는 줄이 있으면 `b` 에 줄바꿈이 붙는다
+#[tokio::test]
+async fn partial_unstage_selections_around_a_last_line_without_newline() {
+    check_no_newline_selections(PartialPath::Unstage, REVERSE_NO_NEWLINE_CASES).await;
+}
+
+/// discard 도 unstage 와 같은 역방향 규칙을 따른다
+#[tokio::test]
+async fn partial_discard_selections_around_a_last_line_without_newline() {
+    check_no_newline_selections(PartialPath::Discard, REVERSE_NO_NEWLINE_CASES).await;
+}
+
+/// 역방향(unstage·discard) 줄 고르기와 `a\nB\nc` 에 적용한 결과
+const REVERSE_NO_NEWLINE_CASES: &[(&[u32], &str)] = &[
+    (&[1], "a\nb\nB\nc"),
+    (&[2], "a\nc"),
+    (&[3], "a\nB\n"),
+    (&[1, 2], "a\nb\nc"),
+    (&[1, 3], "a\nb\nB\n"),
+    (&[2, 3], "a\n"),
+    (&[1, 2, 3], "a\nb"),
+];
 
 #[tokio::test]
 async fn discard_backs_up_and_restores() {
@@ -638,6 +794,424 @@ async fn stage_lines_with_ignored_whitespace_in_context_lines() {
     );
 }
 
+/// 공백 무시 화면(`-w`, 문맥 3)
+const WS: DiffOptions = DiffOptions {
+    ignore_whitespace: true,
+    context: 3,
+};
+
+/// 공백 무시 화면의 diff 하나: 옛 쪽 → 대상 쪽과 화면 줄 모양 (종류, 내용, 끝 줄바꿈 없음 표시).
+/// `-w` 는 `b` 와 `b\n` 을 같은 줄로 보아 문맥 줄로 내고, 문맥 줄은 새 쪽에서 나오므로 표시도 새 쪽 기준이다
+struct WsDiff {
+    old: &'static str,
+    new: &'static str,
+    shape: &'static [(LineKind, &'static str, bool)],
+}
+
+/// 부록 A·B 의 공백 무시 diff (가~마, 바, 사, 표시 둘)
+mod ws {
+    use super::WsDiff;
+    use mgit_core::LineKind::{Add, Context as Ctx, Del};
+
+    pub const GA: WsDiff = WsDiff {
+        old: "a\nb",
+        new: "a\nb\nc",
+        shape: &[(Ctx, "a", false), (Ctx, "b", false), (Add, "c", true)],
+    };
+    pub const NA: WsDiff = WsDiff {
+        old: "x\na\nb",
+        new: "X\na\nb\n",
+        shape: &[
+            (Del, "x", false),
+            (Add, "X", false),
+            (Ctx, "a", false),
+            (Ctx, "b", false),
+        ],
+    };
+    pub const DA: WsDiff = WsDiff {
+        old: "x\na\nb\n",
+        new: "X\na\nb",
+        shape: &[
+            (Del, "x", false),
+            (Add, "X", false),
+            (Ctx, "a", false),
+            (Ctx, "b", true),
+        ],
+    };
+    pub const RA: WsDiff = WsDiff {
+        old: "a\nb\nc\n",
+        new: "a\nb",
+        shape: &[(Ctx, "a", false), (Ctx, "b", true), (Del, "c", false)],
+    };
+    pub const MA: WsDiff = WsDiff {
+        old: "a\nb",
+        new: "a\nb\nc\n",
+        shape: &[(Ctx, "a", false), (Ctx, "b", false), (Add, "c", false)],
+    };
+    pub const BA: WsDiff = WsDiff {
+        old: "x\na\nb",
+        new: "X\na\nb\nc",
+        shape: &[
+            (Del, "x", false),
+            (Add, "X", false),
+            (Ctx, "a", false),
+            (Ctx, "b", false),
+            (Add, "c", true),
+        ],
+    };
+    pub const SA: WsDiff = WsDiff {
+        old: "x\na\nb\nc\n",
+        new: "X\na\nb",
+        shape: &[
+            (Del, "x", false),
+            (Add, "X", false),
+            (Ctx, "a", false),
+            (Ctx, "b", true),
+            (Del, "c", false),
+        ],
+    };
+    pub const TWO: WsDiff = WsDiff {
+        old: "a\nb\nc",
+        new: "a\nb",
+        shape: &[(Ctx, "a", false), (Ctx, "b", true), (Del, "c", true)],
+    };
+}
+
+/// 공백 무시 사례 하나: diff, (stage 일 때만) index 와 다른 HEAD, (고른 줄 — 비면 hunk 전체, 기대 결과)
+struct WsCase {
+    diff: &'static WsDiff,
+    head: Option<&'static str>,
+    picks: &'static [(&'static [u32], &'static str)],
+}
+
+/// HEAD 가 옛 쪽과 같은 사례
+const fn ws_case(
+    diff: &'static WsDiff,
+    picks: &'static [(&'static [u32], &'static str)],
+) -> WsCase {
+    WsCase {
+        diff,
+        head: None,
+        picks,
+    }
+}
+
+/// 공백 무시 화면(문맥 3)의 사례들을 `path` 로 적용해 본다 (`check_ws_cases_with`)
+async fn check_ws_cases(path: PartialPath, cases: &[WsCase]) {
+    check_ws_cases_with(path, WS, cases).await;
+}
+
+/// 화면 옵션 `opts` 의 사례들을 `path` 로 적용해 본다. stage 는 index(옛)→작업 트리(대상) 를 index 에, unstage 는
+/// HEAD(옛)→index(대상) 를 index 에, discard 는 index(옛)→작업 트리(대상) 를 작업 트리에 적용한다. 첫 단언은 화면
+/// diff 의 줄 모양이고(추론한 모양이 다르면 거기서 드러난다), 적용 결과는 틀린 것을 모두 모아 한 번에 보여 준다
+async fn check_ws_cases_with(path: PartialPath, opts: DiffOptions, cases: &[WsCase]) {
+    let core = core().await;
+    let mut wrong = Vec::new();
+    for case in cases {
+        let d = case.diff;
+        for &(lines, expect) in case.picks {
+            let base = match path {
+                PartialPath::Stage => case.head.unwrap_or(d.old),
+                _ => d.old,
+            };
+            let (mut repo, session) = repo_with_text(&core, base).await;
+            match path {
+                PartialPath::Stage => {
+                    if case.head.is_some() {
+                        repo.write_file("f.txt", d.old);
+                        repo.stage(&["f.txt"]);
+                    }
+                    repo.write_file("f.txt", d.new);
+                }
+                PartialPath::Unstage => {
+                    repo.write_file("f.txt", d.new);
+                    repo.stage(&["f.txt"]);
+                }
+                PartialPath::Discard => repo.write_file("f.txt", d.new),
+            }
+            core.refresh(session).await.unwrap();
+            let staged = matches!(path, PartialPath::Unstage);
+            let diff = core
+                .work_tree_diff_opts(session, "f.txt", staged, true, opts)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(diff.hunks.len(), 1, "{path:?} {:?} → {:?}", d.old, d.new);
+            let shape: Vec<(LineKind, &str, bool)> = diff.hunks[0]
+                .lines
+                .iter()
+                .map(|l| (l.kind, l.text.as_str(), l.no_newline))
+                .collect();
+            assert_eq!(shape, d.shape, "{path:?} {:?} → {:?}", d.old, d.new);
+            let selection = picked(lines);
+            let applied = match path {
+                PartialPath::Stage | PartialPath::Unstage => core
+                    .stage_lines(session, "f.txt", &selection, staged, opts)
+                    .await
+                    .map(|()| repo.git_ok(["show", ":f.txt"])),
+                PartialPath::Discard => core
+                    .discard_lines(session, "f.txt", &selection, opts)
+                    .await
+                    .map(|_| repo.read_file("f.txt")),
+            };
+            let got = applied.unwrap_or_else(|e| format!("오류: {e}"));
+            if got != expect {
+                wrong.push(format!(
+                    "{:?} → {:?} {lines:?}: {got:?} (기대 {expect:?})",
+                    d.old, d.new
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{path:?}\n{}", wrong.join("\n"));
+}
+
+/// 공백 무시 화면에서 stage 하면 보이는 변경만 index 에 들어가고, 끝 줄바꿈만 다른 차이는 index 에 그대로 남는다
+/// (나·다 는 결과 index 가 작업 트리와 끝 줄바꿈만 다르다). 문맥 줄의 끝 줄바꿈 표시를 index 에 맞춰야 한다
+#[tokio::test]
+async fn ws_stage_keeps_the_end_of_file_newline_of_the_index() {
+    check_ws_cases(
+        PartialPath::Stage,
+        &[
+            ws_case(&ws::GA, &[(&[], "a\nb\nc")]),
+            ws_case(&ws::NA, &[(&[], "X\na\nb")]),
+            ws_case(&ws::DA, &[(&[], "X\na\nb\n")]),
+            ws_case(&ws::RA, &[(&[], "a\nb\n")]),
+            ws_case(&ws::MA, &[(&[], "a\nb\nc\n")]),
+            ws_case(&ws::TWO, &[(&[], "a\nb\n")]),
+        ],
+    )
+    .await;
+}
+
+/// 공백 무시 화면의 줄 고르기(stage): 고른 변경만 들어가고 index 의 끝 줄바꿈은 그대로다
+#[tokio::test]
+async fn ws_stage_line_selections_keep_the_end_of_file_newline_of_the_index() {
+    check_ws_cases(
+        PartialPath::Stage,
+        &[
+            ws_case(
+                &ws::BA,
+                &[
+                    (&[0, 1], "X\na\nb"),
+                    (&[4], "x\na\nb\nc"),
+                    (&[0], "a\nb"),
+                    (&[1], "x\nX\na\nb"),
+                    (&[], "X\na\nb\nc"),
+                ],
+            ),
+            ws_case(
+                &ws::SA,
+                &[
+                    (&[0, 1], "X\na\nb\nc\n"),
+                    (&[4], "x\na\nb\n"),
+                    (&[], "X\na\nb\n"),
+                ],
+            ),
+        ],
+    )
+    .await;
+}
+
+/// 문맥 줄 표시는 HEAD 가 아니라 패치를 적용할 index 에 맞춘다 (HEAD `a\nb\n`, index `a\nb`)
+#[tokio::test]
+async fn ws_stage_aligns_markers_with_the_index_not_head() {
+    check_ws_cases(
+        PartialPath::Stage,
+        &[WsCase {
+            diff: &ws::MA,
+            head: Some("a\nb\n"),
+            picks: &[(&[], "a\nb\nc\n")],
+        }],
+    )
+    .await;
+}
+
+/// unstage 는 문맥 줄이 적용 대상(index) 쪽에서 나와 표시가 이미 맞는다 (회귀 고정, 라' 는 역방향 문맥 쪼개기)
+#[tokio::test]
+async fn ws_unstage_keeps_the_end_of_file_newline_of_the_index() {
+    check_ws_cases(PartialPath::Unstage, WS_REVERSE_CASES).await;
+}
+
+/// discard 도 문맥 줄이 적용 대상(작업 트리) 쪽에서 나와 표시가 이미 맞는다 (회귀 고정)
+#[tokio::test]
+async fn ws_discard_keeps_the_end_of_file_newline_of_the_work_tree() {
+    check_ws_cases(PartialPath::Discard, WS_REVERSE_CASES).await;
+}
+
+/// 역방향(unstage·discard) 공백 무시 사례와 대상에 적용한 결과
+const WS_REVERSE_CASES: &[WsCase] = &[
+    ws_case(&ws::GA, &[(&[], "a\nb\n")]),
+    ws_case(&ws::NA, &[(&[], "x\na\nb\n")]),
+    ws_case(&ws::DA, &[(&[], "x\na\nb")]),
+    ws_case(&ws::RA, &[(&[], "a\nb\nc\n")]),
+    ws_case(&ws::MA, &[(&[], "a\nb\n")]),
+    ws_case(
+        &ws::BA,
+        &[
+            (&[0, 1], "x\na\nb\nc"),
+            (&[4], "X\na\nb\n"),
+            (&[], "x\na\nb\n"),
+        ],
+    ),
+    ws_case(
+        &ws::SA,
+        &[
+            (&[0, 1], "x\na\nb"),
+            (&[4], "X\na\nb\nc\n"),
+            (&[], "x\na\nb\nc\n"),
+        ],
+    ),
+    ws_case(&ws::TWO, &[(&[], "a\nb\nc")]),
+];
+
+/// 공백 무시 + 문맥 0줄 화면
+const WS0: DiffOptions = DiffOptions {
+    ignore_whitespace: true,
+    context: 0,
+};
+
+/// 문맥 0줄 화면에서 대상의 줄바꿈 없는 마지막 줄 바로 뒤에 넣기만 하는 hunk (`-w` 라 `b` 와 `b\n` 은 같은 줄이다)
+mod ws0 {
+    use super::WsDiff;
+    use mgit_core::LineKind::{Add, Del};
+
+    /// stage 대상(index, 옛 쪽) `a\nb` 뒤에 `c` 하나
+    pub const ADD: WsDiff = WsDiff {
+        old: "a\nb",
+        new: "a\nb\nc",
+        shape: &[(Add, "c", true)],
+    };
+    /// stage 대상 `a\nb` 뒤에 `c`·`d` 둘
+    pub const ADD2: WsDiff = WsDiff {
+        old: "a\nb",
+        new: "a\nb\nc\nd",
+        shape: &[(Add, "c", false), (Add, "d", true)],
+    };
+    /// unstage·줄 되돌리기 대상(새 쪽) `a\nb` 에 되살릴 `c` 하나
+    pub const DEL: WsDiff = WsDiff {
+        old: "a\nb\nc\n",
+        new: "a\nb",
+        shape: &[(Del, "c", false)],
+    };
+    /// unstage·줄 되돌리기 대상 `a\nb` 에 되살릴 `c`·`d` 둘
+    pub const DEL2: WsDiff = WsDiff {
+        old: "a\nb\nc\nd\n",
+        new: "a\nb",
+        shape: &[(Del, "c", false), (Del, "d", false)],
+    };
+}
+
+/// 공백 무시 + 문맥 0줄 stage: index 의 줄바꿈 없는 마지막 줄 뒤에 넣는 줄이 그 줄에 붙지 않는다. 하나만 고르면 고른
+/// 줄만 들어간다 (고르지 않은 줄 앞의 줄은 작업 트리처럼 줄바꿈을 갖는다)
+#[tokio::test]
+async fn ws_zero_context_stage_does_not_join_lines_after_an_open_end() {
+    check_ws_cases_with(
+        PartialPath::Stage,
+        WS0,
+        &[
+            ws_case(&ws0::ADD, &[(&[], "a\nb\nc")]),
+            ws_case(
+                &ws0::ADD2,
+                &[(&[0], "a\nb\nc\n"), (&[1], "a\nb\nd"), (&[], "a\nb\nc\nd")],
+            ),
+        ],
+    )
+    .await;
+}
+
+/// 공백 무시 + 문맥 0줄 unstage: 되살린 줄이 index 의 줄바꿈 없는 마지막 줄에 붙지 않는다
+#[tokio::test]
+async fn ws_zero_context_unstage_does_not_join_lines_after_an_open_end() {
+    check_ws_cases_with(PartialPath::Unstage, WS0, WS0_REVERSE_CASES).await;
+}
+
+/// 공백 무시 + 문맥 0줄 줄 되돌리기: 되살린 줄이 작업 트리의 줄바꿈 없는 마지막 줄에 붙지 않는다
+#[tokio::test]
+async fn ws_zero_context_discard_does_not_join_lines_after_an_open_end() {
+    check_ws_cases_with(PartialPath::Discard, WS0, WS0_REVERSE_CASES).await;
+}
+
+/// 문맥 0줄 화면에서 앞에 다른 hunk 가 있어도 기준 줄은 끝 hunk 에만 붙고, 줄 선택 번호도 그 hunk 만 밀린다
+#[tokio::test]
+async fn ws_zero_context_anchor_touches_only_the_end_hunk() {
+    let core = core().await;
+    let sel = |list: &[(u32, &[u32])]| -> Vec<LineSelection> {
+        list.iter()
+            .map(|&(hunk, lines)| LineSelection {
+                hunk,
+                lines: lines.to_vec(),
+            })
+            .collect()
+    };
+    // (unstage, 옛 쪽, 대상 쪽, 고른 줄, 기대 index). hunk 0 은 `-x` `+X`, hunk 1 은 끝에 넣거나 되살리는 `c`
+    let cases = [
+        (
+            false,
+            "x\na\nb",
+            "X\na\nb\nc",
+            sel(&[(1, &[0])]),
+            "x\na\nb\nc",
+        ),
+        (
+            false,
+            "x\na\nb",
+            "X\na\nb\nc",
+            sel(&[(0, &[0, 1]), (1, &[0])]),
+            "X\na\nb\nc",
+        ),
+        (
+            true,
+            "x\na\nb\nc\n",
+            "X\na\nb",
+            sel(&[(1, &[0])]),
+            "X\na\nb\nc\n",
+        ),
+        (
+            true,
+            "x\na\nb\nc\n",
+            "X\na\nb",
+            sel(&[(0, &[0, 1]), (1, &[0])]),
+            "x\na\nb\nc\n",
+        ),
+    ];
+    for (unstage, old, new, selection, expect) in cases {
+        let (mut repo, s) = repo_with_text(&core, old).await;
+        repo.write_file("f.txt", new);
+        if unstage {
+            repo.stage(&["f.txt"]);
+        }
+        core.refresh(s).await.unwrap();
+        let d = core
+            .work_tree_diff_opts(s, "f.txt", unstage, true, WS0)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(d.hunks.len(), 2, "{unstage} {selection:?}");
+        core.stage_lines(s, "f.txt", &selection, unstage, WS0)
+            .await
+            .unwrap();
+        assert_eq!(
+            repo.git_ok(["show", ":f.txt"]),
+            expect,
+            "{unstage} {selection:?}"
+        );
+    }
+}
+
+/// 역방향(unstage·줄 되돌리기) 문맥 0줄 사례와 대상에 적용한 결과
+const WS0_REVERSE_CASES: &[WsCase] = &[
+    ws_case(&ws0::DEL, &[(&[], "a\nb\nc\n")]),
+    ws_case(
+        &ws0::DEL2,
+        &[
+            (&[0], "a\nb\nc\n"),
+            (&[1], "a\nb\nd\n"),
+            (&[], "a\nb\nc\nd\n"),
+        ],
+    ),
+];
+
 /// 문맥 0줄 화면: 추가·삭제·수정 hunk 모두 제자리에 적용된다
 #[tokio::test]
 async fn zero_context_hunks_apply_in_place() {
@@ -838,6 +1412,132 @@ async fn paths_are_literal_for_discard_and_stage() {
         repo.git_ok(["diff", "--cached", "--name-only"]).is_empty(),
         "stage_all·unstage_all 의 `.` 은 리터럴에서도 전체다"
     );
+}
+
+/// 글롭 문자가 든 경로와, 그 경로를 글롭으로 읽으면 함께 걸리는 형제 경로 (`[id]` 가 `i` 에 맞는다)
+const BRACKET: &str = "app/[id]/x";
+const SIBLING: &str = "app/i/x";
+
+/// 두 경로를 `o\n` 으로 커밋하고 `post-checkout` 기록 훅을 단 저장소를, 사용자 전역 설정과 끊긴 코어로 연다.
+/// 기록 파일 경로를 함께 돌려준다
+#[cfg(unix)]
+async fn bracket_repo() -> (TestRepo, mgit_core::Core, mgit_core::SessionId, PathBuf) {
+    let mut repo = build(Scenario::Linear(1));
+    repo.write_file(BRACKET, "o\n");
+    repo.write_file(SIBLING, "o\n");
+    repo.git_ok(["add", "-A"]);
+    repo.commit_staged("pages");
+    let log = common::record_hook_env(&mut repo, "post-checkout");
+    let core = common::isolated_core(&repo).await;
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    (repo, core, opened.session, log)
+}
+
+/// index 에 stage 된 경로 (git 순서)
+fn staged_names(repo: &mut TestRepo) -> Vec<String> {
+    repo.git_ok(["diff", "--cached", "--name-only"])
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// discard(`restore --worktree`)는 글롭 문자가 든 경로만 되돌리고(형제의 수정은 그대로),
+/// `post-checkout` 훅에 `GIT_LITERAL_PATHSPECS` 를 물려주지 않는다
+#[cfg(unix)]
+#[tokio::test]
+async fn discard_keeps_glob_paths_literal_and_hook_env_clean() {
+    let (mut repo, core, s, log) = bracket_repo().await;
+    repo.write_file(BRACKET, "mine\n");
+    repo.write_file(SIBLING, "PRECIOUS\n");
+    core.refresh(s).await.unwrap();
+    core.discard(s, &[BRACKET.into()]).await.unwrap();
+    assert_eq!(repo.read_file(BRACKET), "o\n");
+    assert_eq!(
+        repo.read_file(SIBLING),
+        "PRECIOUS\n",
+        "형제의 수정은 그대로"
+    );
+    assert_eq!(common::hook_env_lines(&log), ["unset"]);
+}
+
+/// unstage(`restore --staged -- 경로`)는 글롭 문자가 든 경로만 풀고(형제는 stage 유지), 훅 환경을 물려주지 않는다
+#[cfg(unix)]
+#[tokio::test]
+async fn unstage_keeps_glob_paths_literal_and_hook_env_clean() {
+    let (mut repo, core, s, log) = bracket_repo().await;
+    repo.write_file(BRACKET, "b\n");
+    repo.write_file(SIBLING, "s\n");
+    repo.git_ok(["add", "-A"]);
+    core.refresh(s).await.unwrap();
+    core.unstage(s, &[BRACKET.into()]).await.unwrap();
+    assert_eq!(staged_names(&mut repo), [SIBLING], "형제는 stage 그대로");
+    assert_eq!(repo.read_file(BRACKET), "b\n");
+    assert_eq!(common::hook_env_lines(&log), ["unset"]);
+}
+
+/// unstage_all(`restore --staged -- .`)은 전부 풀고 훅 환경을 물려주지 않는다
+#[cfg(unix)]
+#[tokio::test]
+async fn unstage_all_releases_everything_and_hook_env_clean() {
+    let (mut repo, core, s, log) = bracket_repo().await;
+    repo.write_file(BRACKET, "b\n");
+    repo.write_file(SIBLING, "s\n");
+    repo.write_file("top.txt", "t\n");
+    repo.git_ok(["add", "-A"]);
+    core.refresh(s).await.unwrap();
+    core.unstage_all(s).await.unwrap();
+    assert!(staged_names(&mut repo).is_empty(), "전부 풀린다");
+    assert_eq!(common::hook_env_lines(&log), ["unset"]);
+}
+
+/// rollback(`restore --source=HEAD --staged --worktree`, stdin)은 글롭 문자가 든 경로만 HEAD 로 되돌리고(형제의
+/// stage 된 내용·작업 트리 수정은 그대로), 훅 환경을 물려주지 않는다
+#[cfg(unix)]
+#[tokio::test]
+async fn rollback_keeps_glob_paths_literal_and_hook_env_clean() {
+    let (mut repo, core, s, log) = bracket_repo().await;
+    repo.write_file(BRACKET, "staged\n");
+    repo.write_file(SIBLING, "s-staged\n");
+    repo.git_ok(["add", "-A"]);
+    repo.write_file(BRACKET, "wt\n");
+    repo.write_file(SIBLING, "s-wt\n");
+    core.refresh(s).await.unwrap();
+    core.rollback(s, &[BRACKET.into()], &[]).await.unwrap();
+    assert_eq!(repo.read_file(BRACKET), "o\n");
+    assert_eq!(repo.git_ok(["show", &format!(":{BRACKET}")]), "o\n");
+    assert_eq!(
+        repo.git_ok(["show", &format!(":{SIBLING}")]),
+        "s-staged\n",
+        "형제의 index 그대로"
+    );
+    assert_eq!(repo.read_file(SIBLING), "s-wt\n", "형제의 작업 트리 그대로");
+    assert_eq!(common::hook_env_lines(&log), ["unset"]);
+}
+
+/// rollback 의 index 만 빼는 길(`restore --source=HEAD --staged`, stdin): 남기기로 한 새 파일 둘 중 글롭 문자가 든
+/// 쪽만 index 에서 빠지고(형제는 stage 유지, 두 파일 모두 디스크에 남음), 훅 환경을 물려주지 않는다
+#[cfg(unix)]
+#[tokio::test]
+async fn rollback_unstage_only_keeps_glob_paths_literal_and_hook_env_clean() {
+    const NEW_BRACKET: &str = "app/[id]/n";
+    const NEW_SIBLING: &str = "app/i/n";
+    let (mut repo, core, s, log) = bracket_repo().await;
+    repo.write_file(NEW_BRACKET, "n\n");
+    repo.write_file(NEW_SIBLING, "n\n");
+    repo.git_ok(["add", "-A"]);
+    core.refresh(s).await.unwrap();
+    let ids = core.rollback(s, &[NEW_BRACKET.into()], &[]).await.unwrap();
+    assert!(ids.is_empty(), "디스크를 건드리지 않는다: {ids:?}");
+    assert_eq!(repo.read_file(NEW_BRACKET), "n\n");
+    assert_eq!(repo.read_file(NEW_SIBLING), "n\n");
+    assert_eq!(
+        staged_names(&mut repo),
+        [NEW_SIBLING],
+        "형제는 stage 그대로"
+    );
+    assert_eq!(common::hook_env_lines(&log), ["unset"]);
 }
 
 /// 백업할 수 없는 폴더는 지우지 않고, 함께 고른 파일도 건드리지 않는다

@@ -4,6 +4,7 @@ use super::{FS_MUTATION_LOCK, Resolved, is_dot_git, parse, resolve, run_blocking
 use crate::refresh::RefreshScope;
 use crate::{Core, CoreError, CoreEvent, SessionId};
 use mgit_git::cmd::discover;
+use mgit_l10n::{pick, tr};
 use mgit_model::GitError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -135,6 +136,8 @@ struct Node {
     source_root: Option<PathBuf>,
     destination_root: Option<PathBuf>,
     source_stamp: Option<String>,
+    /// 원본의 메타데이터 stamp (같은 훑기에서 만든다). 실행 직전 원본 확인에 쓴다
+    source_metadata: Option<String>,
     destination_stamp: Option<String>,
     children: Vec<Node>,
 }
@@ -196,21 +199,91 @@ fn invalid(message: impl Into<String>) -> CoreError {
 fn display(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
-/// 심볼릭 링크·Git 관리 경로·특수 파일을 포함한 트리는 통째로 거부한다.
-fn inspect(path: &Path, budget: &mut usize) -> Result<String, CoreError> {
+/// 경로 하나를 새로 훑을 때 주는 항목 한도. 계획에서는 최상위 원본·목적지마다 그 하위 전체에 걸린다.
+const STAMP_BUDGET: usize = 50_000;
+
+/// 경로 하나를 훑은 두 값. `content` 는 메타데이터와 파일 내용을 함께 본 값([`stamp`])이고, `metadata` 는 같은
+/// 훑기에서 파일 내용만 뺀 값([`metadata_stamp`])이다. 파일 내용을 읽지 않고 훑으면 `content` 는 없다.
+#[derive(Clone)]
+struct Stamps {
+    content: Option<String>,
+    metadata: String,
+}
+
+/// 계획 한 번 동안 경로별 stamp 를 기억한다. 부모를 훑으며 구한 하위 값을 하위 노드가 다시 써서
+/// 파일 내용을 한 번만 읽는다. 기록한 값은 그 경로를 따로 훑은 [`stamp`]·[`metadata_stamp`] 와 바이트 단위로 같다.
+struct StampMemo {
+    values: HashMap<PathBuf, Stamps>,
+    /// 기록에 없는 경로를 새로 훑을 때마다 새로 주는 항목 한도
+    budget: usize,
+}
+impl StampMemo {
+    /// 운영 한도로 빈 기록을 만든다.
+    fn new() -> Self {
+        Self {
+            values: HashMap::new(),
+            budget: STAMP_BUDGET,
+        }
+    }
+    /// 기록한 값이 있으면 그 값을, 없으면 [`stamp`] 처럼 새 한도로 (내용까지) 훑고 하위 값까지 기록한다.
+    fn stamps(&mut self, path: &Path) -> Result<Option<Stamps>, CoreError> {
+        if let Some(value) = self.values.get(path) {
+            return Ok(Some(value.clone()));
+        }
+        let budget = self.budget;
+        stamps_with(path, budget, true, Some(self))
+    }
+}
+
+/// 내용 해시(내용을 읽을 때만)와 메타데이터 해시를 함께 쌓는다.
+struct Hashers {
+    content: Option<Sha256>,
+    metadata: Sha256,
+}
+impl Hashers {
+    /// 같은 바이트를 두 해시에 모두 넣는다.
+    fn both(&mut self, bytes: impl AsRef<[u8]>) {
+        let bytes = bytes.as_ref();
+        if let Some(content) = &mut self.content {
+            content.update(bytes);
+        }
+        self.metadata.update(bytes);
+    }
+}
+
+/// 심볼릭 링크·Git 관리 경로·특수 파일을 포함한 트리는 통째로 거부한다. `contents` 면 파일 내용까지 해시하고,
+/// 아니면 파일을 열지 않는다. 기록이 있으면 훑은 경로마다 값을 남긴다.
+fn inspect(
+    path: &Path,
+    budget: &mut usize,
+    contents: bool,
+    mut memo: Option<&mut StampMemo>,
+) -> Result<Stamps, CoreError> {
     if *budget == 0 {
-        return Err(invalid("파일 작업은 한 번에 50,000개 항목까지 지원합니다"));
+        return Err(invalid(pick(
+            "파일 작업은 한 번에 50,000개 항목까지 지원합니다",
+            "File operations support up to 50,000 items at a time",
+        )));
     }
     *budget -= 1;
     if path.file_name().is_some_and(is_dot_git) {
-        return Err(invalid(".git 및 저장소를 포함한 폴더는 변경할 수 없습니다"));
+        return Err(invalid(pick(
+            ".git 및 저장소를 포함한 폴더는 변경할 수 없습니다",
+            "Cannot change .git or a folder that contains a repository",
+        )));
     }
     let meta = fs::symlink_metadata(path)?;
     if meta.file_type().is_symlink() || (!meta.is_file() && !meta.is_dir()) {
-        return Err(invalid("심볼릭 링크와 특수 파일은 지원하지 않습니다"));
+        return Err(invalid(pick(
+            "심볼릭 링크와 특수 파일은 지원하지 않습니다",
+            "Symbolic links and special files are not supported",
+        )));
     }
-    let mut hash = Sha256::new();
-    hash.update(format!(
+    let mut hash = Hashers {
+        content: contents.then(Sha256::new),
+        metadata: Sha256::new(),
+    };
+    hash.both(format!(
         "{:?}:{:?}:{}",
         meta.modified(),
         meta.created(),
@@ -219,7 +292,7 @@ fn inspect(path: &Path, budget: &mut usize) -> Result<String, CoreError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        hash.update(format!(
+        hash.both(format!(
             "{}:{}:{}:{}",
             meta.dev(),
             meta.ino(),
@@ -231,26 +304,57 @@ fn inspect(path: &Path, budget: &mut usize) -> Result<String, CoreError> {
         let mut children: Vec<_> = fs::read_dir(path)?.collect::<Result<_, _>>()?;
         children.sort_by_key(|e| e.file_name());
         for entry in children {
-            hash.update(entry.file_name().as_encoded_bytes());
-            hash.update(inspect(&entry.path(), budget)?);
+            hash.both(entry.file_name().as_encoded_bytes());
+            let child = inspect(&entry.path(), budget, contents, memo.as_deref_mut())?;
+            if let (Some(content), Some(value)) = (&mut hash.content, &child.content) {
+                content.update(value);
+            }
+            hash.metadata.update(&child.metadata);
         }
-    } else {
+    } else if let Some(content) = &mut hash.content {
         let mut file = open_read(path)?;
+        #[cfg(test)]
+        HASH_READS.with(|reads| reads.borrow_mut().push(path.to_path_buf()));
         let mut bytes = [0; 64 * 1024];
         loop {
             let n = file.read(&mut bytes)?;
             if n == 0 {
                 break;
             }
-            hash.update(&bytes[..n]);
+            content.update(&bytes[..n]);
         }
     }
-    Ok(format!("{:x}", hash.finalize()))
+    let stamps = Stamps {
+        content: hash.content.map(|h| format!("{:x}", h.finalize())),
+        metadata: format!("{:x}", hash.metadata.finalize()),
+    };
+    if let Some(memo) = memo {
+        memo.values.insert(path.to_path_buf(), stamps.clone());
+    }
+    Ok(stamps)
 }
-/// 존재하지 않는 대상은 None이며 그 밖의 오류는 숨기지 않는다.
+#[cfg(test)]
+thread_local! {
+    /// 테스트 전용: 이 스레드에서 내용 해시가 연 파일 경로 (연 순서대로)
+    static HASH_READS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// 메타데이터와 파일 내용을 함께 본 stamp. 존재하지 않는 대상은 None이며 그 밖의 오류는 숨기지 않는다.
 fn stamp(path: &Path) -> Result<Option<String>, CoreError> {
+    Ok(stamps_with(path, STAMP_BUDGET, true, None)?.and_then(|s| s.content))
+}
+/// [`stamp`] 에서 파일 내용만 뺀 값. 같은 거부 규칙(`.git`·링크·특수 파일·한도)으로 훑되 파일을 열지 않는다.
+fn metadata_stamp(path: &Path) -> Result<Option<String>, CoreError> {
+    Ok(stamps_with(path, STAMP_BUDGET, false, None)?.map(|s| s.metadata))
+}
+/// 두 stamp 의 본체. 한도·내용 읽기 여부·기록을 받아 계획 단계의 [`StampMemo`] 와 같은 규칙으로 훑는다.
+fn stamps_with(
+    path: &Path,
+    mut budget: usize,
+    contents: bool,
+    memo: Option<&mut StampMemo>,
+) -> Result<Option<Stamps>, CoreError> {
     match fs::symlink_metadata(path) {
-        Ok(_) => inspect(path, &mut 50_000).map(Some),
+        Ok(_) => inspect(path, &mut budget, contents, memo).map(Some),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
     }
@@ -272,27 +376,43 @@ fn checked(root: &Path, relative: &str, allow_root: bool) -> Result<PathBuf, Cor
         return if allow_root {
             Ok(root.canonicalize()?)
         } else {
-            Err(invalid("프로젝트 루트는 변경할 수 없습니다"))
+            Err(invalid(pick(
+                "프로젝트 루트는 변경할 수 없습니다",
+                "Cannot change the project root",
+            )))
         };
     }
     let parsed = parse(relative)?;
     let mut parts = parsed.components().to_vec();
-    let name = parts.pop().ok_or_else(|| invalid("파일 이름이 없습니다"))?;
+    let name = parts
+        .pop()
+        .ok_or_else(|| invalid(pick("파일 이름이 없습니다", "No file name")))?;
     let parent = match resolve(root, &parts, relative)? {
         Resolved::Found(target)
             if target.meta.is_dir() && !target.meta.file_type().is_symlink() =>
         {
             target.path
         }
-        _ => return Err(invalid("대상 폴더가 없거나 접근할 수 없습니다")),
+        _ => {
+            return Err(invalid(pick(
+                "대상 폴더가 없거나 접근할 수 없습니다",
+                "The target folder does not exist or is not accessible",
+            )));
+        }
     };
     let path = parent.join(name);
     if fs::symlink_metadata(&path).is_ok() {
         let Resolved::Found(target) = resolve(root, parsed.components(), relative)? else {
-            return Err(invalid("경로가 변경되었습니다"));
+            return Err(invalid(pick(
+                "경로가 변경되었습니다",
+                "The path has changed",
+            )));
         };
         if target.meta.file_type().is_symlink() {
-            return Err(invalid("심볼릭 링크는 변경할 수 없습니다"));
+            return Err(invalid(pick(
+                "심볼릭 링크는 변경할 수 없습니다",
+                "Cannot change a symbolic link",
+            )));
         }
         // 요청 철자를 유지해야 대소문자만 바꾸는 rename이 실제로 적용된다.
         return Ok(path);
@@ -303,24 +423,33 @@ fn checked(root: &Path, relative: &str, allow_root: bool) -> Result<PathBuf, Cor
 fn recheck(root: &Path, path: &Path) -> Result<(), CoreError> {
     let root_meta = fs::symlink_metadata(root)?;
     if root_meta.file_type().is_symlink() || !root_meta.is_dir() || root.canonicalize()? != root {
-        return Err(invalid("프로젝트 루트가 변경되었습니다"));
+        return Err(invalid(pick(
+            "프로젝트 루트가 변경되었습니다",
+            "The project root has changed",
+        )));
     }
     let relative = path
         .strip_prefix(root)
-        .map_err(|_| invalid("루트 밖의 경로입니다"))?;
+        .map_err(|_| invalid(pick("루트 밖의 경로입니다", "The path is outside the root")))?;
     let mut current = root.to_path_buf();
     for part in relative.components() {
         let std::path::Component::Normal(name) = part else {
-            return Err(invalid("잘못된 경로입니다"));
+            return Err(invalid(pick("잘못된 경로입니다", "Invalid path")));
         };
         if is_dot_git(name) {
-            return Err(invalid(".git 경로는 보호됩니다"));
+            return Err(invalid(pick(
+                ".git 경로는 보호됩니다",
+                ".git paths are protected",
+            )));
         }
         current.push(name);
         if let Ok(meta) = fs::symlink_metadata(&current)
             && meta.file_type().is_symlink()
         {
-            return Err(invalid("경로가 심볼릭 링크로 변경되었습니다"));
+            return Err(invalid(pick(
+                "경로가 심볼릭 링크로 변경되었습니다",
+                "The path was changed to a symbolic link",
+            )));
         }
     }
     Ok(())
@@ -340,13 +469,19 @@ impl FsOperations {
     /// 네이티브에서 직접 받은 경로만 외부 입력 토큰으로 등록한다.
     pub fn grant(&self, paths: Vec<PathBuf>, movable: bool) -> Result<String, CoreError> {
         if paths.is_empty() || paths.len() > 1000 {
-            return Err(invalid("파일을 1~1,000개 선택해 주세요"));
+            return Err(invalid(pick(
+                "파일을 1~1,000개 선택해 주세요",
+                "Select 1 to 1,000 files",
+            )));
         }
         let mut resolved = Vec::new();
         for path in paths {
             let meta = fs::symlink_metadata(&path)?;
             if meta.file_type().is_symlink() {
-                return Err(invalid("심볼릭 링크는 가져올 수 없습니다"));
+                return Err(invalid(pick(
+                    "심볼릭 링크는 가져올 수 없습니다",
+                    "Cannot import symbolic links",
+                )));
             }
             resolved.push(path.canonicalize()?);
         }
@@ -381,17 +516,23 @@ impl FsOperations {
             }
             FsSource::External { token, index } => {
                 let grants = self.grants.lock().unwrap_or_else(PoisonError::into_inner);
-                let grant = grants
-                    .get(token)
-                    .ok_or_else(|| invalid("파일 입력이 만료되었습니다. 다시 복사해 주세요"))?;
+                let grant = grants.get(token).ok_or_else(|| {
+                    invalid(pick(
+                        "파일 입력이 만료되었습니다. 다시 복사해 주세요",
+                        "The file input has expired. Copy the files again",
+                    ))
+                })?;
                 if moving && !grant.movable {
-                    return Err(invalid("외부 파일은 복사로만 가져올 수 있습니다"));
+                    return Err(invalid(pick(
+                        "외부 파일은 복사로만 가져올 수 있습니다",
+                        "External files can only be copied in",
+                    )));
                 }
                 grant
                     .paths
                     .get(*index as usize)
                     .cloned()
-                    .ok_or_else(|| invalid("잘못된 파일 입력입니다"))
+                    .ok_or_else(|| invalid(pick("잘못된 파일 입력입니다", "Invalid file input")))
             }
         }
     }
@@ -422,17 +563,26 @@ impl FsOperations {
             })
             .transpose()?;
         if !matches!(kind, FsOperationKind::Trash) && destination.is_none() {
-            return Err(invalid("목적지가 필요합니다"));
+            return Err(invalid(pick(
+                "목적지가 필요합니다",
+                "A destination is required",
+            )));
         }
         if matches!(
             kind,
             FsOperationKind::CreateFile | FsOperationKind::CreateDirectory
         ) && !request.sources.is_empty()
         {
-            return Err(invalid("생성 작업에는 원본이 없습니다"));
+            return Err(invalid(pick(
+                "생성 작업에는 원본이 없습니다",
+                "Create operations take no source",
+            )));
         }
         if matches!(kind, FsOperationKind::Rename) && request.sources.len() != 1 {
-            return Err(invalid("이름은 한 항목씩 변경합니다"));
+            return Err(invalid(pick(
+                "이름은 한 항목씩 변경합니다",
+                "Rename one item at a time",
+            )));
         }
         let mut sources = Vec::new();
         for source in &request.sources {
@@ -458,7 +608,9 @@ impl FsOperations {
                 }
                 _ => path
                     .parent()
-                    .ok_or_else(|| invalid("루트는 변경할 수 없습니다"))?
+                    .ok_or_else(|| {
+                        invalid(pick("루트는 변경할 수 없습니다", "Cannot change the root"))
+                    })?
                     .to_path_buf(),
             };
             sources.push((root, path));
@@ -473,11 +625,15 @@ impl FsOperations {
         }
         let plan_id = id.clone();
         let nodes = run_blocking(move || {
+            // 하위 노드가 부모를 훑으며 구한 stamp 를 다시 쓴다 (계획 한 번 동안만 둔다)
+            let mut memo = StampMemo::new();
             if matches!(
                 kind,
                 FsOperationKind::CreateFile | FsOperationKind::CreateDirectory
             ) {
-                let (root, dest) = destination.ok_or_else(|| invalid("목적지가 필요합니다"))?;
+                let (root, dest) = destination.ok_or_else(|| {
+                    invalid(pick("목적지가 필요합니다", "A destination is required"))
+                })?;
                 return Ok(vec![build_node(
                     "0".into(),
                     None,
@@ -486,10 +642,11 @@ impl FsOperations {
                     Some(root),
                     kind == FsOperationKind::CreateDirectory,
                     false,
+                    &mut memo,
                 )?]);
             }
             if unique.is_empty() {
-                return Err(invalid("선택한 파일이 없습니다"));
+                return Err(invalid(pick("선택한 파일이 없습니다", "No files selected")));
             }
             let mut nodes = Vec::new();
             for (i, (root, source)) in unique.into_iter().enumerate() {
@@ -505,7 +662,10 @@ impl FsOperations {
                     .as_ref()
                     .is_some_and(|d| directory && d != &source && d.starts_with(&source))
                 {
-                    Err(invalid("폴더를 자기 하위로 옮기거나 복사할 수 없습니다"))
+                    Err(invalid(pick(
+                        "폴더를 자기 하위로 옮기거나 복사할 수 없습니다",
+                        "Cannot move or copy a folder into its own subfolder",
+                    )))
                 } else {
                     build_node(
                         i.to_string(),
@@ -515,6 +675,7 @@ impl FsOperations {
                         destination.as_ref().map(|d| d.0.clone()),
                         directory,
                         true,
+                        &mut memo,
                     )
                 };
                 nodes.push(match result {
@@ -537,6 +698,7 @@ impl FsOperations {
                         source_root: Some(root),
                         destination_root: destination.as_ref().map(|d| d.0.clone()),
                         source_stamp: None,
+                        source_metadata: None,
                         destination_stamp: None,
                         children: vec![],
                     },
@@ -556,7 +718,10 @@ impl FsOperations {
         };
         let mut plans = self.plans.lock().unwrap_or_else(PoisonError::into_inner);
         if plans.len() >= 64 {
-            return Err(invalid("대기 중인 파일 작업이 너무 많습니다"));
+            return Err(invalid(pick(
+                "대기 중인 파일 작업이 너무 많습니다",
+                "Too many file operations are waiting",
+            )));
         }
         let progress = Arc::new(Mutex::new(FsOperationProgress {
             completed: 0,
@@ -615,9 +780,17 @@ impl FsOperations {
             .unwrap_or_else(PoisonError::into_inner)
             .get(id)
             .cloned()
-            .ok_or_else(|| invalid("파일 작업 계획이 만료되었습니다"))?;
+            .ok_or_else(|| {
+                invalid(pick(
+                    "파일 작업 계획이 만료되었습니다",
+                    "The file operation plan has expired",
+                ))
+            })?;
         if prepared.running.swap(true, Ordering::AcqRel) {
-            return Err(invalid("파일 작업이 이미 실행 중입니다"));
+            return Err(invalid(pick(
+                "파일 작업이 이미 실행 중입니다",
+                "The file operation is already running",
+            )));
         }
         let _lease = PlanLease {
             plans: &self.plans,
@@ -638,7 +811,7 @@ impl FsOperations {
             while !parent.exists() {
                 parent = parent
                     .parent()
-                    .ok_or_else(|| invalid("상위 폴더가 없습니다"))?;
+                    .ok_or_else(|| invalid(pick("상위 폴더가 없습니다", "No parent folder")))?;
             }
             match discover(inner.runner(), parent).await {
                 Ok(repo) => repo_dirs.push(repo.common_dir),
@@ -694,8 +867,9 @@ impl FsOperations {
         core.refresh_file_operations(&paths).await;
         result
     }
-    /// 미완료 기록은 목적지와 복구본의 상태를 확인하며 복구한다. 원본 삭제를 자동 재개하지 않는다.
-    pub fn recover(&self) -> Vec<String> {
+    /// 미완료 기록은 목적지와 복구본의 상태를 확인하며 복구한다. 원본 삭제를 자동 재개하지 않는다. 끝내지 못한
+    /// 기록은 경로와 종류로 돌려주고, 문구는 화면 언어가 정해진 뒤 표시할 때 만든다 ([`FsRecoveryWarning`]).
+    pub fn recover(&self) -> Vec<FsRecoveryWarning> {
         let mut warnings = Vec::new();
         let Ok(entries) = fs::read_dir(&self.journal_dir) else {
             return warnings;
@@ -704,64 +878,139 @@ impl FsOperations {
             .flatten()
             .filter(|e| e.path().extension().is_some_and(|e| e == "json"))
         {
-            let result = (|| -> Result<(), CoreError> {
-                let record: Journal = serde_json::from_reader(File::open(entry.path())?)
-                    .map_err(|e| invalid(e.to_string()))?;
-                if let Some(root) = &record.destination_root {
-                    recheck(root, &record.destination)?;
-                }
-                if record.stage.parent() != record.destination.parent()
-                    || record.backup.parent() != record.destination.parent()
-                    || !record
-                        .stage
-                        .file_name()
-                        .is_some_and(|name| name.to_string_lossy().starts_with(".mgit-fs-stage-"))
-                    || !record
-                        .backup
-                        .file_name()
-                        .is_some_and(|name| name.to_string_lossy().starts_with(".mgit-fs-backup-"))
-                {
-                    return Err(invalid("복구 기록의 경로가 올바르지 않습니다"));
-                }
-                if record.backup.exists() && !record.destination.exists() {
-                    rename_exclusive(&record.backup, &record.destination)?;
-                }
-                if record.backup.exists() {
-                    return Err(invalid(format!(
-                        "복구본을 보존했습니다: {}",
-                        display(&record.backup)
-                    )));
-                }
-                if let Some(cleanup) = &record.source_cleanup
-                    && cleanup.exists()
-                {
-                    return Err(invalid(format!(
-                        "원본 복구본을 보존했습니다: {}",
-                        display(cleanup)
-                    )));
-                }
-                if record.stage.exists() {
-                    if record.stage_stamp.is_none() || stamp(&record.stage)? != record.stage_stamp {
-                        return Err(invalid(format!(
-                            "미완료 파일을 보존했습니다: {}",
-                            display(&record.stage)
-                        )));
-                    }
-                    if record.stage.is_dir() {
-                        fs::remove_dir_all(&record.stage)?;
-                    } else {
-                        fs::remove_file(&record.stage)?;
-                    }
-                }
-                fs::remove_file(entry.path())?;
-                Ok(())
-            })();
-            if let Err(error) = result {
-                warnings.push(error.to_string());
+            if let Err(warning) = recover_record(&entry.path()) {
+                warnings.push(warning);
             }
         }
         warnings
     }
+}
+
+/// 재시작 복구가 끝내지 못한 기록 하나 (경로와 종류). 앱 시작 때는 아직 사용자 언어가 적용되지 않았으므로 문구를
+/// 미리 만들지 않고, 화면이 요청할 때 `to_string` 으로 그때의 언어 문구를 만든다.
+#[derive(Debug)]
+pub enum FsRecoveryWarning {
+    /// 복구 기록 파일을 해석하지 못했다
+    UnreadableRecord { journal: PathBuf },
+    /// 복구 기록의 경로가 앱이 만든 배치와 맞지 않는다
+    InvalidRecord { journal: PathBuf },
+    /// 목적지 경로를 다시 확인하지 못했다 (루트 변경·링크·`.git`)
+    DestinationChanged { destination: PathBuf },
+    /// 덮어쓴 목적지의 복구본을 보존했다
+    BackupKept { path: PathBuf },
+    /// 옮긴 원본의 복구본을 보존했다
+    SourceKept { path: PathBuf },
+    /// 미완료 파일(게시 전 완성본)을 보존했다
+    StageKept { path: PathBuf },
+    /// 기록을 읽거나 파일을 옮기고 지우다 입출력 오류가 났다
+    Io(std::io::Error),
+}
+impl std::fmt::Display for FsRecoveryWarning {
+    /// 지금 언어로 경고 문구를 만든다.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::UnreadableRecord { journal } => tr!(
+                "복구 기록을 읽지 못했습니다: {}",
+                "Could not read the recovery record: {}",
+                display(journal)
+            ),
+            Self::InvalidRecord { journal } => tr!(
+                "복구 기록의 경로가 올바르지 않습니다: {}",
+                "The recovery record has invalid paths: {}",
+                display(journal)
+            ),
+            Self::DestinationChanged { destination } => tr!(
+                "목적지 경로를 확인하지 못해 복구하지 않았습니다: {}",
+                "Did not recover because the destination path could not be verified: {}",
+                display(destination)
+            ),
+            Self::BackupKept { path } => tr!(
+                "복구본을 보존했습니다: {}",
+                "Kept the backup: {}",
+                display(path)
+            ),
+            Self::SourceKept { path } => tr!(
+                "원본 복구본을 보존했습니다: {}",
+                "Kept the backup of the moved source: {}",
+                display(path)
+            ),
+            Self::StageKept { path } => tr!(
+                "미완료 파일을 보존했습니다: {}",
+                "Kept the unfinished file: {}",
+                display(path)
+            ),
+            Self::Io(error) => crate::messages::io(error),
+        };
+        f.write_str(&text)
+    }
+}
+impl From<std::io::Error> for FsRecoveryWarning {
+    /// 입출력 오류를 경고로 옮긴다 (문구는 표시할 때 만든다).
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+/// 기록 하나를 복구하고 기록을 지운다. 끝내지 못하면 기록을 남기고 남긴 경로와 종류를 돌려준다.
+fn recover_record(journal: &Path) -> Result<(), FsRecoveryWarning> {
+    let record: Journal = serde_json::from_reader(File::open(journal)?).map_err(|_| {
+        FsRecoveryWarning::UnreadableRecord {
+            journal: journal.to_path_buf(),
+        }
+    })?;
+    if let Some(root) = &record.destination_root
+        && recheck(root, &record.destination).is_err()
+    {
+        return Err(FsRecoveryWarning::DestinationChanged {
+            destination: record.destination,
+        });
+    }
+    if !record.valid() {
+        return Err(FsRecoveryWarning::InvalidRecord {
+            journal: journal.to_path_buf(),
+        });
+    }
+    if record.backup.exists() && !record.destination.exists() {
+        rename_exclusive(&record.backup, &record.destination)?;
+    }
+    if record.backup.exists() {
+        return Err(FsRecoveryWarning::BackupKept {
+            path: record.backup,
+        });
+    }
+    // 새 배치: 복구본이 휴지통에 갔거나 옮겨지기 전에 멈췄으면 비운 보관 폴더만 남는다
+    if record.held
+        && let Some(holder) = record.backup.parent()
+    {
+        remove_holder(holder)?;
+    }
+    if let Some(cleanup) = &record.source_cleanup {
+        if cleanup.exists() {
+            return Err(FsRecoveryWarning::SourceKept {
+                path: cleanup.clone(),
+            });
+        }
+        if record.held
+            && let Some(holder) = cleanup.parent()
+        {
+            remove_holder(holder)?;
+        }
+    }
+    if record.stage.exists() {
+        // 기록한 뒤 바뀌었거나 확인할 수 없는 미완료 파일은 지우지 않는다
+        let unchanged = record.stage_stamp.is_some()
+            && stamp(&record.stage).is_ok_and(|current| current == record.stage_stamp);
+        if !unchanged {
+            return Err(FsRecoveryWarning::StageKept { path: record.stage });
+        }
+        if record.stage.is_dir() {
+            fs::remove_dir_all(&record.stage)?;
+        } else {
+            fs::remove_file(&record.stage)?;
+        }
+    }
+    fs::remove_file(journal)?;
+    Ok(())
 }
 
 impl Core {
@@ -807,7 +1056,8 @@ impl Core {
     }
 }
 
-/// 하위 항목도 별도 충돌 선택을 받을 수 있게 결정 목록을 만든다.
+/// 하위 항목도 별도 충돌 선택을 받을 수 있게 결정 목록을 만든다. stamp 는 `memo` 를 거쳐 파일마다 한 번만 읽는다.
+#[allow(clippy::too_many_arguments)]
 fn build_node(
     id: String,
     source: Option<PathBuf>,
@@ -816,12 +1066,29 @@ fn build_node(
     destination_root: Option<PathBuf>,
     directory: bool,
     recurse: bool,
+    memo: &mut StampMemo,
 ) -> Result<Node, CoreError> {
-    let source_stamp = source.as_deref().map(stamp).transpose()?.flatten();
-    if source.is_some() && source_stamp.is_none() {
-        return Err(invalid("원본 파일이 없습니다"));
+    let source_stamps = source
+        .as_deref()
+        .map(|path| memo.stamps(path))
+        .transpose()?
+        .flatten();
+    if source.is_some() && source_stamps.is_none() {
+        return Err(invalid(pick(
+            "원본 파일이 없습니다",
+            "The source file does not exist",
+        )));
     }
-    let destination_stamp = destination.as_deref().map(stamp).transpose()?.flatten();
+    let (source_stamp, source_metadata) = match source_stamps {
+        Some(stamps) => (stamps.content, Some(stamps.metadata)),
+        None => (None, None),
+    };
+    let destination_stamp = destination
+        .as_deref()
+        .map(|path| memo.stamps(path))
+        .transpose()?
+        .flatten()
+        .and_then(|stamps| stamps.content);
     let conflict = if destination_stamp.is_none() {
         FsConflictKind::None
     } else if destination.as_ref().is_some_and(|d| d.is_dir()) {
@@ -851,6 +1118,7 @@ fn build_node(
                 destination_root.clone(),
                 entry.file_type()?.is_dir(),
                 true,
+                memo,
             )?);
         }
     }
@@ -872,6 +1140,7 @@ fn build_node(
         source_root,
         destination_root,
         source_stamp,
+        source_metadata,
         destination_stamp,
         children,
     })
@@ -884,6 +1153,9 @@ fn flatten(node: &Node, out: &mut Vec<FsOperationItem>) {
     }
 }
 
+/// 게시 한 건의 복구 기록. 새 배치(`held`)는 복구본을 보관 폴더 안에 원래 이름으로 둔다:
+/// `backup` = `부모/.mgit-fs-backup-{id}/<목적지 이름>`, `source_cleanup` = `원본 부모/.mgit-fs-source-{id}/<원본 이름>`.
+/// 옛 배치는 `backup`·`source_cleanup` 이 곧 `.mgit-fs-backup-{id}`·`.mgit-fs-source-{id}` 항목이다.
 #[derive(Serialize, Deserialize)]
 struct Journal {
     stage: PathBuf,
@@ -895,6 +1167,35 @@ struct Journal {
     stage_stamp: Option<String>,
     #[serde(default)]
     source_cleanup: Option<PathBuf>,
+    /// 보관 폴더 배치인지. 옛 기록에는 없어 false 다
+    #[serde(default)]
+    held: bool,
+}
+impl Journal {
+    /// 기록의 경로가 앱이 만든 배치와 맞는지 본다. stage 와 복구본(옛 배치) 또는 그 보관 폴더(새 배치)는 목적지와
+    /// 같은 폴더에 있고, 새 배치의 복구본은 목적지와 같은 이름이며 원본 정리본도 보관 폴더 안에 있다.
+    fn valid(&self) -> bool {
+        let parent = self.destination.parent();
+        let named = |path: Option<&Path>, prefix: &str| {
+            path.and_then(Path::file_name)
+                .is_some_and(|name| name.to_string_lossy().starts_with(prefix))
+        };
+        let stage = self.stage.parent() == parent && named(Some(&self.stage), ".mgit-fs-stage-");
+        if !self.held {
+            return stage
+                && self.backup.parent() == parent
+                && named(Some(&self.backup), BACKUP_PREFIX);
+        }
+        let holder = self.backup.parent();
+        stage
+            && holder.and_then(Path::parent) == parent
+            && named(holder, BACKUP_PREFIX)
+            && self.backup.file_name() == self.destination.file_name()
+            && self
+                .source_cleanup
+                .as_deref()
+                .is_none_or(|cleanup| named(cleanup.parent(), SOURCE_PREFIX))
+    }
 }
 struct Execution {
     kind: FsOperationKind,
@@ -983,21 +1284,30 @@ impl Execution {
         }
         if let (Some(root), Some(source)) = (&node.source_root, &node.source) {
             recheck(root, source)?;
-            if stamp(source)? != node.source_stamp {
-                return Err(invalid("원본이 변경되었습니다. 다시 시도해 주세요"));
+            // 실행 직전 원본 확인은 메타데이터 stamp(이름·크기·수정/변경 시각·장치·inode, `.git`·링크·특수 파일
+            // 거부는 그대로)로 하고 파일 내용은 다시 읽지 않는다. 복사가 있는 길(복사·덮어쓰기 이동·볼륨 간
+            // 이동)은 `publish` 가 복사 뒤와 원본 정리 전에 내용 stamp 로 다시 확인한다.
+            // 잃는 것: 휴지통·같은 볼륨 이름 변경에서 메타데이터가 전부 그대로인 채 내용만 바뀐 파일(같은 시각
+            // 단위 안의 쓰기 등)은 감지하지 못한다. 그 파일은 그대로 휴지통에 가거나 옮겨질 뿐 덮어써지거나
+            // 사라지지 않는다.
+            if metadata_stamp(source)? != node.source_metadata {
+                return Err(invalid(pick(
+                    "원본이 변경되었습니다. 다시 시도해 주세요",
+                    "The source has changed. Try again",
+                )));
             }
         }
         if self.kind == FsOperationKind::Trash {
             let source = node
                 .source
                 .as_ref()
-                .ok_or_else(|| invalid("원본이 없습니다"))?;
+                .ok_or_else(|| invalid(pick("원본이 없습니다", "No source")))?;
             self.trash.trash(source).map_err(invalid)?;
             self.outcome(node, None, FsOutcomeStatus::Committed, None);
             return Ok(());
         }
         let mut dest = destination
-            .ok_or_else(|| invalid("목적지가 없습니다"))?
+            .ok_or_else(|| invalid(pick("목적지가 없습니다", "No destination")))?
             .to_path_buf();
         let renamed = decision
             .as_ref()
@@ -1006,14 +1316,19 @@ impl Execution {
             let name = decision
                 .as_ref()
                 .and_then(|d| d.name.as_deref())
-                .ok_or_else(|| invalid("새 이름이 필요합니다"))?;
+                .ok_or_else(|| invalid(pick("새 이름이 필요합니다", "A new name is required")))?;
             let parsed = parse(name)?;
             if parsed.components().len() != 1 {
-                return Err(invalid("새 이름에는 경로 구분자를 사용할 수 없습니다"));
+                return Err(invalid(pick(
+                    "새 이름에는 경로 구분자를 사용할 수 없습니다",
+                    "The new name cannot contain a path separator",
+                )));
             }
             dest = dest
                 .parent()
-                .ok_or_else(|| invalid("루트는 변경할 수 없습니다"))?
+                .ok_or_else(|| {
+                    invalid(pick("루트는 변경할 수 없습니다", "Cannot change the root"))
+                })?
                 .join(name);
         }
         if let Some(root) = &node.destination_root {
@@ -1029,7 +1344,10 @@ impl Execution {
             .as_ref()
             .is_some_and(|src| node.item.directory && dest.starts_with(src))
         {
-            return Err(invalid("폴더를 자기 안에 복사하거나 이동할 수 없습니다"));
+            return Err(invalid(pick(
+                "폴더를 자기 안에 복사하거나 이동할 수 없습니다",
+                "Cannot copy or move a folder into itself",
+            )));
         }
         let expected = if renamed || node.destination.as_deref() != Some(dest.as_path()) {
             None
@@ -1038,9 +1356,10 @@ impl Execution {
         };
         let current = stamp(&dest)?;
         if current != expected {
-            return Err(invalid(
+            return Err(invalid(pick(
                 "목적지가 변경되었습니다. 충돌을 다시 확인해 주세요",
-            ));
+                "The destination has changed. Check the conflicts again",
+            )));
         }
         // 대소문자만 바꾸는 이름 변경은 기존 파일과 동일한 객체인지 확인한다.
         if self.kind == FsOperationKind::Rename
@@ -1052,7 +1371,7 @@ impl Execution {
             fs::rename(
                 node.source
                     .as_ref()
-                    .ok_or_else(|| invalid("원본이 없습니다"))?,
+                    .ok_or_else(|| invalid(pick("원본이 없습니다", "No source")))?,
                 &dest,
             )?;
             self.outcome(node, Some(&dest), FsOutcomeStatus::Committed, None);
@@ -1064,9 +1383,10 @@ impl Execution {
                 Some(FsDecisionAction::Overwrite | FsDecisionAction::Merge)
             )
         {
-            return Err(invalid(
+            return Err(invalid(pick(
                 "같은 이름의 항목이 있습니다. 덮어쓰기·병합·새 이름·건너뛰기를 선택해 주세요",
-            ));
+                "An item with the same name exists. Choose overwrite, merge, rename, or skip",
+            )));
         }
         let merging = current.is_some()
             && dest.is_dir()
@@ -1079,7 +1399,10 @@ impl Execution {
             .is_some_and(|d| d.action == FsDecisionAction::Merge)
             && !merging
         {
-            return Err(invalid("폴더끼리만 병합할 수 있습니다"));
+            return Err(invalid(pick(
+                "폴더끼리만 병합할 수 있습니다",
+                "Only folders can be merged",
+            )));
         }
         if merging {
             let start = self.outcomes.len();
@@ -1118,9 +1441,12 @@ impl Execution {
         dest: &Path,
         overwrite: bool,
     ) -> Result<Option<String>, CoreError> {
-        let parent = dest
-            .parent()
-            .ok_or_else(|| invalid("목적지 부모가 없습니다"))?;
+        let parent = dest.parent().ok_or_else(|| {
+            invalid(pick(
+                "목적지 부모가 없습니다",
+                "The destination has no parent folder",
+            ))
+        })?;
         // 같은 파일시스템의 이동은 inode·권한·확장 속성을 유지하며 원자적으로 수행한다.
         if !overwrite
             && matches!(self.kind, FsOperationKind::Move | FsOperationKind::Rename)
@@ -1128,9 +1454,12 @@ impl Execution {
         {
             match rename_exclusive(source, dest) {
                 Ok(()) => {
-                    return Ok(sync_parent(parent)
-                        .err()
-                        .map(|e| format!("이동은 완료됐지만 동기화 확인에 실패했습니다: {e}")));
+                    return Ok(sync_parent(parent).err().map(|e| {
+                        tr!(
+                            "이동은 완료됐지만 동기화 확인에 실패했습니다: {e}",
+                            "Moved, but could not confirm the change was saved to disk: {e}"
+                        )
+                    }));
                 }
                 Err(error) if error.raw_os_error() == Some(18) => {}
                 Err(error) => return Err(error.into()),
@@ -1138,7 +1467,8 @@ impl Execution {
         }
         let id = next_id();
         let stage = parent.join(format!(".mgit-fs-stage-{id}"));
-        let backup = parent.join(format!(".mgit-fs-backup-{id}"));
+        // 덮어쓸 목적지는 보관 폴더 안에 원래 이름으로 옮겨 두어 휴지통에도 원래 이름으로 들어가게 한다
+        let (backup_holder, backup) = holder(dest, BACKUP_PREFIX, &id)?;
         fs::create_dir_all(&self.journal_dir)?;
         let journal_path = self.journal_dir.join(format!("{id}.json"));
         let mut record = Journal {
@@ -1149,6 +1479,7 @@ impl Execution {
             phase: "prepared".into(),
             stage_stamp: None,
             source_cleanup: None,
+            held: true,
         };
         write_journal(&journal_path, &record)?;
         let mut published = false;
@@ -1157,7 +1488,10 @@ impl Execution {
             if let Some(source) = &node.source {
                 copy_tree(source, &stage, &self.cancelled, &self.progress)?;
                 if stamp(source)? != node.source_stamp {
-                    return Err(invalid("복사 중 원본이 변경되었습니다"));
+                    return Err(invalid(pick(
+                        "복사 중 원본이 변경되었습니다",
+                        "The source changed while copying",
+                    )));
                 }
             } else if node.item.directory {
                 fs::create_dir(&stage)?;
@@ -1167,7 +1501,10 @@ impl Execution {
             record.stage_stamp = stamp(&stage)?;
             write_journal(&journal_path, &record)?;
             if self.cancelled.load(Ordering::Acquire) {
-                return Err(invalid("파일 작업이 취소되었습니다"));
+                return Err(invalid(pick(
+                    "파일 작업이 취소되었습니다",
+                    "The file operation was canceled",
+                )));
             }
             if let Some(root) = &node.destination_root {
                 recheck(root, dest)?;
@@ -1179,9 +1516,13 @@ impl Execution {
                     None
                 }
             {
-                return Err(invalid("게시 전에 목적지가 변경되었습니다"));
+                return Err(invalid(pick(
+                    "게시 전에 목적지가 변경되었습니다",
+                    "The destination changed before it was replaced",
+                )));
             }
             if overwrite {
+                fs::create_dir(&backup_holder)?;
                 rename_exclusive(dest, &backup)?;
             }
             if let Err(error) = rename_exclusive(&stage, dest) {
@@ -1198,46 +1539,56 @@ impl Execution {
                 let source = node
                     .source
                     .as_ref()
-                    .ok_or_else(|| invalid("원본이 없습니다"))?;
+                    .ok_or_else(|| invalid(pick("원본이 없습니다", "No source")))?;
                 if let Some(root) = &node.source_root {
                     recheck(root, source)?;
                 }
                 if stamp(source)? != node.source_stamp {
-                    return Err(invalid(
+                    return Err(invalid(pick(
                         "목적지 복사는 완료됐지만 원본이 변경되어 보존했습니다",
-                    ));
+                        "Copied to the destination, but kept the source because it changed",
+                    )));
                 }
-                // 복사된 디렉터리를 부분 삭제하지 않고 원본 이름을 먼저 원자적으로 비운다.
-                let cleanup = source
-                    .parent()
-                    .ok_or_else(|| invalid("원본 부모가 없습니다"))?
-                    .join(format!(".mgit-fs-source-{id}"));
+                // 복사된 디렉터리를 부분 삭제하지 않고 원본 이름을 먼저 원자적으로 비운다. 보관 폴더 안에
+                // 원래 이름으로 옮겨 휴지통에도 원래 이름으로 들어가게 한다.
+                let (cleanup_holder, cleanup) = holder(source, SOURCE_PREFIX, &id)?;
                 record.source_cleanup = Some(cleanup.clone());
                 write_journal(&journal_path, &record)?;
-                rename_exclusive(source, &cleanup)?;
+                fs::create_dir(&cleanup_holder)?;
+                if let Err(error) = rename_exclusive(source, &cleanup) {
+                    let _ = fs::remove_dir(&cleanup_holder);
+                    return Err(error.into());
+                }
                 source_removed = true;
-                sync_parent(
-                    source
-                        .parent()
-                        .ok_or_else(|| invalid("원본 부모가 없습니다"))?,
-                )?;
+                sync_parent(source.parent().ok_or_else(|| {
+                    invalid(pick(
+                        "원본 부모가 없습니다",
+                        "The source has no parent folder",
+                    ))
+                })?)?;
+                // 휴지통 → 보관 폴더 삭제 순서. 휴지통이 실패하면 원래 이름으로 보관 폴더에 남는다
                 self.trash.trash(&cleanup).map_err(|e| {
-                    invalid(format!(
+                    invalid(tr!(
                         "이동은 완료됐지만 원본 복구본을 보존했습니다 ({}): {e}",
+                        "Moved, but kept the backup of the source ({}): {e}",
                         display(&cleanup)
                     ))
                 })?;
+                remove_holder(&cleanup_holder)?;
             }
             record.phase = "completed".into();
             write_journal(&journal_path, &record)?;
+            // 휴지통 → 보관 폴더 삭제 → 저널 삭제 순서. 중간에 멈추면 `recover` 가 남은 단계를 마친다
             if backup.exists() {
                 self.trash.trash(&backup).map_err(|e| {
-                    invalid(format!(
+                    invalid(tr!(
                         "교체는 완료됐지만 복구본을 보존했습니다 ({}): {e}",
+                        "Replaced, but kept the backup ({}): {e}",
                         display(&backup)
                     ))
                 })?;
             }
+            remove_holder(&backup_holder)?;
             fs::remove_file(&journal_path)?;
             Ok(())
         })();
@@ -1247,6 +1598,7 @@ impl Execution {
             } else {
                 let _ = fs::remove_file(&stage);
             }
+            let _ = remove_holder(&backup_holder);
             let _ = fs::remove_file(&journal_path);
         }
         match prepared {
@@ -1258,8 +1610,9 @@ impl Execution {
             {
                 Ok(Some(error.to_string()))
             }
-            Err(error) if published => Err(invalid(format!(
-                "목적지 복사는 완료됐지만 원본을 보존했습니다: {error}"
+            Err(error) if published => Err(invalid(tr!(
+                "목적지 복사는 완료됐지만 원본을 보존했습니다: {error}",
+                "Copied to the destination, but kept the source: {error}"
             ))),
             Err(error) => Err(error),
         }
@@ -1273,7 +1626,10 @@ fn copy_tree(
     progress: &Mutex<FsOperationProgress>,
 ) -> Result<(), CoreError> {
     if cancel.load(Ordering::Acquire) {
-        return Err(invalid("파일 작업이 취소되었습니다"));
+        return Err(invalid(pick(
+            "파일 작업이 취소되었습니다",
+            "The file operation was canceled",
+        )));
     }
     {
         let mut p = progress.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1281,7 +1637,10 @@ fn copy_tree(
     }
     let meta = fs::symlink_metadata(source)?;
     if meta.file_type().is_symlink() || source.file_name().is_some_and(is_dot_git) {
-        return Err(invalid("심볼릭 링크 및 .git은 복사하지 않습니다"));
+        return Err(invalid(pick(
+            "심볼릭 링크 및 .git은 복사하지 않습니다",
+            "Symbolic links and .git are not copied",
+        )));
     }
     if meta.is_dir() {
         fs::create_dir(destination)?;
@@ -1305,7 +1664,10 @@ fn copy_tree(
         let mut bytes = [0; 64 * 1024];
         loop {
             if cancel.load(Ordering::Acquire) {
-                return Err(invalid("파일 작업이 취소되었습니다"));
+                return Err(invalid(pick(
+                    "파일 작업이 취소되었습니다",
+                    "The file operation was canceled",
+                )));
             }
             let n = input.read(&mut bytes)?;
             if n == 0 {
@@ -1316,7 +1678,10 @@ fn copy_tree(
         output.set_permissions(meta.permissions())?;
         output.sync_all()?;
     } else {
-        return Err(invalid("특수 파일은 복사하지 않습니다"));
+        return Err(invalid(pick(
+            "특수 파일은 복사하지 않습니다",
+            "Special files are not copied",
+        )));
     }
     {
         let mut p = progress.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1334,7 +1699,7 @@ fn write_journal(path: &Path, record: &Journal) -> Result<(), CoreError> {
     fs::rename(temp, path)?;
     sync_parent(
         path.parent()
-            .ok_or_else(|| invalid("기록 위치가 없습니다"))?,
+            .ok_or_else(|| invalid(pick("기록 위치가 없습니다", "No record location")))?,
     )
 }
 /// macOS·Unix에서 rename을 포함하는 부모 디렉터리 변경을 동기화한다.
@@ -1364,8 +1729,36 @@ fn rename_exclusive(source: &Path, destination: &Path) -> std::io::Result<()> {
         let _ = (source, destination);
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
-            "이 플랫폼의 안전한 이름 변경은 지원하지 않습니다",
+            pick(
+                "이 플랫폼의 안전한 이름 변경은 지원하지 않습니다",
+                "Safe rename is not supported on this platform",
+            ),
         ))
+    }
+}
+
+/// 덮어쓴 목적지의 복구본을 두는 보관 폴더 이름 접두
+const BACKUP_PREFIX: &str = ".mgit-fs-backup-";
+/// 옮긴 원본의 복구본을 두는 보관 폴더 이름 접두
+const SOURCE_PREFIX: &str = ".mgit-fs-source-";
+
+/// 원래 항목(`부모/<이름>`)의 보관 폴더(`부모/{접두}{id}`)와 그 안에 원래 이름으로 둘 경로를 만든다.
+fn holder(original: &Path, prefix: &str, id: &str) -> Result<(PathBuf, PathBuf), CoreError> {
+    let parent = original
+        .parent()
+        .ok_or_else(|| invalid(pick("상위 폴더가 없습니다", "No parent folder")))?;
+    let name = original
+        .file_name()
+        .ok_or_else(|| invalid(pick("파일 이름이 없습니다", "No file name")))?;
+    let holder = parent.join(format!("{prefix}{id}"));
+    let item = holder.join(name);
+    Ok((holder, item))
+}
+/// 비운 보관 폴더를 지운다. 이미 없으면 그대로 두고, 안에 무엇이 남았으면 지우지 않고 오류를 돌려준다.
+fn remove_holder(holder: &Path) -> std::io::Result<()> {
+    match fs::remove_dir(holder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
     }
 }
 
@@ -1411,16 +1804,50 @@ mod tests {
     struct TestTrash {
         root: PathBuf,
         fail: bool,
+        /// 휴지통이 받은 경로 (실패한 요청 포함, 받은 순서대로)
+        received: Mutex<Vec<PathBuf>>,
+    }
+    impl TestTrash {
+        /// 받은 경로를 기록하는 테스트 휴지통을 만든다.
+        fn new(root: PathBuf, fail: bool) -> Self {
+            Self {
+                root,
+                fail,
+                received: Mutex::new(vec![]),
+            }
+        }
+        /// 지금까지 받은 경로들의 마지막 이름.
+        fn received_names(&self) -> Vec<String> {
+            self.received
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        }
     }
     impl FsTrash for TestTrash {
         /// 테스트 휴지통은 파일을 별도 폴더로 옮겨 복구 가능성을 검증한다.
         fn trash(&self, path: &Path) -> Result<(), String> {
+            self.received.lock().unwrap().push(path.to_path_buf());
             if self.fail {
                 return Err("휴지통 실패".into());
             }
             fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
             fs::rename(path, self.root.join(next_id())).map_err(|e| e.to_string())
         }
+    }
+    /// 재시작 복구가 경고 없이 끝났는지 본다.
+    fn assert_recovered(warnings: Vec<FsRecoveryWarning>) {
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+    /// 폴더 바로 아래에 앱 임시 이름(`.mgit-fs-…`)이 남았는지 본다.
+    fn temporaries(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".mgit-fs-"))
+            .collect()
     }
     struct Fixture {
         _temp: tempfile::TempDir,
@@ -1442,10 +1869,7 @@ mod tests {
                 root,
                 other,
                 journal: path.join("journal"),
-                trash: Arc::new(TestTrash {
-                    root: path.join("trash"),
-                    fail: false,
-                }),
+                trash: Arc::new(TestTrash::new(path.join("trash"), false)),
                 _temp: temp,
             }
         }
@@ -1459,6 +1883,7 @@ mod tests {
                 Some(self.other.clone()),
                 directory,
                 source.is_some(),
+                &mut StampMemo::new(),
             )
             .unwrap()
         }
@@ -1487,6 +1912,238 @@ mod tests {
             };
             execution.node(node, None);
             execution.outcomes
+        }
+    }
+    /// 이 스레드에서 지금까지 내용 해시가 파일을 연 횟수를 읽는다.
+    fn hash_reads() -> usize {
+        HASH_READS.with(|reads| reads.borrow().len())
+    }
+    /// 이 스레드에서 `from` 번째 이후에 내용 해시가 연 파일 경로들.
+    fn hash_reads_since(from: usize) -> Vec<PathBuf> {
+        HASH_READS.with(|reads| reads.borrow()[from..].to_vec())
+    }
+    /// 파일을 부모 폴더까지 만들며 쓴다.
+    fn write_at(path: &Path, body: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+    /// 노드 트리의 모든 원본·목적지 stamp 가 그 경로를 따로 훑은 값과 같은지 본다.
+    fn assert_stamps_match_fresh(node: &Node) {
+        if let Some(source) = &node.source {
+            assert_eq!(node.source_stamp, stamp(source).unwrap(), "{source:?}");
+            assert_eq!(
+                node.source_metadata,
+                metadata_stamp(source).unwrap(),
+                "{source:?}"
+            );
+        }
+        if let Some(destination) = &node.destination {
+            assert_eq!(
+                node.destination_stamp,
+                stamp(destination).unwrap(),
+                "{destination:?}"
+            );
+        }
+        for child in &node.children {
+            assert_stamps_match_fresh(child);
+        }
+    }
+    /// 깊이 3 폴더를 계획하면 파일마다 내용을 한 번만 읽고, 모든 노드의 stamp 는 따로 구한 값과 같다.
+    #[test]
+    fn planning_hashes_each_file_once_with_identical_stamps() {
+        let f = Fixture::new();
+        for path in ["dir/a", "dir/sub/b", "dir/sub/deep/c", "dir/sub/deep/d"] {
+            write_at(&f.root.join(path), path);
+        }
+        for path in ["dir/a", "dir/sub/deep/c"] {
+            write_at(&f.other.join(path), "old");
+        }
+        let before = hash_reads();
+        let node = f.node(Some("dir"), "dir", true);
+        // 원본 파일 4개 + 목적지 파일 2개
+        assert_eq!(hash_reads() - before, 6);
+        assert_eq!(node_count(&node), 7);
+        assert_stamps_match_fresh(&node);
+    }
+    /// 새로 훑는 최상위 원본·목적지마다 한도를 새로 주고(기록을 다시 쓰는 하위 노드는 한도를 쓰지 않음),
+    /// 한 트리가 한도를 넘으면 거부한다.
+    #[test]
+    fn planning_budget_applies_per_top_level_tree() {
+        let f = Fixture::new();
+        // 최상위마다 폴더 자신을 포함해 4항목: dir, dir/a, dir/sub, dir/sub/b
+        for path in ["one/a", "one/sub/b", "two/a", "two/sub/b"] {
+            write_at(&f.root.join(path), "x");
+        }
+        for path in ["one/a", "one/sub/b"] {
+            write_at(&f.other.join(path), "old");
+        }
+        let plan = |name: &str, memo: &mut StampMemo| {
+            build_node(
+                "0".into(),
+                Some(f.root.join(name)),
+                Some(f.other.join(name)),
+                Some(f.root.clone()),
+                Some(f.other.clone()),
+                true,
+                true,
+                memo,
+            )
+        };
+        let small = || StampMemo {
+            values: HashMap::new(),
+            budget: 4,
+        };
+        let mut memo = small();
+        assert!(plan("one", &mut memo).is_ok());
+        assert!(plan("two", &mut memo).is_ok());
+        write_at(&f.root.join("two/sub/c"), "x");
+        let error = plan("two", &mut small()).err().unwrap();
+        assert!(error.to_string().contains("50,000"), "{error}");
+    }
+    /// 복사가 없는 휴지통·같은 볼륨 이름 변경은 실행 중 파일 내용을 읽지 않는다.
+    #[test]
+    fn trash_and_same_volume_rename_read_no_contents() {
+        let f = Fixture::new();
+        for path in ["dir/a", "dir/sub/b", "moved/c", "file"] {
+            write_at(&f.root.join(path), path);
+        }
+        let trash = f.node(Some("dir"), "unused", true);
+        let before = hash_reads();
+        let result = f.run(FsOperationKind::Trash, &trash, vec![]);
+        assert_eq!(result[0].status, FsOutcomeStatus::Committed, "{result:?}");
+        assert_eq!(hash_reads_since(before), Vec::<PathBuf>::new());
+        assert!(!f.root.join("dir").exists());
+
+        let moving = f.node(Some("moved"), "moved", true);
+        let renaming = build_node(
+            "0".into(),
+            Some(f.root.join("file")),
+            Some(f.root.join("renamed")),
+            Some(f.root.clone()),
+            Some(f.root.clone()),
+            false,
+            true,
+            &mut StampMemo::new(),
+        )
+        .unwrap();
+        let before = hash_reads();
+        let result = f.run(FsOperationKind::Move, &moving, vec![]);
+        assert_eq!(result[0].status, FsOutcomeStatus::Committed, "{result:?}");
+        let result = f.run(FsOperationKind::Rename, &renaming, vec![]);
+        assert_eq!(result[0].status, FsOutcomeStatus::Committed, "{result:?}");
+        assert_eq!(hash_reads_since(before), Vec::<PathBuf>::new());
+        assert_eq!(
+            fs::read_to_string(f.other.join("moved/c")).unwrap(),
+            "moved/c"
+        );
+        assert_eq!(fs::read_to_string(f.root.join("renamed")).unwrap(), "file");
+    }
+    /// 메타데이터 확인만으로도 계획 뒤 원본에 파일을 더하거나 같은 크기로 다시 쓰면 실행을 거부한다.
+    #[test]
+    fn metadata_check_rejects_added_or_rewritten_source() {
+        let f = Fixture::new();
+        write_at(&f.root.join("dir/a"), "aaaa");
+        let node = f.node(Some("dir"), "unused", true);
+        fs::write(f.root.join("dir/new"), "added").unwrap();
+        let result = f.run(FsOperationKind::Trash, &node, vec![]);
+        assert_eq!(result[0].status, FsOutcomeStatus::Failed, "{result:?}");
+        assert!(f.root.join("dir/new").exists());
+
+        let node = f.node(Some("dir"), "unused", true);
+        fs::write(f.root.join("dir/a"), "bbbb").unwrap();
+        let result = f.run(FsOperationKind::Trash, &node, vec![]);
+        assert_eq!(result[0].status, FsOutcomeStatus::Failed, "{result:?}");
+
+        let node = f.node(Some("dir/a"), "a", false);
+        fs::write(f.root.join("dir/a"), "cccc").unwrap();
+        let result = f.run(FsOperationKind::Move, &node, vec![]);
+        assert_eq!(result[0].status, FsOutcomeStatus::Failed, "{result:?}");
+        assert_eq!(fs::read_to_string(f.root.join("dir/a")).unwrap(), "cccc");
+        assert!(!f.other.join("a").exists());
+    }
+    /// 복사가 있는 길(복사, 덮어쓰기 이동)은 여전히 원본 내용을 다시 읽어 확인한다.
+    #[test]
+    fn copy_paths_still_read_source_contents() {
+        let f = Fixture::new();
+        let source = f.root.join("file");
+        fs::write(&source, "new").unwrap();
+        let reads_of_source = |from: usize| {
+            hash_reads_since(from)
+                .iter()
+                .filter(|path| **path == source)
+                .count()
+        };
+        let node = f.node(Some("file"), "copy", false);
+        let before = hash_reads();
+        let result = f.run(FsOperationKind::Copy, &node, vec![]);
+        assert_eq!(result[0].status, FsOutcomeStatus::Committed, "{result:?}");
+        // 복사 뒤 확인 1회
+        assert_eq!(reads_of_source(before), 1);
+
+        fs::write(f.other.join("file"), "old").unwrap();
+        let node = f.node(Some("file"), "file", false);
+        let before = hash_reads();
+        let result = f.run(
+            FsOperationKind::Move,
+            &node,
+            vec![FsOperationDecision {
+                item_id: "0".into(),
+                action: FsDecisionAction::Overwrite,
+                name: None,
+            }],
+        );
+        assert_eq!(result[0].status, FsOutcomeStatus::Committed, "{result:?}");
+        // 복사 뒤 확인 1회 + 원본 정리 전 확인 1회
+        assert_eq!(reads_of_source(before), 2);
+        assert_eq!(fs::read_to_string(f.other.join("file")).unwrap(), "new");
+    }
+    /// 바꾸기 전 계산식(옛 `inspect`)을 그대로 옮긴 참조 값. 저널의 `stage_stamp` 가 앱을 올린 뒤에도 맞아야 한다.
+    fn previous_stamp(path: &Path) -> String {
+        let meta = fs::symlink_metadata(path).unwrap();
+        let mut hash = Sha256::new();
+        hash.update(format!(
+            "{:?}:{:?}:{}",
+            meta.modified(),
+            meta.created(),
+            meta.len()
+        ));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            hash.update(format!(
+                "{}:{}:{}:{}",
+                meta.dev(),
+                meta.ino(),
+                meta.ctime(),
+                meta.ctime_nsec()
+            ));
+        }
+        if meta.is_dir() {
+            let mut children: Vec<_> = fs::read_dir(path)
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            children.sort_by_key(|e| e.file_name());
+            for entry in children {
+                hash.update(entry.file_name().as_encoded_bytes());
+                hash.update(previous_stamp(&entry.path()));
+            }
+        } else {
+            hash.update(fs::read(path).unwrap());
+        }
+        format!("{:x}", hash.finalize())
+    }
+    /// 내용 stamp 는 메타데이터 stamp 를 함께 만들게 된 뒤에도 바꾸기 전 값과 같다 (옛 저널 호환).
+    #[test]
+    fn content_stamp_matches_previous_algorithm() {
+        let f = Fixture::new();
+        for path in ["dir/a", "dir/sub/b", "dir/sub/deep/c"] {
+            write_at(&f.root.join(path), path);
+        }
+        for path in ["dir", "dir/a", "dir/sub", "dir/sub/deep/c"] {
+            let path = f.root.join(path);
+            assert_eq!(stamp(&path).unwrap(), Some(previous_stamp(&path)));
+            assert_ne!(metadata_stamp(&path).unwrap(), stamp(&path).unwrap());
         }
     }
     /// 같은 이름의 항목을 생성할 때 승인 없이 덮어쓰지 않는다.
@@ -1605,10 +2262,7 @@ mod tests {
     #[test]
     fn completed_move_reports_cleanup_warning_as_committed() {
         let mut f = Fixture::new();
-        f.trash = Arc::new(TestTrash {
-            root: f.trash.root.clone(),
-            fail: true,
-        });
+        f.trash = Arc::new(TestTrash::new(f.trash.root.clone(), true));
         fs::write(f.root.join("file"), "new").unwrap();
         fs::write(f.other.join("file"), "old").unwrap();
         let node = f.node(Some("file"), "file", false);
@@ -1656,6 +2310,42 @@ mod tests {
             .path();
         assert_eq!(fs::read_to_string(old).unwrap(), "old");
         assert!(f.root.join("file").exists());
+    }
+    /// 덮어쓴 목적지와 옮긴 원본의 복구본은 원래 이름으로 휴지통에 가고, 끝난 뒤 임시 이름·기록이 남지 않는다.
+    #[test]
+    fn trash_receives_original_names_and_no_temporaries_remain() {
+        let f = Fixture::new();
+        let overwrite = || {
+            vec![FsOperationDecision {
+                item_id: "0".into(),
+                action: FsDecisionAction::Overwrite,
+                name: None,
+            }]
+        };
+        fs::write(f.root.join("report.txt"), "new").unwrap();
+        fs::write(f.other.join("report.txt"), "old").unwrap();
+        let node = f.node(Some("report.txt"), "report.txt", false);
+        let result = f.run(FsOperationKind::Copy, &node, overwrite());
+        assert_eq!(result[0].status, FsOutcomeStatus::Committed, "{result:?}");
+        assert_eq!(result[0].error, None);
+        assert_eq!(f.trash.received_names(), ["report.txt"]);
+
+        // 덮어쓰는 이동은 복사 길을 타서 옛 목적지와 옮긴 원본을 모두 휴지통에 보낸다
+        write_at(&f.root.join("dir/inner"), "new-inner");
+        write_at(&f.other.join("dir/inner"), "old-inner");
+        let node = f.node(Some("dir"), "dir", true);
+        let result = f.run(FsOperationKind::Move, &node, overwrite());
+        assert_eq!(result[0].status, FsOutcomeStatus::Committed, "{result:?}");
+        assert_eq!(result[0].error, None);
+        assert_eq!(f.trash.received_names(), ["report.txt", "dir", "dir"]);
+        assert_eq!(
+            fs::read_to_string(f.other.join("dir/inner")).unwrap(),
+            "new-inner"
+        );
+        assert!(!f.root.join("dir").exists());
+        assert_eq!(temporaries(&f.root), Vec::<String>::new());
+        assert_eq!(temporaries(&f.other), Vec::<String>::new());
+        assert_eq!(fs::read_dir(&f.journal).unwrap().count(), 0);
     }
     /// 이름 변경 선택은 같은 디렉터리의 새 이름에만 적용한다.
     #[test]
@@ -1741,6 +2431,7 @@ mod tests {
             phase: "prepared".into(),
             stage_stamp: None,
             source_cleanup: None,
+            held: false,
         };
         fs::write(&record.backup, "old").unwrap();
         fs::write(&record.stage, "partial").unwrap();
@@ -1748,7 +2439,163 @@ mod tests {
         let warnings = FsOperations::new(f.journal, f.trash).recover();
         assert_eq!(fs::read_to_string(f.other.join("file")).unwrap(), "old");
         assert!(record.stage.exists());
-        assert_eq!(warnings.len(), 1);
+        assert!(
+            matches!(&warnings[..], [FsRecoveryWarning::StageKept { path }] if *path == record.stage),
+            "{warnings:?}"
+        );
+    }
+    /// 보관 폴더 배치의 게시가 멈춘 네 시점(① 보관 폴더 생성 직후 ② 복구본 이동 뒤 게시 전 ③ 휴지통 뒤 보관
+    /// 폴더 삭제 전 ④ 보관 폴더 삭제 뒤 저널 삭제 전)을 재시작 복구가 경고 없이 마무리하고, 휴지통 전에 멈춘
+    /// 복구본은 원래 이름으로 남기고 경고한다.
+    #[test]
+    fn recovery_finishes_each_interrupted_point() {
+        let f = Fixture::new();
+        fs::create_dir_all(&f.journal).unwrap();
+        let holder_dir = f.other.join(".mgit-fs-backup-1-2-3");
+        let dest = f.other.join("file");
+        let stage = f.other.join(".mgit-fs-stage-1-2-3");
+        let save = |phase: &str| {
+            let record = Journal {
+                stage: stage.clone(),
+                backup: holder_dir.join("file"),
+                destination: dest.clone(),
+                destination_root: Some(f.other.clone()),
+                phase: phase.into(),
+                stage_stamp: stamp(&stage).unwrap(),
+                source_cleanup: None,
+                held: true,
+            };
+            write_journal(&f.journal.join("1-2-3.json"), &record).unwrap();
+        };
+        let recover = || FsOperations::new(f.journal.clone(), f.trash.clone()).recover();
+        let journals = || fs::read_dir(&f.journal).unwrap().count();
+
+        // ① 목적지는 그대로, 끝난 stage 와 빈 보관 폴더를 치운다
+        fs::write(&dest, "old").unwrap();
+        fs::write(&stage, "new").unwrap();
+        fs::create_dir(&holder_dir).unwrap();
+        save("prepared");
+        assert_recovered(recover());
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "old");
+        assert_eq!(temporaries(&f.other), Vec::<String>::new());
+        assert_eq!(journals(), 0);
+
+        // ② 목적지가 비어 있으면 복구본을 원래 자리로 돌린다
+        fs::write(&stage, "new").unwrap();
+        fs::create_dir(&holder_dir).unwrap();
+        fs::rename(&dest, holder_dir.join("file")).unwrap();
+        save("prepared");
+        assert_recovered(recover());
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "old");
+        assert_eq!(temporaries(&f.other), Vec::<String>::new());
+        assert_eq!(journals(), 0);
+
+        // ③ 게시를 마치고 복구본은 휴지통에 갔다: 빈 보관 폴더만 지운다
+        fs::write(&dest, "new").unwrap();
+        fs::create_dir(&holder_dir).unwrap();
+        save("completed");
+        assert_recovered(recover());
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "new");
+        assert_eq!(temporaries(&f.other), Vec::<String>::new());
+        assert_eq!(journals(), 0);
+
+        // ④ 기록만 남았다
+        save("completed");
+        assert_recovered(recover());
+        assert_eq!(journals(), 0);
+
+        // 휴지통 전에 멈춤: 복구본은 원래 이름으로 보관 폴더에 남고, 경고하며 기록도 남긴다
+        fs::create_dir(&holder_dir).unwrap();
+        fs::write(holder_dir.join("file"), "old").unwrap();
+        save("completed");
+        let warnings = recover();
+        assert!(
+            matches!(&warnings[..], [FsRecoveryWarning::BackupKept { path }] if *path == holder_dir.join("file")),
+            "{warnings:?}"
+        );
+        assert_eq!(fs::read_to_string(holder_dir.join("file")).unwrap(), "old");
+        assert_eq!(journals(), 1);
+    }
+    /// 옮긴 원본의 보관 폴더도 비었으면 지우고, 원본이 남았으면 경고한다. `held` 가 없는 옛 기록은 옛 배치로 읽는다.
+    #[test]
+    fn recovery_handles_source_holder_and_old_records() {
+        let f = Fixture::new();
+        fs::create_dir_all(&f.journal).unwrap();
+        let source_holder = f.root.join(".mgit-fs-source-4-5-6");
+        let save = || {
+            let record = Journal {
+                stage: f.other.join(".mgit-fs-stage-4-5-6"),
+                backup: f.other.join(".mgit-fs-backup-4-5-6/file"),
+                destination: f.other.join("file"),
+                destination_root: Some(f.other.clone()),
+                phase: "destinationCommitted".into(),
+                stage_stamp: None,
+                source_cleanup: Some(source_holder.join("file")),
+                held: true,
+            };
+            write_journal(&f.journal.join("4-5-6.json"), &record).unwrap();
+        };
+        let recover = || FsOperations::new(f.journal.clone(), f.trash.clone()).recover();
+        fs::write(f.other.join("file"), "new").unwrap();
+        fs::create_dir(&source_holder).unwrap();
+        fs::write(source_holder.join("file"), "moved").unwrap();
+        save();
+        let warnings = recover();
+        assert!(
+            matches!(&warnings[..], [FsRecoveryWarning::SourceKept { path }] if *path == source_holder.join("file")),
+            "{warnings:?}"
+        );
+        fs::remove_file(source_holder.join("file")).unwrap();
+        assert_recovered(recover());
+        assert_eq!(temporaries(&f.root), Vec::<String>::new());
+
+        // 앱을 올리기 전에 쓴 기록 (held 없음): 복구본이 곧 `.mgit-fs-backup-…` 항목이다
+        let old = f.other.join(".mgit-fs-backup-7-8-9");
+        fs::write(&old, "previous").unwrap();
+        let json = serde_json::json!({
+            "stage": f.other.join(".mgit-fs-stage-7-8-9"),
+            "backup": old,
+            "destination": f.other.join("restored"),
+            "destination_root": f.other,
+            "phase": "prepared",
+        });
+        fs::write(f.journal.join("7-8-9.json"), json.to_string()).unwrap();
+        assert_recovered(recover());
+        assert_eq!(
+            fs::read_to_string(f.other.join("restored")).unwrap(),
+            "previous"
+        );
+        assert_eq!(fs::read_dir(&f.journal).unwrap().count(), 0);
+    }
+    /// 휴지통이 실패하면 덮어쓴 목적지는 보관 폴더 안에 원래 이름으로 남고, 재시작 복구가 그 경로를 경고한다.
+    #[test]
+    fn trash_failure_keeps_original_name_and_recover_warns() {
+        let mut f = Fixture::new();
+        f.trash = Arc::new(TestTrash::new(f.trash.root.clone(), true));
+        fs::write(f.root.join("file"), "new").unwrap();
+        fs::write(f.other.join("file"), "old").unwrap();
+        let node = f.node(Some("file"), "file", false);
+        let result = f.run(
+            FsOperationKind::Copy,
+            &node,
+            vec![FsOperationDecision {
+                item_id: "0".into(),
+                action: FsDecisionAction::Overwrite,
+                name: None,
+            }],
+        );
+        assert_eq!(result[0].status, FsOutcomeStatus::Committed, "{result:?}");
+        assert!(result[0].error.is_some());
+        assert_eq!(f.trash.received_names(), ["file"]);
+        let holders = temporaries(&f.other);
+        assert_eq!(holders.len(), 1, "{holders:?}");
+        let kept = f.other.join(&holders[0]).join("file");
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "old");
+        let warnings = FsOperations::new(f.journal.clone(), f.trash.clone()).recover();
+        assert!(
+            matches!(&warnings[..], [FsRecoveryWarning::BackupKept { path }] if *path == kept),
+            "{warnings:?}"
+        );
     }
     /// 공개 코어 계약은 생성·진행률·단일 실행과 Git 인덱스 보존을 함께 보장한다.
     #[tokio::test]
@@ -1808,6 +2655,7 @@ mod tests {
             Some(f.root.clone()),
             false,
             true,
+            &mut StampMemo::new(),
         )
         .unwrap();
         let result = f.run(FsOperationKind::Rename, &node, vec![]);

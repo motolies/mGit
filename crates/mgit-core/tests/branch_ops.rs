@@ -395,6 +395,26 @@ async fn remote_branch_checkout_with_same_name_on_other_remote() {
     );
 }
 
+/// 주석 태그 메시지의 `#` 로 시작하는 줄이 지워지지 않는다 (`git tag` 의 기본 정리는 편집기가 없어도 주석 줄을 지운다)
+#[tokio::test]
+async fn annotated_tag_keeps_hash_lines() {
+    let mut repo = build(Scenario::Linear(1));
+    let core = common::isolated_core(&repo).await;
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    let message = "#1 release\n\n# 변경\nnotes";
+    core.create_tag(opened.session, "v1", None, Some(message), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        repo.git_ok(["for-each-ref", "--format=%(contents)", "refs/tags/v1"])
+            .trim_end(),
+        message
+    );
+}
+
 #[tokio::test]
 async fn tags_lightweight_and_annotated() {
     let core = core().await;

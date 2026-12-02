@@ -509,6 +509,129 @@ async fn resolve_file_refuses_paths_outside_the_work_tree() {
     assert_eq!(repo.read_file("conflict.txt"), "line1\nMERGED\nline3\n");
 }
 
+/// `post-checkout` 훅이 받은 `GIT_LITERAL_PATHSPECS`(없으면 `unset`)를 부를 때마다 한 줄씩 남기게 하고 기록 파일을 돌려준다
+#[cfg(unix)]
+fn record_checkout_hook_env(repo: &mut TestRepo) -> std::path::PathBuf {
+    let log = repo.path().join(".git/hook-env.log");
+    repo.install_hook(
+        "post-checkout",
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"${{GIT_LITERAL_PATHSPECS-unset}}\" >> '{}'\n",
+            log.display()
+        ),
+    );
+    log
+}
+
+/// 훅이 남긴 줄
+fn hook_env_lines(log: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// 아직 충돌인 경로
+async fn conflicted_paths(core: &mgit_core::Core, session: mgit_core::SessionId) -> Vec<String> {
+    core.conflicts(session)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|f| f.path)
+        .collect()
+}
+
+/// 한쪽 고르기·다시 만들기는 글롭 문자가 든 경로를 글자 그대로 다루고(`app/[id]/x` 가 `app/i/x` 를 건드리지 않음),
+/// `post-checkout` 훅에 `GIT_LITERAL_PATHSPECS` 를 물려주지 않는다
+#[cfg(unix)]
+#[tokio::test]
+async fn side_pick_and_remake_keep_glob_paths_literal_and_hook_env_clean() {
+    const BRACKET: &str = "app/[id]/x";
+    const PLAIN: &str = "app/i/x";
+    let mut repo = build(Scenario::Linear(1));
+    let commit_both = |repo: &mut TestRepo, body: &str, message: &str| {
+        repo.write_file(BRACKET, body);
+        repo.write_file(PLAIN, body);
+        repo.git_ok(["add", "-A"]);
+        repo.commit_staged(message);
+    };
+    commit_both(&mut repo, "base\n", "base");
+    repo.checkout_new("other");
+    commit_both(&mut repo, "theirs\n", "theirs");
+    repo.checkout("main");
+    commit_both(&mut repo, "ours\n", "ours");
+    assert!(!repo.git(["merge", "other"]).status.success());
+    let log = record_checkout_hook_env(&mut repo);
+    let core = common::isolated_core(&repo).await;
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    let s = opened.session;
+    assert_eq!(conflicted_paths(&core, s).await, [BRACKET, PLAIN]);
+
+    core.resolve_side(s, BRACKET, ConflictSide::Theirs)
+        .await
+        .unwrap();
+    assert_eq!(repo.read_file(BRACKET), "theirs\n");
+    assert!(has_conflict_markers(repo.read_file(PLAIN).as_bytes(), 7));
+    assert_eq!(conflicted_paths(&core, s).await, [PLAIN]);
+
+    core.resolve_file(s, PLAIN, b"custom\n", false)
+        .await
+        .unwrap();
+    core.unresolve(s, BRACKET, UnresolveMode::Remake)
+        .await
+        .unwrap();
+    assert!(has_conflict_markers(repo.read_file(BRACKET).as_bytes(), 7));
+    assert_eq!(repo.read_file(PLAIN), "custom\n");
+    assert_eq!(conflicted_paths(&core, s).await, [BRACKET]);
+
+    core.resolve_side(s, BRACKET, ConflictSide::Ours)
+        .await
+        .unwrap();
+    assert_eq!(repo.read_file(BRACKET), "ours\n");
+    assert!(conflicted_paths(&core, s).await.is_empty());
+    assert_eq!(hook_env_lines(&log), ["unset", "unset", "unset"]);
+}
+
+/// 지워진 쪽 충돌에서 남길 파일을 되살릴 때 글롭 문자가 든 경로만 되살리고(커밋하지 않은 형제 파일의 수정은 그대로),
+/// `post-checkout` 훅에 `GIT_LITERAL_PATHSPECS` 를 물려주지 않는다
+#[cfg(unix)]
+#[tokio::test]
+async fn delete_keep_restores_only_the_literal_path() {
+    const BRACKET: &str = "del/[id].txt";
+    const SIBLING: &str = "del/i.txt";
+    let mut repo = build(Scenario::Linear(1));
+    repo.write_file(BRACKET, "v1\n");
+    repo.write_file(SIBLING, "sibling\n");
+    repo.git_ok(["add", "-A"]);
+    repo.commit_staged("base");
+    repo.checkout_new("other");
+    repo.git_ok(["rm", "-q", "--", &format!(":(literal){BRACKET}")]);
+    repo.commit_staged("delete");
+    repo.checkout("main");
+    repo.write_file(BRACKET, "v2\n");
+    repo.git_ok(["add", "-A"]);
+    repo.commit_staged("modify");
+    assert!(!repo.git(["merge", "other"]).status.success());
+    repo.remove_file(BRACKET);
+    repo.write_file(SIBLING, "edited\n");
+    let log = record_checkout_hook_env(&mut repo);
+    let core = common::isolated_core(&repo).await;
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    core.resolve_delete(opened.session, BRACKET, true)
+        .await
+        .unwrap();
+    assert_eq!(repo.read_file(BRACKET), "v2\n");
+    assert_eq!(repo.read_file(SIBLING), "edited\n");
+    assert!(conflicted_paths(&core, opened.session).await.is_empty());
+    assert_eq!(hook_env_lines(&log), ["unset"]);
+}
+
 /// 로컬 file 프로토콜을 허용하는 코어
 async fn mgit_core_file_ok() -> mgit_core::Core {
     common::core_with(mgit_core::CoreConfig {

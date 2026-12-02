@@ -69,6 +69,10 @@ function disk(paths: string[]) {
       file.text = text;
       file.revision += 1;
     },
+    /** 원문은 그대로 두고 수정 시각만 바꾼다 (표지·revision 만 오른다) */
+    touch(path: string) {
+      entry(path).revision += 1;
+    },
     failSaves(result: FsSaveResult | null) {
       saveResult = result;
     },
@@ -199,6 +203,19 @@ describe('편집기 저장소 알림 주제 (F1)', () => {
     expect(t.d.read).toHaveBeenCalledTimes(1);
     expect(t.a.state.doc.toString()).toBe('changed outside\n');
     expect(t.n()).toMatchObject({ docA: 1, docB: 0, marks: 0 });
+  });
+
+  it('수정 시각만 바뀐 파일(#5)은 원문을 읽어 revision 만 받고 아무도 깨우지 않는다', async () => {
+    const t = await setup();
+    await t.store.refreshAll();
+    t.d.read.mockClear();
+    const state = t.a.state;
+    t.d.touch('a.ts');
+    await t.store.refreshAll();
+    expect(t.d.read).toHaveBeenCalledTimes(1);
+    expect(t.a.state).toBe(state);
+    expect(t.a.revision).toBe('2');
+    expect(t.n()).toMatchObject({ all: 0, marks: 0, docA: 0, docB: 0 });
   });
 });
 

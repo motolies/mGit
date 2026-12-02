@@ -367,6 +367,63 @@ function buildEnvironment(env, identity, targetDir) {
   return result;
 }
 
+/** 프로세스가 살아 있는지. 신호를 보낼 권한이 없을 뿐(EPERM)이면 프로세스는 있는 것이다. */
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+/**
+ * 릴리스 잠금을 잡고 { fd, lock }을 돌려준다. 잠금 파일에는 이 프로세스의 PID를 적는다.
+ * 남은 잠금의 PID가 끝난 프로세스면 잠금을 넘겨받고, 살아 있거나 PID를 읽을 수 없으면(옛 빈 잠금 포함)
+ * 지우지 않고 PID와 경로를 담아 실패한다. 잠금을 잡은 뒤에는 남은 `.staging-*` 폴더를 지운다:
+ * staging 은 잠금 안에서만 만들므로 지금 남은 것은 끝난 실행의 찌꺼기다.
+ */
+function acquireReleaseLock(releases) {
+  const lock = path.join(releases, '.release.lock');
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let fd;
+    try {
+      fd = fs.openSync(lock, 'wx', 0o600);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+    if (fd !== undefined) {
+      try {
+        fs.writeSync(fd, `${process.pid}\n`);
+        for (const name of fs.readdirSync(releases))
+          if (name.startsWith('.staging-'))
+            fs.rmSync(path.join(releases, name), { recursive: true, force: true });
+      } catch (error) {
+        fs.closeSync(fd);
+        fs.unlinkSync(lock);
+        throw error;
+      }
+      return { fd, lock };
+    }
+    let text;
+    try {
+      text = fs.readFileSync(lock, 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') continue; // 방금 풀렸다
+      throw error;
+    }
+    const owner = /^([1-9]\d*)\n?$/.exec(text)?.[1];
+    if (owner === undefined)
+      throw new Error(
+        `Release lock has no owner PID: ${lock}. Remove it only if no release is running.`,
+      );
+    if (processAlive(Number(owner)))
+      throw new Error(`Another release is running (PID ${owner}): ${lock}`);
+    fs.rmSync(lock, { force: true });
+  }
+  throw new Error(`Could not take over the release lock: ${lock}`);
+}
+
 /** 검증된 결과를 임시 폴더에서 완성한 뒤 버전 디렉터리로 한 번만 게시한다. */
 function packageMacos(ctx, info) {
   const { root, run, env } = ctx;
@@ -374,8 +431,7 @@ function packageMacos(ctx, info) {
   fs.mkdirSync(releases, { recursive: true });
   const output = path.join(releases, info.tag);
   if (fs.existsSync(output)) throw new Error(`Release already exists: release/${info.tag}`);
-  const lock = path.join(releases, '.release.lock');
-  const fd = fs.openSync(lock, 'wx', 0o600);
+  const { fd, lock } = acquireReleaseLock(releases);
   let stage;
   try {
     stage = fs.mkdtempSync(path.join(releases, `.staging-${info.tag}-`));

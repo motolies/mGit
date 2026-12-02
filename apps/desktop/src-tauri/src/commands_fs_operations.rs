@@ -2,7 +2,7 @@
 use crate::{error::IpcError, native_files, state::AppState};
 use mgit_core::{
     FsOperationDecision, FsOperationPlan, FsOperationRequest, FsOperationResult, FsOperations,
-    FsSource,
+    FsRecoveryWarning, FsSource,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -28,7 +28,8 @@ pub struct FileOperationsState {
     pub operations: Arc<FsOperations>,
     drop_paths: Mutex<Vec<PathBuf>>,
     clipboard: Mutex<Option<(i64, FsClipboard)>>,
-    warnings: Mutex<Vec<String>>,
+    /// 시작 복구가 남긴 경고. 문구는 화면이 요청할 때(언어 적용 뒤) 만든다
+    warnings: Mutex<Vec<FsRecoveryWarning>>,
 }
 impl FileOperationsState {
     /// 시작 시 중단된 파일 작업을 복구하고 남은 복구본은 알림으로 전달한다.
@@ -100,7 +101,11 @@ pub fn fs_register_drop(
         .unwrap_or_else(PoisonError::into_inner);
     if actual != *dropped || actual.is_empty() {
         return Err(IpcError::Internal {
-            message: "실제 드롭한 파일만 가져올 수 있습니다".into(),
+            message: mgit_l10n::pick(
+                "실제 드롭한 파일만 가져올 수 있습니다",
+                "Only files that were actually dropped can be imported",
+            )
+            .into(),
         });
     }
     let count = actual.len() as u32;
@@ -191,7 +196,7 @@ pub fn fs_clipboard_read(
     *own = Some((count, clipboard.clone()));
     Ok(Some(clipboard))
 }
-/// 자동으로 복구하지 못한 이전 작업의 경로를 한 번 전달한다.
+/// 자동으로 복구하지 못한 이전 작업의 경로를 한 번 전달한다. 문구는 요청받은 지금의 언어로 만든다.
 #[tauri::command]
 #[specta::specta]
 pub fn fs_recovery_warnings(files: State<'_, FileOperationsState>) -> Vec<String> {
@@ -201,6 +206,9 @@ pub fn fs_recovery_warnings(files: State<'_, FileOperationsState>) -> Vec<String
             .lock()
             .unwrap_or_else(PoisonError::into_inner),
     )
+    .iter()
+    .map(ToString::to_string)
+    .collect()
 }
 
 /// 파일·디렉터리 단위 완료 수와 현재 처리 경로를 조회한다.

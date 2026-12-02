@@ -66,7 +66,8 @@ export async function bootstrap(): Promise<void> {
     void Promise.all([import('@tauri-apps/api/webview'), import('@tauri-apps/api/window')]).then(
       async ([{ getCurrentWebview }, { getCurrentWindow }]) => {
         const client = createTauriClient();
-        // 이전 실행에서 남은 복구본과 처리 실패를 시작할 때 사용자에게 알린다.
+        // 이전 실행에서 남은 복구본과 처리 실패를 시작할 때 사용자에게 알린다. 코어는 요청받을 때 문구를 만들므로 위의
+        // `await language`(Rust 에 언어를 알림, 실패해도 끝남) 뒤에 요청해야 화면 언어로 온다 (#4)
         for (const message of await client
           .fsRecoveryWarnings()
           .catch((error: unknown) => [error instanceof Error ? error.message : String(error)])) {

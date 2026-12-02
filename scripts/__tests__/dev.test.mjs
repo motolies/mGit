@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import * as fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { main, startServer } from '../dev.mjs';
@@ -12,6 +13,7 @@ import {
   developmentEnvironment,
   readJson,
   runtimeProfile,
+  settingsPlugin,
   tauriConfiguration,
   writeJson,
 } from '../dev-runtime.mjs';
@@ -229,6 +231,75 @@ test('settings middleware rejects cross-origin, arbitrary paths, and malformed w
   } finally {
     await server.close();
   }
+});
+
+/** 본문을 주어진 청크로 나눠 따로 보낸다 (두 청크 사이를 잠시 띄워 서버가 따로 받게 한다) */
+function postInChunks(url, chunks) {
+  const { hostname, port } = new URL(url);
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      {
+        hostname,
+        port,
+        path: '/__mgit/settings',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      },
+      (response) => {
+        response.resume();
+        response.on('end', () => resolve(response.statusCode));
+      },
+    );
+    request.on('error', reject);
+    request.flushHeaders();
+    request.write(chunks[0]);
+    setTimeout(() => request.end(chunks[1]), 50);
+  });
+}
+
+test('settings body keeps a character split across chunks', async () => {
+  const { server, url } = await startServer(runtimeProfile(fixture()), {
+    configFile: false,
+    env: {},
+  });
+  try {
+    const body = Buffer.from(JSON.stringify({ key: 'mgit.language', value: '한글' }));
+    // '한' 의 UTF-8 세 바이트 중 첫 바이트 뒤에서 나눈다
+    const middle = body.indexOf(Buffer.from('한')) + 1;
+    assert.equal(await postInChunks(url, [body.subarray(0, middle), body.subarray(middle)]), 204);
+    const saved = await (await fetch(`${url}/__mgit/settings`)).json();
+    assert.equal(saved['mgit.language'], '한글');
+  } finally {
+    await server.close();
+  }
+});
+
+test('settings body limit counts bytes, not characters', async () => {
+  let handler;
+  settingsPlugin(runtimeProfile(fixture()), { address: () => ({ port: 1 }) }).configureServer({
+    middlewares: { use: (middleware) => (handler = middleware) },
+  });
+  // 글자 수는 1 MiB 의 절반 아래지만 UTF-8 바이트는 1 MiB 를 넘는다
+  const body = Buffer.from(JSON.stringify({ key: 'k', value: '한'.repeat(400_000) }));
+  const request = Object.assign(
+    Readable.from([body.subarray(0, 600_000), body.subarray(600_000)]),
+    {
+      url: '/__mgit/settings',
+      method: 'POST',
+      headers: { host: '127.0.0.1:1', 'content-type': 'application/json' },
+    },
+  );
+  const status = await new Promise((resolve) => {
+    const response = {
+      setHeader() {},
+      writeHead(code) {
+        resolve(code);
+        return { end() {} };
+      },
+    };
+    handler(request, response, () => resolve('next'));
+  });
+  assert.equal(status, 413);
 });
 
 test('corrupt settings fail startup and are not replaced with empty defaults', async () => {

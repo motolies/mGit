@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use mgit_model::{
-    BoxFuture, CancelToken, EnvProfile, ExitInfo, GitError, GitOutput, GitRequest, GitRunner,
-    GitStream, GitVersion, NON_LITERAL_COMMANDS, OutputSink,
+    APP_COMMENT_STRING, BoxFuture, COMMENT_STRING_COMMANDS, CancelToken, EnvProfile, ExitInfo,
+    GitError, GitOutput, GitRequest, GitRunner, GitStream, GitVersion, NON_LITERAL_COMMANDS,
+    OutputSink,
 };
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -159,12 +160,18 @@ impl TokioGitRunner {
             &self.extra_env,
             &network,
         );
-        if req
-            .args
-            .first()
-            .is_some_and(|sub| NON_LITERAL_COMMANDS.iter().any(|c| sub == c))
-        {
+        let sub = req.args.first();
+        if sub.is_some_and(|sub| NON_LITERAL_COMMANDS.iter().any(|c| sub == c)) {
             cmd.env_remove("GIT_LITERAL_PATHSPECS");
+        }
+        // 병합류 쓰기 명령은 앱 전용 주석 문자열을 쓴다. 상속된 `GIT_CONFIG_COUNT` 는 `apply_env` 가 이미 지웠고,
+        // 요청의 덮어쓰기(`KEEP_REPO_COMMENT_STRING`)가 뒤에 와서 이 주입을 끌 수 있다
+        if req.env.is_write()
+            && sub.is_some_and(|sub| COMMENT_STRING_COMMANDS.iter().any(|c| sub == c))
+        {
+            cmd.env("GIT_CONFIG_COUNT", "1")
+                .env("GIT_CONFIG_KEY_0", "core.commentString")
+                .env("GIT_CONFIG_VALUE_0", APP_COMMENT_STRING);
         }
         for (k, v) in &req.env_overrides {
             cmd.env(k, v);
@@ -652,5 +659,121 @@ impl GitStream for TokioGitStream {
                 None => Err(GitError::Cancelled),
             }
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use mgit_model::KEEP_REPO_COMMENT_STRING;
+
+    /// `build` 가 명령에 직접 넣은 환경 변수 값. 지웠으면 `Some(None)`, 건드리지 않았으면 `None`
+    fn env_of(wrap: &CommandWrap, key: &str) -> Option<Option<String>> {
+        wrap.command()
+            .as_std()
+            .get_envs()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    /// 앱 주석 문자열은 쓰기·네트워크 프로파일의 병합류 명령에만 붙고, 요청의 덮어쓰기로 끌 수 있다
+    #[tokio::test]
+    async fn comment_string_only_for_write_merge_family() {
+        let runner = TokioGitRunner::new(RunnerConfig::default()).await.unwrap();
+        let dir = std::env::temp_dir();
+        let build = |args: &[&str], profile: EnvProfile| {
+            runner.build(&GitRequest::new(&dir, args.iter().copied()).with_env(profile))
+        };
+        for (args, profile) in [
+            (&["merge", "--continue"][..], EnvProfile::Write),
+            (&["rebase", "-i", "main"][..], EnvProfile::Write),
+            (&["cherry-pick", "--skip"][..], EnvProfile::Write),
+            (&["revert", "--no-edit"][..], EnvProfile::Write),
+            (&["pull", "--no-edit"][..], EnvProfile::Network),
+        ] {
+            let wrap = build(args, profile);
+            assert_eq!(
+                env_of(&wrap, "GIT_CONFIG_COUNT"),
+                Some(Some("1".into())),
+                "{args:?}"
+            );
+            assert_eq!(
+                env_of(&wrap, "GIT_CONFIG_KEY_0"),
+                Some(Some("core.commentString".into())),
+                "{args:?}"
+            );
+            assert_eq!(
+                env_of(&wrap, "GIT_CONFIG_VALUE_0"),
+                Some(Some(APP_COMMENT_STRING.into())),
+                "{args:?}"
+            );
+        }
+        // 다른 쓰기 명령과 읽기 프로파일은 상속된 값까지 지운 채로 둔다
+        for (args, profile) in [
+            (&["commit", "-F", "-"][..], EnvProfile::Write),
+            (&["checkout", "main"][..], EnvProfile::Write),
+            (&["merge-base", "a", "b"][..], EnvProfile::ReadInteractive),
+            (
+                &["rebase", "--show-current-patch"][..],
+                EnvProfile::ReadBackground,
+            ),
+        ] {
+            let wrap = build(args, profile);
+            assert_eq!(env_of(&wrap, "GIT_CONFIG_COUNT"), Some(None), "{args:?}");
+            assert_eq!(env_of(&wrap, "GIT_CONFIG_KEY_0"), None, "{args:?}");
+        }
+        // 앱 밖에서 시작한 작업을 이을 때의 덮어쓰기가 주입보다 뒤에 온다
+        let (key, value) = KEEP_REPO_COMMENT_STRING;
+        let wrap = runner.build(
+            &GitRequest::new(&dir, ["rebase", "--continue"])
+                .with_env(EnvProfile::Write)
+                .with_env_var(key, value),
+        );
+        assert_eq!(env_of(&wrap, "GIT_CONFIG_COUNT"), Some(Some("0".into())));
+    }
+
+    /// 사용자 훅을 돌리는 명령은 `GIT_LITERAL_PATHSPECS` 를 지워 훅이 물려받지 않게 하고, 그 밖의 명령은 `1` 을 둔다.
+    /// 요청의 덮어쓰기(콘솔의 `=0`)는 지운 뒤에 붙어 그대로 남는다
+    #[tokio::test]
+    async fn literal_pathspecs_removed_for_hook_running_commands() {
+        let runner = TokioGitRunner::new(RunnerConfig::default()).await.unwrap();
+        let dir = std::env::temp_dir();
+        let build = |args: &[&str]| {
+            runner.build(&GitRequest::new(&dir, args.iter().copied()).with_env(EnvProfile::Write))
+        };
+        for args in [
+            &["restore", "--staged", "--", ":(literal)x"][..],
+            &["restore", "--source=HEAD", "--staged", "--worktree"][..],
+            &["checkout", "main"][..],
+            &["clone", "--progress", "--end-of-options", "u", "d"][..],
+            &["bisect", "reset"][..],
+        ] {
+            assert_eq!(
+                env_of(&build(args), "GIT_LITERAL_PATHSPECS"),
+                Some(None),
+                "{args:?}"
+            );
+        }
+        for args in [
+            &["add", "-A", "--", "x"][..],
+            &["rm", "-r", "-q", "--cached", "--", "x"][..],
+            &["apply", "--cached"][..],
+        ] {
+            assert_eq!(
+                env_of(&build(args), "GIT_LITERAL_PATHSPECS"),
+                Some(Some("1".into())),
+                "{args:?}"
+            );
+        }
+        let wrap = runner.build(
+            &GitRequest::new(&dir, ["restore", "--staged", "--", "*.md"])
+                .with_env(EnvProfile::Network)
+                .with_env_var("GIT_LITERAL_PATHSPECS", "0"),
+        );
+        assert_eq!(
+            env_of(&wrap, "GIT_LITERAL_PATHSPECS"),
+            Some(Some("0".into()))
+        );
     }
 }

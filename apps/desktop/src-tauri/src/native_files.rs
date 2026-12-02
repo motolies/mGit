@@ -50,20 +50,32 @@ mod mac {
         for path in paths {
             let item = NSPasteboardItem::new();
             let url = NSURL::fileURLWithPath(&NSString::from_str(path));
-            let value = url
-                .absoluteString()
-                .ok_or_else(|| "파일 URL을 만들지 못했습니다".to_string())?;
+            let value = url.absoluteString().ok_or_else(|| {
+                mgit_l10n::pick(
+                    "파일 URL을 만들지 못했습니다",
+                    "Could not create the file URL",
+                )
+                .to_string()
+            })?;
             if !item.setString_forType(&value, &NSString::from_str("public.file-url"))
                 || !item.setString_forType(&NSString::from_str(marker), &NSString::from_str(MARKER))
             {
-                return Err("파일 clipboard를 기록하지 못했습니다".into());
+                return Err(not_written());
             }
             items.push(ProtocolObject::from_retained(item));
         }
         if !board.writeObjects(&NSArray::from_retained_slice(&items)) {
-            return Err("파일 clipboard를 기록하지 못했습니다".into());
+            return Err(not_written());
         }
         Ok(board.changeCount() as i64)
+    }
+    /// 파일 clipboard 기록 실패 문구를 지금 언어로 만든다.
+    fn not_written() -> String {
+        mgit_l10n::pick(
+            "파일 clipboard를 기록하지 못했습니다",
+            "Could not write the file clipboard",
+        )
+        .into()
     }
     /// Foundation의 휴지통 API를 사용해 Finder에서 복구할 수 있게 한다.
     pub fn trash(path: &Path) -> Result<(), String> {
@@ -79,7 +91,11 @@ pub use mac::{read, trash, write};
 #[cfg(not(target_os = "macos"))]
 /// 아직 지원하지 않는 플랫폼은 데이터를 바꾸지 않고 이유를 반환한다.
 pub fn trash(_path: &Path) -> Result<(), String> {
-    Err("휴지통은 현재 macOS에서 지원합니다".into())
+    Err(mgit_l10n::pick(
+        "휴지통은 현재 macOS에서 지원합니다",
+        "Trash is currently supported only on macOS",
+    )
+    .into())
 }
 #[cfg(not(target_os = "macos"))]
 /// 파일 clipboard를 지원하지 않는 플랫폼에서는 비어 있는 결과를 반환한다.
@@ -89,5 +105,9 @@ pub fn read() -> Result<(Vec<String>, Option<String>, i64), String> {
 #[cfg(not(target_os = "macos"))]
 /// 지원하지 않는 OS clipboard를 텍스트 clipboard로 대체하지 않는다.
 pub fn write(_paths: &[String], _marker: &str) -> Result<i64, String> {
-    Err("파일 clipboard는 현재 macOS에서 지원합니다".into())
+    Err(mgit_l10n::pick(
+        "파일 clipboard는 현재 macOS에서 지원합니다",
+        "The file clipboard is currently supported only on macOS",
+    )
+    .into())
 }

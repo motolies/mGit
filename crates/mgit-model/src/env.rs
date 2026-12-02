@@ -18,12 +18,16 @@ pub const LOCAL_ENV_VARS: &[&str] = &[
     "GIT_COMMON_DIR",
 ];
 
-/// `GIT_LITERAL_PATHSPECS` 를 붙이지 않는 명령. mGit 은 이 명령들에 pathspec 을 넘기지 않으며, 붙이면
-/// 오히려 깨진다.
-/// - 사용자 훅을 돌리는 명령: 설정이 훅으로 상속되어 훅 안의 `git diff -- '*.ts'` 가 조용히 빈 결과가 된다
-/// - `stash`: `-u` 가 내부에서 `git clean :/` 을 돌린다. 리터럴이면 untracked 가 지워지지 않는다.
-///   경로는 `:(literal)` 접두로 넘긴다
+/// `GIT_LITERAL_PATHSPECS` 를 붙이지 않는 명령. 붙이면 오히려 깨진다.
+/// - 사용자 훅을 돌리는 명령: 설정이 훅으로 상속되어 훅 안의 `git diff -- '*.ts'` 가 조용히 빈 결과가 된다.
+///   `checkout`·`restore` 는 경로를 고를 때도(`restore --staged` 처럼 index 만 바꿀 때도) `post-checkout` 훅을 돌린다.
+///   `clone` 은 끝에 새 저장소를 checkout 하며(훅은 전역 `core.hooksPath`·템플릿에서 온다), `bisect reset` 은 원래 branch 로
+///   돌아가는 `checkout` 을 자식으로 돌려 `post-checkout` 훅이 불린다. 둘 다 경로 인자가 없다
+/// - `stash`: `-u` 가 내부에서 `git clean :/` 을 돌린다. 리터럴이면 untracked 가 지워지지 않는다
 /// - `lfs`: 패턴 인자가 글롭이다
+///
+/// 이 명령들에 경로를 넘길 때는 경로마다 `:(literal)` 접두를 붙인다(`stash`·`checkout`·`restore`, stdin 으로 넘기는
+/// `--pathspec-from-file` 항목도 같다). 붙이지 않으면 `app/[id]/x` 가 글롭으로 해석되어 `app/i/x` 까지 건드린다
 pub const NON_LITERAL_COMMANDS: &[&str] = &[
     "commit",
     "merge",
@@ -34,10 +38,30 @@ pub const NON_LITERAL_COMMANDS: &[&str] = &[
     "revert",
     "am",
     "switch",
+    "checkout",
+    "restore",
+    "clone",
+    "bisect",
     "worktree",
     "stash",
     "lfs",
 ];
+
+/// 앱이 쓰기 프로파일로 돌리는 병합류 명령에 주입하는 `core.commentString`.
+/// 쓰기 프로파일은 편집기가 `true` 라 git 이 메시지를 "편집했다"고 보고 주석 줄을 지운다. 기본 `#` 이면
+/// `#200 제목`·`#101` 처럼 `#` 로 시작하는 사용자 메시지 줄까지 지워지고, 스쿼시 메시지는 통째로 비어 중단된다.
+/// - `#` 로 시작하므로 앱에서 시작한 작업을 터미널(기본 `#`)에서 마무리해도 git 이 남긴 힌트가 지워진다
+/// - `#123`·`# 제목`·`##`·`#!` 처럼 사람이 쓰는 줄과 겹치지 않는다
+/// - `core.commentString` 은 최소 지원 버전 git 2.45.0 에서 도입됐다
+pub const APP_COMMENT_STRING: &str = "#;mgit;";
+
+/// [`APP_COMMENT_STRING`] 을 주입하는 하위 명령. 메시지 틀을 만들거나(시작) 그 틀로 커밋하는(계속) 명령이다.
+/// 시작과 계속이 같은 문자열을 써야 하므로 시작·계속·건너뛰기·중단 모두에 붙인다
+pub const COMMENT_STRING_COMMANDS: &[&str] = &["merge", "rebase", "pull", "cherry-pick", "revert"];
+
+/// 주입을 끄는 덮어쓰기. 앱 밖에서 다른 주석 문자로 시작한 작업을 계속할 때 요청에 붙이면
+/// 저장소의 주석 설정(기본 `#`)이 그대로 쓰여 지금까지와 같게 동작한다
+pub const KEEP_REPO_COMMENT_STRING: (&str, &str) = ("GIT_CONFIG_COUNT", "0");
 
 /// 명령 용도별 환경 변수 프로파일 (명세 2.3 실행 환경 표)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

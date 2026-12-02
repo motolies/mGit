@@ -143,15 +143,18 @@ export function settingsPlugin(profile, httpServer) {
             response.writeHead(415).end();
             return;
           }
-          let body = '';
+          // 청크마다 문자열로 바꾸면 경계에 걸친 UTF-8 글자가 깨지므로 바이트로 모아 한 번에 디코드한다
+          const chunks = [];
+          let size = 0;
           for await (const chunk of request) {
-            body += chunk;
-            if (Buffer.byteLength(body) > 1024 * 1024) {
+            size += chunk.length;
+            if (size > 1024 * 1024) {
               response.writeHead(413).end();
               return;
             }
+            chunks.push(chunk);
           }
-          const mutation = JSON.parse(body);
+          const mutation = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           if (
             !mutation ||
             typeof mutation.key !== 'string' ||

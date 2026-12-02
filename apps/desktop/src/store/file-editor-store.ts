@@ -1,6 +1,6 @@
 import { history } from '@codemirror/commands';
 import { Compartment, EditorState } from '@codemirror/state';
-import type { FsEditableFile, FsEncoding, IpcClient, SessionId } from '@mgit/ipc';
+import type { FsEditableFile, FsEncoding, FsSaveResult, IpcClient, SessionId } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { describeError } from './errors';
 
@@ -97,6 +97,48 @@ export function editorText(text: string): string {
 export function fileText(doc: EditorFile): string {
   const body = doc.state.doc.toString();
   return `${doc.bom ? '\uFEFF' : ''}${doc.lineEnding === 'crlf' ? body.replace(/\n/g, '\r\n') : body}`;
+}
+
+/** 편집기로 열 수 있는 편집 조회 결과 */
+type EditableText = Extract<FsEditableFile, { kind: 'text' }>;
+
+/**
+ * 다시 읽은 원문이 문서의 원문과 같은지 (글자·인코딩·BOM·줄 끝). revision 은 수정 시각·inode 도 묶으므로 `touch`·자동
+ * stash 의 pop·원자 교체처럼 내용이 그대로여도 바뀐다 — 그런 파일은 외부 변경이 아니다 (#5)
+ */
+function sameOriginal(doc: EditorFile, file: EditableText): boolean {
+  return (
+    file.text === doc.baseText &&
+    encodingOf(file) === doc.encoding &&
+    file.bom === doc.bom &&
+    file.lineEnding === doc.lineEnding
+  );
+}
+
+/** 저장 요청 하나. UTF-8 이 아니면 코어가 같은 인코딩으로 다시 써서 저장한다 (R2). UTF-8 은 예전처럼 인자 넷이다 */
+function saveFile(
+  source: EditorSource,
+  revision: string,
+  text: string,
+  encoding: FsEncoding,
+): Promise<FsSaveResult> {
+  return encoding === 'utf8'
+    ? source.client.fsSaveFile(source.session, source.path, revision, text)
+    : source.client.fsSaveFile(source.session, source.path, revision, text, encoding);
+}
+
+/**
+ * 저장이 revision 충돌로 거절된 뒤 디스크를 다시 읽어, 원문이 문서의 원문과 같으면(수정 시각만 바뀜) 그 revision 을 준다
+ * (#5). 원문이 바뀌었으면 null — 진짜 충돌이다. 다시 읽지 못하면 그 이유를 `doc.error` 에 남기고 null(충돌 그대로)
+ */
+async function unchangedRevision(doc: EditorFile, source: EditorSource): Promise<string | null> {
+  try {
+    const file = await readEditable(source.client, source.session, source.path, doc.readAs);
+    return file.kind === 'text' && sameOriginal(doc, file) ? file.revision : null;
+  } catch (error) {
+    doc.error = describeError(error);
+    return null;
+  }
 }
 
 /** 구독자 묶음 하나 (주제 하나). 알림은 등록한 차례로 부른다 */
@@ -429,7 +471,10 @@ export class FileEditorStore {
     this.emit(doc);
   }
 
-  /** 저장 요청을 하나만 보내고 늦은 응답은 최신 초안을 변경하지 않는다. */
+  /**
+   * 저장 요청을 하나만 보내고 늦은 응답은 최신 초안을 변경하지 않는다. revision 충돌이어도 디스크 원문이 그대로면 새
+   * revision 으로 한 번만 다시 저장한다 (#5)
+   */
   async save(doc: EditorFile): Promise<boolean> {
     if (doc.mutationLocked) return false;
     clearTimeout(doc.timer);
@@ -447,11 +492,14 @@ export class FileEditorStore {
     this.emit(doc);
     doc.inflight = (async () => {
       try {
-        // UTF-8 이 아니면 코어가 같은 인코딩으로 다시 써서 저장한다 (R2). UTF-8 은 예전처럼 인자 넷이다
-        const result =
-          encoding === 'utf8'
-            ? await source.client.fsSaveFile(source.session, source.path, revision, text)
-            : await source.client.fsSaveFile(source.session, source.path, revision, text, encoding);
+        let result = await saveFile(source, revision, text, encoding);
+        // revision 만 달라 거절됐으면(수정 시각만 바뀐 파일 — 자동 stash pull 동안 뜬 자동 저장 등) 다시 읽어 원문이 같을
+        // 때만 그 revision 으로 한 번 다시 저장한다. 파일 구조 변경 잠금 중에는 새 쓰기를 보내지 않는다
+        if (result.kind === 'conflict' && !doc.mutationLocked) {
+          const current = await unchangedRevision(doc, source);
+          if (current !== null && !doc.mutationLocked)
+            result = await saveFile(source, current, text, encoding);
+        }
         if (result.kind === 'conflict') {
           doc.status = 'conflict';
           return false;
@@ -512,6 +560,12 @@ export class FileEditorStore {
       const file = await readEditable(source.client, source.session, source.path, doc.readAs);
       if (read !== doc.readSequence || revision !== doc.revision || doc.inflight) return;
       if (file.kind === 'text' && file.revision === doc.revision) return;
+      // 원문이 같으면(수정 시각만 바뀜) revision 만 받는다 — 편집 상태·실행 취소 이력·초안을 지키고, 표시가 그대로면
+      // 아무도 깨우지 않는다 (#5)
+      if (file.kind === 'text' && sameOriginal(doc, file)) {
+        if (this.adoptRevision(doc, file)) this.emit(doc);
+        return;
+      }
       if (doc.dirty || doc.composing) {
         clearTimeout(doc.timer);
         doc.status = 'conflict';
@@ -607,6 +661,20 @@ export class FileEditorStore {
     );
   }
 
+  /**
+   * 원문이 같은 새 revision 만 받는다 (#5 — 수정 시각만 바뀐 파일). 편집 상태(`doc.state`)·실행 취소 이력·초안은 그대로다.
+   * 깨끗한 문서의 오류·충돌 표시는 원문이 디스크와 같으므로 걷는다(예전에 `replace` 가 겸하던 복구). 편집 중·조합 중·저장
+   * 중 문서는 상태를 그대로 둔다 — 이미 충돌로 표시된 초안을 풀면 자동 저장이 다시 시작된다. 상태를 바꿨으면 true
+   */
+  private adoptRevision(doc: EditorFile, file: EditableText): boolean {
+    doc.revision = file.revision;
+    if (doc.dirty || doc.composing || doc.inflight) return false;
+    if (doc.status !== 'error' && doc.status !== 'conflict') return false;
+    doc.status = 'saved';
+    doc.error = null;
+    return true;
+  }
+
   /** 확인된 새 원문으로 편집기 상태를 초기화한다. */
   private replace(doc: EditorFile, file: Extract<FsEditableFile, { kind: 'text' }>): void {
     doc.state = EditorState.create({
@@ -646,14 +714,21 @@ export class FileEditorStore {
     this.emit(doc);
   }
 
-  /** 파일 교체 후 텍스트 문서를 다시 읽고 비텍스트가 되었으면 별칭을 해제해 일반 뷰로 돌아간다. */
+  /**
+   * 파일 교체 후 텍스트 문서를 다시 읽고 비텍스트가 되었으면 별칭을 해제해 일반 뷰로 돌아간다. 원문이 같으면 revision 만
+   * 받아 실행 취소 이력을 지키고 그림 미리보기만 다시 확인하게 한다 (#5)
+   */
   async reloadAfterReplacement(doc: EditorFile): Promise<void> {
     const source = doc.sources.values().next().value as EditorSource | undefined;
     if (!source) return;
     try {
       const file = await readEditable(source.client, source.session, source.path, doc.readAs);
       if (file.kind === 'text') {
-        if (file.revision !== doc.revision) this.replace(doc, file);
+        const changed = file.revision !== doc.revision;
+        if (changed && sameOriginal(doc, file)) {
+          this.adoptRevision(doc, file);
+          this.bumpImage(doc);
+        } else if (changed) this.replace(doc, file);
       } else for (const old of [...doc.sources.values()]) this.release(old.session, old.path);
     } catch (error) {
       doc.error = describeError(error);

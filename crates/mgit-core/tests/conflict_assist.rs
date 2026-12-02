@@ -108,6 +108,56 @@ async fn rules_keep_review_reapply_and_rerere() {
     assert!(core.kept_resolutions(id).await.unwrap().is_empty());
 }
 
+/// 이름 바꾸기 충돌에서 남길 경로를 다시 충돌로 만들 때 글롭 문자가 든 경로만 건드리고(커밋하지 않은 형제 파일의
+/// 수정은 그대로), `post-checkout` 훅에 `GIT_LITERAL_PATHSPECS` 를 물려주지 않는다
+#[cfg(unix)]
+#[tokio::test]
+async fn rename_keep_touches_only_the_literal_path() {
+    let mut repo = build(Scenario::Linear(1));
+    repo.write_file("old.txt", "one\ntwo\nthree\nfour\nfive\n");
+    repo.write_file("r/i.txt", "sibling\n");
+    repo.git_ok(["add", "-A"]);
+    repo.commit_staged("add old");
+    repo.checkout_new("side");
+    repo.git_ok(["mv", "old.txt", "r/b.txt"]);
+    repo.commit_staged("rename to b");
+    repo.checkout("main");
+    repo.git_ok(["mv", "old.txt", "r/[id].txt"]);
+    repo.commit_staged("rename to [id]");
+    assert!(!repo.git(["merge", "--no-edit", "side"]).status.success());
+    repo.write_file("r/i.txt", "edited\n");
+    let log = repo.path().join(".git/hook-env.log");
+    repo.install_hook(
+        "post-checkout",
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"${{GIT_LITERAL_PATHSPECS-unset}}\" >> '{}'\n",
+            log.display()
+        ),
+    );
+    let core = common::isolated_core(&repo).await;
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    let id = opened.session;
+
+    let groups = core.rename_conflicts(id).await.unwrap();
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(groups[0].ours_path, "r/[id].txt");
+    let kept = core
+        .resolve_rename(id, &groups[0], ConflictSide::Ours)
+        .await
+        .unwrap();
+    assert_eq!(kept, "r/[id].txt");
+    assert_eq!(repo.read_file("r/i.txt"), "edited\n");
+    assert!(!repo.path().join("r/b.txt").exists());
+    let files = core.conflicts(id).await.unwrap();
+    assert_eq!(
+        files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        ["r/[id].txt"]
+    );
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "unset\n");
+}
+
 #[tokio::test]
 async fn rename_rename_conflict_is_grouped_and_resolved_to_one_path() {
     let core = core().await;

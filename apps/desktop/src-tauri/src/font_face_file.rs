@@ -46,12 +46,13 @@ struct Directory {
     tables: Vec<Table>,
 }
 
-/// 큰 끝 정수를 읽는다. 범위를 벗어나면 망가진 파일이다
+/// `at` 에서 2바이트 큰 끝 정수를 읽는다. 범위를 벗어나면 망가진 파일이다
 fn u16_at(bytes: &[u8], at: usize) -> Result<u16, FaceError> {
     let part = bytes.get(at..at + 2).ok_or(FaceError::Corrupt)?;
     Ok(u16::from_be_bytes([part[0], part[1]]))
 }
 
+/// `at` 에서 4바이트 큰 끝 정수를 읽는다. 범위를 벗어나면 망가진 파일이다
 fn u32_at(bytes: &[u8], at: usize) -> Result<u32, FaceError> {
     let part = bytes.get(at..at + 4).ok_or(FaceError::Corrupt)?;
     Ok(u32::from_be_bytes([part[0], part[1], part[2], part[3]]))

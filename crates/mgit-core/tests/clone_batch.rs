@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{collector, core, core_with, wait_for};
-use mgit_core::{CloneBatch, CloneTarget, CoreConfig, CoreEvent};
+use mgit_core::{CloneBatch, CloneSpec, CloneTarget, CoreConfig, CoreEvent};
 use mgit_testkit::TestRepo;
 
 /// 경로에 commit 이 있는 원본 저장소를 만든다
@@ -192,4 +192,55 @@ async fn clone_many_cancel_removes_partial_folders_only() {
         std::fs::read_to_string(keep.join("keep.txt")).unwrap(),
         "mine"
     );
+}
+
+/// clone 이 끝에 돌리는 `post-checkout` 훅에 `GIT_LITERAL_PATHSPECS` 를 물려주지 않는다. 새 저장소에는 아직 훅이 없으므로
+/// 사용자 전역 설정과 끊긴 코어가 읽는 전역 설정(`GIT_CONFIG_GLOBAL`)에 `core.hooksPath` 를 둔다. 단일 clone
+/// (`clone_repo`)과 일괄 clone(`clone_many`)은 같은 인자(`clone_args`)다
+#[cfg(unix)]
+#[tokio::test]
+async fn clone_hooks_do_not_inherit_literal_pathspecs() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let src = source_at(&dir.path().join("src"));
+    let hooks = dir.path().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let log = dir.path().join("hook-env.log");
+    let hook = hooks.join("post-checkout");
+    std::fs::write(&hook, common::hook_env_script(&log)).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let global = &src.env().config_global;
+    let mut config = std::fs::read_to_string(global).unwrap();
+    config.push_str(&format!("[core]\n\thooksPath = \"{}\"\n", hooks.display()));
+    std::fs::write(global, config).unwrap();
+    let core = common::isolated_core(&src).await;
+    let parent = dir.path().join("dest");
+    std::fs::create_dir_all(&parent).unwrap();
+    let url = file_url(src.path());
+
+    let (sink, _rx) = collector();
+    let one = core
+        .clone_repo(
+            CloneSpec {
+                url: url.clone(),
+                dest: parent.join("one"),
+                branch: None,
+                recurse_submodules: false,
+                depth: None,
+                blobless: false,
+                single_branch: false,
+            },
+            sink,
+        )
+        .await
+        .unwrap();
+    assert!(one.join(".git").is_dir());
+    let (sink, _rx) = collector();
+    let r = core
+        .clone_many(batch(&parent, vec![target(&url, "two")], 1), sink)
+        .await
+        .unwrap();
+    assert_eq!(r.succeeded, 1, "{r:?}");
+    assert_eq!(common::hook_env_lines(&log), ["unset", "unset"]);
 }

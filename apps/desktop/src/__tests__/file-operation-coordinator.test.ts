@@ -2,15 +2,20 @@ import {
   createNullClient,
   type FsEditableFile,
   type FsOperationPlan,
+  type FsOperationRequest,
   type FsOperationResult,
+  type FsSaveResult,
+  type IpcClient,
 } from '@mgit/ipc';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   executeFileOperation,
+  prepareFileOperation,
   selectionAfterTrash,
 } from '../features/project/file-operation-coordinator';
 import { flattenProjectTree } from '../features/project/project-tree-model';
-import { fileEditors } from '../store/file-editor-store';
+import { useFileCloseStore } from '../store/file-editor-close';
+import { type EditorFile, fileEditors } from '../store/file-editor-store';
 import { createWorkspaceStore, fileViewDoc } from '../store/workspace-store';
 
 const sessions = vi.hoisted(() => vi.fn());
@@ -202,6 +207,68 @@ describe('부분 게시와 대상 타입 변경', () => {
     });
     await executeFileOperation(client, { ...plan, kind: 'copy' }, [], 1);
     expect(fileEditors.get(1, 'api/b.ts')).toBeUndefined();
+  });
+});
+
+describe('파일 작업 계획 (+c)', () => {
+  const request: FsOperationRequest = {
+    kind: 'rename',
+    sources: [{ kind: 'session', session: 1, path: 'api/a.ts' }],
+    destination: null,
+  };
+
+  /** 예비 계획(`op`)과 다시 만든 계획(`op-2`)을 차례로 주는 계획 요청과 취소를 단다 */
+  function planning(client: IpcClient, plan: FsOperationPlan) {
+    const prepare = vi
+      .fn<(request: FsOperationRequest) => Promise<FsOperationPlan>>()
+      .mockResolvedValueOnce(plan)
+      .mockResolvedValueOnce({ ...plan, id: 'op-2' });
+    const cancel = vi.fn<(id: string) => Promise<void>>(async () => {});
+    return {
+      prepare,
+      cancel,
+      client: { ...client, fsPrepareOperation: prepare, fsCancelOperation: cancel },
+    };
+  }
+
+  it('영향받는 열린 문서가 없으면 예비 계획을 그대로 쓰고 취소·재계획하지 않는다', async () => {
+    const { client, plan } = setup();
+    const t = planning(client, plan);
+    expect(await prepareFileOperation(t.client, request)).toBe(plan);
+    expect(t.prepare).toHaveBeenCalledOnce();
+    expect(t.cancel).not.toHaveBeenCalled();
+  });
+
+  it('영향받는 문서가 있으면 저장 확인 뒤 예비 계획을 취소하고 다시 계획한다', async () => {
+    const { client, plan } = setup();
+    await fileEditors.open(client, 1, 'api/a.ts');
+    const t = planning(client, plan);
+    expect((await prepareFileOperation(t.client, request))?.id).toBe('op-2');
+    expect(t.prepare).toHaveBeenCalledTimes(2);
+    expect(t.cancel).toHaveBeenCalledExactlyOnceWith('op');
+    expect(t.cancel.mock.invocationCallOrder[0]).toBeLessThan(
+      t.prepare.mock.invocationCallOrder[1] ?? 0,
+    );
+  });
+
+  it('저장 확인에서 취소하면 예비 계획을 취소하고 계획을 돌려주지 않는다', async () => {
+    const { client, plan } = setup();
+    const failing = {
+      ...client,
+      fsSaveFile: vi.fn(
+        async (): Promise<FsSaveResult> => ({ kind: 'failed', message: 'disk full' }),
+      ),
+    };
+    const doc = (await fileEditors.open(failing, 1, 'api/a.ts')) as EditorFile;
+    fileEditors.update(doc, doc.state.update({ changes: { from: 0, insert: 'draft ' } }).state);
+    const t = planning(failing, plan);
+    const pending = prepareFileOperation(t.client, request);
+    await vi.waitFor(() => expect(useFileCloseStore.getState().pending).not.toBeNull());
+    useFileCloseStore.getState().choose('cancel');
+    expect(await pending).toBeNull();
+    expect(t.prepare).toHaveBeenCalledOnce();
+    expect(t.cancel).toHaveBeenCalledExactlyOnceWith('op');
+    await fileEditors.discard();
   });
 });
 

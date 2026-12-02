@@ -54,8 +54,14 @@ function fixture(text = 'start\n') {
     save,
     snapshot,
     disk: () => disk,
+    /** 디스크의 지금 revision */
+    revision: () => String(revision),
     external: (next: string) => {
       disk = next;
+      revision += 1;
+    },
+    /** 원문은 그대로 두고 수정 시각만 바꾼다 (revision 만 오른다 — `touch`·자동 stash 의 pop) */
+    touch: () => {
       revision += 1;
     },
     open: async (session = 1, path = 'a.ts') =>
@@ -406,5 +412,189 @@ describe('파일 인코딩 (R2)', () => {
     f.store.chooseEncoding(1, 'kr.txt', 'big5');
     f.store.releaseSession(1);
     expect(f.store.encodingChoice(1, 'kr.txt')).toBeNull();
+  });
+});
+
+describe('수정 시각만 바뀐 파일 (#5)', () => {
+  it('깨끗한 문서는 revision 만 받고 같은 편집 상태와 실행 취소 이력을 지킨다', async () => {
+    const f = fixture();
+    const doc = await f.open();
+    edit(f.store, doc, 'saved edit');
+    await f.store.flush();
+    const state = doc.state;
+    const generation = doc.generation;
+    f.touch();
+    await f.store.refresh(doc);
+    expect(doc.revision).toBe(f.revision());
+    expect(doc.state).toBe(state);
+    expect(doc.generation).toBe(generation);
+    expect(doc.status).toBe('saved');
+    expect(undo(commandTarget(f.store, doc))).toBe(true);
+    expect(doc.state.doc.toString()).toBe('start\n');
+  });
+
+  it('편집 중 문서는 충돌이 되지 않고 자동 저장이 새 revision 으로 이어진다', async () => {
+    const f = fixture();
+    const doc = await f.open();
+    edit(f.store, doc, 'draft');
+    f.touch();
+    await f.store.refresh(doc);
+    expect(doc.status).toBe('pending');
+    expect(doc.error).toBeNull();
+    expect(doc.state.doc.toString()).toBe('draft');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.save).toHaveBeenCalledOnce();
+    expect(f.save).toHaveBeenLastCalledWith(1, 'a.ts', '2', 'draft');
+    expect(f.disk()).toBe('draft');
+    expect(doc.status).toBe('saved');
+  });
+
+  it('한글 조합 중인 문서도 충돌이 되지 않는다', async () => {
+    const f = fixture();
+    const doc = await f.open();
+    f.store.composition(doc, true);
+    f.touch();
+    await f.store.refresh(doc);
+    expect(doc.status).toBe('saved');
+    expect(doc.revision).toBe(f.revision());
+  });
+
+  it('revision 을 받은 뒤의 진짜 외부 변경은 충돌이다', async () => {
+    const f = fixture();
+    const doc = await f.open();
+    edit(f.store, doc, 'draft');
+    f.touch();
+    await f.store.refresh(doc);
+    expect(doc.status).toBe('pending');
+    f.external('outside');
+    await f.store.refresh(doc);
+    expect(doc.status).toBe('conflict');
+    expect(doc.state.doc.toString()).toBe('draft');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.save).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['인코딩', { encoding: 'eucKr' }],
+    ['줄 끝', { lineEnding: 'crlf' }],
+    ['BOM', { bom: true }],
+  ] as const)(
+    '%s 만 달라도 원문이 바뀐 것이다 — 깨끗하면 새 원문, 편집 중이면 충돌',
+    async (_name, diff) => {
+      const f = fixture();
+      const doc = await f.open();
+      const state = doc.state;
+      f.touch();
+      f.read.mockResolvedValueOnce({ ...f.snapshot(), ...diff } as FsEditableFile);
+      await f.store.refresh(doc);
+      expect(doc.state).not.toBe(state);
+      expect(doc).toMatchObject(diff);
+      // 문서는 이제 다른 원문이다. 디스크의 원래 원문을 다시 읽으면 편집 중 문서는 충돌이다
+      edit(f.store, doc, 'draft');
+      f.touch();
+      await f.store.refresh(doc);
+      expect(doc.status).toBe('conflict');
+    },
+  );
+
+  it('이미 충돌로 표시된 편집 중 문서는 원문이 같아져도 자동으로 풀지 않는다', async () => {
+    const f = fixture();
+    const doc = await f.open();
+    edit(f.store, doc, 'draft');
+    f.external('outside');
+    await f.store.refresh(doc);
+    expect(doc.status).toBe('conflict');
+    f.external('start\n');
+    await f.store.refresh(doc);
+    expect(doc.revision).toBe(f.revision());
+    expect(doc.status).toBe('conflict');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.save).not.toHaveBeenCalled();
+    expect(await f.store.flush()).toBe(false);
+  });
+
+  it('깨끗한 문서의 충돌·오류 표시는 원문이 같으면 걷고 탭 표시도 지운다', async () => {
+    const f = fixture();
+    const doc = await f.open();
+    const state = doc.state;
+    f.read.mockResolvedValueOnce({ kind: 'missing' });
+    await f.store.refresh(doc);
+    expect(doc.status).toBe('conflict');
+    f.touch();
+    await f.store.refresh(doc);
+    expect([doc.status, doc.error]).toEqual(['saved', null]);
+    expect(doc.state).toBe(state);
+    f.read.mockRejectedValueOnce(new Error('denied'));
+    await f.store.refresh(doc);
+    expect(doc.status).toBe('error');
+    f.touch();
+    await f.store.refresh(doc);
+    expect([doc.status, doc.error]).toEqual(['saved', null]);
+    expect(doc.state).toBe(state);
+    expect(f.store.marks().size).toBe(0);
+  });
+
+  it('저장이 충돌로 거절돼도 다시 읽은 원문이 같으면 새 revision 으로 한 번 다시 저장한다', async () => {
+    const f = fixture();
+    const doc = await f.open();
+    edit(f.store, doc, 'draft');
+    f.touch();
+    expect(await f.store.flush()).toBe(true);
+    expect(f.save.mock.calls.map((call) => call[2])).toEqual(['1', '2']);
+    expect(f.disk()).toBe('draft');
+    expect(doc.status).toBe('saved');
+    expect(doc.revision).toBe(f.revision());
+  });
+
+  it('저장 재시도는 한 번뿐이다 — 다시 저장해도 충돌이면 충돌로 둔다', async () => {
+    const f = fixture();
+    const doc = await f.open();
+    f.save.mockResolvedValue({ kind: 'conflict' });
+    edit(f.store, doc, 'draft');
+    expect(await f.store.flush()).toBe(false);
+    expect(f.save).toHaveBeenCalledTimes(2);
+    expect(doc.status).toBe('conflict');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(f.save).toHaveBeenCalledTimes(2);
+    expect(doc.state.doc.toString()).toBe('draft');
+  });
+
+  it('저장이 충돌로 거절되고 원문도 바뀌었으면 다시 저장하지 않는다', async () => {
+    const f = fixture();
+    const doc = await f.open();
+    edit(f.store, doc, 'draft');
+    f.external('outside');
+    expect(await f.store.flush()).toBe(false);
+    expect(f.save).toHaveBeenCalledOnce();
+    expect(doc.status).toBe('conflict');
+    expect(f.disk()).toBe('outside');
+  });
+
+  it('파일 교체 뒤 다시 읽기도 원문이 같으면 revision 만 받고, 바뀌었으면 새 원문으로 바꾼다', async () => {
+    const f = fixture();
+    const doc = await f.open();
+    edit(f.store, doc, 'saved edit');
+    await f.store.flush();
+    const state = doc.state;
+    f.touch();
+    await f.store.reloadAfterReplacement(doc);
+    expect(doc.state).toBe(state);
+    expect(doc.revision).toBe(f.revision());
+    expect(doc.status).toBe('saved');
+    f.external('replaced');
+    await f.store.reloadAfterReplacement(doc);
+    expect(doc.state).not.toBe(state);
+    expect(doc.state.doc.toString()).toBe('replaced');
+  });
+
+  it('사용자가 확인한 reload 는 원문이 같아도 그대로 초안을 버린다', async () => {
+    const f = fixture();
+    const doc = await f.open();
+    edit(f.store, doc, 'draft');
+    f.touch();
+    await f.store.reload(doc);
+    expect(doc.state.doc.toString()).toBe('start\n');
+    expect([doc.dirty, doc.status]).toEqual([false, 'saved']);
+    expect(doc.revision).toBe(f.revision());
   });
 });

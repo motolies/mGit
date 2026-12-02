@@ -212,6 +212,33 @@ pub async fn wait_commands_quiet(core: &Core, quiet: Duration, max: Duration) ->
     }
 }
 
+/// 훅 스크립트 본문: 받은 `GIT_LITERAL_PATHSPECS`(없으면 `unset`)를 부를 때마다 `log` 에 한 줄씩 덧붙인다.
+/// 물려받으면 훅 안의 `git diff -- '*.ts'` 가 조용히 빈 결과가 되므로 앱이 돌린 명령의 훅은 `unset` 이어야 한다
+pub fn hook_env_script(log: &std::path::Path) -> String {
+    format!(
+        "#!/bin/sh\nprintf '%s\\n' \"${{GIT_LITERAL_PATHSPECS-unset}}\" >> '{}'\n",
+        log.display()
+    )
+}
+
+/// 저장소에 `hook` 기록 훅(`hook_env_script`)을 설치하고 기록 파일을 돌려준다. 기록 파일은 `.git` 안에 두어
+/// status 에 잡히지 않는다
+#[cfg(unix)]
+pub fn record_hook_env(repo: &mut TestRepo, hook: &str) -> std::path::PathBuf {
+    let log = repo.path().join(".git").join(format!("{hook}-env.log"));
+    repo.install_hook(hook, &hook_env_script(&log));
+    log
+}
+
+/// 기록 훅이 남긴 줄 (불린 적이 없으면 빈 목록)
+pub fn hook_env_lines(log: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
 /// 들여다볼 수 없게 잠근(0o000) 폴더. 범위를 벗어나면 되돌린다 (임시 폴더를 지울 수 있게)
 #[cfg(unix)]
 pub struct LockedDir(std::path::PathBuf);

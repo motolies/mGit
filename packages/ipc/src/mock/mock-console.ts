@@ -1070,8 +1070,9 @@ export function mockUpdateLocalBranch(
 }
 
 /**
- * 폴더 stage·unstage 가 돌린 명령 (코어 `index_write` 의 인자): stage = `add -A`, unstage = `restore --staged`. 대상 안에
- * 충돌이 있어 건너뛴 경로가 있으면 코어처럼 경로를 stdin 으로 넘기는 꼴이다. git 을 돌리지 않았으면(`ran` 거짓) null
+ * 폴더 stage·unstage 가 돌린 명령 (코어 `index_write` 의 인자): stage = `add -A`, unstage = `restore --staged`. unstage 의
+ * 경로에는 코어처럼 `:(literal)` 이 붙는다(`restore` 는 훅을 돌려 리터럴 환경을 받지 않는다). 대상 안에 충돌이 있어 건너뛴
+ * 경로가 있으면 코어처럼 경로를 stdin 으로 넘기는 꼴이다. git 을 돌리지 않았으면(`ran` 거짓) null
  */
 export function mockIndexCommand(
   op: 'stage' | 'unstage',
@@ -1083,10 +1084,11 @@ export function mockIndexCommand(
   }
   const head = op === 'stage' ? ['add', '-A'] : ['restore', '--staged'];
   const paths = target.kind === 'all' ? ['.'] : target.paths;
+  const pathArgs = op === 'stage' ? paths : paths.map((p) => `:(literal)${p}`);
   const args =
     result.skipped.length > 0
       ? [...head, '--pathspec-from-file=-', '--pathspec-file-nul']
-      : [...head, '--', ...paths];
+      : [...head, '--', ...pathArgs];
   return ran(args, elapsedOf(`${op}:${paths.join('\u0000')}`, 9, 40));
 }
 

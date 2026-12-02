@@ -193,6 +193,50 @@ async fn batch_fetch_pull_push_branch_checkout_and_exclude() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// 일괄 체크아웃 세 경로(시작점 있는 새 브랜치·시작점 없는 새 브랜치·기존 브랜치 전환)의 `post-checkout` 훅이
+/// `GIT_LITERAL_PATHSPECS` 를 물려받지 않는다 (물려받으면 훅 안의 `git diff -- '*.ts'` 가 조용히 빈 결과가 된다)
+#[cfg(unix)]
+#[tokio::test]
+async fn batch_checkout_hooks_do_not_inherit_literal_pathspecs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = init_at(&dir.path().join("a"));
+    a.commit("first");
+    let log = dir.path().join("hook-env.log");
+    a.install_hook(
+        "post-checkout",
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"${{GIT_LITERAL_PATHSPECS-unset}}\" >> '{}'\n",
+            log.display()
+        ),
+    );
+    let core = common::isolated_core(&a).await;
+    let (sink, _rx) = collector();
+    let fid = core.open_folder(dir.path(), sink).await.unwrap().session;
+    for op in [
+        BatchOp::CreateBranch {
+            name: "x1".into(),
+            checkout: true,
+            start_point: Some("main".into()),
+        },
+        BatchOp::CreateBranch {
+            name: "x2".into(),
+            checkout: true,
+            start_point: None,
+        },
+        BatchOp::Checkout {
+            name: "main".into(),
+        },
+    ] {
+        let r = core.folder_batch(fid, op, &[]).await.unwrap();
+        assert_eq!(r.succeeded, 1, "{r:?}");
+    }
+    assert_eq!(a.git_ok(["branch", "--show-current"]).trim(), "main");
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "unset\nunset\nunset\n"
+    );
+}
+
 /// 일괄 pull 결과의 `moved` 는 checkout 된 branch 가 받은 commit 수다. 이미 최신이면 0(전후 같은 commit),
 /// 건너뛴 저장소에는 없다
 #[tokio::test]

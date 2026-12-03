@@ -1,6 +1,5 @@
 import { history, historyKeymap, invertedEffects, isolateHistory } from '@codemirror/commands';
-import { LanguageDescription, syntaxHighlighting } from '@codemirror/language';
-import { languages } from '@codemirror/language-data';
+import { syntaxHighlighting } from '@codemirror/language';
 import {
   EditorState,
   type Extension,
@@ -19,6 +18,7 @@ import {
   WidgetType,
 } from '@codemirror/view';
 import { classHighlighter } from '@lezer/highlight';
+import { loadLanguage } from '@mgit/diff-view';
 import type { ConflictDoc } from '@mgit/ipc';
 import { editorKeymap } from './keymap';
 import {
@@ -381,18 +381,9 @@ export function gotoConflict(view: EditorView, delta: 1 | -1): boolean {
   return true;
 }
 
-/** 파일명으로 언어 확장을 찾는다 (없으면 null) */
+/** 파일명으로 언어 확장을 찾는다 (없으면 null). 파일 편집기와 같은 언어 지원을 써서 Markdown 입력 동작이 같다 */
 export async function languageFor(path: string): Promise<Extension | null> {
-  const desc = LanguageDescription.matchFilename(languages, path);
-  if (!desc) {
-    return null;
-  }
-  try {
-    const lang = await desc.load();
-    return lang.extension;
-  } catch {
-    return null;
-  }
+  return (await loadLanguage(path))?.extension ?? null;
 }
 
 /** tokens.css 변수를 쓰는 테마 */

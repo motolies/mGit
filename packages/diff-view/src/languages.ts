@@ -1,6 +1,7 @@
-import { LanguageDescription, type LanguageSupport } from '@codemirror/language';
+import { LanguageDescription, LanguageSupport } from '@codemirror/language';
 import { languages } from '@codemirror/language-data';
 import type { Parser } from '@lezer/common';
+import { markdownInputKeymap } from './markdown-input';
 import { hasLinkTarget } from './markdown-links';
 
 const supportCache = new Map<string, Promise<LanguageSupport | null>>();
@@ -33,10 +34,12 @@ export function loadLanguage(path: string): Promise<LanguageSupport | null> {
   if (!cached) {
     cached = (
       description.name === 'Markdown'
-        ? import('@codemirror/lang-markdown').then(({ markdown, markdownLanguage }) =>
-            markdown({
+        ? import('@codemirror/lang-markdown').then(({ markdown, markdownLanguage }) => {
+            const support = markdown({
               base: markdownLanguage,
               codeLanguages: descriptionForInfo,
+              // Enter·Backspace 는 `markdownInputKeymap` 이 받는다 (기본 키는 떨어진 목록에서 빈 줄을 끼운다)
+              addKeymap: false,
               // 파서는 `[글자]` 만 있어도 참조 링크로 본다. 뒤에 `(주소)` 가 없는 `]` 를 글자로 소비해 링크·그림이 되지 않게 한다
               extensions: [
                 {
@@ -52,8 +55,16 @@ export function loadLanguage(path: string): Promise<LanguageSupport | null> {
                   ],
                 },
               ],
-            }),
-          )
+            });
+            return new LanguageSupport(support.language, [
+              support.support,
+              markdownInputKeymap,
+              // 기본 괄호·따옴표에 더해 인라인 코드의 백틱도 쌍으로 닫는다
+              support.language.data.of({
+                closeBrackets: { brackets: ['(', '[', '{', "'", '"', '`'] },
+              }),
+            ]);
+          })
         : description.load()
     )
       .catch(() => null)

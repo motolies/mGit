@@ -12,73 +12,18 @@ import {
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { loadLanguage } from '@mgit/diff-view';
-import { createNullClient, type FsEditableFile } from '@mgit/ipc';
 import { S } from '@mgit/ui';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Action } from '../actions';
 import { defaultShortcut } from '../command-keymap';
 import { annotationExtension } from '../features/workspace/editor/annotations';
-import { FileEditor } from '../features/workspace/FileEditor';
 import { handleGlobalKey } from '../global-keys';
 import { getEditorPreferences, setEditorPreferences } from '../store/editor-preferences';
-import { type EditorFile, fileEditors } from '../store/file-editor-store';
+import { fileEditors } from '../store/file-editor-store';
+import { setupEditorHarness, type } from './editor-harness';
 
-const original = getEditorPreferences();
-let session = 9700;
-let opened: EditorFile | null = null;
-beforeEach(() => {
-  session++;
-  setEditorPreferences({ ...original, autoCloseBrackets: true });
-});
-afterEach(async () => {
-  cleanup();
-  if (opened) fileEditors.lockMutation([opened], false);
-  opened = null;
-  await fileEditors.discard(session);
-  fileEditors.releaseSession(session);
-  setEditorPreferences(original);
-});
-
-/** 주어진 내용의 공유 문서를 열어 실제 파일 편집기로 그리고 그 CodeMirror 화면을 돌려준다. */
-async function openEditor(path: string, text: string) {
-  const client = {
-    ...createNullClient(),
-    fsSaveFile: vi.fn(async () => ({ kind: 'saved' as const, revision: '2' })),
-    fsReadEditableFile: async (): Promise<FsEditableFile> => ({
-      kind: 'text',
-      text,
-      size: text.length,
-      bom: false,
-      lineEnding: 'lf',
-      fileKey: `assist-${session}-${path}`,
-      revision: '1',
-    }),
-  };
-  const doc = (await fileEditors.open(client, session, path)) as EditorFile;
-  opened = doc;
-  render(<FileEditor doc={doc} source={{ client, session, path }} />);
-  const root = screen.getByTestId('file-editor').querySelector('.cm-editor') as HTMLElement;
-  const view = EditorView.findFromDOM(root);
-  if (!view) throw new Error('Missing editor view');
-  return { doc, view, content: view.contentDOM };
-}
-
-/** CodeMirror 가 DOM 입력을 읽었을 때와 같은 경로로 글자를 넣는다(입력 처리기 → 없으면 기본 삽입). */
-function type(view: EditorView, text: string): boolean {
-  const { from, to } = view.state.selection.main;
-  const insert = () =>
-    view.state.update({
-      changes: { from, to, insert: text },
-      selection: { anchor: from + text.length },
-      userEvent: 'input.type',
-    });
-  const handled = view.state
-    .facet(EditorView.inputHandler)
-    .some((handler) => handler(view, from, to, text, insert));
-  if (!handled) view.dispatch(insert());
-  return handled;
-}
+const { openEditor } = setupEditorHarness(9700);
 
 /** 같은 키를 쓰는 전역 동작 하나로 실제 전역 키 처리기를 창에 붙인다. */
 function listenGlobal(shortcut: string, input?: Action['input']) {
@@ -219,6 +164,61 @@ describe('편집 보조', () => {
       expect(type(view, '(')).toBe(false);
     });
     expect(view.state.doc.toString()).toBe('(');
+  });
+
+  it('따옴표도 닫고, 닫는 글자는 덮어쓰며, 단어 뒤의 작은따옴표는 닫지 않는다', async () => {
+    const { view } = await openEditor('a.txt', '');
+    act(() => void type(view, '"'));
+    expect(view.state.doc.toString()).toBe('""');
+    act(() => void type(view, 'a'));
+    act(() => void type(view, '"'));
+    expect(view.state.doc.toString()).toBe('"a"');
+    expect(view.state.selection.main.head).toBe(3);
+    act(() => void type(view, ' '));
+    act(() => void type(view, '('));
+    act(() => void type(view, ')'));
+    expect(view.state.doc.toString()).toBe('"a" ()');
+    expect(view.state.selection.main.head).toBe(6);
+    act(() => void type(view, ' don'));
+    act(() => void type(view, "'"));
+    expect(view.state.doc.toString()).toBe('"a" () don\'');
+  });
+
+  it('선택한 글 위에서 여는 괄호·따옴표를 치면 선택을 감싼다', async () => {
+    const { view } = await openEditor('a.txt', 'foo bar\n');
+    act(() => view.dispatch({ selection: { anchor: 0, head: 3 } }));
+    act(() => void type(view, '('));
+    expect(view.state.doc.toString()).toBe('(foo) bar\n');
+    expect([view.state.selection.main.from, view.state.selection.main.to]).toEqual([1, 4]);
+    act(() => void type(view, '"'));
+    expect(view.state.doc.toString()).toBe('("foo") bar\n');
+  });
+
+  it('괄호 사이에서 Enter 를 누르면 두 줄로 펼쳐 들여쓰고, ⌘/ 는 줄 주석을 켜고 끈다', async () => {
+    const { view, content } = await openEditor('a.ts', 'function f() {}\n');
+    await act(async () => {
+      await loadLanguage('a.ts');
+    });
+    act(() => view.dispatch({ selection: { anchor: 14 } }));
+    content.focus();
+    fireEvent.keyDown(content, { key: 'Enter', keyCode: 13 });
+    expect(view.state.doc.toString()).toBe('function f() {\n  \n}\n');
+    expect(view.state.selection.main.head).toBe(17);
+    fireEvent.keyDown(content, { key: '/', keyCode: 191, ...mod });
+    expect(view.state.doc.toString()).toBe('function f() {\n  // \n}\n');
+    fireEvent.keyDown(content, { key: '/', keyCode: 191, ...mod });
+    expect(view.state.doc.toString()).toBe('function f() {\n  \n}\n');
+  });
+
+  it('HTML 에서 여는 태그를 닫으면 닫는 태그를 붙인다', async () => {
+    const { view } = await openEditor('a.html', '<div');
+    await act(async () => {
+      await loadLanguage('a.html');
+    });
+    act(() => view.dispatch({ selection: { anchor: 4 } }));
+    act(() => void type(view, '>'));
+    expect(view.state.doc.toString()).toBe('<div></div>');
+    expect(view.state.selection.main.head).toBe(5);
   });
 
   it('한글 조합이 시작된 동안에는 자동 닫기가 비켜서고 조합이 끝나면 다시 닫는다', async () => {

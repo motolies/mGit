@@ -3,7 +3,7 @@ import { EditorState, type TransactionSpec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import type { ConflictDoc } from '@mgit/ipc';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { blocksOf, createMergeState, pickSpec, remainingCount } from '../editor';
+import { blocksOf, createMergeState, languageFor, pickSpec, remainingCount } from '../editor';
 import { editorKeymap } from '../keymap';
 
 const DOC: ConflictDoc = {
@@ -135,6 +135,19 @@ describe('편집기 기본 키 묶음', () => {
   };
   /** ⌘⇧K. jsdom 은 macOS 가 아니므로 CodeMirror 의 Mod 는 Ctrl 이다 */
   const pushKey = { key: 'K', code: 'KeyK', keyCode: 75, ctrlKey: true, shiftKey: true };
+
+  it('Markdown 은 항목 사이가 떨어진 목록에서도 Enter 로 바로 아랫줄에 잇는다', async () => {
+    const language = await languageFor('a.md');
+    const view = new EditorView({
+      parent: document.body,
+      doc: '- a\n\n- b',
+      selection: { anchor: 8 },
+      extensions: [language ?? [], keymap.of(editorKeymap)],
+    });
+    expect(press(view, { key: 'Enter', keyCode: 13 })).toBe(true);
+    expect(view.state.doc.toString()).toBe('- a\n\n- b\n- ');
+    view.destroy();
+  });
 
   it('CodeMirror 기본 키에서 줄 지우기만 뺀다', () => {
     const removed = defaultKeymap.filter((binding) => !editorKeymap.includes(binding));

@@ -22,8 +22,6 @@ const IDLE: BusyFields = {
   committing: false,
   operations: {},
   conflictDrafts: {},
-  blame: null,
-  fileHistory: null,
   pendingHint: null,
 };
 

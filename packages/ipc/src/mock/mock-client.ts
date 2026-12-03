@@ -1645,9 +1645,11 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
           countMockCall('fileHistory');
           return mockFileHistory(entryOf(session).source.graph, path, limit);
         },
-        async blame(session, path) {
+        async blame(session, path, rev) {
           countMockCall('blame');
-          return mockBlame(entryOf(session).source.graph, path, textOf(session, path));
+          // 작업 트리에 변경이 있는 파일의 작업 트리 시점에는 커밋하지 않은 줄을 하나 준다
+          const dirty = dataOf(session).repoState.status.entries.some((e) => e.path === path);
+          return mockBlame(entryOf(session).source.graph, path, textOf(session, path), rev, dirty);
         },
         // 외부 diff 도구 이름: 폴더 장면은 설정된 것처럼 답한다 (단추·메뉴가 보이는 모습을 확인한다)
         async diffToolName(session) {

@@ -21,6 +21,7 @@ import {
 } from '../commit/commit-tree-model';
 import { FolderCommitTree } from '../commit/FolderCommitTree';
 import { useCommitReveal } from '../commit/use-commit-reveal';
+import { openFileHistoryTab } from '../history/file-history';
 import {
   changeItems,
   ignoreTarget,
@@ -97,8 +98,6 @@ export function ChangesPanel() {
     diffTool: st.diffTool,
     openFile: st.openFile,
     openConflict: st.openConflict,
-    openBlame: st.openBlame,
-    openFileHistory: st.openFileHistory,
     openDifftool: st.openDifftool,
     openReview: st.openReview,
     unresolve: st.unresolve,
@@ -195,8 +194,21 @@ export function ChangesPanel() {
   const historyItems = (row: CommitFileRow): MenuItem[] => {
     const file = row.entry.path;
     return [
-      { label: S.menu.blame, onSelect: () => void s.openBlame(file, null) },
-      { label: S.menu.fileHistory, onSelect: () => void s.openFileHistory(file) },
+      {
+        label: S.menu.blame,
+        onSelect: () =>
+          openFileHistoryTab({
+            repoPath: s.path,
+            repoName: s.name,
+            path: file,
+            view: 'blame',
+            rev: null,
+          }),
+      },
+      {
+        label: S.menu.fileHistory,
+        onSelect: () => openFileHistoryTab({ repoPath: s.path, repoName: s.name, path: file }),
+      },
       ...(s.diffTool === null
         ? []
         : [

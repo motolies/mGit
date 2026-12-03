@@ -13,6 +13,7 @@ const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 
 /** 링을 그리지 않는 영역·행: 파일 이름 → 클래스들. 같은 이름(`.row` 등)이 다른 파일에서는 단추일 수 있어 파일마다 적는다 */
 const QUIET: ReadonlyMap<string, readonly string[]> = new Map([
+  ['BlameView.module.css', ['scroller']],
   ['BranchTree.module.css', ['tree', 'row']],
   ['ChangedFilesTree.module.css', ['tree', 'row']],
   ['CommandLogPanel.module.css', ['panel', 'row']],
@@ -29,7 +30,7 @@ const QUIET: ReadonlyMap<string, readonly string[]> = new Map([
   ['StashTab.module.css', ['list', 'row']],
   ['TagsDoc.module.css', ['list', 'row']],
   ['WorkspaceShell.module.css', ['area']],
-  ['history.module.css', ['blame', 'dialog']],
+  ['history.module.css', ['dialog']],
   ['ConfirmDialog.module.css', ['dialog']],
 ]);
 

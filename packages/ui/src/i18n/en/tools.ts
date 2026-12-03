@@ -18,6 +18,7 @@ export const enTools: Pick<
   | 'selection'
   | 'panel'
   | 'graph'
+  | 'fileHistory'
   | 'history'
   | 'assist'
   | 'verify'
@@ -375,18 +376,105 @@ export const enTools: Pick<
     },
     foldedLanes: (n: number) => `${formatNumber(n)} ${plural(n, 'lane', 'lanes')} collapsed`,
   },
-  history: {
-    blameTitle: (path: string) => `Blame: ${path}`,
-    atRev: (rev: string) => `@ ${rev}`,
+  // 파일 이력 탭: 왼쪽 커밋 목록 + 오른쪽 보기 방식(변경 / 줄별 이력 / 당시 내용)
+  fileHistory: {
+    tabTitle: (name: string) => `History: ${name}`,
+    tabTip: (repo: string, path: string) => `${repo}: history of ${path}`,
+    views: 'View',
+    viewChanges: 'Changes',
+    viewBlame: 'Blame',
+    viewContent: 'File at commit',
+    commits: 'Commits',
+    count: (n: number) => `${formatNumber(n)} ${plural(n, 'commit', 'commits')}`,
+    filter: 'Filter by subject or author',
+    filterEmpty: 'No commits match the filter.',
+    truncated: (n: number) => `Showing the latest ${formatNumber(n)} only`,
+    loadMore: 'Load more',
+    options: 'Options',
+    includeMerges: 'Include merge commits',
+    refresh: 'Refresh history',
     workTree: 'Working tree',
-    previousOf: (hash: string) => `Go to the revision before ${hash}`,
-    boundary: 'Boundary',
+    workTreeSubject: 'Uncommitted changes',
+    workTreeChanges: 'Uncommitted changes compared with HEAD.',
+    neverCommitted: 'This file has never been committed.',
+    files: (n: number) => `${formatNumber(n)} ${plural(n, 'file', 'files')}`,
+    showInLog: 'Show in log',
+    copyHash: 'Copy hash',
+    notInLog: 'This commit is not in the current log filter.',
+    // 변경 파일 목록 위에 고정한 보던 파일 항목의 툴팁
+    pinnedBack: 'Back to the file being followed',
+    resizeList: 'Resize commit list',
+    resizeFiles: 'Resize changed files',
+    contentDeleted: 'This commit deleted the file, so there is no content.',
+    contentUnreadable:
+      'The content at this commit cannot be shown as text. The file is binary, not UTF-8, or missing at this commit.',
+    contentWorkTree: 'Open the editor to see the current working tree content.',
+    // 팔레트·단축키 설정에 보이는 화면 범위 명령 이름
+    commandViewChanges: 'File history: Changes view',
+    commandViewBlame: 'File history: Blame view',
+    commandViewContent: 'File history: File at commit view',
+    commandPinnedFile: 'File history: Back to the followed file',
+    commandBlameBack: 'File history: Blame back',
+    commandBlameForward: 'File history: Blame forward',
+    commandBlameBefore: 'File history: Blame before this change',
+    // 줄별 이력(blame) 보기
+    blame: {
+      region: (path: string) => `Blame: ${path}`,
+      localChanges: 'Local changes',
+      boundary: 'Boundary',
+      // 묶음 메타의 상대 시각 (나이 띠의 색에만 기대지 않게 늘 글자로 둔다)
+      ago: {
+        now: 'just now',
+        minute: (n: number) => `${n} min ago`,
+        hour: (n: number) => `${n} hr ago`,
+        day: (n: number) => `${n} ${plural(n, 'day', 'days')} ago`,
+        week: (n: number) => `${n} wk ago`,
+        month: (n: number) => `${n} mo ago`,
+        year: (n: number) => `${n} yr ago`,
+      },
+      card: (hash: string) => `Commit ${hash}`,
+      cardLocal: 'Uncommitted changes',
+      showChange: 'Show this change',
+      before: 'Blame before this change',
+      beforeNone: 'This commit first wrote the line, so there is no earlier revision.',
+      beforeBoundary: 'This is the boundary of a shallow clone, so earlier history is missing.',
+      localOnly: 'This line is not committed yet, so Show in log and Copy hash are unavailable.',
+      copied: 'Hash copied.',
+      back: 'Previous revision',
+      forward: 'Next revision',
+      trail: 'Visited revisions',
+      beforeOf: (hash: string) => `Before ${hash}`,
+      lineMissing: 'This line does not exist at this revision. Moved to the nearest line.',
+      empty: 'The file is empty.',
+      unavailable:
+        'Blame is unavailable at this revision. The file is missing at this revision or is binary.',
+      deleted: 'This commit deleted the file, so there is no blame.',
+      optionsLabel: 'Blame',
+      ignoreWhitespace: 'Ignore whitespace',
+      detectMoves: 'Detect moved and copied lines',
+      surviving: (n: number) =>
+        `${formatNumber(n)} ${plural(n, 'line', 'lines')} left in the current file`,
+      survivingShow: (hash: string, n: number) =>
+        `${hash}: ${formatNumber(n)} ${plural(n, 'line', 'lines')} left in the current file. Highlight them in blame`,
+      findBar: 'Find in blame',
+      // 지금 보는 시점의 변경 표시 (범례를 겸한 요약과 삭제 자리의 설명)
+      legendCommit: 'This commit',
+      legendLocal: 'Local changes',
+      legendAdded: (n: number) => `+${formatNumber(n)} ${plural(n, 'line', 'lines')}`,
+      legendDeleted: (n: number) => `−${formatNumber(n)} ${plural(n, 'line', 'lines')}`,
+      legendTip:
+        'Green background: lines written at this revision. Red band between lines: where this revision deleted lines.',
+      deletedAbove: (n: number) =>
+        `${formatNumber(n)} ${plural(n, 'line', 'lines')} deleted above this line`,
+      deletedBelow: (n: number) =>
+        `${formatNumber(n)} ${plural(n, 'line', 'lines')} deleted at the end of the file`,
+    },
+  },
+  history: {
     historyTitle: (path: string) => `File history: ${path}`,
     // 폴더 탭에서 연 대화상자의 대상 저장소
     inRepo: (repo: string) => `Repository: ${repo}`,
     renamedFrom: (p: string) => `(formerly ${p})`,
-    blame: 'Blame',
-    limit: (n: number) => `${formatNumber(n)} ${plural(n, 'commit', 'commits')}`,
     compareTitle: 'Compare two refs',
     compareA: 'Base (A)',
     compareB: 'Target (B)',
@@ -396,7 +484,6 @@ export const enTools: Pick<
     noDiff: 'No differences',
     close: 'Close',
     loading: 'Loading…',
-    empty: 'No entries',
     difftool: 'External tool',
   },
   assist: {
@@ -693,6 +780,7 @@ export const enTools: Pick<
     scopeCommit: 'Commit input',
     scopeBranch: 'Branch',
     scopeEditor: 'Editor',
+    scopeHistory: 'File history',
     title: 'Keyboard shortcuts',
     hint: 'Choose Change to record keys. Tab moves focus; plain Esc cancels recording (Esc with Shift or another modifier is recorded)',
     none: '(none)',

@@ -586,17 +586,20 @@ describe('가벼운 세션 (W13, WS-23)', () => {
     expect(detail.files.length).toBeGreaterThan(0);
 
     const path = 'src/main/java/com/acme/auth/login/LoginController.java';
-    const history = await client.fileHistory(session, path, 100);
+    const history = await client.fileHistory(session, path, 100, false);
     expect(history.length).toBeGreaterThan(2);
     expect(history.every((h) => h.path === path)).toBe(true);
     const file = await client.fsReadFile(session, path);
-    const blame = await client.blame(session, path, null, false);
+    const blame = await client.blame(session, path, null, false, true);
     expect(file.kind).toBe('text');
     expect(blame.map((l) => l.text).join('\n')).toBe(
       file.kind === 'text' ? file.text.replace(/\n$/, '') : '',
     );
     expect(new Set(blame.map((l) => l.oid)).size).toBeGreaterThan(1);
-    expect(blame.every((l) => history.some((h) => h.oid === l.oid))).toBe(true);
+    // 줄은 그 파일 이력의 커밋 것이다. 작업 트리에 변경이 있는 파일이면 커밋하지 않은 줄(해시 0)이 섞인다
+    expect(blame.every((l) => /^0+$/.test(l.oid) || history.some((h) => h.oid === l.oid))).toBe(
+      true,
+    );
   });
 
   it('rebase 중 충돌이 있는 저장소는 충돌 목록과 3-way 자료가 나온다', async () => {

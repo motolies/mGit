@@ -160,6 +160,34 @@ export function chunkAt(
   return { start, end };
 }
 
+/** 행의 새 파일 쪽 줄 번호 (통합 보기의 삭제 줄, 좌우 보기에서 오른쪽이 빈 행, 구간 머리 줄은 null) */
+function newLineOf(row: DiffRow): number | null {
+  if (row.kind === 'hunk') return null;
+  return (row.kind === 'line' ? row.ref.line.newNo : row.right?.line.newNo) ?? null;
+}
+
+/**
+ * 새 파일 기준 `line` 번째 줄이 있는 행. 그 줄이 행 목록에 없으면("변경 주변" 보기에서 접힌 구간의 줄, 파일 범위를 넘는
+ * 줄 번호) 줄 번호가 가장 가까운 행이다 — 그 줄에 가장 가까운 구간의 가장자리가 된다. 같은 거리면 위쪽 행. 새 파일 쪽
+ * 줄이 하나도 없으면(파일을 지운 diff, 빈 diff) -1
+ */
+export function rowOfNewLine(rows: readonly DiffRow[], line: number): number {
+  let best = -1;
+  let distance = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    const at = row ? newLineOf(row) : null;
+    if (at === null) continue;
+    const gap = Math.abs(at - line);
+    if (gap < distance) {
+      best = index;
+      distance = gap;
+      if (gap === 0) break;
+    }
+  }
+  return best;
+}
+
 /** 모드에 따라 행 목록을 만든다 */
 export function buildRows(diff: FileDiff, mode: 'unified' | 'split'): DiffRow[] {
   return mode === 'split' ? buildSplitRows(diff) : buildUnifiedRows(diff);

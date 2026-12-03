@@ -6,7 +6,6 @@ import type {
   BackupRef,
   BatchOp,
   BatchResult,
-  BlameLine,
   BranchDeleteTarget,
   BranchDeletionResult,
   BranchUpdate,
@@ -28,7 +27,6 @@ import type {
   GraphQuery,
   GraphRangeCache,
   GraphRow,
-  HistoryEntry,
   InProgressOp,
   IpcClient,
   KeptResolution,
@@ -130,8 +128,6 @@ export type SessionDocSlot = 'diff' | 'conflict';
 const OUTPUT_CAPACITY = 2000;
 /** 검색 결과 상한 */
 const SEARCH_LIMIT = 5000;
-/** 파일 히스토리 상한 */
-const HISTORY_LIMIT = 500;
 /** 폐기 백업 목록 상한 (대화상자가 "오래된 것 삭제" 수를 셀 때 목록이 잘렸는지 본다) */
 export const FILE_BACKUP_LIMIT = 200;
 /** 백업 보관 일수. 코어 `CoreConfig::backup_keep_days` 기본값과 같다 (자동 정리 안내·오래된 것 삭제의 처음 값) */
@@ -234,22 +230,6 @@ export interface RangeTarget {
   base: string;
   newer: string;
   label: string;
-}
-
-/** blame 뷰 (DIFF-04) */
-export interface BlameView {
-  path: string;
-  rev: string | null;
-  lines: BlameLine[];
-  loading: boolean;
-  error: string | null;
-}
-
-/** 파일 히스토리 뷰 (DIFF-05) */
-export interface FileHistoryView {
-  path: string;
-  entries: HistoryEntry[];
-  loading: boolean;
 }
 
 /** 두 ref 비교 (DIFF-06) */
@@ -545,8 +525,6 @@ export interface SessionState {
   /** 레이아웃 설정 (코어와 동기, localStorage 보존) */
   layoutPrefs: GraphLayoutPrefs;
   graphView: GraphViewPrefs;
-  blame: BlameView | null;
-  fileHistory: FileHistoryView | null;
   compare: CompareView | null;
   /** 브랜치 비교 선택 창이 열려 있는지 (폴더 탭은 활성 저장소의 세션) */
   comparePicker: boolean;
@@ -727,10 +705,6 @@ export interface SessionState {
   setGraphLayoutPrefs(prefs: GraphLayoutPrefs): Promise<void>;
   setGraphViewPrefs(patch: Partial<GraphViewPrefs>): void;
   setGraphColumns(columns: GraphColumns): void;
-  openBlame(path: string, rev: string | null): Promise<void>;
-  closeBlame(): void;
-  openFileHistory(path: string): Promise<void>;
-  closeFileHistory(): void;
   openCompare(a: string, b: string, threeDot: boolean): Promise<void>;
   compareSelectFile(path: string | null, full?: boolean): Promise<void>;
   closeCompare(): void;
@@ -2026,8 +2000,6 @@ export function createSessionStore(
       layoutPrefs: readPref(PREF_GRAPH_LAYOUT, DEFAULT_LAYOUT_PREFS),
       graphView: readPref(PREF_GRAPH_VIEW, DEFAULT_GRAPH_VIEW),
       graphColumns: readPref(PREF_GRAPH_COLUMNS, DEFAULT_GRAPH_COLUMNS),
-      blame: null,
-      fileHistory: null,
       compare: null,
       comparePicker: false,
       range: null,
@@ -2798,7 +2770,7 @@ export function createSessionStore(
         const next = { ...get().diffOptions, ...patch };
         set({ diffOptions: next });
         writePref(PREF_DIFF_OPTIONS, next);
-        // 코어 옵션이 바뀌면 열린 diff·비교·blame 을 다시 읽는다
+        // 코어 옵션이 바뀌면 열린 diff·비교를 다시 읽는다 (줄별 이력의 공백 무시는 파일 이력 탭의 옵션이라 여기와 무관하다)
         if (patch.ignoreWhitespace !== undefined || patch.context !== undefined) {
           const target = get().selectedFile;
           if (target) {
@@ -2807,10 +2779,6 @@ export function createSessionStore(
           const c = get().compare;
           if (c?.path) {
             void get().compareSelectFile(c.path);
-          }
-          const b = get().blame;
-          if (b && patch.ignoreWhitespace !== undefined) {
-            void get().openBlame(b.path, b.rev);
           }
         }
       },
@@ -2892,42 +2860,6 @@ export function createSessionStore(
       setGraphColumns(columns) {
         set({ graphColumns: columns });
         writePref(PREF_GRAPH_COLUMNS, columns);
-      },
-
-      async openBlame(path, rev) {
-        set({ blame: { path, rev, lines: [], loading: true, error: null } });
-        try {
-          const lines = await client.blame(id, path, rev, get().diffOptions.ignoreWhitespace);
-          const b = get().blame;
-          if (b && b.path === path && b.rev === rev) {
-            set({ blame: { ...b, lines, loading: false } });
-          }
-        } catch (e) {
-          const b = get().blame;
-          if (b && b.path === path && b.rev === rev) {
-            set({ blame: { ...b, loading: false, error: describeError(e) } });
-          }
-        }
-      },
-
-      closeBlame() {
-        set({ blame: null });
-      },
-
-      async openFileHistory(path) {
-        set({ fileHistory: { path, entries: [], loading: true } });
-        try {
-          const entries = await client.fileHistory(id, path, HISTORY_LIMIT);
-          if (get().fileHistory?.path === path) {
-            set({ fileHistory: { path, entries, loading: false } });
-          }
-        } catch (e) {
-          set({ fileHistory: null, actionError: describeError(e) });
-        }
-      },
-
-      closeFileHistory() {
-        set({ fileHistory: null });
       },
 
       async openCompare(a, b, threeDot) {

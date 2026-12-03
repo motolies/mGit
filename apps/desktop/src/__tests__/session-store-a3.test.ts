@@ -162,17 +162,8 @@ describe('SessionStore (A3 diff·히스토리·그래프)', () => {
     expect(store.getState().selectedCommit).toBe(B);
   });
 
-  it('blame·파일 히스토리·비교 상태를 연다', async () => {
+  it('비교 상태를 연다', async () => {
     const { store, client: c } = setup();
-    await store.getState().openBlame('f.txt', null);
-    expect(store.getState().blame).toMatchObject({ path: 'f.txt', rev: null, loading: false });
-    expect(store.getState().blame?.lines[0]?.text).toBe('hello');
-    store.getState().closeBlame();
-    expect(store.getState().blame).toBeNull();
-
-    await store.getState().openFileHistory('f.txt');
-    expect(store.getState().fileHistory?.entries[0]?.path).toBe('old.txt');
-
     // 비교는 편집기 탭이 조회한다. 스토어는 요청만 싣고 목록을 미리 받지 않는다 (G5 — 받아도 버려졌다)
     await store.getState().openCompare('main', 'feat', true);
     expect(store.getState().compare).toMatchObject({ a: 'main', b: 'feat', threeDot: true });

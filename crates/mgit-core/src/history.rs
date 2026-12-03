@@ -9,8 +9,8 @@ use mgit_git::cmd::{
 };
 use mgit_l10n::{pick, tr};
 use mgit_model::{
-    AdvancedSearch, BlameLine, ChangedFile, CommitFilter, DiffOptions, DifftoolTarget, FileDiff,
-    GitRunner, GraphLayoutPrefs, GraphQuery, GraphRevs, HistoryEntry, Oid,
+    AdvancedSearch, BlameLine, CancelToken, ChangedFile, CommitFilter, DiffOptions, DifftoolTarget,
+    FileDiff, GitRunner, GraphLayoutPrefs, GraphQuery, GraphRevs, HistoryEntry, Oid,
 };
 
 use crate::core::Core;
@@ -222,13 +222,16 @@ impl Core {
         Ok(())
     }
 
-    /// blame (DIFF-04). `rev` 가 없으면 작업 트리
+    /// blame (DIFF-04). `rev` 가 없으면 작업 트리. `detect_moves` 면 줄 이동·복사를 따라간다.
+    /// `cancel` 을 취소하면 도는 git 을 끝내고 `Cancelled` 로 답한다
     pub async fn blame(
         &self,
         session: SessionId,
         path: &str,
         rev: Option<&str>,
         ignore_whitespace: bool,
+        detect_moves: bool,
+        cancel: Option<CancelToken>,
     ) -> Result<Vec<BlameLine>, CoreError> {
         check_path(path)?;
         if let Some(r) = rev {
@@ -242,17 +245,21 @@ impl Core {
             path,
             rev,
             ignore_whitespace,
-            true,
+            detect_moves,
+            cancel,
         )
         .await?)
     }
 
-    /// 파일 히스토리 (DIFF-05)
+    /// 파일 히스토리 (DIFF-05). `include_merges` 면 그 파일이 달라진 병합 커밋도 넣는다.
+    /// `cancel` 을 취소하면 도는 git 을 끝내고 `Cancelled` 로 답한다
     pub async fn file_history(
         &self,
         session: SessionId,
         path: &str,
         limit: u32,
+        include_merges: bool,
+        cancel: Option<CancelToken>,
     ) -> Result<Vec<HistoryEntry>, CoreError> {
         check_path(path)?;
         let inner = self.inner_arc();
@@ -262,6 +269,8 @@ impl Core {
             &s.info.work_tree,
             path,
             limit.clamp(1, 5000),
+            include_merges,
+            cancel,
         )
         .await?)
     }

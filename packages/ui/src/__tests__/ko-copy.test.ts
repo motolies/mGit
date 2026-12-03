@@ -32,7 +32,7 @@ describe('한국어 UI 문구 계약', () => {
     const pushed = ko.tag.pushed(name, remote);
     expect(pushed).toContain(name);
     expect(pushed).toContain(remote);
-    expect(ko.history.blameTitle('src/한글 파일.java')).toContain('src/한글 파일.java');
+    expect(ko.fileHistory.blame.region('src/한글 파일.java')).toContain('src/한글 파일.java');
     expect(ko.pr.title('gitlab')).toBe('병합 요청');
     expect(ko.pr.title('github')).toBe('풀 리퀘스트');
     expect(ko.pr.review('custom-review-state')).toBe('custom-review-state');

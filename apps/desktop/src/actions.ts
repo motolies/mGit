@@ -1295,6 +1295,13 @@ function contextActions(): Action[] {
     ['editor.moveToOppositeGroup', S.actions.moveToOppositeGroup, 'view'],
     ['editor.unsplit', S.actions.unsplit, 'view'],
     ['editor.focusOtherGroup', S.actions.focusOtherGroup, 'view'],
+    ['history.viewChanges', S.fileHistory.commandViewChanges, 'view'],
+    ['history.viewBlame', S.fileHistory.commandViewBlame, 'view'],
+    ['history.viewContent', S.fileHistory.commandViewContent, 'view'],
+    ['history.pinnedFile', S.fileHistory.commandPinnedFile, 'view'],
+    ['history.blameBack', S.fileHistory.commandBlameBack, 'view'],
+    ['history.blameForward', S.fileHistory.commandBlameForward, 'view'],
+    ['history.blameBefore', S.fileHistory.commandBlameBefore, 'view'],
   ];
   return definitions.map(([id, title, group]) => ({
     id,

@@ -1,8 +1,8 @@
 use std::path::Path;
 
 use mgit_model::{
-    AdvancedSearch, BlameLine, ChangedFile, DiffOptions, EnvProfile, FileDiff, GitError,
-    GitRequest, GitRunner, HistoryEntry, Oid,
+    AdvancedSearch, BlameLine, CancelToken, ChangedFile, DiffOptions, EnvProfile, FileDiff,
+    GitError, GitRequest, GitRunner, HistoryEntry, Oid,
 };
 
 use super::commit::parse_name_status;
@@ -24,15 +24,13 @@ pub fn diff_option_args(opts: &DiffOptions) -> Vec<String> {
     v
 }
 
-/// `git blame --line-porcelain` (DIFF-04). `rev` 가 없으면 작업 트리 기준
-pub async fn blame_file(
-    runner: &dyn GitRunner,
-    work_tree: &Path,
+/// blame 인자. `rev` 는 호출자가 검증한 값이어야 한다 (`--end-of-options` 를 쓸 수 없다)
+fn blame_args(
     path: &str,
     rev: Option<&str>,
     ignore_whitespace: bool,
     detect_moves: bool,
-) -> Result<Vec<BlameLine>, GitError> {
+) -> Vec<String> {
     let mut args: Vec<String> = vec!["blame".into(), "--line-porcelain".into()];
     if ignore_whitespace {
         args.push("-w".into());
@@ -47,9 +45,27 @@ pub async fn blame_file(
     }
     args.push("--".into());
     args.push(path.into());
-    let req = GitRequest::new(work_tree, args)
+    args
+}
+
+/// `git blame --line-porcelain` (DIFF-04). `rev` 가 없으면 작업 트리 기준.
+/// `detect_moves` 면 줄 이동·복사를 따라간다(`-M -C`). `cancel` 이 취소되면 git 을 끝내고 `Cancelled` 로 답한다
+pub async fn blame_file(
+    runner: &dyn GitRunner,
+    work_tree: &Path,
+    path: &str,
+    rev: Option<&str>,
+    ignore_whitespace: bool,
+    detect_moves: bool,
+    cancel: Option<CancelToken>,
+) -> Result<Vec<BlameLine>, GitError> {
+    let args = blame_args(path, rev, ignore_whitespace, detect_moves);
+    let mut req = GitRequest::new(work_tree, args)
         .with_config("core.quotepath", "false")
         .with_env(EnvProfile::ReadInteractive);
+    if let Some(cancel) = cancel {
+        req = req.with_cancel(cancel);
+    }
     let display = req.display_args();
     let out = runner.run(req).await?.ok(&display)?;
     Ok(parse_blame_porcelain(&String::from_utf8_lossy(&out)))
@@ -121,29 +137,39 @@ pub fn parse_blame_porcelain(text: &str) -> Vec<BlameLine> {
     out
 }
 
-/// 파일 히스토리 (DIFF-05): `--follow` 로 이름 변경을 따라간다. 최신 먼저
+/// 파일 히스토리 인자. 병합 커밋을 넣을 때는 `--diff-merges=first-parent` 를 함께 준다: 병합 커밋은 기본으로
+/// diff 가 없어 `--follow` 가 걸러 내고, `-c`·`--cc` 는 충돌 없는 병합의 `--name-only` 경로가 빈다
+fn file_history_args(path: &str, limit: u32, include_merges: bool) -> Vec<String> {
+    let mut args: Vec<String> = vec!["log".into(), "--follow".into(), "--name-only".into()];
+    args.push(if include_merges {
+        "--diff-merges=first-parent".into()
+    } else {
+        "--no-merges".into()
+    });
+    args.push("--format=%x1e%H%x00%s%x00%aN%x00%at".into());
+    args.push(format!("-n{limit}"));
+    args.push("--".into());
+    args.push(path.into());
+    args
+}
+
+/// 파일 히스토리 (DIFF-05): `--follow` 로 이름 변경을 따라간다. 최신 먼저.
+/// `include_merges` 면 첫 부모와 비교해 그 파일이 달라진 병합 커밋도 넣는다.
+/// `cancel` 이 취소되면 git 을 끝내고 `Cancelled` 로 답한다
 pub async fn file_history(
     runner: &dyn GitRunner,
     work_tree: &Path,
     path: &str,
     limit: u32,
+    include_merges: bool,
+    cancel: Option<CancelToken>,
 ) -> Result<Vec<HistoryEntry>, GitError> {
-    let n = format!("-n{limit}");
-    let req = GitRequest::new(
-        work_tree,
-        [
-            "log",
-            "--follow",
-            "--name-only",
-            "--no-merges",
-            "--format=%x1e%H%x00%s%x00%aN%x00%at",
-            &n,
-            "--",
-            path,
-        ],
-    )
-    .with_config("core.quotepath", "false")
-    .with_env(EnvProfile::ReadInteractive);
+    let mut req = GitRequest::new(work_tree, file_history_args(path, limit, include_merges))
+        .with_config("core.quotepath", "false")
+        .with_env(EnvProfile::ReadInteractive);
+    if let Some(cancel) = cancel {
+        req = req.with_cancel(cancel);
+    }
     let display = req.display_args();
     let out = runner.run(req).await?.ok(&display)?;
     Ok(parse_file_history(&String::from_utf8_lossy(&out)))
@@ -303,6 +329,48 @@ mod tests {
         assert_eq!(list.len(), 1, "{list:?}");
         assert_eq!(list[0].author_time, 0);
         assert_eq!(list[0].path, "src/a.rs");
+    }
+
+    /// 병합 커밋은 기본으로 빼고, 넣을 때는 첫 부모 기준 diff 로 경로가 나오게 한다
+    #[test]
+    fn file_history_args_switch_merges() {
+        let off = file_history_args("src/a.rs", 50, false);
+        assert!(off.contains(&"--no-merges".to_string()), "{off:?}");
+        assert!(
+            !off.iter().any(|a| a.starts_with("--diff-merges")),
+            "{off:?}"
+        );
+        let on = file_history_args("src/a.rs", 50, true);
+        assert!(!on.contains(&"--no-merges".to_string()), "{on:?}");
+        assert!(
+            on.contains(&"--diff-merges=first-parent".to_string()),
+            "{on:?}"
+        );
+        for args in [&off, &on] {
+            assert!(args.contains(&"--follow".to_string()));
+            assert_eq!(args[args.len() - 3..], ["-n50", "--", "src/a.rs"]);
+        }
+    }
+
+    /// 이동·복사 추적은 인자로 켜고 끈다. rev 는 `--` 앞에 온다
+    #[test]
+    fn blame_args_switch_move_detection() {
+        let on = blame_args("a.rs", Some("HEAD~1"), true, true);
+        assert_eq!(
+            on,
+            [
+                "blame",
+                "--line-porcelain",
+                "-w",
+                "-M",
+                "-C",
+                "HEAD~1",
+                "--",
+                "a.rs"
+            ]
+        );
+        let off = blame_args("a.rs", None, false, false);
+        assert_eq!(off, ["blame", "--line-porcelain", "--", "a.rs"]);
     }
 
     #[test]

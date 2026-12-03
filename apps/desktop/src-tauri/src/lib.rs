@@ -248,6 +248,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands_history::resolve_revision,
             commands_history::compare_local_document,
             commands_history::file_history,
+            commands_history::history_cancel,
             commands_history::compare_refs,
             commands_history::compare_file_diff,
             commands_history::compare_file_diff_document,

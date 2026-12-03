@@ -40,6 +40,7 @@ import {
   chunkAt,
   type DiffRow,
   type LineRef,
+  rowOfNewLine,
 } from './rows';
 import {
   changeBlocks,
@@ -137,7 +138,15 @@ export interface DiffArrival {
   token: number;
   edge: 'first' | 'last';
   focus?: boolean;
+  /**
+   * 새 파일 기준 줄 번호 (1부터). 주면 변경 덩어리가 아니라 그 줄의 행으로 가고 그 행을 잠깐 강조한다. 그 줄이 보이는 행에
+   * 없으면(접힌 구간·범위 밖) 줄 번호가 가장 가까운 행으로 간다. 새 파일 쪽 줄이 없는 diff 면 `edge` 대로 간다
+   */
+  line?: number;
 }
+
+/** 줄 번호로 도착한 행의 강조를 보여 두는 시간 (ms) */
+const ARRIVED_FLASH_MS = 2000;
 
 export interface DiffViewProps {
   /** 코드 글자 크기. 생략하면 기존 12px을 유지한다. */
@@ -974,6 +983,17 @@ export function DiffView({
     },
     [found, matchRows, matchIndex, anchorPosition, contentKey, rows, revealMatch],
   );
+  /** 줄 번호로 도착한 행 (잠깐 강조한다). 내용·보기 방식이 바뀌면 행 번호가 달라지므로 그때의 것만 그린다 */
+  const [arrived, setArrived] = useState<{ key: string; row: number } | null>(null);
+  useEffect(() => {
+    if (arrived === null) return;
+    const timer = setTimeout(() => setArrived(null), ARRIVED_FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [arrived]);
+  const arrivedItem =
+    arrived !== null && arrived.key === JSON.stringify([contentKey, mode, fullFile])
+      ? virtualizer.measurementsCache[arrived.row]
+      : undefined;
   /** 새 문서를 처음 열 때 첫 변경 덩어리로 이동한다. 보기 모드 전환도 새 행 위치를 적용한다. */
   useEffect(() => {
     void contentKey;
@@ -1000,14 +1020,32 @@ export function DiffView({
         ? 0
         : position.current.ordinal;
     position.current.path = path;
+    // 줄 번호로 온 도착: 그 줄의 행으로 가서 잠깐 강조한다 (그 줄이 변경 줄이면 그 덩어리가 현재 변경이 된다)
+    const lineRow = fresh && arrival.line !== undefined ? rowOfNewLine(rows, arrival.line) : -1;
     // 찾는 중에 보기 모드를 바꿨으면 보던 항목을 이어 본다
-    if (!fresh && !changedPath && currentMatchRef.current) revealMatch(currentMatchRef.current);
+    if (lineRow >= 0) {
+      moveTo(lineRow);
+      setArrived({ key: layoutKey, row: lineRow });
+    } else if (!fresh && !changedPath && currentMatchRef.current)
+      revealMatch(currentMatchRef.current);
     else moveTo(chunkRows[Math.max(0, Math.min(ordinal, chunkRows.length - 1))] ?? 0);
     if (fresh) {
       consumedArrivals.add(arrival);
       if (arrival.focus) scrollRef.current?.focus();
     }
-  }, [contentKey, mode, fullFile, chunkRows, moveTo, revealMatch, arrival, path, loading, diff]);
+  }, [
+    contentKey,
+    mode,
+    fullFile,
+    rows,
+    chunkRows,
+    moveTo,
+    revealMatch,
+    arrival,
+    path,
+    loading,
+    diff,
+  ]);
 
   // 기준 위치의 덩어리 차례 (1부터, 첫 덩어리 위면 0). 도구 모음의 "n / 전체" 가 쓴다 — 덩어리가 바뀔 때만 바뀐다
   const currentChange = chunkRows.length
@@ -1499,6 +1537,13 @@ export function DiffView({
             style={{ tabSize: tabWidth }}
           >
             <div className={styles.inner} style={{ height: virtualizer.getTotalSize() }}>
+              {arrivedItem ? (
+                <div
+                  className={styles.arrived}
+                  data-arrived-row={arrived?.row}
+                  style={{ top: arrivedItem.start, height: arrivedItem.size }}
+                />
+              ) : null}
               {virtualizer.getVirtualItems().map((item) => {
                 const row = rows[item.index];
                 return row ? (

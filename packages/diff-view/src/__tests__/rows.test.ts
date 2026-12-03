@@ -7,6 +7,7 @@ import {
   changeStarts,
   hunkHeader,
   pairChanges,
+  rowOfNewLine,
 } from '../rows';
 import {
   changeLineIndices,
@@ -223,5 +224,94 @@ describe('word-diff', () => {
       { text: 'c', cls: 'y', changed: true },
       { text: 'd', cls: 'y', changed: false },
     ]);
+  });
+});
+
+describe('새 파일 줄 번호로 행 찾기', () => {
+  /** 줄 하나 */
+  const line = (kind: 'context' | 'add' | 'del', oldNo: number | null, newNo: number | null) => ({
+    kind,
+    oldNo,
+    newNo,
+    text: `${kind} ${newNo ?? oldNo}`,
+    noNewline: false,
+  });
+  // 두 구간: 새 파일 10~13번 줄(11번을 고침), 40~41번 줄(40번 위에서 한 줄 지움)
+  const diff: FileDiff = {
+    oldPath: 'a.ts',
+    newPath: 'a.ts',
+    change: { kind: 'modified' },
+    binary: null,
+    hunks: [
+      {
+        oldStart: 10,
+        oldLines: 3,
+        newStart: 10,
+        newLines: 4,
+        section: '',
+        lines: [
+          line('context', 10, 10),
+          line('del', 11, null),
+          line('add', null, 11),
+          line('add', null, 12),
+          line('context', 12, 13),
+        ],
+      },
+      {
+        oldStart: 38,
+        oldLines: 3,
+        newStart: 40,
+        newLines: 2,
+        section: '',
+        lines: [line('del', 38, null), line('context', 39, 40), line('context', 40, 41)],
+      },
+    ],
+    truncated: false,
+    totalLines: 8,
+    nonUtf8: false,
+  };
+  /** 그 행의 새 파일 쪽 줄 번호 */
+  const newNoAt = (rows: ReturnType<typeof buildUnifiedRows>, index: number) => {
+    const row = rows[index];
+    if (!row || row.kind === 'hunk') return null;
+    return (row.kind === 'line' ? row.ref.line.newNo : row.right?.line.newNo) ?? null;
+  };
+
+  it('통합·좌우 보기 모두 그 줄이 있는 행을 준다 (삭제 줄·구간 머리 줄은 건너뛴다)', () => {
+    for (const rows of [buildUnifiedRows(diff), buildSplitRows(diff)]) {
+      for (const wanted of [10, 11, 12, 13, 40, 41]) {
+        expect(newNoAt(rows, rowOfNewLine(rows, wanted))).toBe(wanted);
+      }
+    }
+  });
+
+  it('보이는 행에 없는 줄(접힌 구간·범위 밖)은 줄 번호가 가장 가까운 행이다', () => {
+    const rows = buildUnifiedRows(diff);
+    // 20번 줄은 두 구간 사이에 접혀 있다: 13번이 40번보다 가깝다
+    expect(newNoAt(rows, rowOfNewLine(rows, 20))).toBe(13);
+    expect(newNoAt(rows, rowOfNewLine(rows, 35))).toBe(40);
+    // 범위 밖
+    expect(newNoAt(rows, rowOfNewLine(rows, 1))).toBe(10);
+    expect(newNoAt(rows, rowOfNewLine(rows, 9_999))).toBe(41);
+  });
+
+  it('새 파일 쪽 줄이 하나도 없으면 -1 이다', () => {
+    const deleted: FileDiff = {
+      ...diff,
+      newPath: null,
+      change: { kind: 'deleted' },
+      hunks: [
+        {
+          oldStart: 1,
+          oldLines: 2,
+          newStart: 0,
+          newLines: 0,
+          section: '',
+          lines: [line('del', 1, null), line('del', 2, null)],
+        },
+      ],
+    };
+    expect(rowOfNewLine(buildUnifiedRows(deleted), 1)).toBe(-1);
+    expect(rowOfNewLine([], 1)).toBe(-1);
   });
 });

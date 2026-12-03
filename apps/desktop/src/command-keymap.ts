@@ -9,7 +9,8 @@ export type CommandScope =
   | 'diff'
   | 'commit'
   | 'branch'
-  | 'editor';
+  | 'editor'
+  | 'history';
 
 /** 기본 키의 출처: IntelliJ 기본 키맵(`$default.xml`·macOS 키맵)을 따른 것 / mGit 이 정한 것 (설정 화면에 보인다) */
 export type ShortcutOrigin = 'intellij' | 'mgit';
@@ -144,6 +145,15 @@ export const DEFAULT_KEYMAP: Readonly<Record<string, KeymapEntry>> = {
   'editor.moveToOppositeGroup': NONE,
   'editor.unsplit': NONE,
   'editor.focusOtherGroup': NONE,
+  // 파일 이력 탭 (그 탭 안에서만 받는 수정키 없는 번호 키 — 입력 칸에서는 글자다)
+  'history.viewChanges': mg('1'),
+  'history.viewBlame': mg('2'),
+  'history.viewContent': mg('3'),
+  'history.pinnedFile': mg('0'),
+  // 줄별 이력 보기의 시간 이동 (⌥←·⌥→ 는 입력 칸에서 낱말 이동이라 그 탭의 입력 칸 밖에서만 받는다)
+  'history.blameBack': mg('alt+arrowleft'),
+  'history.blameForward': mg('alt+arrowright'),
+  'history.blameBefore': mg(','),
 };
 
 /** 그 동작의 OS별 기본 키 (`DEFAULT_KEYMAP`). 기본 키가 없거나 표에 없는 id 면 undefined */
@@ -202,14 +212,26 @@ export const COMMAND_SCOPES: Record<string, CommandScope> = {
   'editor.moveToOppositeGroup': 'editor',
   'editor.unsplit': 'editor',
   'editor.focusOtherGroup': 'editor',
+  'history.viewChanges': 'history',
+  'history.viewBlame': 'history',
+  'history.viewContent': 'history',
+  'history.pinnedFile': 'history',
+  'history.blameBack': 'history',
+  'history.blameForward': 'history',
+  'history.blameBefore': 'history',
 };
 
-/** 함께 활성화될 수 있는 영역만 충돌로 취급한다. 에디터는 diff를 포함한다. */
+/** 파일 이력 탭이 품는 영역: 편집기 자리에 있고 안에 변경 파일 목록과 diff 가 있다 */
+const HISTORY_INNER: readonly CommandScope[] = ['editor', 'diff', 'files'];
+
+/** 함께 활성화될 수 있는 영역만 충돌로 취급한다. 에디터는 diff를 포함하고, 파일 이력 탭은 편집기·파일 목록·diff 와 겹친다. */
 export function scopesOverlap(a: CommandScope = 'global', b: CommandScope = 'global'): boolean {
   return (
     a === 'global' ||
     b === 'global' ||
     a === b ||
+    (a === 'history' && HISTORY_INNER.includes(b)) ||
+    (b === 'history' && HISTORY_INNER.includes(a)) ||
     (a === 'editor' && b === 'diff') ||
     (b === 'editor' && a === 'diff') ||
     (a === 'commit' && b === 'files') ||

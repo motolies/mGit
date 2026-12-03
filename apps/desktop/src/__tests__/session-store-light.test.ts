@@ -158,11 +158,13 @@ describe('세션 스토어 프로필 (W13)', () => {
   it('가벼운 프로필에서 히스토리·blame·외부 도구와 ref·상태 이벤트를 거쳐도 graphUnavailable 이 한 번도 나지 않는다', async () => {
     vi.useFakeTimers();
     const { store, client, calls } = setup('light');
-    await store.getState().openFileHistory('src/a.ts');
-    await store.getState().openBlame('src/a.ts', null);
-    await store.getState().openBlame('src/a.ts', A);
+    // 파일 이력은 탭이 세션에 직접 묻는다 (세션 스토어를 거치지 않는다)
+    await client.fileHistory(SESSION, 'src/a.ts', 500, false);
+    // 줄별 이력도 파일 이력 탭이 세션에 직접 묻는다
+    await client.blame(SESSION, 'src/a.ts', null, false, true);
+    await client.blame(SESSION, 'src/a.ts', A, false, true);
     await store.getState().openDifftool({ kind: 'commit', oid: A, path: 'src/a.ts' });
-    // blame 옵션을 바꾸면 열린 blame 을 다시 읽는다 (그래프와 무관)
+    // 전역 diff 옵션을 바꿔도 blame 을 다시 읽지 않는다 (줄별 이력의 공백 무시는 탭의 옵션이다)
     store.getState().setDiffOptions({ ignoreWhitespace: true });
     const head = { state: 'attached' as const, branch: 'main', oid: A };
     store.getState().applyEvent({
@@ -178,13 +180,12 @@ describe('세션 스토어 프로필 (W13)', () => {
     });
     // ref 변경 1.5초 뒤의 충돌 레이더도 가벼운 세션은 계산하지 않는다
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(client.fileHistory).toHaveBeenCalledWith(SESSION, 'src/a.ts', expect.any(Number));
-    expect(client.blame).toHaveBeenCalledTimes(3);
+    expect(client.fileHistory).toHaveBeenCalledWith(SESSION, 'src/a.ts', expect.any(Number), false);
+    expect(client.blame).toHaveBeenCalledTimes(2);
     expect(client.openDifftool).toHaveBeenCalledTimes(1);
     expect(graphCalls(calls)).toBe(0);
     expect(calls.conflictRadar ?? 0).toBe(0);
     expect(store.getState().actionError).toBeNull();
-    expect(store.getState().blame?.error ?? null).toBeNull();
   });
 
   it('승격하면 건너뛴 읽기와 레이아웃 설정 동기화가 한 번씩 돌고, 다시 승격해도 되풀이하지 않는다', async () => {

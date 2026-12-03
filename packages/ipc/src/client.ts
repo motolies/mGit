@@ -575,11 +575,17 @@ export interface IpcClient {
   /** 레이아웃 설정 (고정 레인·ref 색·긴 엣지 접기). 바꾸면 git 없이 재배치된다 */
   graphLayoutPrefs(session: SessionId): Promise<GraphLayoutPrefs>;
   setGraphLayoutPrefs(session: SessionId, prefs: GraphLayoutPrefs): Promise<void>;
+  /**
+   * 줄별 수정 이력. `detectMoves` 면 줄 이동·복사를 따라간다 (`-M -C`).
+   * `request` 를 주면 `historyCancel` 에 같은 식별자를 보내 취소할 수 있고, 취소된 요청은 `cancelled` 오류로 끝난다
+   */
   blame(
     session: SessionId,
     path: string,
     rev: string | null,
     ignoreWhitespace: boolean,
+    detectMoves: boolean,
+    request?: string,
   ): Promise<BlameLine[]>;
   resolveRevision(session: SessionId, rev: string): Promise<string>;
   blameContents(
@@ -602,7 +608,19 @@ export interface IpcClient {
     options: DiffOptions,
     full: boolean,
   ): Promise<DiffDocument>;
-  fileHistory(session: SessionId, path: string, limit: number): Promise<HistoryEntry[]>;
+  /**
+   * 파일 히스토리. `includeMerges` 면 그 파일이 달라진 병합 커밋도 넣는다 (기본 화면은 뺀다).
+   * `request` 를 주면 `historyCancel` 에 같은 식별자를 보내 취소할 수 있고, 취소된 요청은 `cancelled` 오류로 끝난다
+   */
+  fileHistory(
+    session: SessionId,
+    path: string,
+    limit: number,
+    includeMerges: boolean,
+    request?: string,
+  ): Promise<HistoryEntry[]>;
+  /** 요청 식별자로 진행 중인 `blame`·`fileHistory` 를 취소한다. 이미 끝난 요청이면 아무 일도 없다 */
+  historyCancel(session: SessionId, request: string): Promise<void>;
   comparisonCommits(
     session: SessionId,
     include: string,
@@ -1358,9 +1376,13 @@ export function createTauriClient(): IpcClient {
       call(() => commands.compareLocalFiles(session, base, drafts)),
     compareLocalDocument: (session, base, path, draft, options, full) =>
       call(() => commands.compareLocalDocument(session, base, path, draft, options, full)),
-    blame: (session, path, rev, ignoreWhitespace) =>
-      call(() => commands.blame(session, path, rev, ignoreWhitespace)),
-    fileHistory: (session, path, limit) => call(() => commands.fileHistory(session, path, limit)),
+    blame: (session, path, rev, ignoreWhitespace, detectMoves, request) =>
+      call(() =>
+        commands.blame(session, path, rev, ignoreWhitespace, detectMoves, request ?? null),
+      ),
+    fileHistory: (session, path, limit, includeMerges, request) =>
+      call(() => commands.fileHistory(session, path, limit, includeMerges, request ?? null)),
+    historyCancel: (session, request) => commands.historyCancel(session, request),
     comparisonCommits: (session, include, exclude) =>
       call(() => commands.comparisonCommits(session, include, exclude)),
     compareRefs: (session, a, b, threeDot) =>

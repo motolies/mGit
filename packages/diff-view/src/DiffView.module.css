@@ -77,6 +77,35 @@
   width: 100%;
 }
 
+/* 줄 번호로 도착한 행의 잠깐 강조 (행 위에 얹고 서서히 사라진다 — 누르는 것을 막지 않는다) */
+.arrived {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  animation: arrived-fade 2s ease-out forwards;
+}
+
+@keyframes arrived-fade {
+  0%,
+  45% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arrived {
+    animation: none;
+  }
+}
+
 .rowWrap {
   position: absolute;
   top: 0;

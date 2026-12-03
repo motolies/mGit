@@ -280,6 +280,7 @@ export function createNullClient(): IpcClient {
       throw new Error('No local comparison');
     },
     fileHistory: async () => [],
+    historyCancel: async () => {},
     compareRefs: async () => [],
     compareFileDiff: async () => null,
     compareFileDiffDocument: async () => mockDiffDocument(null),

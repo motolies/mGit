@@ -5,7 +5,7 @@
 // - `useIsRepoTab()`: 활성 탭이 저장소 탭인가. 저장소 탭 전용 화면·동작·단축키(툴바 동기화·undo, 상태 바의 세션 줄,
 //   동작 레지스트리, 그 밖의 세션 대화상자)는 이것으로 켠다 — 폴더 탭의 숨은 세션에 대고 동작하지 않게.
 // - `useHasSession()`·`useSession()`: 범위 세션(저장소 탭의 세션, 폴더 탭은 활성 저장소의 숨은 세션)이 있는가·그 상태.
-//   폴더 탭에서 켜도 되는 것(허용 목록: 파일 히스토리·blame 대화상자, 세션 오류 줄)만 이것으로 켠다.
+//   폴더 탭에서 켜도 되는 것(허용 목록: 브랜치 비교 선택 창, 세션 오류 줄)만 이것으로 켠다.
 
 import { createNullClient, emptyRepoState, GraphRangeCache, type SessionId } from '@mgit/ipc';
 import { useCallback, useRef, useSyncExternalStore } from 'react';

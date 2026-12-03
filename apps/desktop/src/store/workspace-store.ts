@@ -154,8 +154,30 @@ export interface ComparisonTarget {
   filterPath?: string;
 }
 
+/** 파일 이력 탭의 오른쪽 보기 방식: 변경(커밋과 부모의 차이) / 줄별 이력(blame) / 당시 내용(그 시점의 파일 전체) */
+export type FileHistoryViewKind = 'changes' | 'blame' | 'content';
+
+/**
+ * 파일 하나의 이력 문서 (저장소·경로마다 하나, 늘 고정 탭). 왼쪽 커밋 목록에서 고른 커밋을 오른쪽 보기 방식으로 보인다.
+ * 고른 커밋·보기 방식·받아 둔 결과는 화면(`FileHistoryDoc`)이 문서 객체에 묶어 둔다 — 여기의 `view`·`rev` 는 처음 값이다
+ */
+export interface FileHistoryTarget {
+  kind: 'fileHistory';
+  /** 저장소 절대 경로 */
+  repoPath: string;
+  /** 표시용 저장소 이름 (탭 보조 글자, 폴더 탭의 대상 저장소 표시) */
+  repoName: string;
+  /** 저장소 기준 상대 경로 (지금 경로 — 이력은 이름 변경을 따라간다) */
+  path: string;
+  /** 처음 보기 방식 */
+  view: FileHistoryViewKind;
+  /** 처음 고를 커밋(전체 해시). 없으면 목록 맨 위 항목 */
+  rev?: string | null;
+}
+
 export type DocTarget =
   | ComparisonTarget
+  | FileHistoryTarget
   | { kind: 'overview' }
   | CommitDiffTarget
   | RangeDiffTarget
@@ -254,6 +276,23 @@ export function tagsDoc(target: Omit<TagsDocTarget, 'kind'>): DocRequest {
   return { kind: 'tags', ...target, id: tagsDocId(target.repoPath) };
 }
 
+/** 파일 이력 문서의 id: (저장소, 경로)로 정한다. 같은 파일을 다시 열면 같은 탭이 활성화된다 */
+export function fileHistoryDocId(repoPath: string, path: string): string {
+  return `fileHistory:${JSON.stringify([repoPath, path])}`;
+}
+
+/** 파일 이력 문서 요청을 만든다. 보기 방식을 주지 않으면 "변경" 이다 */
+export function fileHistoryDoc(
+  target: Omit<FileHistoryTarget, 'kind' | 'view'> & { view?: FileHistoryViewKind },
+): DocRequest {
+  return {
+    kind: 'fileHistory',
+    ...target,
+    view: target.view ?? 'changes',
+    id: fileHistoryDocId(target.repoPath, target.path),
+  };
+}
+
 /** 문서가 속한 저장소의 절대 경로 (WS-07). 개요나 저장소 밖 파일은 null */
 export function docRepoPath(doc: DocTarget): string | null {
   switch (doc.kind) {
@@ -266,6 +305,7 @@ export function docRepoPath(doc: DocTarget): string | null {
     case 'historyDiff':
     case 'conflict':
     case 'comparison':
+    case 'fileHistory':
     case 'tags':
       return doc.repoPath;
   }
@@ -409,6 +449,7 @@ export function isSessionDoc(doc: DocTarget): doc is SessionDocTarget {
     case 'rangeDiff':
     case 'file':
     case 'comparison':
+    case 'fileHistory':
     case 'tags':
       return false;
   }

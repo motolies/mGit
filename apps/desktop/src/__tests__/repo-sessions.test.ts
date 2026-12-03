@@ -23,8 +23,6 @@ const IDLE: BusyFields = {
   committing: false,
   operations: {},
   conflictDrafts: {},
-  blame: null,
-  fileHistory: null,
 };
 
 /** 장시간 명령 하나 (끝났는지만 본다) */
@@ -75,15 +73,10 @@ describe('바쁨 판정', () => {
     ).toBe(true);
   });
 
-  it('대화상자: 폴더 탭에 마운트되는 blame·파일 히스토리·브랜치 비교 선택 창', () => {
-    const blame = { path: 'a', rev: null, lines: [], loading: true, error: null };
-    const history = { path: 'a', entries: [], loading: true };
+  it('대화상자: 폴더 탭에 마운트되는 브랜치 비교 선택 창', () => {
     expect(sessionDialogOpen(IDLE)).toBe(false);
-    expect(sessionDialogOpen({ ...IDLE, blame })).toBe(true);
-    expect(sessionDialogOpen({ ...IDLE, fileHistory: history })).toBe(true);
     expect(sessionDialogOpen({ ...IDLE, comparePicker: true })).toBe(true);
     expect(sessionDialogOpen({ ...IDLE, comparePicker: false })).toBe(false);
-    expect(sessionBusy({ ...IDLE, fileHistory: history })).toBe(true);
     expect(sessionBusy({ ...IDLE, comparePicker: true })).toBe(true);
     expect(sessionBusy({ ...IDLE, busy: true })).toBe(true);
     expect(sessionBusy(IDLE)).toBe(false);
@@ -186,7 +179,7 @@ describe('활성 저장소 전환 차단 (계획 5.1)', () => {
     expect(
       activeRepoLocked({
         opening: false,
-        scope: { ...IDLE, blame: { path: 'a', rev: null, lines: [], loading: false, error: null } },
+        scope: { ...IDLE, comparePicker: true },
       }),
     ).toBe(true);
   });

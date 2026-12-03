@@ -1,0 +1,433 @@
+/* 줄별 이력(blame) 보기: 도구줄(뒤로·앞으로·지나온 길) 아래에 [나이 띠 | 커밋 메타 | 줄 번호 | 원문] 줄 목록.
+   메타 칸의 폭은 보기의 폭을 따라 줄고 는다 (좁은 칸에서도 원문이 남게) */
+.view {
+  --blame-meta-w: clamp(200px, 38cqw, 460px);
+  /* 줄 번호 칸의 좌우 여백과 본문 끝 여백의 합 (가로 스크롤 폭 계산에 쓴다) */
+  --blame-code-pad: 44px;
+
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border-bottom: 1px solid var(--panel-seam);
+  background: var(--bg-panel);
+  min-width: 0;
+}
+
+/* 지나온 길: 작업 트리 › a1b2c3d 이전 › … (넘치면 가로로 스크롤) */
+.trail {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.trailList {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trailItem {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.trailItem + .trailItem::before {
+  content: "›";
+  margin: 0 var(--space-1);
+  color: var(--fg-muted);
+}
+
+.trailButton {
+  all: unset;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.trailButton:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.trailButton[aria-current="step"] {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.trailButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.notice {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+
+.notice:empty {
+  display: none;
+}
+
+/* 범례를 겸한 요약: 이 커밋 +N줄 −M줄 (줄의 추가·삭제 색과 같은 색 조각을 앞에 둔다) */
+.legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 0 0 auto;
+  color: var(--fg-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.legendAdded,
+.legendDeleted {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.legendAdded::before,
+.legendDeleted::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--diff-add-bg);
+}
+
+.legendDeleted::before {
+  border-color: var(--danger);
+  background: var(--diff-del-bg);
+}
+
+/* 변경 덩어리의 차례 "k / n" (diff 도구줄과 같은 모양) */
+.changeCount {
+  flex: 0 0 auto;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: 12px;
+  color: var(--fg-muted);
+}
+
+.error {
+  color: var(--danger);
+  white-space: pre-wrap;
+}
+
+/* 줄 목록: 가로·세로 스크롤, 줄은 안쪽 상자에 절대 위치로 놓인다 (가상 스크롤).
+   안의 위치는 지금 줄의 배경으로 알린다 (목록에는 포커스 링을 그리지 않는다) */
+.scroller {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  outline: none;
+}
+
+/* 다음 시점을 받는 동안 남겨 둔 앞 시점의 줄 */
+.scroller[data-stale] {
+  opacity: 0.55;
+}
+
+.inner {
+  position: relative;
+  min-width: 100%;
+}
+
+/* 줄 배경은 변수로 두어, 가로로 스크롤해도 붙어 있는 메타·줄 번호 칸이 같은 색으로 원문을 가린다.
+   원문 칸의 배경(--code-bg)은 따로 두어 추가 표시가 메타·줄 번호 칸의 묶음 배경과 섞이지 않는다 */
+.row {
+  --row-bg: var(--bg);
+  --code-bg: var(--row-bg);
+
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: stretch;
+  line-height: 20px;
+  white-space: pre;
+  background: var(--code-bg);
+}
+
+/* 묶음마다 번갈아 옅은 배경 */
+.row[data-band="1"] {
+  --row-bg: var(--bg-panel);
+}
+
+/* 지금 보는 시점이 쓴 줄: 원문 칸에 diff 의 추가 색 (마우스와 무관하게 고정) */
+.row[data-added] {
+  --code-bg: var(--diff-add-bg);
+}
+
+/* 지금 보는 시점이 줄을 지운 자리: 그 아래 줄의 위쪽 가장자리에 diff 의 삭제 색 띠 (줄 높이는 그대로다).
+   줄 안에 두어 가로로 스크롤해도 붙어 있는 메타 칸이 가린다. 띠는 얇지만 짚을 수 있게 아래로 투명한 여백을 둔다 */
+.deleted {
+  position: absolute;
+  top: 0;
+  left: var(--blame-meta-w);
+  right: 0;
+  height: 7px;
+  z-index: 0;
+}
+
+.deleted::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  height: 3px;
+  border-bottom: 1px solid var(--danger);
+  background: var(--danger);
+  opacity: 0.85;
+}
+
+/* 파일 끝에서 지운 줄: 마지막 줄의 아래쪽 가장자리 */
+.deleted[data-at="end"] {
+  top: auto;
+  bottom: 0;
+}
+
+.deleted[data-at="end"]::before {
+  top: auto;
+  bottom: 0;
+}
+
+/* 생존 줄 막대로 고른 커밋의 줄 */
+.row[data-linked] {
+  --row-bg: color-mix(in srgb, var(--accent) 14%, var(--bg));
+}
+
+/* 지금 줄: 줄 영역에 초점이 없으면 회색, 있으면 파랑 */
+.row[aria-selected="true"] {
+  --row-bg: var(--bg-selected-inactive);
+}
+
+.scroller:focus .row[aria-selected="true"] {
+  --row-bg: var(--bg-selected);
+}
+
+/* 나이 띠 + 커밋 메타: 가로로 스크롤해도 왼쪽에 붙어 있다. 누르면 그 묶음의 커밋 카드가 열린다 */
+.gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: var(--blame-meta-w);
+  border-right: 1px solid var(--panel-seam);
+  background: var(--row-bg);
+  font-family: var(--font-ui);
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 묶음의 첫 줄 위에 가는 선 */
+.row[data-first] .gutter {
+  box-shadow: inset 0 1px 0 var(--panel-seam);
+}
+
+/* 나이 띠: 최근일수록 진하다 (기준은 이 파일 줄들의 중앙값). 색만으로 전하지 않도록 메타에 상대 시각을 글자로 둔다 */
+.age {
+  flex: 0 0 5px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+}
+
+.age[data-age="1"] {
+  background: color-mix(in srgb, var(--accent) 30%, var(--bg));
+}
+
+.age[data-age="2"] {
+  background: color-mix(in srgb, var(--accent) 52%, var(--bg));
+}
+
+.age[data-age="3"] {
+  background: color-mix(in srgb, var(--accent) 76%, var(--bg));
+}
+
+.age[data-age="4"] {
+  background: var(--accent);
+}
+
+/* 커밋하지 않은 줄: 색이 아니라 빗금으로 구분한다 */
+.age[data-age="local"] {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--fg-muted) 0,
+    var(--fg-muted) 2px,
+    var(--bg) 2px,
+    var(--bg) 4px
+  );
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 var(--space-3);
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* 묶음 가운데에서 화면 맨 위에 이어 적은 메타는 기울여 구분한다 */
+.meta[data-continued] {
+  font-style: italic;
+}
+
+.hash {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  color: var(--accent-text);
+}
+
+.author {
+  flex: 0 1 auto;
+  max-width: 28%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.time {
+  flex: 0 0 auto;
+}
+
+.subject {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg);
+}
+
+/* 선택 배경 위에서는 색 글자의 대비가 모자라 기본 글자색으로 쓴다 */
+.row[aria-selected="true"] :is(.meta, .hash) {
+  color: var(--fg);
+}
+
+/* 줄 번호: 메타 칸 옆에 붙어 있다 */
+.no {
+  position: sticky;
+  left: var(--blame-meta-w);
+  z-index: 1;
+  flex: 0 0 auto;
+  box-sizing: content-box;
+  padding: 0 var(--space-4) 0 var(--space-3);
+  border-right: 1px solid var(--panel-seam);
+  background: var(--row-bg);
+  color: var(--fg-muted);
+  text-align: right;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.code {
+  flex: 0 0 auto;
+  padding: 0 var(--space-5) 0 var(--space-4);
+}
+
+/* 찾기의 일치 (diff 의 찾기와 같은 색) */
+.match {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--fg);
+}
+
+.matchCurrent {
+  background: var(--accent-fill);
+  color: var(--accent-fg);
+  box-shadow:
+    inset 0 1px 0 var(--fg),
+    inset 0 -1px 0 var(--fg);
+}
+
+/* 커밋 카드 (팝오버 안) */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 380px;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-4) var(--space-5);
+}
+
+.cardTitle {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.cardMeta {
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.cardHash {
+  font-family: var(--font-mono);
+  color: var(--accent-text);
+}
+
+.cardBody {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cardActions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.cardNotice {
+  color: var(--fg);
+}
+
+.cardNotice:empty {
+  display: none;
+}

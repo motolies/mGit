@@ -12,13 +12,11 @@ import {
   type TimelineInfo,
 } from '@mgit/ipc';
 import { S } from '@mgit/ui';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBody } from '../App';
 import { withText } from '../features/filter-bar/filter-model';
 import { revealNoticeOf } from '../features/folder/FolderTimeline';
-import { BlameDialog } from '../features/history/BlameDialog';
-import { FileHistoryDialog } from '../features/history/FileHistoryDialog';
 import { commandSourceOf } from '../features/workspace/editor-hints';
 import { useAppStore } from '../store';
 import { DEFAULT_DOCK, type SessionMeta } from '../store/app-store';
@@ -30,7 +28,11 @@ import {
   registerFolder,
   registerWorkspace,
 } from '../store/session-registry';
-import { createWorkspaceStore, type WorkspaceStore } from '../store/workspace-store';
+import {
+  createWorkspaceStore,
+  fileHistoryDocId,
+  type WorkspaceStore,
+} from '../store/workspace-store';
 import { installDialogStub, removeDialogStub, tick } from './dialog-stub';
 import { documentOf } from './diff-document-fixture';
 
@@ -599,13 +601,7 @@ describe('폴더 탭: 변경 파일 트리 → 커밋 diff 탭 (CD-01·04·05, E
         client,
       });
     });
-    render(
-      <>
-        <AppBody commands={commandSourceOf(() => [])} />
-        <FileHistoryDialog />
-        <BlameDialog />
-      </>,
-    );
+    render(<AppBody commands={commandSourceOf(() => [])} />);
     await tick();
     const restore = () =>
       act(() => useAppStore.setState({ openRepositoryAt: original, client: originalClient }));
@@ -841,15 +837,18 @@ describe('폴더 탭: 변경 파일 트리 → 커밋 diff 탭 (CD-01·04·05, E
       await tick();
       fireEvent.click(screen.getByRole('menuitem', { name: S.menu.fileHistory }));
       await tick();
-      const dialog = document.querySelector<HTMLElement>('dialog[open]');
-      expect(dialog).not.toBeNull();
+      // 파일 이력은 편집기 탭으로 열린다. 머리줄의 "현재 파일 편집" 은 같은 파일 탭으로 가고 이력 탭은 남는다
+      expect(document.querySelector('dialog[open]')).toBeNull();
+      const historyId = workspace.getState().activeDocId;
+      expect(historyId).toBe(fileHistoryDocId(WEB, 'src/a/two.ts'));
+      const history = screen.getByRole('region', { name: S.history.historyTitle('src/a/two.ts') });
       fireEvent.click(
-        within(dialog as HTMLElement).getByRole('button', { name: S.fileView.editCurrent }),
+        within(history).getAllByRole('button', { name: S.fileView.editCurrent })[0] as HTMLElement,
       );
       await tick();
       expect(workspace.getState().activeDocId).toBe(fileId);
       expect(workspace.getState().docs.filter((doc) => doc.id === fileId)).toHaveLength(1);
-      expect(document.querySelector('dialog[open]')).toBeNull();
+      expect(workspace.getState().docs.some((doc) => doc.id === historyId)).toBe(true);
     } finally {
       restore();
     }
@@ -879,25 +878,43 @@ describe('폴더 탭: 변경 파일 트리 → 커밋 diff 탭 (CD-01·04·05, E
         WEB,
         expect.any(Function),
       );
-      expect(spies.fileHistory).toHaveBeenCalledWith(500, 'src/a/two.ts', expect.any(Number));
-      // 대화상자에 대상 저장소가 보이고, 그 저장소가 활성 저장소가 됐다
-      expect(dialog()?.textContent).toContain(S.history.historyTitle('src/a/two.ts'));
-      expect(dialog()?.textContent).toContain(S.history.inRepo('web'));
-      expect(dialog()?.textContent).toContain('히스토리 첫 커밋');
-      expect(workspace.getState().activeRepo).toBe(WEB);
-
-      fireEvent.click(
-        within(dialog() as HTMLElement).getByRole('button', { name: S.history.close }),
+      // 이력 요청에는 취소에 쓸 식별자가 붙는다
+      expect(spies.fileHistory).toHaveBeenCalledWith(
+        500,
+        'src/a/two.ts',
+        expect.any(Number),
+        false,
+        expect.any(String),
       );
-      await tick();
+      // 대화상자가 아니라 파일 이력 탭이다. 탭에 대상 저장소가 보이고, 그 저장소가 활성 저장소가 됐다
       expect(dialog()).toBeNull();
+      const history = screen.getByRole('region', { name: S.history.historyTitle('src/a/two.ts') });
+      expect(history.textContent).toContain(S.history.inRepo('web'));
+      expect(history.textContent).toContain('히스토리 첫 커밋');
+      expect(workspace.getState().activeRepo).toBe(WEB);
 
       // 같은 저장소의 Blame 은 이미 연 세션을 쓴다 (커밋 시점)
       await choose('one.ts', S.menu.blame);
       expect(spies.folderOpenRepoSession).toHaveBeenCalledTimes(1);
-      expect(spies.blame).toHaveBeenCalledWith(500, 'src/a/one.ts', OID, false);
-      expect(dialog()?.textContent).toContain(S.history.blameTitle('src/a/one.ts'));
-      expect(dialog()?.textContent).toContain(S.history.inRepo('web'));
+      // 대화상자가 아니라 그 파일의 이력 탭이 "줄별 이력" 보기로 열린다
+      expect(dialog()).toBeNull();
+      const blameTab = screen.getByRole('region', { name: S.history.historyTitle('src/a/one.ts') });
+      expect(blameTab.textContent).toContain(S.history.inRepo('web'));
+      expect(
+        within(blameTab)
+          .getByRole('tab', { name: S.fileHistory.viewBlame })
+          .getAttribute('aria-selected'),
+      ).toBe('true');
+      await waitFor(() =>
+        expect(spies.blame).toHaveBeenCalledWith(
+          500,
+          'src/a/one.ts',
+          OID,
+          false,
+          true,
+          expect.any(String),
+        ),
+      );
       expect(spies.openRepo).not.toHaveBeenCalled();
     } finally {
       restore();
@@ -966,8 +983,8 @@ describe('폴더 탭: 변경 파일 트리 → 커밋 diff 탭 (CD-01·04·05, E
     }
   });
 
-  it('히스토리 대화상자의 해시는 폴더 탭에서 로그 선택 + 커밋 diff 탭으로 간다 (그래프 이동을 부르지 않는다)', async () => {
-    const { store, spies, restore } = await setup();
+  it('파일 이력 탭의 "로그에서 보기" 는 폴더 탭에서 탭을 닫지 않고 로그에서 그 커밋을 고른다 (그래프 이동을 부르지 않는다)', async () => {
+    const { store, workspace, restore } = await setup();
     try {
       act(() => view().onSelectRow?.(row(OTHER, 0)));
       await tick();
@@ -975,22 +992,17 @@ describe('폴더 탭: 변경 파일 트리 → 커밋 diff 탭 (CD-01·04·05, E
       await tick();
       fireEvent.click(screen.getByRole('menuitem', { name: S.menu.fileHistory }));
       await tick();
-      const dialog = document.querySelector<HTMLElement>('dialog[open]') as HTMLElement;
-      expect(dialog.textContent).toContain(S.history.inRepo('api'));
-      fireEvent.click(within(dialog).getByRole('button', { name: OID.slice(0, 8) }));
-      await tick();
-      expect(document.querySelector('dialog[open]')).toBeNull();
-      expect(store.getState().timeline.selected).toEqual({ repoPath: API, oid: OID });
-      expect(tabs()).toContain(`[~two.ts @a1b2c3d4]`);
-      expect(spies.folderCommitFileDiffDocument).toHaveBeenLastCalledWith(
-        FOLDER_ID,
-        API,
-        OID,
-        'src/a/two.ts',
-        null,
-        false,
-        { ignoreWhitespace: false, context: 3 },
+      const history = screen.getByRole('region', { name: S.history.historyTitle('src/a/two.ts') });
+      expect(history.textContent).toContain(S.history.inRepo('api'));
+      const historyId = workspace.getState().activeDocId;
+      expect(historyId).toBe(fileHistoryDocId(API, 'src/a/two.ts'));
+      fireEvent.click(
+        await within(history).findByRole('button', { name: S.fileHistory.showInLog }),
       );
+      await tick();
+      expect(store.getState().timeline.selected).toEqual({ repoPath: API, oid: OID });
+      // 탭은 그대로 남아 보이고 있다
+      expect(workspace.getState().activeDocId).toBe(historyId);
     } finally {
       restore();
     }
@@ -1047,7 +1059,6 @@ describe('폴더 탭: 변경 파일 트리 → 커밋 diff 탭 (CD-01·04·05, E
         },
       ]),
     });
-    const dialog = () => document.querySelector<HTMLElement>('dialog[open]') as HTMLElement;
     /** 변경 파일 메뉴의 항목을 누른다 */
     const choose = async (file: string, label: string) => {
       fireEvent.contextMenu(fileRow(file));
@@ -1059,17 +1070,28 @@ describe('폴더 탭: 변경 파일 트리 → 커밋 diff 탭 (CD-01·04·05, E
       act(() => workspace.getState().setActiveRepo(API));
       act(() => view().onSelectRow?.(row(OTHER, 0)));
       await tick();
-      // 히스토리의 해시 (api 저장소 = 타임라인 번호 0)
+      // 파일 이력 탭의 "로그에서 보기" (api 저장소 = 타임라인 번호 0)
       await choose('two.ts', S.menu.fileHistory);
-      fireEvent.click(within(dialog()).getByRole('button', { name: OID.slice(0, 8) }));
+      const history = screen.getByRole('region', { name: S.history.historyTitle('src/a/two.ts') });
+      fireEvent.click(
+        await within(history).findByRole('button', { name: S.fileHistory.showInLog }),
+      );
       await tick();
       expect(spies.folderTimelineFindRow).toHaveBeenLastCalledWith(FOLDER_ID, 0, OID);
       expect(view().scrollToRow).toBe(7);
       act(() => view().onScrolledTo?.());
       expect(view().scrollToRow).toBeNull();
-      // blame 의 해시
+      // 줄별 이력의 커밋 카드에서 "로그에서 보기"
       await choose('one.ts', S.menu.blame);
-      fireEvent.click(within(dialog()).getByRole('button', { name: OTHER.slice(0, 8) }));
+      const lines = await screen.findByRole('listbox', {
+        name: S.fileHistory.blame.region('src/a/one.ts'),
+      });
+      const line = await within(lines).findByRole('option');
+      fireEvent.click(line.firstElementChild as HTMLElement);
+      const card = await screen.findByRole('dialog', {
+        name: S.fileHistory.blame.card(OTHER.slice(0, 8)),
+      });
+      fireEvent.click(within(card).getByRole('button', { name: S.fileHistory.showInLog }));
       await tick();
       expect(spies.folderTimelineFindRow).toHaveBeenLastCalledWith(FOLDER_ID, 0, OTHER);
       expect(view().scrollToRow).toBe(7);

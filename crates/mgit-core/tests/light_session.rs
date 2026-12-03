@@ -327,10 +327,16 @@ async fn existing_session_apis_work_on_light_sessions() {
     assert!(st.status.entries.is_empty());
     assert_eq!(st.refs.head.oid(), Some(oid));
 
-    let history = core.file_history(s, "a.txt", 10).await.unwrap();
+    let history = core
+        .file_history(s, "a.txt", 10, false, None)
+        .await
+        .unwrap();
     assert_eq!(history.len(), 2);
     assert_eq!(history[0].oid, oid);
-    let blame = core.blame(s, "a.txt", None, false).await.unwrap();
+    let blame = core
+        .blame(s, "a.txt", None, false, true, None)
+        .await
+        .unwrap();
     assert_eq!(blame.len(), 2);
     assert_eq!(blame[1].oid, oid);
     core.close_repo(s).unwrap();

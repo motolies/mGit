@@ -443,8 +443,11 @@ export const commands = {
 	graphLayoutPrefs: (session: number) => __TAURI_INVOKE<GraphLayoutPrefsDto>("graph_layout_prefs", { session }),
 	/**  레이아웃 설정 변경 (git 없이 재배치, `GraphReloaded`) */
 	setGraphLayoutPrefs: (session: number, prefs: GraphLayoutPrefsDto) => __TAURI_INVOKE<null>("set_graph_layout_prefs", { session, prefs }),
-	/**  blame (DIFF-04) */
-	blame: (session: number, path: string, rev: string | null, ignoreWhitespace: boolean) => __TAURI_INVOKE<BlameLine_Serialize[]>("blame", { session, path, rev, ignoreWhitespace }),
+	/**
+	 *  blame (DIFF-04). `detect_moves` 면 줄 이동·복사를 따라간다(`-M -C`).
+	 *  `request` 를 주면 `history_cancel` 로 취소할 수 있다. 끝나면 토큰을 정리한다
+	 */
+	blame: (session: number, path: string, rev: string | null, ignoreWhitespace: boolean, detectMoves: boolean, request: string | null) => __TAURI_INVOKE<BlameLine_Serialize[]>("blame", { session, path, rev, ignoreWhitespace, detectMoves, request }),
 	/**  미저장 원문에 대한 줄별 이력이다. */
 	blameContents: (session: number, path: string, text: string, ignoreWhitespace: boolean) => __TAURI_INVOKE<BlameLine_Serialize[]>("blame_contents", { session, path, text, ignoreWhitespace }),
 	/**  특정 커밋의 파일 원문이다. */
@@ -457,8 +460,13 @@ export const commands = {
 	resolveRevision: (session: number, rev: string) => __TAURI_INVOKE<string>("resolve_revision", { session, rev }),
 	/**  로컬 비교의 파일 원문과 패치다. */
 	compareLocalDocument: (session: number, base: string, path: string, draft: string | null, options: DiffOptionsDto, full: boolean) => __TAURI_INVOKE<DiffDocument_Serialize>("compare_local_document", { session, base, path, draft, options, full }),
-	/**  파일 히스토리 (DIFF-05) */
-	fileHistory: (session: number, path: string, limit: number) => __TAURI_INVOKE<HistoryEntry[]>("file_history", { session, path, limit }),
+	/**
+	 *  파일 히스토리 (DIFF-05). `include_merges` 면 그 파일이 달라진 병합 커밋도 넣는다.
+	 *  `request` 를 주면 `history_cancel` 로 취소할 수 있다. 끝나면 토큰을 정리한다
+	 */
+	fileHistory: (session: number, path: string, limit: number, includeMerges: boolean, request: string | null) => __TAURI_INVOKE<HistoryEntry[]>("file_history", { session, path, limit, includeMerges, request }),
+	/**  요청 식별자로 진행 중인 blame·파일 히스토리를 취소한다. 취소된 요청은 `cancelled` 오류로 끝난다 */
+	historyCancel: (session: number, request: string) => __TAURI_INVOKE<void>("history_cancel", { session, request }),
 	/**  두 ref 비교 — 파일 목록 (DIFF-06) */
 	compareRefs: (session: number, a: string, b: string, threeDot: boolean) => __TAURI_INVOKE<ChangedFile_Serialize[]>("compare_refs", { session, a, b, threeDot }),
 	/**  두 ref 비교 — 파일 diff */

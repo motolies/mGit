@@ -27,6 +27,8 @@ import { SessionDiffPane } from '../diff/DiffPane';
 import { HistoricalDiffDoc } from '../diff/HistoricalDiffDoc';
 import { ComparisonDoc } from '../history/ComparisonDoc';
 import { openFileComparison } from '../history/comparison';
+import { FileHistoryDoc } from '../history/FileHistoryDoc';
+import { openFileHistoryTab } from '../history/file-history';
 import { PullRequestsTool } from '../hosting/PullRequestsTool';
 import { useRepoStructure } from '../modules/RepoStructure';
 import { ownEntries } from '../project/file-actions-menu';
@@ -57,6 +59,7 @@ function repoDocTreePath(doc: EditorDoc | undefined): string | null {
     case 'historyDiff':
     case 'commitDiff':
     case 'rangeDiff':
+    case 'fileHistory':
       return doc.path;
     case 'conflict':
       // 읽는 중인 충돌 문서는 경로가 아직 없다
@@ -78,8 +81,6 @@ function pickRepo(st: SessionState) {
     op: st.op,
     nestedRepos: st.nestedRepos,
     reloadFiles: st.reloadFiles,
-    openFileHistory: st.openFileHistory,
-    openBlame: st.openBlame,
     openComparePicker: st.openComparePicker,
     jumpToCommit: st.jumpToCommit,
   };
@@ -275,8 +276,16 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
     return {
       repoName: s.name,
       path: target.path,
-      onHistory: () => void s.openFileHistory(target.path),
-      onBlame: () => void s.openBlame(target.path, null),
+      onHistory: () =>
+        openFileHistoryTab({ repoPath: s.path, repoName: s.name, path: target.path }),
+      onBlame: () =>
+        openFileHistoryTab({
+          repoPath: s.path,
+          repoName: s.name,
+          path: target.path,
+          view: 'blame',
+          rev: null,
+        }),
     };
   };
 
@@ -319,8 +328,16 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
         compare: (repo, path) => {
           if (tabId !== null) openFileComparison(tabId, repo, path);
         },
-        fileHistory: (_repo, path) => void s.openFileHistory(path),
-        blame: (_repo, path) => void s.openBlame(path, null),
+        fileHistory: (_repo, path) =>
+          openFileHistoryTab({ repoPath: s.path, repoName: s.name, path }),
+        blame: (_repo, path) =>
+          openFileHistoryTab({
+            repoPath: s.path,
+            repoName: s.name,
+            path,
+            view: 'blame',
+            rev: null,
+          }),
         copy: (text) => void navigator.clipboard.writeText(text).catch(() => {}),
         files: fileActions.actions,
         ...structure.menu,
@@ -367,6 +384,8 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
         return <HistoricalDiffDoc key={doc.id} doc={doc} />;
       case 'comparison':
         return <ComparisonDoc key={doc.id} doc={doc} />;
+      case 'fileHistory':
+        return <FileHistoryDoc key={doc.id} doc={doc} />;
       case 'overview':
         return null;
     }

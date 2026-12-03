@@ -161,7 +161,15 @@ export function matchShortcut(e: KeyLike, shortcut: string): boolean {
   return wanted !== null && wanted === eventShortcut(e);
 }
 
-/** 공통 정규형을 OS에 맞춰 표시한다. Esc 는 짧게 적는다 (macOS `⇧Esc`, 그 밖 `Shift+Esc`) */
+/** 화살표 키의 표기 */
+const ARROW_LABEL: Readonly<Record<string, string>> = {
+  arrowleft: '←',
+  arrowright: '→',
+  arrowup: '↑',
+  arrowdown: '↓',
+};
+
+/** 공통 정규형을 OS에 맞춰 표시한다. Esc 는 짧게 적고 (macOS `⇧Esc`, 그 밖 `Shift+Esc`) 화살표 키는 기호로 적는다 */
 export function formatShortcut(shortcut: string): string {
   const parts = (normalizeShortcut(shortcut) ?? shortcut).split('+');
   const key = parts.pop() ?? '';
@@ -170,9 +178,11 @@ export function formatShortcut(shortcut: string): string {
       ? '+'
       : key === 'escape'
         ? 'Esc'
-        : key.length === 1
-          ? key.toUpperCase()
-          : key.charAt(0).toUpperCase() + key.slice(1);
+        : key in ARROW_LABEL
+          ? (ARROW_LABEL[key] as string)
+          : key.length === 1
+            ? key.toUpperCase()
+            : key.charAt(0).toUpperCase() + key.slice(1);
   const map: Record<string, string> = isMac()
     ? { ctrl: '⌃', command: '⌘', alt: '⌥', shift: '⇧' }
     : { ctrl: 'Ctrl', command: 'Command', alt: 'Alt', shift: 'Shift' };

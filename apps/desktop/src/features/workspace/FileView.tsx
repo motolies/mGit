@@ -84,7 +84,7 @@ export function canHighlight(lineCount: number, chars: number): boolean {
 }
 
 /** 줄별 구문 조각을 비동기로 만든다 (언어 파서를 늦게 불러온다). 모르는 언어거나 너무 크면 null */
-function useLineHighlight(
+export function useLineHighlight(
   lines: readonly string[],
   path: string,
   enabled: boolean,

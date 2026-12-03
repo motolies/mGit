@@ -2900,16 +2900,33 @@ export function mockFileHistory(graph: MockGraph, path: string, limit: number): 
 
 /**
  * blame (`blame`). 파일 내용을 줄마다 나누고, 그 파일 히스토리의 커밋들에 몇 줄씩 묶어 돌려 준다 (최신 커밋이
- * 위쪽 블록). `text` 가 없으면(바이너리·없는 파일) git 처럼 거부한다
+ * 위쪽 블록). `rev` 를 주면 그 커밋부터 오래된 쪽의 커밋만 쓴다 (그 시점의 blame). 줄마다 그 커밋 바로 앞(더 오래된)
+ * 커밋을 이전 시점으로 준다 — 가장 오래된 커밋의 줄은 이전 시점이 없다. `dirty` 면(작업 트리에 커밋하지 않은 변경이
+ * 있는 파일의 작업 트리 시점) 첫 줄을 커밋하지 않은 줄(해시 0)로 준다. `text` 가 없으면(바이너리·없는 파일) git 처럼
+ * 거부한다
  */
-export function mockBlame(graph: MockGraph, path: string, text: string | null): BlameLine[] {
+export function mockBlame(
+  graph: MockGraph,
+  path: string,
+  text: string | null,
+  rev: string | null = null,
+  dirty = false,
+): BlameLine[] {
   if (text === null) {
     throw new IpcClientError({
       kind: 'internal',
       message: `fatal: no such path '${path}' in HEAD`,
     });
   }
-  const history = mockFileHistory(graph, path, 6);
+  const all = mockFileHistory(graph, path, 6);
+  const from =
+    rev === null
+      ? 0
+      : Math.max(
+          0,
+          all.findIndex((entry) => entry.oid === rev),
+        );
+  const history = all.slice(from);
   const lines = text.split('\n');
   if (lines.length > 0 && lines[lines.length - 1] === '') {
     lines.pop();
@@ -2917,7 +2934,24 @@ export function mockBlame(graph: MockGraph, path: string, text: string | null): 
   const rowOf = new Map(graph.rows.map((row) => [row.oid, row]));
   const blockSize = 1 + (pathHash(path) % 5);
   return lines.map((lineText, i) => {
-    const commit = history[Math.floor(i / blockSize) % Math.max(1, history.length)];
+    if (dirty && rev === null && i === 0) {
+      return {
+        oid: '0'.repeat(40),
+        origLine: 1,
+        line: 1,
+        author: 'Not Committed Yet',
+        authorMail: '<not.committed.yet>',
+        authorTime: null,
+        summary: '',
+        previousOid: history[0]?.oid ?? null,
+        previousPath: history[0] ? path : null,
+        boundary: false,
+        text: lineText,
+      };
+    }
+    const at = Math.floor(i / blockSize) % Math.max(1, history.length);
+    const commit = history[at];
+    const previous = history[at + 1];
     const row = commit ? rowOf.get(commit.oid) : undefined;
     return {
       oid: commit?.oid ?? '',
@@ -2927,8 +2961,8 @@ export function mockBlame(graph: MockGraph, path: string, text: string | null): 
       authorMail: row ? `<${row.authorEmail}>` : '',
       authorTime: row?.authorTime ?? null,
       summary: row?.subject ?? '',
-      previousOid: null,
-      previousPath: null,
+      previousOid: previous?.oid ?? null,
+      previousPath: previous ? path : null,
       boundary: false,
       text: lineText,
     };

@@ -25,6 +25,7 @@ import { FolderCommitDiff } from '../folder/FolderCommitDiff';
 import { FolderSettingsDialog } from '../folder/FolderSettingsDialog';
 import { ComparisonDoc } from '../history/ComparisonDoc';
 import { openFileComparison } from '../history/comparison';
+import { FileHistoryDoc } from '../history/FileHistoryDoc';
 import { ownEntries } from '../project/file-actions-menu';
 import { buildStatusLookupIn } from '../project/file-status';
 import { ManagedProjectTree } from '../project/ManagedProjectTree';
@@ -57,6 +58,8 @@ function renderDoc(
   switch (doc.kind) {
     case 'comparison':
       return <ComparisonDoc key={doc.id} doc={doc} />;
+    case 'fileHistory':
+      return <FileHistoryDoc key={doc.id} doc={doc} />;
     case 'overview':
       return <Dashboard />;
     case 'commitDiff':
@@ -88,7 +91,8 @@ function docTreePath(doc: EditorDoc | undefined, space: RootSpace): string | nul
     doc?.kind === 'commitDiff' ||
     doc?.kind === 'rangeDiff' ||
     doc?.kind === 'worktreeDiff' ||
-    doc?.kind === 'conflict'
+    doc?.kind === 'conflict' ||
+    doc?.kind === 'fileHistory'
   ) {
     const repo = space.toRel(doc.repoPath);
     return repo === null ? null : childPath(repo, doc.path);

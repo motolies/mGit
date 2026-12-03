@@ -21,9 +21,7 @@ import { sameTimelineRow } from '../features/folder/FolderTimeline';
 import { isGraphEmpty } from '../features/graph/GraphPane';
 import { GraphSearch } from '../features/graph/GraphSearch';
 import { graphMenuItems } from '../features/graph/graph-menu';
-import { BlameDialog } from '../features/history/BlameDialog';
 import { CompareDialog } from '../features/history/CompareDialog';
-import { FileHistoryDialog } from '../features/history/FileHistoryDialog';
 import { AccountsDialog } from '../features/hosting/AccountsDialog';
 import { ProfilesDialog } from '../features/hosting/ProfilesDialog';
 import { createPrFlow, prHeadBranch } from '../features/hosting/pr-flows';
@@ -1068,19 +1066,6 @@ describe('모달 안의 쓰기 오류', () => {
         diffOptions: { wrap: true, tabWidth: 4 },
       },
       () => <CompareDialog />,
-    ],
-    [
-      'blame',
-      {
-        blame: { path: 'a', rev: null, lines: [], loading: false, error: null },
-        diffOptions: { ignoreWhitespace: false },
-      },
-      () => <BlameDialog />,
-    ],
-    [
-      '파일 히스토리',
-      { fileHistory: { path: 'a', entries: [], loading: false } },
-      () => <FileHistoryDialog />,
     ],
     [
       '병합 미리보기',

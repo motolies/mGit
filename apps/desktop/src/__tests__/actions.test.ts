@@ -991,7 +991,7 @@ function beforeKeys(mac: boolean): Record<string, string> {
 
 /**
  * 바꾸기로 한 기본 키 (undefined = 해제): ⌘3 해제(D3), Windows·Linux 편집기 키 Alt+2(D6), ⌘⇧F 는 fetch 가 아니라 파일에서
- * 찾기(D10 을 뒤집음 — 자동 fetch 가 있다), 변경 되돌리기 ⌥⌘Z(IntelliJ Rollback)
+ * 찾기(D10 을 뒤집음 — 자동 fetch 가 있다), 변경 되돌리기 ⌥⌘Z(IntelliJ Rollback), 파일 이력 탭의 번호 키(1·2·3·0)
  */
 function changedKeys(mac: boolean): Record<string, string | undefined> {
   return {
@@ -999,6 +999,15 @@ function changedKeys(mac: boolean): Record<string, string | undefined> {
     'sync.fetch': undefined,
     'workspace.searchContent': 'mod+shift+f',
     'file.discard': 'mod+alt+z',
+    // 파일 이력 탭의 번호 키 (그 탭 안에서만 받는다)
+    'history.viewChanges': '1',
+    'history.viewBlame': '2',
+    'history.viewContent': '3',
+    'history.pinnedFile': '0',
+    // 줄별 이력 보기의 시간 이동
+    'history.blameBack': 'alt+arrowleft',
+    'history.blameForward': 'alt+arrowright',
+    'history.blameBefore': ',',
     ...(mac ? {} : { 'view.focusEditor': 'alt+2' }),
   };
 }

@@ -67,6 +67,7 @@ const SCOPE_LABEL: Readonly<Record<CommandScope, () => string>> = {
   commit: () => S.shortcuts.scopeCommit,
   branch: () => S.shortcuts.scopeBranch,
   editor: () => S.shortcuts.scopeEditor,
+  history: () => S.shortcuts.scopeHistory,
 };
 
 /** 동작의 적용 영역 이름. 영역이 없으면 앱 전체다 */

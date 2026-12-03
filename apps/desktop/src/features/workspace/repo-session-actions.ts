@@ -8,6 +8,7 @@ import {
   useAppStore,
 } from '../../store';
 import { worktreeDiffDocId } from '../../store/workspace-store';
+import { openFileHistoryTab } from '../history/file-history';
 import { type OpCommand, type OpRunResult, opRunResult } from './op-band';
 
 /**
@@ -15,9 +16,9 @@ import { type OpCommand, type OpRunResult, opRunResult } from './op-band';
  * 부르면 그 저장소가 활성 저장소가 되고, 세션이 없으면 그때 연다 (앱 스토어 `withRepoSession`)
  */
 export interface RepoSessionActions {
-  /** 파일 히스토리 대화상자 */
+  /** 파일 이력 탭 (편집기 공간). 세션은 그 탭이 얻는다 */
   history(repoPath: string, path: string): void;
-  /** blame 대화상자. `rev` 가 null 이면 작업 트리의 파일 */
+  /** 파일 이력 탭의 "줄별 이력" 보기. `rev` 가 null 이면 작업 트리의 파일 */
   blame(repoPath: string, path: string, rev: string | null): void;
   /** 브랜치 비교 선택 창 (고른 브랜치 → 현재 브랜치) */
   compareBranch(repoPath: string): void;
@@ -81,8 +82,8 @@ export function useRepoSessionActions(): RepoSessionActions | null {
       return true;
     };
     return {
-      history: (repoPath, path) => use(repoPath, (st) => void st.openFileHistory(path)),
-      blame: (repoPath, path, rev) => use(repoPath, (st) => void st.openBlame(path, rev)),
+      history: (repoPath, path) => openFileHistoryTab({ repoPath, path }),
+      blame: (repoPath, path, rev) => openFileHistoryTab({ repoPath, path, view: 'blame', rev }),
       compareBranch: (repoPath) => use(repoPath, (st) => st.openComparePicker()),
       difftool: (repoPath, target) => use(repoPath, (st) => void st.openDifftool(target)),
       openDiff: (repoPath, path, staged) =>

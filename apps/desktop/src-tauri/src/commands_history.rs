@@ -4,7 +4,10 @@ use mgit_core::{
     AdvancedSearch, AuthorList, CommitFilter, DiffOptions, DifftoolTarget, GraphLayoutPrefs,
     GraphQuery, GraphRevs, GraphSort, Oid, Pickaxe, SessionId, TextFilter,
 };
+use mgit_model::CancelToken;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use tauri::State;
 
 use crate::commands_refs::{ChangedFile, SearchResult};
@@ -380,7 +383,40 @@ pub async fn set_graph_layout_prefs(
     Ok(())
 }
 
-/// blame (DIFF-04)
+/// 진행 중인 blame·파일 히스토리 요청의 취소 토큰. 열쇠는 (세션, 화면이 붙인 요청 식별자)다.
+/// 워크스페이스 검색(`commands_search`)과 같은 방식이다
+static HISTORY_REQUESTS: OnceLock<Mutex<HashMap<(u32, String), CancelToken>>> = OnceLock::new();
+
+/// 진행 중 요청 표. 잠금이 독으로 남아도 취소 기록은 계속 쓴다
+fn history_requests() -> MutexGuard<'static, HashMap<(u32, String), CancelToken>> {
+    HISTORY_REQUESTS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 요청 식별자가 있으면 새 취소 토큰을 건다. 같은 식별자의 이전 요청은 취소한다.
+/// 식별자가 없는 요청은 취소할 수 없다
+fn register_history(session: u32, request: Option<String>) -> Option<((u32, String), CancelToken)> {
+    let key = (session, request?);
+    let token = CancelToken::new();
+    if let Some(old) = history_requests().insert(key.clone(), token.clone()) {
+        old.cancel();
+    }
+    Some((key, token))
+}
+
+/// 요청 식별자로 진행 중인 blame·파일 히스토리를 취소한다. 취소된 요청은 `cancelled` 오류로 끝난다
+#[tauri::command]
+#[specta::specta]
+pub fn history_cancel(session: u32, request: String) {
+    if let Some(token) = history_requests().remove(&(session, request)) {
+        token.cancel();
+    }
+}
+
+/// blame (DIFF-04). `detect_moves` 면 줄 이동·복사를 따라간다(`-M -C`).
+/// `request` 를 주면 `history_cancel` 로 취소할 수 있다. 끝나면 토큰을 정리한다
 #[tauri::command]
 #[specta::specta]
 pub async fn blame(
@@ -389,12 +425,26 @@ pub async fn blame(
     path: String,
     rev: Option<String>,
     ignore_whitespace: bool,
+    detect_moves: bool,
+    request: Option<String>,
 ) -> Result<Vec<BlameLine>, IpcError> {
-    let lines = state
-        .core()?
+    let core = state.core()?;
+    let (key, token) = register_history(session, request).unzip();
+    let result = core
         .core
-        .blame(SessionId(session), &path, rev.as_deref(), ignore_whitespace)
-        .await?;
+        .blame(
+            SessionId(session),
+            &path,
+            rev.as_deref(),
+            ignore_whitespace,
+            detect_moves,
+            token,
+        )
+        .await;
+    if let Some(key) = key {
+        history_requests().remove(&key);
+    }
+    let lines = result?;
     Ok(lines
         .into_iter()
         .map(|b| BlameLine {
@@ -413,7 +463,8 @@ pub async fn blame(
         .collect())
 }
 
-/// 파일 히스토리 (DIFF-05)
+/// 파일 히스토리 (DIFF-05). `include_merges` 면 그 파일이 달라진 병합 커밋도 넣는다.
+/// `request` 를 주면 `history_cancel` 로 취소할 수 있다. 끝나면 토큰을 정리한다
 #[tauri::command]
 #[specta::specta]
 pub async fn file_history(
@@ -421,12 +472,19 @@ pub async fn file_history(
     session: u32,
     path: String,
     limit: u32,
+    include_merges: bool,
+    request: Option<String>,
 ) -> Result<Vec<HistoryEntry>, IpcError> {
-    let list = state
-        .core()?
+    let core = state.core()?;
+    let (key, token) = register_history(session, request).unzip();
+    let result = core
         .core
-        .file_history(SessionId(session), &path, limit)
-        .await?;
+        .file_history(SessionId(session), &path, limit, include_merges, token)
+        .await;
+    if let Some(key) = key {
+        history_requests().remove(&key);
+    }
+    let list = result?;
     Ok(list
         .into_iter()
         .map(|h| HistoryEntry {

@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { useSession, useWorkspace } from '../../store';
 import { diffArrival, orderedDiffFiles } from '../../store/diff-origin';
 import { commitDiffDoc, type OpenMode } from '../../store/workspace-store';
+import { openFileHistoryTab } from '../history/file-history';
 import { useCurrentFile } from '../workspace/use-current-file';
 import { ChangedFilesTree } from './ChangedFilesTree';
 import { CommitDetailPane, DetailFilesMessage } from './CommitDetailPane';
@@ -18,8 +19,6 @@ export function CommitDetail() {
     oid: st.selectedCommit,
     repoPath: st.path,
     repoName: st.name,
-    openBlame: st.openBlame,
-    openFileHistory: st.openFileHistory,
     diffTool: st.diffTool,
     openDifftool: st.openDifftool,
     detail: st.detail,
@@ -84,8 +83,20 @@ export function CommitDetail() {
               changedFileMenu(file, s.repoPath, {
                 showDiff: () => open(file, 'pinned'),
                 editCurrent: () => editCurrent(s.repoPath, file.path, s.repoName),
-                blame: () => void s.openBlame(file.path, d.oid),
-                history: () => void s.openFileHistory(file.path),
+                blame: () =>
+                  openFileHistoryTab({
+                    repoPath: s.repoPath,
+                    repoName: s.repoName,
+                    path: file.path,
+                    view: 'blame',
+                    rev: d.oid,
+                  }),
+                history: () =>
+                  openFileHistoryTab({
+                    repoPath: s.repoPath,
+                    repoName: s.repoName,
+                    path: file.path,
+                  }),
                 difftool:
                   s.diffTool === null
                     ? undefined

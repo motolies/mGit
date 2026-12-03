@@ -332,7 +332,7 @@ describe('저장소 세션 장부: 승격·빌림·닫기·재스캔 (W13)', () 
 describe('활성 저장소 전환 차단과 폴더 화면 갱신 (W13, 계획 5.1)', () => {
   it('범위 세션의 대화상자가 열려 있으면 트리 선택·탭 활성화가 활성 저장소를 옮기지 못한다', async () => {
     const { spies, store, folder, ws, use } = await setup();
-    await use(API, 1_000, (st) => void st.openFileHistory(FILE));
+    await use(API, 1_000, (st) => st.openComparePicker());
     ws().setActiveRepo(AUTH);
     expect(ws().activeRepo).toBe(API);
     // 다른 저장소의 파일 탭을 열어도 탭은 열리고 활성 저장소는 그대로다
@@ -349,7 +349,7 @@ describe('활성 저장소 전환 차단과 폴더 화면 갱신 (W13, 계획 5.
 
     // 대화상자를 닫으면 풀린다
     const session = store.getState().repoSessions[folder]?.[API]?.session ?? -1;
-    getSessionStore(session)?.getState().closeFileHistory();
+    getSessionStore(session)?.getState().closeComparePicker();
     ws().setActiveRepo(AUTH);
     expect(ws().activeRepo).toBe(AUTH);
   });
@@ -375,13 +375,21 @@ describe('활성 저장소 전환 차단과 폴더 화면 갱신 (W13, 계획 5.
 
   it('가벼운 세션으로 히스토리·blame·외부 도구를 써도 코어(목)가 graphUnavailable 로 거부한 일이 없다', async () => {
     const { store, folder, entry, use } = await setup();
-    await use(API, 1_000, (st) => void st.openFileHistory(FILE));
+    // 파일 이력은 탭이 그 세션에 직접 묻는다 (세션 스토어를 거치지 않는다)
+    await use(API, 1_000, (s) => void store.getState().client.fileHistory(s.id, FILE, 500, false));
     const st = () => getSessionStore(entry(API)?.session ?? -1)?.getState();
     await flush();
-    st()?.closeFileHistory();
-    await use(API, 2_000, (s) => void s.openBlame(FILE, null));
+    // 줄별 이력도 파일 이력 탭이 그 세션에 직접 묻는다 (목에 없는 파일이라 거부되지만 그래프와는 무관한 사유다)
+    await use(
+      API,
+      2_000,
+      (s) =>
+        void store
+          .getState()
+          .client.blame(s.id, FILE, null, false, true)
+          .catch(() => {}),
+    );
     await flush();
-    st()?.closeBlame();
     await use(
       API,
       3_000,

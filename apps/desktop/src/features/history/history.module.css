@@ -112,85 +112,7 @@
   white-space: pre-wrap;
 }
 
-.link {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--accent-text);
-  cursor: pointer;
-  font: inherit;
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.link:hover {
-  text-decoration: underline;
-}
-
-/* blame */
-.blame {
-  min-width: 0;
-  max-width: 100%;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 20px;
-  min-height: 200px;
-}
-
-/* 모든 줄이 가장 긴 코드 줄의 폭을 공유해 가로 스크롤과 행 배경이 함께 이어진다. */
-.blameContent {
-  width: max-content;
-  min-width: 100%;
-}
-
-.blameRow {
-  display: grid;
-  grid-template-columns: 300px 48px max-content;
-  min-width: 100%;
-  column-gap: 8px;
-  white-space: pre;
-}
-
-.blameRow[data-first="true"] {
-  border-top: 1px solid var(--border);
-}
-
-.blameRow:hover {
-  background: var(--bg-hover);
-}
-
-.blameMeta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow: hidden;
-  padding-left: 8px;
-  background: var(--bg-panel);
-}
-
-.blameAuthor {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lineNo {
-  text-align: right;
-  color: var(--fg-muted);
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-.lineText {
-  padding-right: 12px;
-  white-space: pre;
-  tab-size: 4;
-}
-
-/* 파일 히스토리 */
+/* 목록 (폐기 백업 대화상자가 쓴다) */
 .list {
   list-style: none;
   margin: 0;
@@ -199,25 +121,6 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   min-height: 120px;
-}
-
-.item {
-  display: grid;
-  grid-template-columns: 72px 140px 140px minmax(0, 1fr) auto;
-  column-gap: 10px;
-  align-items: center;
-  padding: 3px 8px;
-  border-bottom: 1px solid var(--border);
-}
-
-.item:hover {
-  background: var(--bg-hover);
-}
-
-.subject {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* 비교 */

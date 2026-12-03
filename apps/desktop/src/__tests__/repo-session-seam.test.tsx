@@ -17,7 +17,12 @@ import {
   registerWorkspace,
 } from '../store/session-registry';
 import { createSessionStore } from '../store/session-store';
-import { conflictDocId, createWorkspaceStore, worktreeDiffDocId } from '../store/workspace-store';
+import {
+  conflictDocId,
+  createWorkspaceStore,
+  fileHistoryDocId,
+  worktreeDiffDocId,
+} from '../store/workspace-store';
 import { installDialogStub, removeDialogStub, tick } from './dialog-stub';
 
 // 로그·터미널·홈은 jsdom 에서 그리지 않는다 (뷰 자체는 각 패키지가 테스트한다)
@@ -412,21 +417,15 @@ describe('폴더 화면의 파일 히스토리·Blame 진입 (W13)', () => {
     await tick();
     expect(open).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledWith(id, API, expect.any(Function));
-    expect(dialog()?.textContent).toContain(S.history.historyTitle(FILE));
-    expect(dialog()?.textContent).toContain(S.history.inRepo('api-gateway'));
+    // 대화상자가 아니라 편집기 공간의 파일 이력 탭으로 열리고, 대상 저장소가 보인다
+    expect(dialog()).toBeNull();
+    expect(getWorkspaceStore(id)?.getState().activeDocId).toBe(fileHistoryDocId(API, FILE));
+    const history = screen.getByRole('region', { name: S.history.historyTitle(FILE) });
+    expect(history.textContent).toContain(S.history.inRepo('api-gateway'));
     // 상태 바는 대상 저장소를 보인다 (요청한 저장소 = 활성 저장소)
     expect(footer().textContent).toContain('api-gateway');
 
-    // 대화상자가 열린 동안 다른 저장소 행을 골라도 선택만 움직이고 활성 저장소는 그대로다
-    fireEvent.click(row('auth-service'));
-    await tick();
-    expect(getFolderStore(id)?.getState().fileTree.getState().selected).toBe('auth-service');
-    expect(getWorkspaceStore(id)?.getState().activeRepo).toBe(API);
-
-    fireEvent.click(within(dialog() as HTMLElement).getByRole('button', { name: S.history.close }));
-    await tick();
-    expect(dialog()).toBeNull();
-    // 닫으면 다시 고를 때 옮겨 간다
+    // 탭은 세션을 붙잡는 대화상자가 아니다 — 다른 저장소 행을 고르면 활성 저장소가 옮겨 간다
     fireEvent.click(row('auth-service'));
     await tick();
     expect(getWorkspaceStore(id)?.getState().activeRepo).toBe(AUTH);
@@ -445,20 +444,36 @@ describe('폴더 화면의 파일 히스토리·Blame 진입 (W13)', () => {
     const editor = within(
       document.querySelector<HTMLElement>('[data-panel="editor"]') as HTMLElement,
     );
+    // Blame 은 대화상자가 아니라 파일 이력 탭의 "줄별 이력" 보기로 열린다 (그 탭이 저장소 세션을 얻어 blame 을 묻는다)
     fireEvent.click(editor.getByRole('button', { name: S.fileView.blame }));
     await tick();
+    expect(dialog()).toBeNull();
+    const history = screen.getByRole('region', { name: S.history.historyTitle(FILE) });
+    expect(history.textContent).toContain(S.history.inRepo('api-gateway'));
+    expect(
+      within(history)
+        .getByRole('tab', { name: S.fileHistory.viewBlame })
+        .getAttribute('aria-selected'),
+    ).toBe('true');
+    await within(history).findByRole('listbox', { name: S.fileHistory.blame.region(FILE) });
     expect(open).toHaveBeenCalledTimes(1);
-    expect(blame).toHaveBeenCalledWith(expect.any(Number), FILE, null, false);
-    expect(dialog()?.textContent).toContain(S.history.blameTitle(FILE));
-    expect(dialog()?.textContent).toContain(S.history.workTree);
-    expect(dialog()?.textContent).toContain(S.history.inRepo('api-gateway'));
-    fireEvent.click(within(dialog() as HTMLElement).getByRole('button', { name: S.history.close }));
-    await tick();
+    expect(blame.mock.calls[0]?.slice(0, 2)).toEqual([expect.any(Number), FILE]);
+    // 요청마다 취소에 쓸 식별자가 붙는다
+    expect(blame.mock.calls[0]?.[5]).toEqual(expect.any(String));
 
-    fireEvent.click(editor.getByRole('button', { name: S.fileView.history }));
+    // 파일 보기 탭으로 돌아가 히스토리를 누르면 같은 탭으로 가고 세션을 다시 열지 않는다
+    act(() => getWorkspaceStore(id)?.getState().revealDoc(`file:api-gateway/${FILE}`));
+    await tick();
+    fireEvent.click(
+      within(document.querySelector<HTMLElement>('[data-panel="editor"]') as HTMLElement).getByRole(
+        'button',
+        { name: S.fileView.history },
+      ),
+    );
     await tick();
     expect(open).toHaveBeenCalledTimes(1);
-    expect(dialog()?.textContent).toContain(S.history.historyTitle(FILE));
+    expect(dialog()).toBeNull();
+    expect(screen.getByRole('region', { name: S.history.historyTitle(FILE) })).toBeTruthy();
   });
 
   it('Esc 는 폴더 탭의 미리보기 탭을 닫고 고정 탭·개요는 남긴다. 대화상자가 열려 있으면 대화상자 몫이다', async () => {
@@ -477,13 +492,15 @@ describe('폴더 화면의 파일 히스토리·Blame 진입 (W13)', () => {
     ]);
     // 대화상자가 열려 있으면 Esc 는 문서를 닫지 않는다
     await act(async () => {
-      await useAppStore.getState().withRepoSession(id, API, (st) => void st.openFileHistory(FILE));
+      await useAppStore.getState().withRepoSession(id, API, (st) => st.openComparePicker());
     });
     await tick();
     expect(dialog()).not.toBeNull();
     press('Escape');
     expect(ws()?.docs).toHaveLength(2);
-    fireEvent.click(within(dialog() as HTMLElement).getByRole('button', { name: S.history.close }));
+    await act(async () => {
+      await useAppStore.getState().withRepoSession(id, API, (st) => st.closeComparePicker());
+    });
     await tick();
     // 미리보기 탭은 닫힌다
     press('Escape');

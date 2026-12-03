@@ -28,7 +28,7 @@ async fn blame_and_file_history_follow_renames() {
     wait_finished(&mut rx, opened.session).await;
 
     let lines = core
-        .blame(opened.session, "b.txt", None, false)
+        .blame(opened.session, "b.txt", None, false, true, None)
         .await
         .unwrap();
     assert_eq!(lines.len(), 2);
@@ -39,13 +39,20 @@ async fn blame_and_file_history_follow_renames() {
     assert!(lines[1].previous.is_some());
     // 특정 rev 기준
     let at_c1 = core
-        .blame(opened.session, "a.txt", Some(&c1.to_hex()), false)
+        .blame(
+            opened.session,
+            "a.txt",
+            Some(&c1.to_hex()),
+            false,
+            true,
+            None,
+        )
         .await
         .unwrap();
     assert!(at_c1.iter().all(|l| l.oid == c1));
 
     let history = core
-        .file_history(opened.session, "b.txt", 50)
+        .file_history(opened.session, "b.txt", 50, false, None)
         .await
         .unwrap();
     assert_eq!(
@@ -54,6 +61,136 @@ async fn blame_and_file_history_follow_renames() {
     );
     assert_eq!(history[0].path, "b.txt");
     assert_eq!(history[2].path, "a.txt", "--follow 로 옛 경로를 따라간다");
+}
+
+/// 병합 커밋은 기본으로 빠지고, 넣으면 그 파일이 달라진 병합이 경로와 함께 나온다.
+/// 이름을 바꾼 브랜치를 합친 병합도 경로가 비지 않는다 (`-c`·`--cc` 는 여기서 경로가 빈다)
+#[tokio::test]
+async fn file_history_includes_merges_on_request() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(1));
+    repo.write_file("a.txt", "one\ntwo\nthree\nfour\nfive\n");
+    repo.stage(&["a.txt"]);
+    let base = repo.commit_staged("add a");
+    repo.checkout_new("feat");
+    repo.git_ok(["mv", "a.txt", "b.txt"]);
+    repo.write_file("b.txt", "one\ntwo\nthree\nfour\nfive feat\n");
+    repo.stage(&["b.txt"]);
+    let renamed = repo.commit_staged("rename a to b on feat");
+    repo.checkout("main");
+    repo.write_file("a.txt", "one main\ntwo\nthree\nfour\nfive\n");
+    repo.stage(&["a.txt"]);
+    let main_edit = repo.commit_staged("edit a on main");
+    // 양쪽이 같은 파일의 다른 줄을 고쳐 충돌 없이 합쳐진다: 병합 결과는 어느 부모와도 다르다
+    let merge = repo.merge(&["feat"], "merge feat");
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    let plain = core
+        .file_history(opened.session, "b.txt", 50, false, None)
+        .await
+        .unwrap();
+    assert!(plain.iter().all(|h| h.oid != merge), "기본은 병합 제외");
+    assert_eq!(
+        plain.iter().map(|h| h.oid).collect::<Vec<_>>(),
+        vec![renamed, base]
+    );
+
+    let merged = core
+        .file_history(opened.session, "b.txt", 50, true, None)
+        .await
+        .unwrap();
+    assert_eq!(merged[0].oid, merge, "병합이 맨 앞에 온다");
+    assert_eq!(merged[0].path, "b.txt", "병합 커밋의 경로가 비지 않는다");
+    assert!(merged.iter().all(|h| !h.path.is_empty()), "{merged:?}");
+    let oids: Vec<_> = merged.iter().map(|h| h.oid).collect();
+    for oid in [renamed, main_edit, base] {
+        assert!(oids.contains(&oid), "{oid:?} 가 빠졌다: {merged:?}");
+    }
+    assert_eq!(oids.len(), 4, "커밋이 겹쳐 나오지 않는다: {merged:?}");
+}
+
+/// 이동·복사 추적을 끄면 다른 파일에서 옮겨 온 줄이 옮긴 커밋의 것으로 나온다
+#[tokio::test]
+async fn blame_move_detection_is_optional() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(1));
+    let block: String = (1..=30)
+        .map(|i| format!("moved line number {i}\n"))
+        .collect();
+    repo.write_file("src.txt", &format!("head\n{block}"));
+    repo.write_file("dst.txt", "dst\n");
+    repo.stage(&["src.txt", "dst.txt"]);
+    let origin = repo.commit_staged("add files");
+    repo.write_file("src.txt", "head\n");
+    repo.write_file("dst.txt", &format!("dst\n{block}"));
+    repo.stage(&["src.txt", "dst.txt"]);
+    let moved = repo.commit_staged("move block");
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    let tracked = core
+        .blame(opened.session, "dst.txt", None, false, true, None)
+        .await
+        .unwrap();
+    assert_eq!(tracked.len(), 31);
+    assert!(
+        tracked[1..].iter().all(|l| l.oid == origin),
+        "옮긴 줄은 원래 커밋"
+    );
+    let plain = core
+        .blame(opened.session, "dst.txt", None, false, false, None)
+        .await
+        .unwrap();
+    assert!(
+        plain[1..].iter().all(|l| l.oid == moved),
+        "추적을 끄면 옮긴 커밋"
+    );
+}
+
+/// 취소된 토큰으로 부르면 blame·파일 히스토리가 `Cancelled` 로 끝난다
+#[tokio::test]
+async fn blame_and_file_history_stop_when_cancelled() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(1));
+    repo.write_file("a.txt", "one\n");
+    repo.stage(&["a.txt"]);
+    repo.commit_staged("add a");
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+
+    let cancel = mgit_model::CancelToken::new();
+    cancel.cancel();
+    let blame = core
+        .blame(
+            opened.session,
+            "a.txt",
+            None,
+            false,
+            true,
+            Some(cancel.clone()),
+        )
+        .await;
+    assert!(
+        matches!(
+            blame,
+            Err(mgit_core::CoreError::Git(mgit_model::GitError::Cancelled))
+        ),
+        "{blame:?}"
+    );
+    let history = core
+        .file_history(opened.session, "a.txt", 50, false, Some(cancel))
+        .await;
+    assert!(
+        matches!(
+            history,
+            Err(mgit_core::CoreError::Git(mgit_model::GitError::Cancelled))
+        ),
+        "{history:?}"
+    );
 }
 
 #[tokio::test]

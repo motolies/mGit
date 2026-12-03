@@ -118,13 +118,17 @@ export async function initFlow(
   );
 }
 
-/** branch 만들기 흐름 (BR-02): 이름 + 만든 뒤 checkout */
+/**
+ * branch 만들기 흐름 (BR-02): 이름 + 만든 뒤 checkout.
+ * `opts.start` 를 주면 그 시작점에서 만들고(없으면 현재 HEAD), `opts.title` 로 대화상자 제목을 바꾼다
+ */
 export async function createBranchFlow(
   d: PromptApi,
   createBranch: (name: string, start: string | null, checkout: boolean) => Promise<void>,
+  opts: { start?: string | null; title?: string } = {},
 ): Promise<void> {
   const v = await d.prompt({
-    title: S.dialog.createBranch,
+    title: opts.title ?? S.dialog.createBranch,
     fields: [
       branchNameField({ key: 'name', label: S.dialog.branchName, required: true }),
       { key: 'checkout', label: S.dialog.checkoutAfter, type: 'checkbox', initial: true },
@@ -132,6 +136,6 @@ export async function createBranchFlow(
     confirmLabel: S.dialog.create,
   });
   if (v) {
-    await createBranch(str(v, 'name'), null, bool(v, 'checkout'));
+    await createBranch(str(v, 'name'), opts.start ?? null, bool(v, 'checkout'));
   }
 }

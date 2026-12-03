@@ -30,6 +30,14 @@ describe('branch 이름을 받는 흐름은 정규화한 이름으로 실행한�
     );
   });
 
+  it('새 branch (브랜치 칸 "여기서 새 브랜치…"): 준 시작점에서 정규화한 이름으로, 제목도 준 것으로', async () => {
+    const d = typed({ name: 'fix  login', checkout: false });
+    const createBranch = vi.fn(async () => {});
+    await createBranchFlow(d, createBranch, { start: 'refs/heads/main', title: 'T' });
+    expect(createBranch).toHaveBeenCalledWith('fix-login', 'refs/heads/main', false);
+    expect(d.prompt.mock.calls[0]?.[0]).toMatchObject({ title: 'T' });
+  });
+
   it('저장소 만들기의 첫 branch 이름도 정규화한다', async () => {
     const d = typed({ name: 'repo', branch: 'my main', template: '' });
     const initRepository = vi.fn(async () => true);

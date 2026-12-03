@@ -18,6 +18,7 @@ import type { MenuItem } from '../../components/ContextMenu';
 import { bool, str, type useDialogs } from '../../components/use-dialogs';
 import type { SessionState } from '../../store';
 import { branchNameField } from '../branch/branch-name';
+import { createBranchFlow } from '../home/repo-flows';
 import { tagWriteItems } from '../tags/tag-flows';
 import { isChecked, type TagReports, tagGroupSync } from '../tags/tag-sync';
 import { createWorktreeFlow } from '../worktree/create-worktree';
@@ -53,6 +54,7 @@ export interface RepoBranchMenuState {
 export type RepoBranchSession = Pick<
   SessionState,
   | 'checkout'
+  | 'createBranch'
   | 'setGraphQuery'
   | 'focusGraphBranch'
   | 'openCompare'
@@ -171,7 +173,24 @@ export function updateBlocked(label: RefLabel, state: Pick<RepoBranchMenuState, 
   );
 }
 
-/** 로컬 브랜치 메뉴 13개 (옛 사이드바 12개 + checkout 다음의 업데이트, BR-09) */
+/**
+ * "여기서 새 브랜치…" 항목: 그 branch 에서 새 branch 를 만든다 (이름 + 만든 뒤 checkout, 처음엔 켜짐).
+ * `shown` 은 제목에 보일 이름, `start` 는 git 에 넘길 시작점이다. 실행 중일 때만 꺼지고 현재 branch 의 행에서도 켜져 있다.
+ * 전역 명령 `branch.create`(HEAD 에서 만들기)와 시작점이 달라 `commandId` 는 붙이지 않는다
+ */
+function newBranchHereItem(shown: string, start: string, deps: RepoBranchDeps): MenuItem {
+  return {
+    label: S.branches.menu.newBranchHere,
+    disabled: deps.state.busy,
+    onSelect: () =>
+      void createBranchFlow(deps.dialogs, deps.session.createBranch, {
+        start,
+        title: S.folder.timeline.newBranchFromTitle(shown),
+      }),
+  };
+}
+
+/** 로컬 브랜치 메뉴 16개 (옛 사이드바 12개 + checkout 다음의 여기서 새 브랜치·업데이트(BR-09) 등) */
 function localItems(target: Extract<RepoBranchTarget, { kind: 'local' }>, deps: RepoBranchDeps) {
   const { state, session: s, dialogs } = deps;
   const name = target.label.shortName;
@@ -185,6 +204,8 @@ function localItems(target: Extract<RepoBranchTarget, { kind: 'local' }>, deps: 
       disabled: disabled || current,
       onSelect: () => void s.checkout({ kind: 'branch', name }),
     },
+    // 시작점은 전체 이름: 같은 이름의 tag·원격 branch 와 헷갈리지 않는다
+    newBranchHereItem(name, target.label.fullName, deps),
     {
       label: S.comparison.upstream,
       disabled: !target.label.upstream,
@@ -321,7 +342,7 @@ function remoteGroupItems(remote: string, deps: RepoBranchDeps): MenuItem[] {
   ];
 }
 
-/** 원격 브랜치 메뉴 7개 (옛 사이드바 그대로). 표시·merge·rebase 는 `origin/x`, checkout·원격 삭제는 원격과 브랜치를 나눈다 */
+/** 원격 브랜치 메뉴 9개 (옛 사이드바 7개 + 여기서 새 브랜치·로컬 내용과 비교). 표시·merge·rebase 는 `origin/x`, checkout·원격 삭제는 원격과 브랜치를 나눈다 */
 function remoteItems(
   target: Extract<RepoBranchTarget, { kind: 'remote' }>,
   deps: RepoBranchDeps,
@@ -337,6 +358,8 @@ function remoteItems(
       disabled,
       onSelect: () => void s.checkout({ kind: 'remoteBranch', remote: target.remote, name }),
     },
+    // 시작점은 그 commit: `origin/x` 이름을 넘기면 git 이 새 branch 의 업스트림으로 잡는다. 폴더 탭(`--no-track`)처럼 추적하지 않는다
+    newBranchHereItem(short, target.label.target, deps),
     {
       label: S.menu.graphSolo,
       onSelect: () =>

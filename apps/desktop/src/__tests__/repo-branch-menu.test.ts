@@ -116,6 +116,7 @@ const removeCheck = (extra: Partial<WorktreeRemoveCheck>): WorktreeRemoveCheck =
 function fakeSession(check: WorktreeRemoveCheck | null = null) {
   return {
     checkout: vi.fn(async () => {}),
+    createBranch: vi.fn(async () => {}),
     setGraphQuery: vi.fn(async () => {}),
     focusGraphBranch: vi.fn(async () => {}),
     openCompare: vi.fn(async () => {}),
@@ -242,9 +243,10 @@ describe('옛 사이드바 메뉴와 같은 항목 (라벨·순서·구분선·�
 
   it('로컬 (현재가 아닌 branch, 업스트림 있음) — 13개 (옛 12개 + checkout 다음의 업데이트, BR-09)', () => {
     const items = repoBranchMenu(T.development, setup().deps);
-    expect(items).toHaveLength(15);
+    expect(items).toHaveLength(16);
     expect(shape(items)).toEqual([
       '브랜치 전환',
+      '여기서 새 브랜치…',
       '업스트림과 비교',
       '업데이트',
       '이 브랜치만 그래프에 표시',
@@ -267,6 +269,8 @@ describe('옛 사이드바 메뉴와 같은 항목 (라벨·순서·구분선·�
   it('로컬 (현재 branch main) — checkout·비교·merge·미리보기·격리 병합·rebase·삭제가 꺼진다', () => {
     expect(menu(T.main)).toEqual([
       '브랜치 전환 [off]',
+      // 현재 branch 에서도 새 branch 를 만들 수 있다
+      '여기서 새 브랜치…',
       // 현재 branch 도 업데이트할 수 있다 (작업 트리까지 fast-forward)
       '업스트림과 비교',
       '업데이트',
@@ -288,8 +292,8 @@ describe('옛 사이드바 메뉴와 같은 항목 (라벨·순서·구분선·�
   });
 
   it('로컬 (업스트림 없음) 은 "업스트림 지정…"·업데이트 꺼짐, 다른 워크트리에 체크아웃된 branch 는 업데이트만 꺼진다', () => {
-    expect(menu(T.searchFilters)[2]).toBe('업데이트 [off]');
-    expect(menu(T.searchFilters)[13]).toBe('업스트림 지정…');
+    expect(menu(T.searchFilters)[3]).toBe('업데이트 [off]');
+    expect(menu(T.searchFilters)[14]).toBe('업스트림 지정…');
     expect(menu(T.hotfix)).toEqual(
       menu(T.development).map((l) =>
         l === '업데이트' ? '업데이트 [off]' : l.replaceAll('development', 'hotfix/payment-timeout'),
@@ -311,9 +315,10 @@ describe('옛 사이드바 메뉴와 같은 항목 (라벨·순서·구분선·�
 
   it('원격 branch (origin/main) — 7개', () => {
     const items = repoBranchMenu(T.originMain, setup().deps);
-    expect(items).toHaveLength(8);
+    expect(items).toHaveLength(9);
     expect(shape(items)).toEqual([
       '브랜치 전환',
+      '여기서 새 브랜치…',
       '이 브랜치만 그래프에 표시',
       '현재 로컬 내용과 비교',
       '현재 브랜치와 origin/main 비교…',
@@ -422,6 +427,7 @@ describe('꺼짐 조건 (옛 사이드바의 `disabled = busy || op !== null` �
   it('로컬: 다른 작업 실행 중이면 그래프 표시·이름 복사 말고 모두 꺼진다', () => {
     expect(off(T.development, { busy: true })).toEqual([
       writes[0],
+      S.branches.menu.newBranchHere,
       S.branches.menu.update,
       ...writes.slice(1),
       S.menu.rename,
@@ -469,7 +475,12 @@ describe('꺼짐 조건 (옛 사이드바의 `disabled = busy || op !== null` �
       S.menu.rebaseCurrentOnto(short),
     ];
     expect(off(T.originMain, { inOp: true })).toEqual(writesR);
-    expect(off(T.originMain, { busy: true })).toEqual([...writesR, S.menu.deleteRemote]);
+    expect(off(T.originMain, { busy: true })).toEqual([
+      writesR[0],
+      S.branches.menu.newBranchHere,
+      ...writesR.slice(1),
+      S.menu.deleteRemote,
+    ]);
     expect(off(T.originMain, { headBranch: null })).toEqual(writesR.slice(1));
   });
 
@@ -503,6 +514,61 @@ describe('꺼짐 조건 (옛 사이드바의 `disabled = busy || op !== null` �
       S.safety.restoreBranch('staging'),
       S.safety.deleteBackup,
     ]);
+  });
+});
+
+describe('"여기서 새 브랜치…": 우클릭한 branch 에서 새 branch 를 만든다', () => {
+  const HERE = S.branches.menu.newBranchHere;
+
+  it('로컬: 전체 이름(refs/heads/…)을 시작점으로, 만든 뒤 checkout 은 처음에 켜져 있다', async () => {
+    const { deps, session, prompt } = setup({}, { prompt: { name: 'feature-x', checkout: true } });
+    await select(repoBranchMenu(T.development, deps), HERE);
+    expect(prompt).toHaveBeenCalledWith({
+      title: S.folder.timeline.newBranchFromTitle('development'),
+      fields: [
+        branchNameField({ key: 'name', label: S.dialog.branchName, required: true }),
+        { key: 'checkout', label: S.dialog.checkoutAfter, type: 'checkbox', initial: true },
+      ],
+      confirmLabel: S.dialog.create,
+    });
+    expect(session.createBranch).toHaveBeenCalledWith('feature-x', 'refs/heads/development', true);
+  });
+
+  it('현재 branch 의 행에서도 켜져 있고, 그 branch 에서 만든다', async () => {
+    const { deps, session } = setup({}, { prompt: { name: 'feature-y', checkout: true } });
+    const items = repoBranchMenu(T.main, deps);
+    expect(itemOf(items, HERE).disabled).toBeFalsy();
+    await select(items, HERE);
+    expect(session.createBranch).toHaveBeenCalledWith('feature-y', 'refs/heads/main', true);
+  });
+
+  it('원격: 그 commit 을 시작점으로 넘겨 새 branch 가 원격 branch 를 추적하지 않는다', async () => {
+    const { deps, session, prompt } = setup({}, { prompt: { name: 'hotfix-1', checkout: true } });
+    await select(repoBranchMenu(T.originMain, deps), HERE);
+    expect(prompt.mock.calls[0]?.[0]).toMatchObject({
+      title: S.folder.timeline.newBranchFromTitle('origin/main'),
+    });
+    expect(session.createBranch).toHaveBeenCalledWith('hotfix-1', OID, true);
+  });
+
+  it('"생성 후 브랜치 전환" 을 끄면 만들기만 하고, 취소하면 아무것도 하지 않는다', async () => {
+    const made = setup({}, { prompt: { name: 'later', checkout: false } });
+    await select(repoBranchMenu(T.development, made.deps), HERE);
+    expect(made.session.createBranch).toHaveBeenCalledWith(
+      'later',
+      'refs/heads/development',
+      false,
+    );
+    const cancelled = setup({}, { prompt: null });
+    await select(repoBranchMenu(T.development, cancelled.deps), HERE);
+    expect(cancelled.session.createBranch).not.toHaveBeenCalled();
+  });
+
+  it('진행 중 작업(merge·rebase 등)이 있어도 켜져 있다 (실행 중일 때만 꺼진다)', () => {
+    const item = (state: Partial<RepoBranchMenuState>) =>
+      itemOf(repoBranchMenu(T.development, setup(state).deps), HERE);
+    expect(item({ inOp: true }).disabled).toBeFalsy();
+    expect(item({ busy: true }).disabled).toBe(true);
   });
 });
 

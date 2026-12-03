@@ -428,6 +428,7 @@ describe('Worktrees 그룹의 머리 단추와 우클릭 메뉴 (앱에서)', ()
     await tick();
     expect(menuLabels()).toEqual([
       '브랜치 전환',
+      '여기서 새 브랜치…',
       '업스트림과 비교',
       '업데이트',
       '이 브랜치만 그래프에 표시',

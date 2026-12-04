@@ -32,6 +32,7 @@ import {
   toFileText,
 } from './model';
 import { linkScroll, type ScrollSync } from './scroll-sync';
+import { clearPanelSelection, collapseSelection, linkSelections } from './selection';
 
 /** 초안을 알리는 최소 간격. 큰 파일에서 글자마다 문서 전체를 복사하지 않게 한다 */
 const DRAFT_THROTTLE_MS = 250;
@@ -282,7 +283,10 @@ export function MergeEditor({
             setRemaining(openCount(u.state));
           }
           // 이전·다음·블록 단추·실행 취소는 결과 칸을 코드로 옮긴다. 그때도 옆 칸이 따라오게 한다
-          if (u.docChanged || u.selectionSet) {
+          if (
+            u.docChanged ||
+            (u.selectionSet && !u.transactions.some((t) => t.annotation(clearPanelSelection)))
+          ) {
             sync?.lead(u.view);
           }
         }),
@@ -299,6 +303,7 @@ export function MergeEditor({
     const base = make('base');
     const theirs = make('theirs');
     views.current = { ours, base, theirs, result };
+    const unlinkSelections = linkSelections([ours, base, theirs, result]);
     setRemaining(openCount(result.state));
 
     // 구문 강조는 비동기로 붙인다
@@ -341,12 +346,24 @@ export function MergeEditor({
       flushDraft();
       flushDraftRef.current = () => {};
       sync?.destroy();
+      unlinkSelections();
       for (const v of [ours, base, theirs, result]) {
         v.destroy();
       }
       views.current = {};
     };
   }, [editorDoc, labels, path, initialText, sides, save]);
+
+  // 숨긴 base의 선택이 남아 복사되거나 다시 표시되지 않게 한다.
+  useEffect(() => {
+    const base = views.current.base;
+    if (!hideBase || !base) return;
+    collapseSelection(base);
+    const selection = window.getSelection();
+    if (selection?.anchorNode && base.dom.contains(selection.anchorNode))
+      selection.removeAllRanges();
+    if (base.hasFocus) base.contentDOM.blur();
+  }, [hideBase]);
 
   // 배율·글꼴 변경은 기존 뷰와 실행 취소 기록을 유지하고 레이아웃만 다시 측정한다.
   useEffect(() => {

@@ -1,4 +1,10 @@
-import { history, historyKeymap, invertedEffects, isolateHistory } from '@codemirror/commands';
+import {
+  history,
+  historyKeymap,
+  invertedEffects,
+  isolateHistory,
+  selectAll,
+} from '@codemirror/commands';
 import { syntaxHighlighting } from '@codemirror/language';
 import {
   EditorState,
@@ -411,6 +417,8 @@ export const mergeTheme = EditorView.theme({
   '.cm-mg-line-custom': { backgroundColor: 'var(--diff-word-bg)' },
   '.cm-mg-side-block': { backgroundColor: 'color-mix(in srgb, var(--danger) 10%, transparent)' },
   '.cm-mg-pick': {
+    userSelect: 'none',
+    WebkitUserSelect: 'none',
     display: 'flex',
     gap: '4px',
     alignItems: 'center',
@@ -501,6 +509,8 @@ export function createSideExtensions(
   return [
     EditorState.readOnly.of(true),
     EditorView.editable.of(false),
+    EditorView.contentAttributes.of({ tabindex: '0' }),
+    keymap.of([{ key: 'Mod-a', run: selectAll }]),
     lineNumbers(),
     syntaxHighlighting(classHighlighter),
     mergeTheme,

@@ -1,6 +1,14 @@
 import type { DiffDocument, FileDiff, LineSelection } from '@mgit/ipc';
 import { settingsStorage } from '@mgit/storage';
-import { Button, isImeKey, isPlainEscape, isPrimaryModifier, S } from '@mgit/ui';
+import {
+  Button,
+  isImeKey,
+  isPlainEscape,
+  isPrimaryModifier,
+  S,
+  TEXT_CONTEXT_EVENT,
+  type TextContextAdapter,
+} from '@mgit/ui';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   type CSSProperties,
@@ -54,6 +62,7 @@ import {
   selectionFromKeys,
 } from './selection';
 import { type HighlightMap, useHighlight } from './use-highlight';
+import { useTextSelection } from './use-text-selection';
 import {
   applyRanges,
   changeRanges,
@@ -381,7 +390,8 @@ export function DiffView({
     key: string;
     side: 'left' | 'right' | 'unified';
   } | null>(null);
-  const textSide = useRef<'left' | 'right'>('right');
+  const textSelection = useTextSelection(scrollRef, textSelectionKey);
+  const textSide = textSelection.side;
   const selectedTextSide = allText?.key === textSelectionKey ? allText.side : null;
   // 다른 문서나 보기 구성으로 바뀌면 이전 전체 선택을 복원하지 않는다.
   useEffect(() => {
@@ -1123,6 +1133,7 @@ export function DiffView({
   /** 본문 전체 선택은 가상 행 밖의 코드도 모델에서 복사하고 다른 패널은 포함하지 않는다. */
   const selectAllText = () => {
     const side = mode === 'unified' ? 'unified' : textSide.current;
+    textSelection.lock(side === 'unified' ? 'right' : side);
     setAllText({ key: textSelectionKey, side });
     const element = scrollRef.current;
     element?.focus({ preventScroll: true });
@@ -1216,54 +1227,65 @@ export function DiffView({
       clearAllText();
   };
 
-  /** 드래그한 쪽의 코드만 복사하여 반대 패널·줄번호·hunk 도구가 섞이지 않게 한다. */
-  const onCopy = (event: React.ClipboardEvent<HTMLDivElement>) => {
-    if (isControl(event.target)) return;
+  /** 단축키와 우클릭 모두 같은 원문 기반 선택 문자열을 사용한다. */
+  const selectionText = (): string | null => {
     if (selectedTextSide) {
       const original = selectedTextSide === 'left' ? document?.old.content : document?.new.content;
-      const text =
-        mode === 'split' && fullFile && original != null
-          ? original
-          : rows
-              .flatMap((row) => {
-                const ref =
-                  row.kind === 'line'
-                    ? row.ref
-                    : row.kind === 'split'
-                      ? row[selectedTextSide === 'left' ? 'left' : 'right']
-                      : null;
-                return ref ? [ref.line.text] : [];
-              })
-              .join('\n');
-      event.clipboardData.setData('text/plain', text);
-      event.preventDefault();
-      event.stopPropagation();
-      return;
+      return mode === 'split' && fullFile && original != null
+        ? original
+        : rows
+            .flatMap((row) => {
+              const ref =
+                row.kind === 'line'
+                  ? row.ref
+                  : row.kind === 'split'
+                    ? row[selectedTextSide === 'left' ? 'left' : 'right']
+                    : null;
+              return ref ? [ref.line.text] : [];
+            })
+            .join('\n');
     }
-    const selection = window.getSelection();
-    if (!selection || selection.isCollapsed) return;
-    /** 선택 끝점의 DOM 위치를 가상 행과 원문 내 UTF-16 위치로 바꾼다. */
-    const position = (node: Node | null, offset: number) => {
-      const element = node instanceof Element ? node : node?.parentElement;
-      const code = element?.closest<HTMLElement>('[data-side]');
-      const text = code?.firstElementChild;
-      const row = code?.closest<HTMLElement>('[data-index]');
-      if (!node || !code || !text || !row || !scrollRef.current?.contains(code)) return null;
-      const range = window.document.createRange();
-      range.setStart(text, 0);
-      range.setEnd(node, offset);
-      return {
-        side: code.dataset.side as 'left' | 'right',
-        row: Number(row.dataset.index),
-        offset: range.toString().length,
-      };
-    };
-    const anchor = position(selection.anchorNode, selection.anchorOffset);
-    const focus = position(selection.focusNode, selection.focusOffset);
-    if (!anchor || !focus || anchor.side !== focus.side) return;
-    event.clipboardData.setData('text/plain', selectedText(rows, anchor, focus, anchor.side));
-    event.preventDefault();
+    const range = textSelection.read();
+    return range ? selectedText(rows, range.anchor, range.focus, range.anchor.side) : null;
   };
+
+  /** 브라우저 복사에 반대 패널·줄 번호·구간 헤더가 섞이지 않게 한다. */
+  const onCopy = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    if (isControl(event.target)) return;
+    const text = selectionText();
+    if (text === null) return;
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  // 메뉴를 열 때 원문을 캡처하므로 메뉴로 포커스가 옮겨져도 복사할 내용은 유지된다.
+  const textContext = useRef<(event: Event) => void>(() => {});
+  textContext.current = (event) => {
+    const target =
+      event.target instanceof Element ? event.target.closest<HTMLElement>('[data-side]') : null;
+    if (!target || !scrollRef.current?.contains(target)) return;
+    const side = target.dataset.side as 'left' | 'right';
+    const text = side === textSide.current ? selectionText() : null;
+    const detail = (event as CustomEvent<{ adapter: TextContextAdapter | null }>).detail;
+    detail.adapter = {
+      copy: text ? () => navigator.clipboard.writeText(text) : undefined,
+      selectAll: () => {
+        textSelection.lock(side);
+        selectAllText();
+      },
+    };
+    event.stopPropagation();
+  };
+  useEffect(() => {
+    void textSelectionKey;
+    const element = viewRef.current;
+    const context = (event: Event) => textContext.current(event);
+    element?.addEventListener(TEXT_CONTEXT_EVENT, context);
+    return () => {
+      element?.removeEventListener(TEXT_CONTEXT_EVENT, context);
+    };
+  }, [textSelectionKey]);
 
   /** 선택을 코어 형식으로 */
   const selection = useMemo(() => selectionFromKeys(selected), [selected]);
@@ -1518,12 +1540,8 @@ export function DiffView({
             onPointerDown={(event) => {
               if (event.button > 0) return;
               clearAllText();
-              const target =
-                event.target instanceof Element
-                  ? event.target.closest<HTMLElement>('[data-side]')
-                  : null;
-              if (target?.dataset.side === 'left' || target?.dataset.side === 'right')
-                textSide.current = target.dataset.side;
+              textSelection.begin(event);
+              if (!isControl(event.target)) event.currentTarget.focus({ preventScroll: true });
             }}
             onBlur={(event) => {
               if (!event.currentTarget.contains(event.relatedTarget as Node | null)) clearAllText();

@@ -313,3 +313,86 @@ it('배율 변경은 모든 열을 재측정하고 편집 내용과 실행 취�
     (container.firstElementChild as HTMLElement).style.getPropertyValue('--merge-font-size'),
   ).toBe('24px');
 });
+
+describe('패널별 텍스트 선택', () => {
+  /** 네 패널의 실제 CodeMirror 뷰를 표시 순서대로 찾는다. */
+  function panes(container: HTMLElement) {
+    return [...container.querySelectorAll<HTMLElement>('.cm-editor')].map(
+      (element) => EditorView.findFromDOM(element) as EditorView,
+    );
+  }
+
+  it('읽기 전용 패널도 포커스·전체 선택을 지원하고 다음 패널은 이전 범위만 접는다', () => {
+    const onDraftChange = vi.fn();
+    const { container } = render(
+      <MergeEditor
+        path="a.txt"
+        doc={DOC}
+        labels={LABELS}
+        onSave={async () => true}
+        onDraftChange={onDraftChange}
+      />,
+    );
+    const views = panes(container);
+    for (const [index, view] of views.entries()) {
+      act(() => view.focus());
+      // jsdom의 CodeMirror 플랫폼 판정은 Ctrl을 기본 수정키로 사용한다.
+      fireEvent.keyDown(view.contentDOM, { key: 'a', code: 'KeyA', ctrlKey: true });
+      expect(view.state.selection.main.from).toBe(0);
+      expect(view.state.selection.main.to).toBe(view.state.doc.length);
+      if (index < 3) expect(view.contentDOM.tabIndex).toBe(0);
+      for (const other of views.slice(0, index))
+        expect(other.state.selection.main.empty).toBe(true);
+    }
+    expect(onDraftChange).not.toHaveBeenCalled();
+    expect(screen.queryByText(S.conflict.saveDirty)).toBeNull();
+  });
+
+  it('선택을 접어도 결과의 실행 취소·초안·스크롤 주도권을 바꾸지 않는다', () => {
+    const onDraftChange = vi.fn();
+    const { container } = render(
+      <MergeEditor
+        path="a.txt"
+        doc={DOC}
+        labels={LABELS}
+        onSave={async () => true}
+        onDraftChange={onDraftChange}
+      />,
+    );
+    const [ours, , , result] = panes(container) as [EditorView, EditorView, EditorView, EditorView];
+    act(() => {
+      pickOurs(result);
+      result.dispatch({ selection: { anchor: 0, head: result.state.doc.length } });
+    });
+    const count = onDraftChange.mock.calls.length;
+    fireEvent.pointerDown(ours.contentDOM, { button: 0 });
+    expect(result.state.selection.main.empty).toBe(true);
+    expect(result.state.doc.toString()).toBe('a\nO\nz');
+    expect(onDraftChange).toHaveBeenCalledTimes(count);
+    // 옆 칸을 클릭한 뒤 결과 칸에서 난 보정 스크롤은 다른 칸을 끌고 가지 않는다.
+    result.scrollDOM.scrollTop = 50;
+    fireEvent.scroll(result.scrollDOM);
+    expect(ours.scrollDOM.scrollTop).toBe(0);
+    act(() => result.focus());
+    fireEvent.keyDown(result.contentDOM, { key: 'z', code: 'KeyZ', ctrlKey: true });
+    expect(result.state.doc.toString()).toContain('<<<<<<<');
+  });
+
+  it('base를 숨겼다가 표시해도 선택을 되살리지 않고 뷰와 결과 편집은 보존한다', () => {
+    const { container } = render(
+      <MergeEditor path="a.txt" doc={DOC} labels={LABELS} onSave={async () => true} />,
+    );
+    const [, base, , result] = panes(container) as [EditorView, EditorView, EditorView, EditorView];
+    act(() => {
+      pickOurs(result);
+      base.focus();
+      base.dispatch({ selection: { anchor: 0, head: base.state.doc.length } });
+    });
+    fireEvent.click(screen.getByRole('checkbox', { name: S.conflict.hideBase }));
+    expect(base.state.selection.main.empty).toBe(true);
+    expect(result.state.doc.toString()).toBe('a\nO\nz');
+    fireEvent.click(screen.getByRole('checkbox', { name: S.conflict.hideBase }));
+    expect(panes(container)[1]).toBe(base);
+    expect(base.state.selection.main.empty).toBe(true);
+  });
+});

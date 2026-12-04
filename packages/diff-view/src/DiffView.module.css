@@ -66,6 +66,8 @@
 }
 
 .scroller {
+  -webkit-user-select: none;
+  user-select: none;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -269,6 +271,8 @@
 }
 
 .code {
+  -webkit-user-select: text;
+  user-select: text;
   flex: 1 1 auto;
   min-width: 0;
   white-space: pre-wrap;
@@ -699,4 +703,11 @@ label.pickGutter {
   background: var(--fg-muted);
   border: 2px solid var(--bg-panel);
   border-radius: 6px;
+}
+
+/* 시작한 패널은 버튼을 놓은 뒤에도 선택·복사할 때까지 유지한다. */
+.scroller[data-selection-side="left"] [data-side="right"],
+.scroller[data-selection-side="right"] [data-side="left"] {
+  -webkit-user-select: none;
+  user-select: none;
 }

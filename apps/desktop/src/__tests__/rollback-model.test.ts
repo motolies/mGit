@@ -286,3 +286,24 @@ describe('결과와 코어 호출', () => {
     expect(picksNewFile(plan, keys('src/a.ts', 'src/memo.txt'))).toBe(false);
   });
 });
+
+describe('되돌리기 폴더 압축 옵션', () => {
+  it('체크와 되돌릴 파일은 유지하고 숨은 폴더의 접힘 id에 묶음 이름을 붙인다', () => {
+    const plan = planOf([entry('src/main/java/A.java', 'unmodified', 'modified')]);
+    const checked = keys('src/main/java/A.java');
+    const normal = rollbackRows(plan, checked, new Set(), false);
+    const ancestor = normal.find((row) => row.kind === 'dir' && row.name === 'main');
+    if (!ancestor) throw new Error('중간 폴더가 없습니다');
+    const compact = rollbackRows(plan, checked, new Set());
+    const dir = compact.find((row) => row.kind === 'dir');
+    expect(dir?.name).toBe('src/main/java');
+    expect(dir?.compactIds).toContain(ancestor.id);
+    expect(dir?.check).toBe('checked');
+    expect(compact.filter((row) => row.kind === 'file').map((row) => row.id)).toEqual(
+      normal.filter((row) => row.kind === 'file').map((row) => row.id),
+    );
+    expect(
+      rollbackRows(plan, checked, new Set([ancestor.id])).some((row) => row.kind === 'file'),
+    ).toBe(false);
+  });
+});

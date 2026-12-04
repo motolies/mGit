@@ -7,6 +7,8 @@ export interface PathTreeNode<T> {
   name: string;
   /** 루트부터의 경로. 압축한 디렉터리는 마지막 단계까지의 경로다 */
   path: string;
+  /** 압축에 포함된 원래 디렉터리 경로. 접힘과 선택을 옵션 전환 뒤에도 대응한다. */
+  compactPaths?: readonly string[];
   children: PathTreeNode<T>[];
   item?: T;
   /** 이 노드 아래의 파일 수 (파일 노드는 1) */
@@ -74,9 +76,46 @@ export function compressPathTree<T>(nodes: readonly PathTreeNode<T>[]): PathTree
     let merged = node;
     let only = merged.children.length === 1 ? merged.children[0] : undefined;
     while (only !== undefined && only.item === undefined) {
-      merged = { ...only, name: `${merged.name}/${only.name}` };
+      merged = {
+        ...only,
+        name: `${merged.name}/${only.name}`,
+        compactPaths: [
+          ...(merged.compactPaths ?? [merged.path]),
+          ...(only.compactPaths ?? [only.path]),
+        ],
+      };
       only = merged.children.length === 1 ? merged.children[0] : undefined;
     }
     return { ...merged, children: compressPathTree(merged.children) };
   });
+}
+
+/** 압축으로 숨은 폴더의 접힘까지 함께 풀고, 접을 때는 마지막 폴더의 경로를 기록한다. */
+export function toggleTreeCollapsed(
+  collapsed: ReadonlySet<string>,
+  row: { id: string; expanded: boolean; compactIds?: readonly string[] },
+): ReadonlySet<string> {
+  const next = new Set(collapsed);
+  if (row.expanded) next.add(row.id);
+  else for (const id of row.compactIds ?? [row.id]) next.delete(id);
+  return next;
+}
+
+/** 압축 전 폴더 선택을 대표 행에 대응하고, 접힌 조상만 남으면 가장 가까운 행으로 옮긴다. */
+export function treeSelectionIndex(
+  rows: readonly { id: string; compactIds?: readonly string[] }[],
+  selectedId: string | null,
+): number {
+  if (selectedId === null) return -1;
+  const exact = rows.findIndex(
+    (row) => row.id === selectedId || row.compactIds?.includes(selectedId),
+  );
+  if (exact >= 0) return exact;
+  // 파일과 폴더는 같은 경로에도 f:/d:로 구분된다. 되돌리기 묶음 접두사는 그대로 보존한다.
+  const directoryId = selectedId.replace(/(^|:)f:/, '$1d:');
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row && directoryId.startsWith(`${row.id}/`)) return i;
+  }
+  return -1;
 }

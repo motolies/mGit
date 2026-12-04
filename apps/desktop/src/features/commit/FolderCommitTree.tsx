@@ -15,6 +15,7 @@ import { ContextMenuArea, type MenuItem } from '../../components/ContextMenu';
 import { openContextMenuAt, siblingPositions, treeKeyCommand } from '../../components/tree-keys';
 import { type TreeWidthRow, useTreeContentWidth } from '../../components/tree-width';
 import { useVirtualTree } from '../../components/use-virtual-tree';
+import { treeSelectionIndex } from '../changes/path-tree';
 import { opBadgeText } from '../project/project-rows';
 import type {
   CheckState,
@@ -223,7 +224,13 @@ export function FolderCommitTree({
     [rows, note, processing],
   );
   const contentWidth = useTreeContentWidth(treeRef, widthRows);
-  const selectedIndex = selectedId === null ? -1 : rows.findIndex((r) => r.id === selectedId);
+  const selectedIndex = treeSelectionIndex(rows, selectedId);
+  const visibleSelectedId = rows[selectedIndex]?.id ?? null;
+  // 압축으로 사라진 폴더 선택을 해당 사슬의 마지막 폴더로 맞춘다.
+  useEffect(() => {
+    if (visibleSelectedId !== null && visibleSelectedId !== selectedId)
+      setSelectedId(visibleSelectedId);
+  }, [visibleSelectedId, selectedId]);
   // 키보드·팔레트는 현재 행의 저장소와 staged 상태를 보존한다.
   useEffect(() => {
     const element = treeRef.current;

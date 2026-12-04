@@ -9,7 +9,7 @@ import {
   type StatusEntry,
 } from '@mgit/ipc';
 import { S } from '@mgit/ui';
-import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBody } from '../App';
 import { buildActions } from '../actions';
@@ -26,6 +26,7 @@ import {
   registerFolder,
   registerWorkspace,
 } from '../store/session-registry';
+import { getCompactFolders, setCompactFolders } from '../store/tree-view-preferences';
 import { createWorkspaceStore } from '../store/workspace-store';
 import { tick } from './dialog-stub';
 
@@ -259,6 +260,7 @@ async function type(text: string) {
 
 beforeEach(() => {
   localStorage.clear();
+  setCompactFolders('project', true);
   fileListCache.clear();
 });
 
@@ -432,5 +434,77 @@ describe('트리를 다시 읽은 신호 (D-4)', () => {
     // 계수기가 살아 있는지: 필터를 적으면 워크스페이스가 다시 그린다
     await type('main');
     expect(h.editorArea).toBeGreaterThan(0);
+  });
+});
+
+const DEEP: Scene = {
+  ...FOLDER,
+  repos: ['/f/api'],
+  layout: {
+    '': [entry('api', 'dir')],
+    api: [entry('src', 'dir')],
+    src: [],
+    'api/src': [entry('main', 'dir')],
+    'api/src/main': [entry('java', 'dir')],
+    'api/src/main/java': [entry('A.java'), entry('B.java')],
+  },
+  files: ['api/src/main/java/A.java', 'api/src/main/java/B.java'],
+  changes: [
+    changes('/f/api', [modified('src/main/java/A.java'), modified('src/main/java/B.java')]),
+  ],
+};
+
+/** Project 보기 옵션을 키보드로 열고 압축을 전환한다. */
+async function toggleCompact() {
+  fireEvent.keyDown(project().getByRole('button', { name: S.treeView.options }), { key: 'Enter' });
+  await tick();
+  fireEvent.click(
+    screen.getByRole('menuitemcheckbox', { name: new RegExp(S.treeView.compactFolders) }),
+  );
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  await tick();
+}
+
+describe('Project Compact 옵션 통합', () => {
+  it('한 번 펼쳐 긴 경로를 읽고 메뉴 전환 후에도 선택 파일과 화면별 설정을 보존한다', async () => {
+    const { fsListDir } = await mount(DEEP);
+    fireEvent.click(row('api'));
+    await tick();
+    fireEvent.click(row('src'));
+    await tick();
+    await tick();
+    expect(shown()).toEqual(['1:f', '2:api', '3:src/main/java', '4:A.java', '4:B.java']);
+    expect(fsListDir.mock.calls.map((call) => call[1])).toEqual([
+      '',
+      'api',
+      'api/src',
+      'api/src/main',
+      'api/src/main/java',
+    ]);
+    fireEvent.click(row('A.java'));
+    await tick();
+    await toggleCompact();
+    expect(shown()).toEqual(['1:f', '2:api', '3:src', '4:main', '5:java', '6:A.java', '6:B.java']);
+    expect(fileTree()?.selected).toBe('api/src/main/java/A.java');
+    expect(getCompactFolders('project')).toBe(false);
+    expect(getCompactFolders('comparison')).toBe(true);
+    await toggleCompact();
+    expect(shown()).toContain('3:src/main/java');
+    expect(row('A.java').getAttribute('aria-selected')).toBe('true');
+    expect(fsListDir).toHaveBeenCalledTimes(5);
+  });
+  it('변경 파일 보기에서 압축 폴더를 기준으로 범위 선택하며 숨은 상위 폴더를 선택하지 않는다', async () => {
+    const { fsListDir } = await mount(DEEP);
+    fireEvent.click(changedButton());
+    await tick();
+    expect(shown()).toEqual(['1:f', '2:api', '3:src/main/java', '4:A.java', '4:B.java']);
+    fireEvent.click(row('src/main/java'));
+    fireEvent.click(row('B.java'), { shiftKey: true });
+    expect(Object.keys(fileTree()?.selection ?? {})).toEqual([
+      'api/src/main/java',
+      'api/src/main/java/A.java',
+      'api/src/main/java/B.java',
+    ]);
+    expect(fsListDir).toHaveBeenCalledTimes(1);
   });
 });

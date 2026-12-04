@@ -2,7 +2,13 @@ import type { ChangedFile, DiffChange } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { buildPathTree, compressPathTree, type PathTreeNode } from '../features/changes/path-tree';
+import {
+  buildPathTree,
+  compressPathTree,
+  type PathTreeNode,
+  toggleTreeCollapsed,
+  treeSelectionIndex,
+} from '../features/changes/path-tree';
 import { ChangedFilesTree } from '../features/detail/ChangedFilesTree';
 import {
   buildChangedFilesTree,
@@ -10,9 +16,13 @@ import {
   changedFileTone,
   changedTreeRows,
 } from '../features/detail/changed-files-tree';
+import { setCompactFolders } from '../store/tree-view-preferences';
 import { tick } from './dialog-stub';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setCompactFolders('commitDetail', true);
+});
 
 /** 변경 파일 하나 */
 function changed(
@@ -391,4 +401,73 @@ describe('ChangedFilesTree (CD-01·04)', () => {
       }
     });
   });
+});
+
+describe('변경 파일 트리 압축 옵션', () => {
+  it('끄면 모든 폴더를 표시하고 파일 경로와 개수는 유지한다', () => {
+    const files = [changed('src/main/java/A.java')];
+    const compact = changedTreeRows('repo', buildChangedFilesTree(files), new Set());
+    const normal = changedTreeRows('repo', buildChangedFilesTree(files, false), new Set());
+    expect(compact.map((row) => row.name)).toEqual(['repo', 'src/main/java', 'A.java']);
+    expect(normal.map((row) => row.name)).toEqual(['repo', 'src', 'main', 'java', 'A.java']);
+    expect(compact.at(-1)?.file).toBe(normal.at(-1)?.file);
+    expect(compact[0]?.files).toBe(normal[0]?.files);
+  });
+
+  it('압축되기 전 중간 폴더의 접힘을 반영하고 압축 행을 펼치면 함께 해제한다', () => {
+    const nodes = buildChangedFilesTree([changed('src/main/java/A.java')]);
+    const collapsed = new Set(['d:src/main']);
+    const rows = changedTreeRows('repo', nodes, collapsed);
+    expect(rows.map((row) => row.name)).toEqual(['repo', 'src/main/java']);
+    const row = rows[1];
+    expect(row?.expanded).toBe(false);
+    if (!row) throw new Error('압축 폴더가 없습니다');
+    const expanded = toggleTreeCollapsed(collapsed, row);
+    expect(expanded.size).toBe(0);
+    expect(changedTreeRows('repo', nodes, expanded).at(-1)?.name).toBe('A.java');
+  });
+});
+
+describe('압축 옵션 전환의 트리 선택', () => {
+  it('파일 선택과 열기 경로를 유지하고 중간 폴더 선택은 마지막 폴더로 바꾼다', async () => {
+    const onOpen = vi.fn();
+    const files = [changed('src/main/java/A.java')];
+    setCompactFolders('commitDetail', false);
+    render(
+      <ChangedFilesTree
+        files={files}
+        root={{ name: 'repo' }}
+        onOpen={onOpen}
+        onPreview={() => {}}
+        menu={() => []}
+      />,
+    );
+    const tree = screen.getByRole('tree');
+    fireEvent.click(screen.getByText('main'));
+    // 접힌 중간 폴더는 압축 행으로 대응하고, 그 행을 펼치면 원래 접힘도 해제한다.
+    act(() => setCompactFolders('commitDetail', true));
+    expect(tree.querySelector('[aria-selected="true"]')?.textContent).toContain('src/main/java');
+    fireEvent.keyDown(tree, { key: 'ArrowRight' });
+    act(() => setCompactFolders('commitDetail', false));
+    expect(tree.querySelector('[aria-selected="true"]')?.textContent).toContain('java');
+    fireEvent.click(screen.getByText('A.java'));
+    act(() => setCompactFolders('commitDetail', true));
+    expect(tree.querySelector('[aria-selected="true"]')?.textContent).toContain('A.java');
+    fireEvent.keyDown(tree, { key: 'Enter' });
+    expect(onOpen).toHaveBeenCalledWith(files[0]);
+  });
+});
+
+describe('파일 트리 선택의 접힌 조상 대응', () => {
+  it.each([
+    ['d:src', 'd:src/main', 'f:src/main/java/A.java'],
+    ['d:/repo\0src', 'd:/repo\0src/main', 'f:/repo\0src/main/java/A.java'],
+    ['tracked:d:/repo\0src', 'tracked:d:/repo\0src/main', 'tracked:f:/repo\0src/main/java/A.java'],
+  ])(
+    '파일과 폴더 id의 종류 접두사가 달라도 가장 가까운 %s 조상을 찾는다',
+    (first, nearest, file) => {
+      expect(treeSelectionIndex([{ id: first }, { id: nearest }], file)).toBe(1);
+      expect(treeSelectionIndex([{ id: `${nearest}-other` }], file)).toBe(-1);
+    },
+  );
 });

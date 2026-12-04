@@ -176,12 +176,14 @@ export function buildCommitRepos(
   changes: readonly RepoChanges[],
   summaries: readonly RepoSummary[],
   checkOf: CheckOf = entryCheck,
+  compactFolders = true,
 ): CommitRepo[] {
   const byPath = new Map(summaries.map((s) => [s.path, s]));
   return changes.map((rc) => {
     const summary = byPath.get(rc.path);
     const items = rc.entries.map((entry) => ({ path: entry.path.replace(/\/+$/, ''), entry }));
-    const nodes = compressPathTree(buildPathTree(items));
+    const tree = buildPathTree(items);
+    const nodes = compactFolders ? compressPathTree(tree) : tree;
     const dirChecks = new Map<string, CheckState | null>();
     const check = checkNodes(nodes, dirChecks, (e) => checkOf(e, rc.path));
     return {
@@ -211,6 +213,8 @@ interface RowBase {
   name: string;
   /** 부모 줄의 id. 맨 위 줄은 null */
   parentId: string | null;
+  /** 압축 행이 대표하는 원래 폴더 행 id. */
+  compactIds?: readonly string[];
   expandable: boolean;
   expanded: boolean;
 }
@@ -373,10 +377,12 @@ export function commitTreeRows(
           continue;
         }
         const dirId = nodeRowId('d', repo.path, node.path);
-        const open = !collapsed.has(dirId);
+        const compactIds = node.compactPaths?.map((path) => nodeRowId('d', repo.path, path));
+        const open = !(compactIds ?? [dirId]).some((id) => collapsed.has(id));
         rows.push({
           kind: 'dir',
           id: dirId,
+          ...(compactIds ? { compactIds } : {}),
           depth,
           name: node.name,
           repoPath: repo.path,

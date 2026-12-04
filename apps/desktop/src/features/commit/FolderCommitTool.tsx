@@ -1,6 +1,7 @@
 import { S } from '@mgit/ui';
 import { useEffect, useMemo, useState } from 'react';
 import type { MenuItem } from '../../components/ContextMenu';
+import { TreeViewOptions } from '../../components/TreeViewOptions';
 import { ToolButton } from '../../layout/ToolButton';
 import { ToolWindowFrame, ToolWindowNote } from '../../layout/ToolWindowFrame';
 import {
@@ -13,6 +14,8 @@ import {
   useWorkspace,
 } from '../../store';
 import { joinRoot, parentDir } from '../../store/fs-path';
+import { useCompactFolders } from '../../store/tree-view-preferences';
+import { toggleTreeCollapsed } from '../changes/path-tree';
 import { useBatchReport } from '../folder/batch-report';
 import { useFolderBatchFlows } from '../folder/FolderBatchBar';
 import {
@@ -142,11 +145,12 @@ export function FolderCommitTool() {
   const ensureChanges = f?.ensureChanges;
   useEffect(() => ensureChanges?.(), [ensureChanges]);
 
+  const compactFolders = useCompactFolders('commit');
   const changes = f?.changes;
   const summaries = f?.summaries;
   const repos = useMemo(
-    () => buildCommitRepos(changes ?? [], summaries ?? []),
-    [changes, summaries],
+    () => buildCommitRepos(changes ?? [], summaries ?? [], undefined, compactFolders),
+    [changes, summaries, compactFolders],
   );
   const collapsedIds = ws?.collapsed;
   const collapsed = useMemo(() => new Set(collapsedIds ?? []), [collapsedIds]);
@@ -292,13 +296,7 @@ export function FolderCommitTool() {
 
   /** 줄을 펼치거나 접는다 (접힌 줄은 워크스페이스 스토어에 남는다) */
   const toggleExpand = (row: CommitRow) => {
-    const next = new Set(collapsed);
-    if (next.has(row.id)) {
-      next.delete(row.id);
-    } else {
-      next.add(row.id);
-    }
-    ws.setCollapsed([...next]);
+    ws.setCollapsed([...toggleTreeCollapsed(collapsed, row)]);
   };
 
   /** 줄(저장소 = 전부, 폴더, 파일)의 되돌릴 묶음. 저장소 세션을 쓸 수 없으면 빈 배열 */
@@ -525,6 +523,7 @@ export function FolderCommitTool() {
 
   const tools = (
     <>
+      <TreeViewOptions kind="commit" />
       <ToolButton
         icon="rollback"
         label={S.project.menu.rollback}

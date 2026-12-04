@@ -163,13 +163,19 @@ export function rollbackRows(
   plan: RollbackPlan,
   checked: ReadonlySet<string>,
   collapsed: ReadonlySet<string>,
+  compactFolders = true,
 ): CommitRow[] {
   const single = plan.repos.length === 1;
   const checkOf: CheckOf = (e, repoPath) =>
     checked.has(fileKey(repoPath, e.path)) ? 'checked' : 'unchecked';
   const summaries = plan.repos.flatMap((r) => (r.summary === null ? [] : [r.summary]));
   return SECTIONS.flatMap((section): CommitRow[] => {
-    const repos = buildCommitRepos(sectionChanges(plan, section), summaries, checkOf);
+    const repos = buildCommitRepos(
+      sectionChanges(plan, section),
+      summaries,
+      checkOf,
+      compactFolders,
+    );
     if (repos.length === 0) {
       return [];
     }
@@ -208,6 +214,7 @@ export function rollbackRows(
         {
           ...row,
           id: prefix + row.id,
+          ...(row.compactIds ? { compactIds: row.compactIds.map((id) => prefix + id) } : {}),
           depth: single ? row.depth : row.depth + 1,
           parentId: top ? id : `${prefix}${row.parentId}`,
         },

@@ -161,6 +161,7 @@ export function FolderCommitPane({ onNavigate }: FolderCommitPaneProps) {
     }
     return (
       <ChangedFilesTree
+        viewKind="commitDetail"
         // 커밋이 바뀌면 펼침·선택을 새로 시작한다
         key={`${selected.repoPath}\u0000${detail.oid}`}
         files={detail.files}

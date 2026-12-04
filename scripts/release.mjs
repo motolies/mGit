@@ -465,7 +465,9 @@ function packageMacos(ctx, info) {
       path.join(stage, dmgName),
       fs.constants.COPYFILE_EXCL,
     );
-    const scratch = fs.mkdtempSync(path.join(root, 'target/release-verify-'));
+    const scratchRoot = path.join(root, 'target/tmp');
+    fs.mkdirSync(scratchRoot, { recursive: true });
+    const scratch = fs.mkdtempSync(path.join(scratchRoot, 'release-verify-'));
     let appInfo;
     try {
       const expected = { ...info, root };

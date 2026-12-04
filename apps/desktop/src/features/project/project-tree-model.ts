@@ -32,6 +32,8 @@ export interface EntryRow extends RowBase {
   /** 루트 기준 상대 경로 */
   path: string;
   name: string;
+  /** 압축한 행의 원래 폴더 경로들. 실제 작업 대상은 마지막 path다. */
+  compactPaths?: readonly string[];
   entryKind: FsEntryKind;
   /** 파일 보기로 열 수 있는지 (정규 파일이고 이름이 너무 길지 않음) */
   openable: boolean;

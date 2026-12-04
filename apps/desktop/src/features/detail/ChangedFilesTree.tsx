@@ -14,10 +14,13 @@ import {
 import { registerCommand } from '../../command-registry';
 import { ContextMenuArea, type MenuItem } from '../../components/ContextMenu';
 import { useRovingToolbar } from '../../components/roving';
+import { TreeViewOptions } from '../../components/TreeViewOptions';
 import { openContextMenuAt, treeKeyCommand } from '../../components/tree-keys';
 import { useTreeContentWidth } from '../../components/tree-width';
 import { useVirtualTree } from '../../components/use-virtual-tree';
 import { ToolButton } from '../../layout/ToolButton';
+import { type TreeViewKind, useCompactFolders } from '../../store/tree-view-preferences';
+import { treeSelectionIndex } from '../changes/path-tree';
 import styles from './ChangedFilesTree.module.css';
 import { changeLetter } from './change-letter';
 import {
@@ -42,6 +45,8 @@ export interface ChangedFilesTreeProps {
   onCollapsedChange?: (ids: ReadonlySet<string>) => void;
   previewOnSelection?: boolean;
   toolbar?: boolean;
+  /** 폴더 압축 설정을 공유하는 화면 종류. */
+  viewKind?: TreeViewKind;
   root: ChangedFilesRoot;
   /** 파일을 눌렀을 때 (클릭, Space): 미리보기로 연다 */
   onPreview: (file: ChangedFile) => void;
@@ -74,7 +79,9 @@ export function ChangedFilesTree({
   onCollapsedChange,
   previewOnSelection = true,
   toolbar = true,
+  viewKind = 'commitDetail',
 }: ChangedFilesTreeProps) {
+  const compactFolders = useCompactFolders(viewKind);
   const tools = useRovingToolbar<HTMLDivElement>('horizontal');
   const baseId = useId();
   const treeRef = useRef<HTMLDivElement>(null);
@@ -86,7 +93,10 @@ export function ChangedFilesTree({
     else setLocalCollapsed(next);
   };
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const nodes = useMemo(() => buildChangedFilesTree(files), [files]);
+  const nodes = useMemo(
+    () => buildChangedFilesTree(files, compactFolders),
+    [files, compactFolders],
+  );
   const rows = useMemo(
     () => changedTreeRows(root.name, nodes, collapsed),
     [root.name, nodes, collapsed],
@@ -117,7 +127,13 @@ export function ChangedFilesTree({
     [rows],
   );
   const contentWidth = useTreeContentWidth(treeRef, widthRows);
-  const selectedIndex = selectedId === null ? -1 : rows.findIndex((r) => r.id === selectedId);
+  const selectedIndex = treeSelectionIndex(rows, selectedId);
+  const visibleSelectedId = rows[selectedIndex]?.id ?? null;
+  // 압축 옵션이 숨긴 폴더는 마지막 폴더 행으로 선택을 정규화한다.
+  useEffect(() => {
+    if (visibleSelectedId !== null && visibleSelectedId !== selectedId)
+      setSelectedId(visibleSelectedId);
+  }, [visibleSelectedId, selectedId]);
   const items = virtualizer.getVirtualItems();
   const selectedRendered = items.some((item) => item.index === selectedIndex);
   const rowDomId = (index: number) => `${baseId}-row-${index}`;
@@ -134,11 +150,14 @@ export function ChangedFilesTree({
       let next: Set<string> | null = null;
       let parent = row.parentId;
       while (parent !== null) {
-        if (previous.has(parent)) {
-          next ??= new Set(previous);
-          next.delete(parent);
+        const ancestor = all.find((item) => item.id === parent);
+        for (const id of ancestor?.compactIds ?? [parent]) {
+          if (previous.has(id)) {
+            next ??= new Set(previous);
+            next.delete(id);
+          }
         }
-        parent = all.find((item) => item.id === parent)?.parentId ?? null;
+        parent = ancestor?.parentId ?? null;
       }
       return next ?? previous;
     });
@@ -184,7 +203,7 @@ export function ChangedFilesTree({
     setCollapsed((prev) => {
       const next = new Set(prev);
       if (expanded) {
-        next.delete(row.id);
+        for (const id of row.compactIds ?? [row.id]) next.delete(id);
       } else {
         next.add(row.id);
       }
@@ -237,6 +256,7 @@ export function ChangedFilesTree({
           aria-label={S.detail.changedFiles}
         >
           <span>{S.detail.fileCount(files.length)}</span>
+          <TreeViewOptions kind={viewKind} />
           <ToolButton
             icon="expandAll"
             label={S.commitTool.expandAll}

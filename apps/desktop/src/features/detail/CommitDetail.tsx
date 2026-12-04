@@ -74,6 +74,7 @@ export function CommitDetail() {
           <DetailFilesMessage>{S.detail.noFiles}</DetailFilesMessage>
         ) : (
           <ChangedFilesTree
+            viewKind="commitDetail"
             key={`${s.repoPath}\u0000${d.oid}`}
             files={d.files}
             root={{ name: s.repoName }}

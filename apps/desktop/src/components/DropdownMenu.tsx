@@ -33,6 +33,8 @@ export interface DropdownMenuProps {
   trigger: ReactNode;
   items: DropdownItem[];
   align?: 'start' | 'end';
+  /** 네이티브 대화상자 안에서는 메뉴도 같은 최상위 레이어에 놓는다. */
+  container?: HTMLElement;
 }
 
 /** 항목 하나를 Radix 요소로 */
@@ -57,7 +59,7 @@ function renderItem(item: DropdownItem, i: number): ReactNode {
           onCheckedChange={(v) => item.onChange(v === true)}
           onSelect={(e) => e.preventDefault()}
         >
-          <span className={styles.indicator}>
+          <span className={styles.indicator} aria-hidden="true">
             <Radix.ItemIndicator>✓</Radix.ItemIndicator>
           </span>
           {item.label}
@@ -74,7 +76,7 @@ function renderItem(item: DropdownItem, i: number): ReactNode {
               disabled={item.disabled || o.disabled}
               onSelect={item.closeOnSelect ? undefined : (e) => e.preventDefault()}
             >
-              <span className={styles.indicator}>
+              <span className={styles.indicator} aria-hidden="true">
                 <Radix.ItemIndicator>●</Radix.ItemIndicator>
               </span>
               {o.label}
@@ -101,11 +103,11 @@ function renderItem(item: DropdownItem, i: number): ReactNode {
  * 클릭으로 여는 드롭다운 메뉴. 체크·라디오 항목은 고른 뒤에도 메뉴가 닫히지 않는다 (라디오는 `closeOnSelect` 로 닫게 할 수
  * 있다). 항목이 창 높이를 넘으면 메뉴 안에서 스크롤한다 (W25 — 넘치지 않으면 모양·크기가 그대로다)
  */
-export function DropdownMenu({ trigger, items, align = 'end' }: DropdownMenuProps) {
+export function DropdownMenu({ trigger, items, align = 'end', container }: DropdownMenuProps) {
   return (
     <Radix.Root>
       <Radix.Trigger asChild>{trigger}</Radix.Trigger>
-      <Radix.Portal>
+      <Radix.Portal container={container}>
         <Radix.Content
           className={`${styles.content} ${styles.dropdown}`}
           align={align}

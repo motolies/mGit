@@ -296,8 +296,7 @@ describe('저장소 탭의 화면 틀 (WS-15, W21)', () => {
     await tick();
     expect(names()).toEqual([
       'storefront-web',
-      'src',
-      'features',
+      'src/features',
       'checkout',
       'steps',
       'PaymentStep.tsx',

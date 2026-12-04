@@ -2,11 +2,14 @@ import { Button, S } from '@mgit/ui';
 import { useMemo, useState } from 'react';
 import type { MenuItem } from '../../components/ContextMenu';
 import { useRovingToolbar } from '../../components/roving';
+import { TreeViewOptions } from '../../components/TreeViewOptions';
 import { ToolButton } from '../../layout/ToolButton';
 import { ToolWindowNote } from '../../layout/ToolWindowFrame';
 import { entryInArea, useAppStore, useSession, useWorkspace } from '../../store';
 import type { IndexOp } from '../../store/folder-store';
 import { joinRoot, parentDir } from '../../store/fs-path';
+import { useCompactFolders } from '../../store/tree-view-preferences';
+import { toggleTreeCollapsed } from '../changes/path-tree';
 import {
   buildCommitRepos,
   type CommitFileRow,
@@ -116,6 +119,7 @@ export function ChangesPanel() {
   const notice = useAppStore((st) => st.notice);
   const openExternal = useAppStore((st) => st.openExternal);
   const fileActions = useRepoFileActions();
+  const compactFolders = useCompactFolders('commit');
   const toolbar = useRovingToolbar<HTMLDivElement>('horizontal');
   // 체크를 눌러 stage·unstage 가 도는 줄의 id. 없으면 null
   const [clicked, setClicked] = useState<string | null>(null);
@@ -124,10 +128,13 @@ export function ChangesPanel() {
   const repos = useMemo(() => {
     const source = { path, name, refs, summary, entries, op };
     // 저장소가 하나라 색 사각형은 뜻이 없다
-    return buildCommitRepos(sessionChanges(source), [sessionRepoSummary(source, 'standalone')]).map(
-      (repo) => ({ ...repo, color: null }),
-    );
-  }, [path, name, refs, summary, entries, op]);
+    return buildCommitRepos(
+      sessionChanges(source),
+      [sessionRepoSummary(source, 'standalone')],
+      undefined,
+      compactFolders,
+    ).map((repo) => ({ ...repo, color: null }));
+  }, [path, name, refs, summary, entries, op, compactFolders]);
   const collapsedIds = ws?.collapsed;
   const collapsed = useMemo(() => new Set(collapsedIds ?? []), [collapsedIds]);
   const rows = useMemo(() => commitTreeRows(repos, collapsed), [repos, collapsed]);
@@ -177,11 +184,7 @@ export function ChangesPanel() {
 
   /** 줄을 펼치거나 접는다 (접힌 줄은 워크스페이스 스토어에 남는다) */
   const toggleExpand = (row: CommitRow) => {
-    const next = new Set(collapsed);
-    if (!next.delete(row.id)) {
-      next.add(row.id);
-    }
-    ws?.setCollapsed([...next]);
+    ws?.setCollapsed([...toggleTreeCollapsed(collapsed, row)]);
   };
 
   /** 줄(저장소 = 전부, 폴더, 파일)의 되돌릴 묶음 */
@@ -300,6 +303,7 @@ export function ChangesPanel() {
   return (
     <aside className={styles.panel}>
       <div {...toolbar} className={styles.tools} role="toolbar" aria-label={S.commitTool.tools}>
+        <TreeViewOptions kind="commit" />
         <ToolButton
           icon="rollback"
           label={S.project.menu.rollback}

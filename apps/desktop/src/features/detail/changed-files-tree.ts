@@ -29,6 +29,8 @@ export interface ChangedTreeRow {
   expanded: boolean;
   /** 부모 행의 id. 루트는 null */
   parentId: string | null;
+  /** 압축 행이 대표하는 원래 폴더 행 id. */
+  compactIds?: readonly string[];
   /** 형제 수와 그 안의 순번 (1부터). 가상 스크롤로 화면 밖 행이 DOM 에 없어도 보조 기술이 위치를 알게 한다 */
   setSize: number;
   posInSet: number;
@@ -38,8 +40,12 @@ export interface ChangedTreeRow {
  * 변경 파일 목록을 트리로 만든다: 디렉터리 먼저·이름순, 자식이 디렉터리 하나뿐인 사슬은 한 노드로
  * 압축한다 (`src/main/java/co/kr`). rename 은 새 경로 자리에 놓인다
  */
-export function buildChangedFilesTree(files: readonly ChangedFile[]): ChangedTreeNode[] {
-  return compressPathTree(buildPathTree(files));
+export function buildChangedFilesTree(
+  files: readonly ChangedFile[],
+  compactFolders = true,
+): ChangedTreeNode[] {
+  const nodes = buildPathTree(files);
+  return compactFolders ? compressPathTree(nodes) : nodes;
 }
 
 /** 노드의 행 id */
@@ -76,10 +82,12 @@ export function changedTreeRows(
     for (const [index, node] of list.entries()) {
       const id = nodeId(node);
       const isDir = node.item === undefined;
-      const expanded = isDir && !collapsed.has(id);
+      const compactIds = node.compactPaths?.map((path) => `d:${path}`);
+      const expanded = isDir && !(compactIds ?? [id]).some((key) => collapsed.has(key));
       rows.push({
         id,
         kind: isDir ? 'dir' : 'file',
+        ...(compactIds ? { compactIds } : {}),
         depth,
         name: node.name,
         files: node.files,

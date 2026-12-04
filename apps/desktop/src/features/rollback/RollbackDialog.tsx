@@ -1,6 +1,9 @@
 import type { RepoSummary } from '@mgit/ipc';
 import { Button, S, useNativeDialog } from '@mgit/ui';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { TreeViewOptions } from '../../components/TreeViewOptions';
+import { useCompactFolders } from '../../store/tree-view-preferences';
+import { toggleTreeCollapsed } from '../changes/path-tree';
 import type { CommitRow } from '../commit/commit-tree-model';
 import { FolderCommitTree } from '../commit/FolderCommitTree';
 import type { RollbackGroup } from '../project/file-actions-menu';
@@ -46,10 +49,14 @@ export function RollbackDialog({ groups, summaryOf, onConfirm, onCancel }: Rollb
   const [checked, setChecked] = useState<ReadonlySet<string>>(() => initialChecked(plan));
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(NONE);
   const [removeAdded, setRemoveAdded] = useState(false);
+  const compactFolders = useCompactFolders('rollback');
   // 열 때 취소에 포커스를 준다 (네이티브 대화상자가 고르는 첫 조작 요소는 트리다). `showModal` 뒤에 돈다
   useEffect(() => cancelRef.current?.focus(), []);
 
-  const rows = useMemo(() => rollbackRows(plan, checked, collapsed), [plan, checked, collapsed]);
+  const rows = useMemo(
+    () => rollbackRows(plan, checked, collapsed, compactFolders),
+    [plan, checked, collapsed, compactFolders],
+  );
   const note = useCallback(
     (row: CommitRow) =>
       row.kind === 'file' ? S.rollback.effect[rollbackEffect(row.entry, removeAdded)] : null,
@@ -69,14 +76,7 @@ export function RollbackDialog({ groups, summaryOf, onConfirm, onCancel }: Rollb
   const toggle = (row: CommitRow) => setChecked((prev) => toggleRow(plan, prev, row));
 
   /** 줄을 펼치거나 접는다 */
-  const toggleExpand = (row: CommitRow) =>
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(row.id)) {
-        next.add(row.id);
-      }
-      return next;
-    });
+  const toggleExpand = (row: CommitRow) => setCollapsed((prev) => toggleTreeCollapsed(prev, row));
 
   return (
     <dialog
@@ -103,6 +103,9 @@ export function RollbackDialog({ groups, summaryOf, onConfirm, onCancel }: Rollb
           {t.backup}
         </p>
         <div className={styles.tree}>
+          <div className={styles.tools}>
+            <TreeViewOptions kind="rollback" />
+          </div>
           {rows.length === 0 ? (
             <div className={styles.empty}>{t.empty}</div>
           ) : (

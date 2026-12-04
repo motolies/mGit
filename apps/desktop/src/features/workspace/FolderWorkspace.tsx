@@ -33,6 +33,7 @@ import type { ProjectOpenMode } from '../project/ProjectTree';
 import { type RowDecoration, repoDecorations } from '../project/project-rows';
 import { type EntryRow, flattenProjectTree, type RootRow } from '../project/project-tree-model';
 import { useFileActions } from '../project/use-file-actions';
+import { useProjectCompact } from '../project/use-project-compact';
 import { useProjectFilter } from '../project/use-project-filter';
 import { RollbackCommand } from '../rollback/RollbackCommand';
 import { ConflictDoc } from './ConflictDoc';
@@ -219,6 +220,17 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
     dirs,
     statuses,
   });
+  const compactBoundaries = useMemo(
+    () => [
+      ...repoPaths.flatMap((path) => {
+        const relative = space.toRel(path);
+        return relative === null ? [] : [relative];
+      }),
+      ...(f?.group?.members ?? []).map((member) => member.alias),
+    ],
+    [repoPaths, space, f?.group],
+  );
+  const compact = useProjectCompact(compactBoundaries, leftTool === 'project' && !filter?.active);
   const order = useMemo(() => rows.map((r) => r.id), [rows]);
   // 메뉴의 "새 탭으로 열기" 대상 판정 (보이는 행 중 파일 보기로 열 수 있는 파일)
   const openableFiles = useMemo(
@@ -309,8 +321,8 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
   };
 
   /** ⇧클릭·⇧↑↓: 범위 시작 행부터 그 행까지 (보이는 행 순서) */
-  const selectRange = (id: string) => {
-    tree.selectRange(id, order);
+  const selectRange = (id: string, visibleOrder?: readonly string[]) => {
+    tree.selectRange(id, visibleOrder ?? order);
     follow(id);
   };
 
@@ -436,6 +448,7 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
             <FolderCommitTool />
           ) : (
             <ManagedProjectTree
+              {...compact}
               protectedPaths={repoPaths}
               session={f.id}
               space={f.space}

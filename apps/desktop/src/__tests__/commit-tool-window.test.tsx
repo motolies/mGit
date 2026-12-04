@@ -221,6 +221,7 @@ describe('Commit 도구 창 자리 (WS-05, ⌘0)', () => {
         .getAllByRole('button')
         .map((b) => b.getAttribute('aria-label')),
     ).toEqual([
+      S.treeView.options,
       S.project.menu.rollback,
       S.commitTool.expandAll,
       S.commitTool.collapseAll,

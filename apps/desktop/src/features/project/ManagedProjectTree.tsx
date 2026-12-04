@@ -10,6 +10,7 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useMemo, useRef, useS
 import { registerCommand } from '../../command-registry';
 import type { MenuItem } from '../../components/ContextMenu';
 import { TextContextMenu } from '../../components/TextContextMenu';
+import { TreeViewOptions } from '../../components/TreeViewOptions';
 import { useCommandTitle } from '../../components/use-command-shortcut';
 import { ToolButton } from '../../layout/ToolButton';
 import { getFolderStore, useAppStore } from '../../store';
@@ -19,6 +20,7 @@ import { dirSpace, type RootSpace } from '../../store/root-space';
 import { openFind, registerFindOrigin } from '../find/find-origin';
 import type { FindStart } from '../find/find-store';
 import { menuTargets } from '../workspace/folder-tree-menu';
+import { compactProjectSelection, compactProjectTree } from './compact-project-tree';
 import { FileConflictDialog } from './FileConflictDialog';
 import { executeFileOperation, prepareFileOperation } from './file-operation-coordinator';
 import styles from './ProjectEditing.module.css';
@@ -31,6 +33,9 @@ import type { ProjectFilterView } from './use-project-filter';
 function inTree(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('[data-project-tree]') !== null;
 }
+
+const NO_BOUNDARIES: readonly string[] = [];
+const NO_ALIASES: ReadonlyMap<string, string> = new Map();
 
 const EDIT_ID = '\u0000project-new-entry';
 interface InlineEdit {
@@ -106,15 +111,21 @@ export function ManagedProjectTree({
   space: givenSpace,
   filter,
   onFilesChanged,
-  ...props
+  compactFolders = false,
+  compactBoundaries = NO_BOUNDARIES,
+  onRemapSelection,
+  ...rawProps
 }: ProjectTreeProps & {
   session: SessionId;
   protectedPaths?: readonly string[];
   space?: RootSpace;
   filter?: ProjectFilterView;
   onFilesChanged: () => void;
+  compactFolders?: boolean;
+  compactBoundaries?: readonly string[];
+  onRemapSelection?: (aliases: ReadonlyMap<string, string>) => void;
 }) {
-  const rootDir = props.root.detail;
+  const rootDir = rawProps.root.detail;
   // 공간이 바뀔 때만 새 객체가 되게 한다 (클립보드 표시를 다시 읽는 효과가 공간에 묶여 있다)
   const space = useMemo(() => givenSpace ?? dirSpace(rootDir), [givenSpace, rootDir]);
   const client = useAppStore((state) => state.client);
@@ -214,7 +225,32 @@ export function ManagedProjectTree({
       if (operation.current) void client.fsCancelOperation(operation.current);
     };
   }, [client]);
-  const rows = props.rows;
+  const editingPath = edit ? (edit.kind === 'rename' ? edit.path : edit.parent) : null;
+  const boundaries = useMemo(() => {
+    const paths = new Set(compactBoundaries);
+    if (editingPath !== null) paths.add(editingPath);
+    return paths;
+  }, [compactBoundaries, editingPath]);
+  const projection = useMemo(
+    () =>
+      compactFolders
+        ? compactProjectTree(rawProps.rows, boundaries, filter?.marks, filter?.hits)
+        : { rows: rawProps.rows, aliases: NO_ALIASES, marks: filter?.marks, hits: filter?.hits },
+    [compactFolders, rawProps.rows, boundaries, filter?.marks, filter?.hits],
+  );
+  const rows = projection.rows;
+  const selected =
+    rawProps.selected === null
+      ? null
+      : (projection.aliases.get(rawProps.selected) ?? rawProps.selected);
+  const selection = useMemo(
+    () => compactProjectSelection(rawProps.selection, projection.aliases),
+    [rawProps.selection, projection.aliases],
+  );
+  const props = { ...rawProps, selected, selection };
+  useEffect(() => {
+    if (projection.aliases.size > 0) onRemapSelection?.(projection.aliases);
+  }, [onRemapSelection, projection.aliases]);
   const filterInput = useRef<HTMLInputElement>(null);
   const filtering = filter?.active === true;
   /**
@@ -231,7 +267,7 @@ export function ManagedProjectTree({
    * `open` 이면 그 항목이 파일일 때 고정 탭으로 연다 (트리의 Enter 와 같다)
    */
   const enterTree = (open: boolean) => {
-    const hits = filter?.hits;
+    const hits = projection.hits;
     const current = rows.find((row) => row.id === props.selected);
     const target =
       current && hits?.has(current.id) ? current : rows.find((row) => hits?.has(row.id));
@@ -838,7 +874,22 @@ export function ManagedProjectTree({
         {...props}
         rows={displayRows}
         onToggle={toggle}
-        marks={filter?.marks}
+        marks={projection.marks}
+        onSelectRange={
+          props.onSelectRange
+            ? (id) =>
+                props.onSelectRange?.(
+                  id,
+                  rows.map((row) => row.id),
+                )
+            : undefined
+        }
+        tools={
+          <>
+            <TreeViewOptions kind="project" />
+            {props.tools}
+          </>
+        }
         filtered={filtering}
         focusSeq={focusSeq}
         cutPaths={cutPaths}
@@ -867,7 +918,7 @@ export function ManagedProjectTree({
               // 거른 보기의 폴더는 늘 펼쳐 보인다 (접을 실제 펼침이 아니다)
               disabled={filtering}
               onClick={() => {
-                for (const row of [...rows].reverse())
+                for (const row of [...rawProps.rows].reverse())
                   if (row.kind === 'entry' && row.expanded) toggle(row.path);
               }}
             />

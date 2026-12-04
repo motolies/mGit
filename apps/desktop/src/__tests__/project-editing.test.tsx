@@ -10,6 +10,7 @@ import {
   validProjectName,
 } from '../features/project/ManagedProjectTree';
 import { projectEditStrings } from '../features/project/project-edit-strings';
+import { filterProjectTree } from '../features/project/project-filter';
 import { flattenProjectTree } from '../features/project/project-tree-model';
 import { groupSpace } from '../store/root-space';
 import { installDialogStub, tick } from './dialog-stub';
@@ -37,7 +38,9 @@ afterEach(() => {
 });
 
 /** 실제 트리 행과 컨테이너 콜백으로 파일 관리 UI를 준비한다. */
-function mount() {
+function mount(
+  overrides: Partial<Omit<ComponentProps<typeof ManagedProjectTree>, 'session'>> = {},
+) {
   const props: Omit<ComponentProps<typeof ManagedProjectTree>, 'session'> = {
     root: { name: 'project', detail: '/w' },
     rows: flattenProjectTree(
@@ -86,6 +89,7 @@ function mount() {
       },
     ],
   });
+  Object.assign(props, overrides);
   render(<ManagedProjectTree {...props} session={1} />);
   return props;
 }
@@ -261,5 +265,57 @@ describe('삭제 후 트리 포커스', () => {
     expect(screen.queryByRole('textbox', { name: t.name })).toBeNull();
     expect(screen.getByRole('alert').textContent).toBe(S.group.topReadOnly);
     expect(prepare).not.toHaveBeenCalled();
+  });
+});
+
+/** 압축 행의 실제 작업 대상이 마지막 폴더인 장면을 준비한다. */
+function mountCompact() {
+  const rows = filterProjectTree(
+    { dirs: {}, files: ['src/main/java/A.java'], changed: null },
+    [],
+  ).rows;
+  return mount({
+    rows,
+    compactFolders: true,
+    selected: 'src/main/java',
+    selection: { 'src/main/java': true },
+  });
+}
+
+describe('압축 폴더의 파일 작업', () => {
+  it('새 파일은 마지막 폴더 안에 만들고 편집 중 부모 행은 독립적으로 표시한다', async () => {
+    mountCompact();
+    expect(screen.getByText('src/main/java')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: projectEditStrings().newFile }));
+    await tick();
+    expect(screen.getByText('java')).toBeTruthy();
+    const input = screen.getByRole('textbox', { name: projectEditStrings().name });
+    fireEvent.change(input, { target: { value: 'New.java' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await tick();
+    expect(prepare).toHaveBeenCalledWith(expect.anything(), {
+      kind: 'createFile',
+      sources: [],
+      destination: { session: 1, path: 'src/main/java/New.java' },
+    });
+  });
+  it('이름 변경은 마지막 이름만 편집하고 마지막 폴더 경로로 요청한다', async () => {
+    mountCompact();
+    const tree = screen.getByRole('tree', { name: S.project.tree });
+    act(() => {
+      tree.focus();
+      executeCommand('project.rename', tree);
+    });
+    await tick();
+    const input = screen.getByRole('textbox', { name: projectEditStrings().name });
+    expect(input).toHaveProperty('value', 'java');
+    fireEvent.change(input, { target: { value: 'kotlin' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await tick();
+    expect(prepare).toHaveBeenCalledWith(expect.anything(), {
+      kind: 'rename',
+      sources: [{ kind: 'session', session: 1, path: 'src/main/java' }],
+      destination: { session: 1, path: 'src/main/kotlin' },
+    });
   });
 });

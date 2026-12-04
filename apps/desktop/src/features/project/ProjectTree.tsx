@@ -67,7 +67,7 @@ export interface ProjectTreeProps {
   /** ⌘/Ctrl 클릭: 그 행을 선택에 더하거나 뺀다. 주지 않으면 그냥 클릭과 같다 */
   onToggleSelect?: (id: string) => void;
   /** ⇧클릭·⇧↑↓: 범위 시작 행부터 그 행까지 고른다 (보이는 행 기준). 주지 않으면 그냥 고르기와 같다 */
-  onSelectRange?: (id: string) => void;
+  onSelectRange?: (id: string, order?: readonly string[]) => void;
   /** 루트·디렉터리를 펼치거나 접는다 */
   onToggle: (path: string) => void;
   /** 파일을 연다 */

@@ -892,6 +892,7 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
             <div className={styles.empty}>{!loading && !error ? S.history.noDiff : ''}</div>
           ) : (
             <ComparisonFilesTree
+              viewKind="comparison"
               files={files}
               root={treeRoot}
               selectedPath={path}

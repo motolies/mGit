@@ -492,3 +492,33 @@ describe('루트 줄 (모든 저장소)', () => {
     expect(rowToggle(mixed)).toBeNull();
   });
 });
+
+describe('Commit 폴더 압축 옵션', () => {
+  it('표시 계층을 바꿔도 stage 체크와 실제 대상 파일은 같다', () => {
+    const entries = [
+      st('src/main/java/A.java', 'modified', 'unmodified'),
+      st('src/main/java/B.java', 'unmodified', 'modified'),
+    ];
+    const source = [changes(WEB, entries)];
+    const compact = commitTreeRows(buildCommitRepos(source, [summary(WEB)]), new Set());
+    const normal = commitTreeRows(
+      buildCommitRepos(source, [summary(WEB)], undefined, false),
+      new Set(),
+    );
+    expect(compact.filter((row) => row.kind === 'dir').map((row) => row.name)).toEqual([
+      'src/main/java',
+    ]);
+    expect(normal.filter((row) => row.kind === 'dir').map((row) => row.name)).toEqual([
+      'src',
+      'main',
+      'java',
+    ]);
+    expect(compact[0]?.check).toBe('mixed');
+    expect(normal[0]?.check).toBe('mixed');
+    expect(compact.filter((row) => row.kind === 'file').map((row) => [row.id, row.check])).toEqual(
+      normal.filter((row) => row.kind === 'file').map((row) => [row.id, row.check]),
+    );
+    const last = rowNamed(normal, 'java', 'dir');
+    expect(rowToggle(rowNamed(compact, 'src/main/java', 'dir'))).toEqual(rowToggle(last));
+  });
+});

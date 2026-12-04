@@ -4,6 +4,7 @@ import type { Strings } from '../../strings';
 // 영어 사전: 앱·상태·작업 공간·브랜치·필터·프로젝트·커밋·변경·diff 구역 (ko.ts 의 같은 구역과 키가 같다)
 export const enWorkspace: Pick<
   Strings,
+  | 'treeView'
   | 'comparison'
   | 'find'
   | 'workspaceSearch'
@@ -32,6 +33,7 @@ export const enWorkspace: Pick<
   | 'commit'
   | 'diff'
 > = {
+  treeView: { options: 'View options', compactFolders: 'Compact folders' },
   find: {
     title: 'Find in Files',
     summary: (matches: number, files: number, more: boolean) =>

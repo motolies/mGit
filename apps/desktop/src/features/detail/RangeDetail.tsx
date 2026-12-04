@@ -57,6 +57,7 @@ export function RangeDetail() {
           <DetailFilesMessage>{S.detail.noFiles}</DetailFilesMessage>
         ) : (
           <ChangedFilesTree
+            viewKind="commitDetail"
             key={`${s.repoPath}\u0000${r.base}\u0000${r.newer}`}
             files={r.files}
             root={{ name: s.repoName }}

@@ -46,6 +46,7 @@ const koProjectEdit = {
 };
 
 export const ko = {
+  treeView: { options: '보기 옵션', compactFolders: '폴더 경로 압축' },
   comparison: {
     resizeFiles: '파일 목록 너비 조절',
     onlyA: 'A에만 있는 커밋',

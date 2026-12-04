@@ -17,7 +17,7 @@ import {
 } from '../release.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const fixtureBase = path.join(ROOT, 'target/release-tests');
+const fixtureBase = path.join(ROOT, 'target/tmp/release-tests');
 fs.mkdirSync(fixtureBase, { recursive: true });
 const fixtures = [];
 const CERTIFICATE = Buffer.from('public test signing certificate');

@@ -37,6 +37,7 @@ import { ManagedProjectTree } from '../project/ManagedProjectTree';
 import type { ProjectOpenMode } from '../project/ProjectTree';
 import { type RowDecoration, repoDecoration } from '../project/project-rows';
 import { type EntryRow, flattenProjectTree, type RootRow } from '../project/project-tree-model';
+import { useProjectCompact } from '../project/use-project-compact';
 import { useProjectFilter } from '../project/use-project-filter';
 import { RollbackCommand } from '../rollback/RollbackCommand';
 import { TagsDoc } from '../tags/TagsDoc';
@@ -197,6 +198,11 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
   }, [root, name, repoPaths, entries, summary]);
   // 보기 거르기 (R1): 이름 필터·변경된 파일만 (이 저장소의 변경). 범위 선택·메뉴 대상은 보이는(거른) 행 기준이다
   const { rows, filter } = useProjectFilter({ session: tabId, rows: treeRows, dirs, statuses });
+  const compactBoundaries = useMemo(
+    () => [...structure.decorations.keys()],
+    [structure.decorations],
+  );
+  const compact = useProjectCompact(compactBoundaries, leftTool === 'project' && !filter?.active);
   const order = useMemo(() => rows.map((r) => r.id), [rows]);
   // 메뉴의 "새 탭으로 열기" 대상 판정 (보이는 행 중 파일 보기로 열 수 있는 파일)
   const openableFiles = useMemo(
@@ -413,6 +419,7 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
           ) : (
             <>
               <ManagedProjectTree
+                {...compact}
                 protectedPaths={structure.ownerRepos}
                 session={tabId}
                 // 탭마다 새로 마운트해 다른 탭의 스크롤 자리가 섞이지 않게 한다
@@ -428,7 +435,7 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
                 banner={structure.banner}
                 onSelect={tree.select}
                 onToggleSelect={tree.toggleInSelection}
-                onSelectRange={(id) => tree.selectRange(id, order)}
+                onSelectRange={(id, visibleOrder) => tree.selectRange(id, visibleOrder ?? order)}
                 onToggle={tree.toggle}
                 onOpenFile={openFile}
                 onLoadMore={tree.loadMore}

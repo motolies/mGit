@@ -359,6 +359,10 @@ export interface FileTreeState extends SelectionState {
 
   /** 보기 거르기의 일부를 바꾼다. 바뀐 것이 없으면 그대로 둔다 */
   setFilter(patch: Partial<ProjectFilter>): void;
+  /** 단일 폴더 사슬 자동 조회를 설정한다. 경계 경로는 트리 루트 기준이며 루트는 항상 경계다 */
+  setCompactFolders(on: boolean, boundaryPaths?: readonly string[]): void;
+  /** 압축으로 사라진 폴더 선택·기준점을 마지막 폴더로 함께 대응시킨다 */
+  remapSelection(aliases: ReadonlyMap<string, string>): void;
   /** 루트와, 보이는 펼친 디렉터리 중 아직 안 읽은 것을 읽는다 (트리가 처음 보일 때) */
   open(): void;
   /** 펼침을 뒤집는다 */
@@ -420,6 +424,12 @@ export function createFileTree(source: FileTreeSource): FileTreeStore {
   let reloadStarted: number | null = null;
   let scroll = 0;
   let disposed = false;
+  let compactFolders = false;
+  let compactBoundaries: ReadonlySet<string> = new Set();
+  // 사용자가 접은 마지막 폴더는 부모의 늦은 응답이나 다시 읽기로 자동 펼치지 않는다.
+  const compactCollapsed = new Set<string>();
+  // 조용한 갱신은 pending 표시를 바꾸지 않으므로 조회 중인 옛 목록으로 사슬을 늘리지 않게 별도로 기억한다.
+  const pendingRequests = new Set<string>();
 
   /** 동시에 `LIST_CONCURRENCY` 건까지만 돌린다 */
   const limited = <T>(task: () => Promise<T>): Promise<T> =>
@@ -447,6 +457,7 @@ export function createFileTree(source: FileTreeSource): FileTreeStore {
      * 결과가 그것과 같으면 그 참조로 되돌리고, 다르면 같은 부분(항목 줄)만 옛 참조로 둔다 (G3)
      */
     const settle = (dir: string, read: DirState, base: DirState | undefined) => {
+      pendingRequests.delete(dir);
       const prev = get();
       const before = prev.dirs[dir]?.load;
       const last = base ?? prev.dirs[dir];
@@ -456,6 +467,8 @@ export function createFileTree(source: FileTreeSource): FileTreeStore {
       const pruned = pruneVanished(merged, prev.expanded);
       for (const path of pruned.removed) {
         seqs.set(path, (seqs.get(path) ?? 0) + 1);
+        compactCollapsed.delete(path);
+        pendingRequests.delete(path);
       }
       let picked: SelectionState = prev;
       const more = noteRowId('more', dir);
@@ -506,6 +519,7 @@ export function createFileTree(source: FileTreeSource): FileTreeStore {
       const seq = (seqs.get(dir) ?? 0) + 1;
       seqs.set(dir, seq);
       const prev = get().dirs[dir];
+      pendingRequests.add(dir);
       const shown = prev !== undefined && prev.load.state !== 'loading';
       if (!(quiet && shown && prev.limit === limit && !prev.pending)) {
         set({
@@ -535,13 +549,46 @@ export function createFileTree(source: FileTreeSource): FileTreeStore {
       return done;
     };
 
-    /** 보이는 펼친 디렉터리 중 아직 안 읽은 것을 읽는다 */
+    /**
+     * 보이는 펼친 디렉터리만 읽는다. 압축 보기에서는 완전한 단일 폴더 사슬을 이어 펼친다.
+     * 매 응답마다 최신 옵션·경계·펼침을 확인하므로 접기나 옵션 해제 뒤에 후속 사슬을 시작하지 않는다.
+     */
     const loadMissing = () => {
+      if (disposed) return;
       const { dirs, expanded } = get();
-      for (const dir of visibleExpandedDirs(dirs, expanded)) {
-        if (!dirs[dir]) {
-          void request(dir, null);
+      let nextExpanded: Record<string, true> | null = null;
+      const visible = visibleExpandedDirs(dirs, expanded);
+      if (compactFolders) {
+        for (let i = 0; i < visible.length; i++) {
+          const dir = visible[i];
+          if (dir === undefined || dir === '' || compactBoundaries.has(dir)) continue;
+          const load = dirs[dir]?.load;
+          if (
+            pendingRequests.has(dir) ||
+            ancestorDirs(dir).some((path) => pendingRequests.has(path)) ||
+            load?.state !== 'listed' ||
+            load.truncated ||
+            load.nonUtf8Names > 0 ||
+            load.entries.length !== 1
+          )
+            continue;
+          const child = load.entries[0];
+          if (child?.kind !== 'dir') continue;
+          const path = childPath(dir, child.name);
+          if (
+            compactBoundaries.has(path) ||
+            compactCollapsed.has(path) ||
+            (nextExpanded ?? expanded)[path]
+          )
+            continue;
+          nextExpanded ??= { ...expanded };
+          nextExpanded[path] = true;
+          visible.push(path);
         }
+      }
+      if (nextExpanded) set({ expanded: nextExpanded });
+      for (const dir of visible) {
+        if (!dirs[dir]) void request(dir, null);
       }
     };
 
@@ -593,6 +640,34 @@ export function createFileTree(source: FileTreeSource): FileTreeStore {
         }
       },
 
+      setCompactFolders(on, boundaryPaths = []) {
+        const boundaries = new Set(boundaryPaths);
+        const sameBoundaries =
+          boundaries.size === compactBoundaries.size &&
+          [...boundaries].every((path) => compactBoundaries.has(path));
+        if (disposed || (compactFolders === on && sameBoundaries)) return;
+        compactFolders = on;
+        compactBoundaries = boundaries;
+        if (on) loadMissing();
+      },
+
+      remapSelection(aliases) {
+        const prev = get();
+        const remap = (id: string | null) => (id === null ? null : (aliases.get(id) ?? id));
+        const selected = remap(prev.selected);
+        const anchor = remap(prev.anchor);
+        const paths = Object.keys(prev.selection);
+        const moved = paths.some((path) => remap(path) !== path);
+        if (!moved && selected === prev.selected && anchor === prev.anchor) return;
+        set({
+          selected,
+          anchor,
+          selection: moved
+            ? Object.fromEntries(paths.map((path) => [remap(path), true as const]))
+            : prev.selection,
+        });
+      },
+
       open() {
         if (!disposed) {
           loadMissing();
@@ -606,12 +681,14 @@ export function createFileTree(source: FileTreeSource): FileTreeStore {
       setExpanded(path, on) {
         const { expanded } = get();
         if (on) {
+          compactCollapsed.delete(path);
           if (!expanded[path]) {
             set({ expanded: { ...expanded, [path]: true } });
           }
           loadMissing();
           return;
         }
+        compactCollapsed.add(path);
         if (!expanded[path]) {
           return;
         }

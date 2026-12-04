@@ -73,6 +73,7 @@ export function StashDetail({ deps }: { deps: StashDeps }) {
         </div>
         <div style={{ display: 'flex', minHeight: 160, height: 280 }}>
           <ChangedFilesTree
+            viewKind="stash"
             key={info.oid}
             files={v.files}
             root={{ name }}

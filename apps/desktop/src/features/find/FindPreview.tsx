@@ -2,7 +2,7 @@ import type { IpcClient, SessionId, WorkspaceSearchHit } from '@mgit/ipc';
 import { Button, S } from '@mgit/ui';
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { timerWindow } from '../../app-windows';
-import { useEditorZoom } from '../../components/EditorZoom';
+import { useEditorMetrics, useEditorZoom } from '../../components/EditorZoom';
 import { describeError } from '../../store/errors';
 import { type EditorFile, fileEditors } from '../../store/file-editor-store';
 import { useEditorDoc, useEditorSelect } from '../../store/use-file-editors';
@@ -109,6 +109,8 @@ export function FindPreview({
   const [loaded, setLoaded] = useState<{ path: string; lease: PreviewLease } | null>(null);
   const [error, setError] = useState<{ path: string; message: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // 읽기 전용 본문의 처음 위치를 줄 번호에서 구할 때 쓴다 (그 본문의 줄 높이와 같은 값)
+  const { lineHeight } = useEditorMetrics();
   const held = useRef<PreviewLease | null>(null);
   const path = hit?.path;
   const repo = hit?.repo ?? null;
@@ -214,7 +216,7 @@ export function FindPreview({
               key={shownPath}
               text={stripBom(other.text).text}
               path={shownPath}
-              initialScrollTop={Math.max(0, ((current?.line ?? 1) - 5) * 20)}
+              initialScrollTop={Math.max(0, ((current?.line ?? 1) - 5) * lineHeight)}
             />
           ) : (
             <FileMessage file={other} />

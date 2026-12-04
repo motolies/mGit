@@ -148,6 +148,29 @@ describe('줄 높이 (H)', () => {
     expect(rule('.scroller[data-wrap="false"] .code')).toContain('white-space: pre;');
   });
 
+  it('코드 줄 높이는 정수 px 다 (13px → 22, 14px → 23): 소수면 줄을 놓는 자리가 화면 픽셀에 걸친다', async () => {
+    const view = (fontSize: number) => (
+      <DiffView
+        diff={small()}
+        path="a.txt"
+        mode="unified"
+        fullFile={false}
+        initialHeight={600}
+        fontSize={fontSize}
+      />
+    );
+    const shown = render(view(13));
+    await settle();
+    const lineHeight = () =>
+      (
+        scroller().closest<HTMLElement>('[style*="--diff-line-height"]') ?? scroller()
+      ).style.getPropertyValue('--diff-line-height');
+    expect(lineHeight()).toBe('22px');
+    shown.rerender(view(14));
+    await settle();
+    expect(lineHeight()).toBe('23px');
+  });
+
   it('글자 크기가 같아도 코드 글꼴(fontKey)이 바뀌면 줄바꿈된 행을 다시 잰다', async () => {
     recordObserved();
     size.hunkHeight = 24;

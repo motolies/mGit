@@ -1,8 +1,17 @@
 import { parserFor, type Span, tokenize } from '@mgit/diff-view';
 import type { FsFile } from '@mgit/ipc';
 import { Button, formatBytes, Icon, type IconName, S, ToolButton } from '@mgit/ui';
-import { useVirtualizer } from '@tanstack/react-virtual';
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
+import {
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useEditorZoom } from '../../components/EditorZoom';
 import styles from './FileView.module.css';
 
 /** 파일 읽기 상태: 읽는 중 / 받은 결과 / 요청 실패 */
@@ -11,8 +20,6 @@ export type FileLoad =
   | { state: 'loaded'; file: FsFile }
   | { state: 'error'; error: string };
 
-/** 줄 높이 (px). 고정 높이라 줄을 재지 않는다 (1 MiB·수만 줄에서도 가상 스크롤이 가볍다) */
-const LINE_H = 20;
 /** 탭 폭 (칸) */
 const TAB_WIDTH = 4;
 /** 구문 강조 상한: 줄 수와 글자 수. lezer 파싱은 한 번에 전체를 돌아 큰 파일에서 화면을 멈추게 한다 */
@@ -108,6 +115,27 @@ export function useLineHighlight(
   return spans;
 }
 
+/**
+ * 줄 높이가 바뀌면(글자 크기 설정·배율) 줄 위치를 다시 재고, 보던 줄이 그대로 맨 위에 남게 스크롤을 옮긴다. 가상 스크롤은
+ * 어림값이 바뀐 것을 스스로 알지 못한다. 옛 위치는 가상 스크롤이 기억한 값에서 읽는다 — 줄이 작아지면 브라우저가 DOM 의 값을
+ * 먼저 줄여 둔다. 안쪽 상자의 높이는 호출자가 `줄 수 × 줄 높이` 로 그려야 한다 (커질 때 옮길 자리가 이미 있어야 잘리지 않는다)
+ */
+export function useKeepTopLine<T extends Element>(
+  virtualizer: Virtualizer<T, HTMLDivElement>,
+  lineHeight: number,
+): void {
+  const shown = useRef(lineHeight);
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = lineHeight;
+    if (before === lineHeight) return;
+    const top = ((virtualizer.scrollOffset ?? 0) / before) * lineHeight;
+    virtualizer.measure();
+    const el = virtualizer.scrollElement;
+    if (el) el.scrollTop = Math.round(top);
+  }, [virtualizer, lineHeight]);
+}
+
 export interface FileTextViewProps {
   /** 보일 텍스트 (BOM 은 뗀 것) */
   text: string;
@@ -121,7 +149,8 @@ export interface FileTextViewProps {
 /**
  * 읽기 전용 텍스트 (ED-04): 줄 번호, 고정폭, 가로·세로 스크롤. 줄을 가상 스크롤로 그려 1 MiB(수만 줄)에서도
  * 보이는 줄만 DOM 에 있다. 내용은 React 텍스트 노드로만 그린다 (FS-14 — HTML 해석·링크 변환 없음). 작은 파일은
- * 구문 강조(`tok-*` 클래스)를 입힌다
+ * 구문 강조(`tok-*` 클래스)를 입힌다. 글자 크기는 편집기와 같다(설정의 편집기 글자 크기 × 배율). 줄 높이는 거기서 정해지는
+ * 고정 값이라 줄을 재지 않는다 (수만 줄에서도 가상 스크롤이 가볍다)
  */
 export function FileTextView({
   text,
@@ -130,6 +159,7 @@ export function FileTextView({
   onScrollTopChange,
 }: FileTextViewProps) {
   const scrollRef = useRef<HTMLElement>(null);
+  const { fontSize, lineHeight } = useEditorZoom(scrollRef);
   const lines = useMemo(() => splitLines(text), [text]);
   const columns = useMemo(() => maxColumns(lines), [lines]);
   const highlight = useLineHighlight(lines, path, canHighlight(lines.length, text.length));
@@ -137,9 +167,10 @@ export function FileTextView({
   const virtualizer = useVirtualizer<HTMLElement, HTMLDivElement>({
     count: lines.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => LINE_H,
+    estimateSize: () => lineHeight,
     overscan: 20,
   });
+  useKeepTopLine(virtualizer, lineHeight);
 
   // 처음 그릴 때 기억해 둔 스크롤 위치로 돌아간다 (내용이 이미 있어 높이가 정해져 있다)
   // biome-ignore lint/correctness/useExhaustiveDependencies: 마운트 때 한 번만 돌린다
@@ -160,13 +191,20 @@ export function FileTextView({
       // biome-ignore lint/a11y/noNoninteractiveTabindex: 스크롤 영역은 키보드 스크롤을 위해 포커스를 받는다
       tabIndex={0}
       data-testid="file-text"
-      style={{ tabSize: TAB_WIDTH }}
+      style={
+        {
+          tabSize: TAB_WIDTH,
+          '--file-font-size': `${fontSize}px`,
+          '--file-line-height': `${lineHeight}px`,
+        } as CSSProperties
+      }
       onScroll={(e) => onScrollTopChange?.(e.currentTarget.scrollTop)}
     >
       <div
         className={styles.inner}
         style={{
-          height: virtualizer.getTotalSize(),
+          // 줄 높이가 고정이라 전체 높이를 곧바로 안다 (줄 높이가 바뀐 그 렌더에서도 새 높이다)
+          height: lines.length * lineHeight,
           width: `calc(${digits + columns}ch + var(--file-gutter-pad))`,
         }}
       >
@@ -177,7 +215,7 @@ export function FileTextView({
             <div
               key={item.key}
               className={styles.line}
-              style={{ height: LINE_H, transform: `translateY(${item.start}px)` }}
+              style={{ height: lineHeight, transform: `translateY(${item.start}px)` }}
             >
               <span className={styles.no} style={{ width: `${digits}ch` }}>
                 {item.index + 1}

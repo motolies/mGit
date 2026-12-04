@@ -158,7 +158,8 @@
   min-width: 0;
   overflow: auto;
   font-family: var(--font-mono);
-  font-size: 12px;
+  /* 글자 크기와 줄 높이는 화면이 넣는다 (편집기 글자 크기 × 배율). 줄 높이는 가상 스크롤의 줄 높이와 같은 값이다 */
+  font-size: var(--blame-font-size, 12px);
   outline: none;
 }
 
@@ -184,7 +185,7 @@
   right: 0;
   display: flex;
   align-items: stretch;
-  line-height: 20px;
+  line-height: var(--blame-line-height, 20px);
   white-space: pre;
   background: var(--code-bg);
 }
@@ -312,7 +313,8 @@
   padding: 0 var(--space-3);
   overflow: hidden;
   color: var(--fg-muted);
-  font-size: 11px;
+  /* 원문 글자에 비례한다 (12px 일 때 11px). 고정 크기면 작은 배율에서 줄 높이를 넘는다 */
+  font-size: calc(var(--blame-font-size, 12px) * 11 / 12);
   white-space: nowrap;
 }
 
@@ -367,9 +369,13 @@
   user-select: none;
 }
 
+/* 원문은 끌어서 선택·복사할 수 있다. 줄이 목록 항목(role="option")이라 전역 선택 정책(tokens.css)이 줄 전체의 선택을
+   막고, 값을 따로 주지 않은 원문 칸도 그것을 따른다 — 원문 칸에만 선택을 다시 켠다 (메타·줄 번호 칸은 그대로 막는다) */
 .code {
   flex: 0 0 auto;
   padding: 0 var(--space-5) 0 var(--space-4);
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* 찾기의 일치 (diff 의 찾기와 같은 색) */

@@ -36,6 +36,7 @@ export interface TerminalViewProps {
   /** 보이는 탭인지. 보이게 되면 크기를 다시 맞추고 포커스한다 */
   active: boolean;
   onExit?: (code: number | null) => void;
+  /** 글자 크기 (px). 바꿔도 터미널을 다시 열지 않는다 */
   fontSize?: number;
   /** 글꼴 이름들. 글자 폭을 canvas 로 재므로 CSS 변수가 아닌 실제 이름이어야 한다. 바꿔도 터미널을 다시 열지 않는다 */
   fontFamily?: string;
@@ -62,13 +63,22 @@ export function isAppShortcutKey(e: {
 
 /** 글꼴을 정하지 않은 터미널의 글꼴 */
 const DEFAULT_FONT_FAMILY = 'ui-monospace, Menlo, monospace';
+/** 글자 크기를 정하지 않은 터미널의 글자 크기 (px) */
+const DEFAULT_FONT_SIZE = 12;
 
-/** 터미널의 글꼴을 바꾼다. 같은 글꼴이면 아무것도 하지 않고 false */
-function setFontFamily(term: Terminal, fontFamily: string): boolean {
-  if (term.options.fontFamily === fontFamily) {
+/** 터미널의 글꼴과 글자 크기 */
+interface TerminalFont {
+  fontFamily: string;
+  fontSize: number;
+}
+
+/** 터미널의 글꼴·글자 크기를 바꾼다. 둘 다 같으면 아무것도 하지 않고 false */
+function setFont(term: Terminal, font: TerminalFont): boolean {
+  if (term.options.fontFamily === font.fontFamily && term.options.fontSize === font.fontSize) {
     return false;
   }
-  term.options.fontFamily = fontFamily;
+  term.options.fontFamily = font.fontFamily;
+  term.options.fontSize = font.fontSize;
   return true;
 }
 
@@ -80,7 +90,7 @@ export function TerminalView({
   onInitialInputSent,
   active,
   onExit,
-  fontSize,
+  fontSize = DEFAULT_FONT_SIZE,
   fontFamily = DEFAULT_FONT_FAMILY,
   passKey = isAppShortcutKey,
 }: TerminalViewProps) {
@@ -93,9 +103,9 @@ export function TerminalView({
   const idRef = useRef<number | null>(null);
   const onExitRef = useRef(onExit);
   onExitRef.current = onExit;
-  // 글꼴은 만들 때와 바뀔 때 최신 것을 쓴다. 생성 효과의 의존성에 넣으면 PTY 가 다시 열려 실행 중인 명령이 끊긴다
-  const fontFamilyRef = useRef(fontFamily);
-  fontFamilyRef.current = fontFamily;
+  // 글꼴·글자 크기는 만들 때와 바뀔 때 최신 것을 쓴다. 생성 효과의 의존성에 넣으면 PTY 가 다시 열려 실행 중인 명령이 끊긴다
+  const fontRef = useRef<TerminalFont>({ fontFamily, fontSize });
+  fontRef.current = { fontFamily, fontSize };
   const initialRef = useRef(initialInput ?? null);
   const onInitialSentRef = useRef(onInitialInputSent);
   onInitialSentRef.current = onInitialInputSent;
@@ -107,10 +117,9 @@ export function TerminalView({
       return;
     }
     const term = new Terminal({
-      fontSize: fontSize ?? 12,
+      ...fontRef.current,
       cursorBlink: true,
       scrollback: 5000,
-      fontFamily: fontFamilyRef.current,
       allowProposedApi: false,
     });
     const fit = new FitAddon();
@@ -189,8 +198,8 @@ export function TerminalView({
       if (el.clientWidth === 0 || el.clientHeight === 0) {
         return;
       }
-      // 숨은 동안 바뀐 글꼴은 보일 때 적용한다 (숨은 채 적용하면 글자 폭이 0 으로 재어져 자간이 벌어진다)
-      setFontFamily(term, fontFamilyRef.current);
+      // 숨은 동안 바뀐 글꼴·글자 크기는 보일 때 적용한다 (숨은 채 적용하면 글자 폭이 0 으로 재어져 자간이 벌어진다)
+      setFont(term, fontRef.current);
       try {
         fit.fit();
       } catch {
@@ -215,16 +224,17 @@ export function TerminalView({
       fitRef.current = null;
       idRef.current = null;
     };
-  }, [cwd, io, fontSize]);
+  }, [cwd, io]);
 
-  // 글꼴이 바뀌면 열린 터미널에 그대로 적용한다 (포커스는 옮기지 않는다). 숨은 터미널은 크기가 0 이라 위 관찰자가 보일 때 적용한다
+  // 글꼴·글자 크기가 바뀌면 열린 터미널에 그대로 적용하고, 달라진 열·행 수를 셸에 알린다 (포커스는 옮기지 않는다).
+  // 숨은 터미널은 크기가 0 이라 위 관찰자가 보일 때 적용한다
   useEffect(() => {
     const el = host.current;
     const term = termRef.current;
     if (!el || !term || el.clientWidth === 0 || el.clientHeight === 0) {
       return;
     }
-    if (!setFontFamily(term, fontFamily)) {
+    if (!setFont(term, { fontFamily, fontSize })) {
       return;
     }
     try {
@@ -236,7 +246,7 @@ export function TerminalView({
     if (id !== null) {
       io.resize(id, term.cols, term.rows).catch(() => {});
     }
-  }, [fontFamily, io]);
+  }, [fontFamily, fontSize, io]);
 
   // 보이게 되면 크기를 맞추고 포커스
   useEffect(() => {

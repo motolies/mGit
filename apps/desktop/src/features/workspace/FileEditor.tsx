@@ -930,7 +930,7 @@ export function FileEditor({
           <div className={styles.preview} ref={previewPane}>
             <DocMarkdownPreview
               doc={doc}
-              zoomPercent={zoom.zoomPercent}
+              zoomPercent={zoom.scalePercent}
               text={previewText}
               source={source}
               viewState={viewState}

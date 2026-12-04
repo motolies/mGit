@@ -232,8 +232,11 @@ export interface BlamePoint {
   path: string;
   /** "이 변경 이전으로" 로 온 시점이면 그 변경의 커밋 (길 표시에 "… 이전" 으로 적는다) */
   before: string | null;
-  /** 떠날 때의 스크롤 위치와 보던 줄 (돌아오면 그대로 보인다). 아직 본 적이 없으면 null */
-  scrollTop: number | null;
+  /**
+   * 떠날 때 화면 맨 위에 있던 자리와 보던 줄 (돌아오면 그대로 보인다). 아직 본 적이 없으면 null. 맨 위 자리는 px 가 아니라
+   * 줄 단위(소수 포함)로 적는다 — 떠나 있는 동안 글자 크기가 바뀌어도 같은 줄로 돌아온다
+   */
+  topLine: number | null;
   line: number | null;
   /** 이 칸에 들어온 시각 (목록을 빠르게 넘길 때 칸을 쌓지 않고 바꾸는 데 쓴다) */
   at: number;

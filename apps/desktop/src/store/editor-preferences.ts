@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from 'react';
-import { readPref, writePref } from './prefs';
+import { type IntRange, intInRange, readPref, writePref } from './prefs';
 
 export interface EditorPreferences {
   zoomPercent: number;
+  /** 배율 100% 일 때의 글자 크기 (px). 저장값이 없던 예전 설정은 12 로 읽는다 */
+  fontSize: number;
   currentBlame: boolean;
   allBlame: boolean;
   changeMarkers: boolean;
@@ -14,16 +16,21 @@ export interface EditorPreferences {
   multiRowTabs: boolean;
 }
 /** 나중에 더해 저장값·입력에 없을 수 있는 항목 */
-type LaterPreference = 'zoomPercent' | 'autoCloseBrackets' | 'multiRowTabs';
+type LaterPreference = 'zoomPercent' | 'fontSize' | 'autoCloseBrackets' | 'multiRowTabs';
 /** 설정 입력: 배율과 나중에 더한 선택 항목은 빠져도 된다(지금 값·기본값을 유지) */
 export type EditorPreferencesInput = Omit<EditorPreferences, LaterPreference> &
   Partial<Pick<EditorPreferences, LaterPreference>>;
+/** 포맷터 목표 줄 길이의 범위 */
+export const PRINT_WIDTH: IntRange = { min: 40, max: 1000, fallback: 200 };
+/** 편집기 글자 크기의 범위 (px) */
+export const EDITOR_FONT_SIZE: IntRange = { min: 8, max: 32, fallback: 12 };
 const defaults: EditorPreferences = {
   zoomPercent: 100,
+  fontSize: EDITOR_FONT_SIZE.fallback,
   currentBlame: true,
   allBlame: false,
   changeMarkers: true,
-  printWidth: 200,
+  printWidth: PRINT_WIDTH.fallback,
   formatOnSave: false,
   autoCloseBrackets: true,
   multiRowTabs: true,
@@ -35,16 +42,14 @@ const listeners = new Set<() => void>();
 export function normalizeEditorPreferences(next: EditorPreferencesInput): EditorPreferences {
   return {
     zoomPercent: ZOOM_STEPS.includes(next.zoomPercent ?? 100) ? (next.zoomPercent ?? 100) : 100,
+    fontSize: intInRange(next.fontSize, EDITOR_FONT_SIZE),
     currentBlame: next.currentBlame === true,
     allBlame: next.allBlame === true,
     changeMarkers: next.changeMarkers === true,
     formatOnSave: next.formatOnSave === true,
     autoCloseBrackets: next.autoCloseBrackets !== false,
     multiRowTabs: next.multiRowTabs !== false,
-    printWidth:
-      Number.isInteger(next.printWidth) && next.printWidth >= 40 && next.printWidth <= 1000
-        ? next.printWidth
-        : 200,
+    printWidth: intInRange(next.printWidth, PRINT_WIDTH),
   };
 }
 value = normalizeEditorPreferences(value);

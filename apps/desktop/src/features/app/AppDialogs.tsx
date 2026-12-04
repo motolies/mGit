@@ -13,8 +13,19 @@ import {
   loadCodeFontPreference,
   parseCodeFontPreference,
 } from '../../store/code-font';
-import { getEditorPreferences, setEditorPreferences } from '../../store/editor-preferences';
+import {
+  EDITOR_FONT_SIZE,
+  getEditorPreferences,
+  PRINT_WIDTH,
+  setEditorPreferences,
+} from '../../store/editor-preferences';
 import type { LanguagePreference } from '../../store/language';
+import { type IntRange, isIntInRange } from '../../store/prefs';
+import {
+  getTerminalFontSize,
+  setTerminalFontSize,
+  TERMINAL_FONT_SIZE,
+} from '../../store/terminal-preferences';
 import { parseThemePreference } from '../../store/theme';
 import { CliToolField } from './CliToolField';
 import {
@@ -185,6 +196,13 @@ function customDisabled(key: string, values: Readonly<Record<string, string | bo
   return select !== undefined && values[select] !== 'custom';
 }
 
+/** 숫자로 받는 칸과 허용 범위. 입력 칸의 min·max 와 저장 전 검사가 같은 표를 쓴다 */
+const NUMBER_FIELDS: Readonly<Partial<Record<string, IntRange>>> = {
+  printWidth: PRINT_WIDTH,
+  editorFontSize: EDITOR_FONT_SIZE,
+  terminalFontSize: TERMINAL_FONT_SIZE,
+};
+
 /** 일반 설정과 단축키의 초안을 유지하고 저장 성공 후에만 대화상자를 닫는다. */
 function SettingsForm({
   actions,
@@ -329,6 +347,18 @@ function SettingsForm({
       initial: initial.codeFont,
       options: codeFontOptions(initial.codeFont, initial.codeFonts),
     },
+    {
+      key: 'editorFontSize',
+      label: S.settings.editorFontSize,
+      initial: String(editorPrefs.fontSize),
+      required: true,
+    },
+    {
+      key: 'terminalFontSize',
+      label: S.settings.terminalFontSize,
+      initial: String(getTerminalFontSize()),
+      required: true,
+    },
   ];
   const [values, setValues] = useState<Record<string, string | boolean>>(() =>
     Object.fromEntries(fields.map((field) => [field.key, field.initial ?? ''])),
@@ -341,9 +371,14 @@ function SettingsForm({
   /** 일반 설정 저장 후 단축키를 반영하고, 언어 변경은 창을 닫은 뒤 적용한다. */
   const submit = async () => {
     if (saving || blocking) return;
-    const width = Number(str(values, 'printWidth'));
-    if (!Number.isInteger(width) || width < 40 || width > 1000) {
-      setError(S.fileEditor.printWidth);
+    // 숫자 칸은 범위 안의 정수만 받는다. 벗어난 첫 칸의 라벨(범위가 적혀 있다)을 오류로 보인다
+    const numberOf = (key: string) => Number(str(values, key));
+    const invalid = fields.find((field) => {
+      const range = NUMBER_FIELDS[field.key];
+      return range !== undefined && !isIntInRange(numberOf(field.key), range);
+    });
+    if (invalid) {
+      setError(invalid.label);
       return;
     }
     setSaving(true);
@@ -360,7 +395,8 @@ function SettingsForm({
         await saveAutoFetch(nextAutoFetch);
       if (JSON.stringify(draft) !== JSON.stringify(overrides)) setOverrides(draft);
       setEditorPreferences({
-        printWidth: width,
+        printWidth: numberOf('printWidth'),
+        fontSize: numberOf('editorFontSize'),
         formatOnSave: bool(values, 'formatOnSave'),
         autoCloseBrackets: bool(values, 'autoCloseBrackets'),
         currentBlame: bool(values, 'currentBlame'),
@@ -368,6 +404,7 @@ function SettingsForm({
         changeMarkers: bool(values, 'changeMarkers'),
         multiRowTabs: bool(values, 'multiRowTabs'),
       });
+      setTerminalFontSize(numberOf('terminalFontSize'));
       // 글꼴은 파일을 읽어야 해서 적용을 기다리지 않는다 (읽지 못하면 알림으로 알린다)
       const nextCodeFont = parseCodeFontPreference(str(values, 'codeFont'));
       if (nextCodeFont !== initial.codeFont) setCodeFont(nextCodeFont);
@@ -394,6 +431,9 @@ function SettingsForm({
     >
       <form
         className={styles.box}
+        // 브라우저의 기본 검증은 쓰지 않고 저장 전 검사(submit)만 쓴다. 기본 검증은 틀린 칸이 숨은 쪽(단축키 쪽을 보는 중의
+        // 일반 쪽)에 있으면 말풍선을 띄울 곳이 없어 아무 표시 없이 저장만 막는다
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
@@ -465,10 +505,10 @@ function SettingsForm({
               ) : (
                 <input
                   id={`${generalId}-${field.key}`}
-                  type={field.key === 'printWidth' ? 'number' : 'text'}
-                  min={field.key === 'printWidth' ? 40 : undefined}
-                  max={field.key === 'printWidth' ? 1000 : undefined}
-                  step={field.key === 'printWidth' ? 1 : undefined}
+                  type={NUMBER_FIELDS[field.key] ? 'number' : 'text'}
+                  min={NUMBER_FIELDS[field.key]?.min}
+                  max={NUMBER_FIELDS[field.key]?.max}
+                  step={NUMBER_FIELDS[field.key] ? 1 : undefined}
                   required={field.required}
                   disabled={customDisabled(field.key, values)}
                   value={String(values[field.key] ?? '')}

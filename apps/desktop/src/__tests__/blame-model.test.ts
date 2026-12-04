@@ -203,7 +203,7 @@ describe('상대 나이와 지나온 길', () => {
     rev,
     path: 'a.ts',
     before,
-    scrollTop: null,
+    topLine: null,
     line: null,
     at,
   });

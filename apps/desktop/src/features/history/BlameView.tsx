@@ -13,6 +13,7 @@ import {
 } from '@mgit/ui';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -25,12 +26,13 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useEditorZoom } from '../../components/EditorZoom';
 import { useCommandTitle } from '../../components/use-command-shortcut';
 import { describeError } from '../../store';
 import type { FileHistoryTarget, FileHistoryViewKind } from '../../store/workspace-store';
 import { DiffFindBar } from '../diff/DiffFindBar';
 import { useDiffFind } from '../diff/use-diff-find';
-import { canHighlight, maxColumns, useLineHighlight } from '../workspace/FileView';
+import { canHighlight, maxColumns, useKeepTopLine, useLineHighlight } from '../workspace/FileView';
 import styles from './BlameView.module.css';
 import {
   type BlameSource,
@@ -53,8 +55,6 @@ import {
 } from './blame-model';
 import { type BlameOptions, WORKTREE } from './file-history';
 
-/** 줄 높이 (px). 고정 높이라 줄을 재지 않는다 (1만 줄에서도 보이는 줄만 그린다) */
-const LINE_H = 20;
 /** 탭 폭 (칸) */
 const TAB_WIDTH = 4;
 /** 카드에 보이는 커밋 본문의 줄 수 */
@@ -120,7 +120,7 @@ type Arrival =
   | { kind: 'fresh' }
   | {
       kind: 'follow';
-      /** 떠나온 시점의 줄들과 보던 줄, 그 줄이 화면 위에서 떨어져 있던 거리 (px) */
+      /** 떠나온 시점의 줄들과 보던 줄, 그 줄이 화면 위에서 떨어져 있던 거리 (줄 단위) */
       from: readonly BlameLine[];
       line: number;
       offset: number;
@@ -298,6 +298,9 @@ function CommitCard({
  *   끝 묶음으로 옮기고 Enter·Space 는 그 줄의 커밋 카드를 연다. 메타 칸을 눌러도 카드가 열린다.
  * - 시점을 옮기면(왼쪽 목록, 카드의 "이 변경 이전으로", 뒤로·앞으로, 지나온 길) 보던 줄을 따라간다. 지나온 길은 문서에
  *   묶어 두어 탭으로 돌아와도 남고, 뒤로 돌아오면 떠나기 전의 스크롤 위치·줄이 그대로다.
+ * - 글자 크기는 편집기와 같다(설정의 편집기 글자 크기 × 배율). 줄 높이는 거기서 정해지는 고정 값이라 줄을 재지 않는다
+ *   (1만 줄에서도 보이는 줄만 그린다). 스크롤 위치는 줄 단위로 기억하고 px 는 DOM 을 읽고 쓸 때만 쓴다 — 글자 크기가
+ *   바뀌어도 같은 줄로 돌아온다.
  */
 export function BlameView({
   doc,
@@ -340,8 +343,9 @@ export function BlameView({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  /** 지금 시점의 줄을 보이는 동안의 마지막 스크롤 위치 (결과가 바뀌어 브라우저가 스크롤을 줄이기 전의 값) */
-  const lastScroll = useRef(0);
+  const { fontSize, lineHeight } = useEditorZoom(rootRef);
+  /** 지금 시점의 줄을 보이는 동안 화면 맨 위에 있던 자리 (줄 단위. 결과가 바뀌어 브라우저가 스크롤을 줄이기 전의 값) */
+  const lastTop = useRef(0);
   const [cursor, setCursor] = useState(() => {
     const point = memory.blame.trail.points[memory.blame.trail.index];
     return point && point.rev === rev && point.path === path ? (point.line ?? 1) : 1;
@@ -370,28 +374,29 @@ export function BlameView({
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: lines.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => LINE_H,
+    estimateSize: () => lineHeight,
     overscan: 20,
   });
+  useKeepTopLine(virtualizer, lineHeight);
 
   /** 보던 줄: 지금 줄이 화면에 있으면 그 줄, 아니면 화면 맨 위 줄 */
   const viewLine = (): number => {
     const el = scrollRef.current;
     const line = cursorRef.current;
     if (!el) return line;
-    const top = (line - 1) * LINE_H;
-    const scrolled = lastScroll.current;
-    return top >= scrolled && top + LINE_H <= scrolled + el.clientHeight
+    const top = lastTop.current;
+    return line - 1 >= top && line <= top + el.clientHeight / lineHeight
       ? line
-      : Math.floor(scrolled / LINE_H) + 1;
+      : Math.floor(top) + 1;
   };
-  /** 지금 시점의 칸에 스크롤 위치·줄을 적어 둔다 (지금 시점의 줄을 보이고 있을 때만) */
+  /** 지금 시점의 칸에 맨 위 자리·줄을 적어 둔다 (지금 시점의 줄을 보이고 있을 때만) */
   const savePoint = () => {
     const trail = memory.blame.trail;
     const point = trail.points[trail.index];
     if (!point || shownRef.current === null || shownRef.current.key !== load.key) return;
-    lastScroll.current = scrollRef.current?.scrollTop ?? lastScroll.current;
-    point.scrollTop = lastScroll.current;
+    const el = scrollRef.current;
+    if (el) lastTop.current = el.scrollTop / lineHeight;
+    point.topLine = lastTop.current;
     point.line = cursorRef.current;
   };
 
@@ -413,7 +418,7 @@ export function BlameView({
         kind: 'follow',
         from: from.lines,
         line,
-        offset: (line - 1) * LINE_H - lastScroll.current,
+        offset: line - 1 - lastTop.current,
         before: before !== null && before.rev === rev,
       };
     } else {
@@ -423,7 +428,7 @@ export function BlameView({
       rev,
       path,
       before: before !== null && before.rev === rev ? before.of : null,
-      scrollTop: null,
+      topLine: null,
       line: null,
       at: Date.now(),
     });
@@ -448,14 +453,15 @@ export function BlameView({
     const trail = memory.blame.trail;
     const point = trail.points[trail.index];
     let line = cursorRef.current;
+    // 화면 맨 위에 둘 자리 (줄 단위)
     let top: number | null = null;
     if (how?.kind === 'restore' && point && point.line !== null) {
       line = point.line;
-      top = point.scrollTop;
+      top = point.topLine;
     } else if (how?.kind === 'follow') {
       const target = correspondingLine(how.from, how.line, current.lines);
       line = target.line;
-      top = (line - 1) * LINE_H - how.offset;
+      top = line - 1 - how.offset;
       if (how.before ? !target.anchored : !target.exact) {
         setNotice(S.fileHistory.blame.lineMissing);
       }
@@ -472,8 +478,8 @@ export function BlameView({
     cursorRef.current = line;
     if (revealed !== undefined) virtualizer.scrollToIndex(line - 1, { align: 'center' });
     else if (top !== null) {
-      lastScroll.current = Math.max(0, top);
-      virtualizer.scrollToOffset(lastScroll.current);
+      lastTop.current = Math.max(0, top);
+      virtualizer.scrollToOffset(Math.round(lastTop.current * lineHeight));
     }
     savePoint();
   }, [current]);
@@ -735,7 +741,7 @@ export function BlameView({
   const previousChangeTitle = useCommandTitle('diff.previousHunk', S.diff.previousChange);
   const nextChangeTitle = useCommandTitle('diff.nextHunk', S.diff.nextChange);
   // 화면 맨 위 줄: 묶음의 첫 줄이 위로 지나갔으면 이 줄에 메타를 이어 적는다
-  const topIndex = Math.floor((virtualizer.scrollOffset ?? 0) / LINE_H);
+  const topIndex = Math.floor((virtualizer.scrollOffset ?? 0) / lineHeight);
 
   let body: ReactNode;
   if (load.error !== null) {
@@ -776,14 +782,21 @@ export function BlameView({
         data-line={cursor}
         data-stale={stale ? 'true' : undefined}
         tabIndex={0}
-        style={{ tabSize: TAB_WIDTH }}
+        style={
+          {
+            tabSize: TAB_WIDTH,
+            '--blame-font-size': `${fontSize}px`,
+            '--blame-line-height': `${lineHeight}px`,
+          } as CSSProperties
+        }
         onKeyDown={onKeyDown}
         onScroll={savePoint}
       >
         <div
           className={styles.inner}
           style={{
-            height: virtualizer.getTotalSize(),
+            // 줄 높이가 고정이라 전체 높이를 곧바로 안다 (줄 높이가 바뀐 그 렌더에서도 새 높이다)
+            height: lines.length * lineHeight,
             width: `calc(var(--blame-meta-w) + ${digits + columns}ch + var(--blame-code-pad))`,
           }}
         >
@@ -815,7 +828,7 @@ export function BlameView({
                 data-first={first ? 'true' : undefined}
                 data-linked={pinnedOid !== null && line.oid === pinnedOid ? 'true' : undefined}
                 data-added={!stale && isAdded(line) ? 'true' : undefined}
-                style={{ height: LINE_H, transform: `translateY(${item.start}px)` }}
+                style={{ height: lineHeight, transform: `translateY(${item.start}px)` }}
                 onClick={() => {
                   setCursor(line.line);
                   cursorRef.current = line.line;

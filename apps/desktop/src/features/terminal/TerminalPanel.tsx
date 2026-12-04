@@ -11,6 +11,7 @@ import {
 import { terminalPassKey } from '../../global-keys';
 import { useAppStore } from '../../store';
 import { useCodeFont } from '../../store/code-font';
+import { useTerminalFontSize } from '../../store/terminal-preferences';
 import styles from './TerminalPanel.module.css';
 
 /** 경로의 마지막 조각 */
@@ -147,6 +148,8 @@ export function TerminalPanel() {
   const markExited = useAppStore((st) => st.markTerminalExited);
   const clearInput = useAppStore((st) => st.clearTerminalInput);
   const { stack: fontFamily } = useCodeFont();
+  // 설정의 터미널 글자 크기만 따른다 (편집기 배율과 무관하다)
+  const fontSize = useTerminalFontSize();
   const io = useMemo<TerminalIo>(
     () => ({
       open: (cwd, cols, rows, onEvent) =>
@@ -185,6 +188,7 @@ export function TerminalPanel() {
             cwd={term.cwd}
             io={io}
             fontFamily={fontFamily}
+            fontSize={fontSize}
             passKey={(e) => terminalPassKey(e, commands.current())}
             initialInput={term.initialInput}
             onInitialInputSent={() => clearInput(term.id)}

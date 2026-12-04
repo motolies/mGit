@@ -465,8 +465,9 @@ export function DiffView({
     return { left, right };
   }, [rows, tabWidth]);
 
-  // 코드 줄 높이 (CSS `--diff-line-height` 와 같은 값). 줄바꿈이 꺼져 있으면 코드 줄은 이 높이 그대로라 재지 않는다 (H)
-  const lineHeight = (20 * fontSize) / 12;
+  // 코드 줄 높이 (CSS `--diff-line-height` 와 같은 값). 줄바꿈이 꺼져 있으면 코드 줄은 이 높이 그대로라 재지 않는다 (H).
+  // 정수 px 로 맞춘다 — 글자 크기 설정으로 13·14px 같은 값이 흔해져, 소수 높이면 줄을 놓는 자리가 화면 픽셀에 걸친다
+  const lineHeight = Math.round((20 * fontSize) / 12);
   /** 본문(스크롤 요소)을 그리는지 */
   const hasBody = !!diff && !diff.binary;
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({

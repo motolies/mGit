@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   type BlameLine,
   type CommitDetail,
@@ -15,6 +17,7 @@ import { LATEST_DELAY_MS } from '../features/history/blame-data';
 import { isUncommitted } from '../features/history/blame-model';
 import { FileHistoryDoc } from '../features/history/FileHistoryDoc';
 import { handleGlobalKey } from '../global-keys';
+import { getEditorPreferences, setEditorPreferences } from '../store/editor-preferences';
 import type { FileHistoryTarget } from '../store/workspace-store';
 import { documentOf } from './diff-document-fixture';
 
@@ -1204,5 +1207,139 @@ describe('생존 줄 막대', () => {
     act(() => box.blur());
     expect(commits().querySelector('[data-linked]')).toBeNull();
     expect(box.querySelector('[data-linked]')).toBeNull();
+  });
+});
+
+describe('줄별 이력 보기: 글자 크기 (설정의 편집기 글자 크기 × 배율)', () => {
+  const original = getEditorPreferences();
+  afterEach(() => setEditorPreferences(original));
+
+  it('글자 크기·줄 높이·줄 위치·전체 높이가 함께 바뀐다 (줄 위치가 옛 높이로 남지 않는다)', async () => {
+    clientOf();
+    render(<FileHistoryDoc doc={docOf()} />);
+    const box = await region();
+    await shows(box, 'three changed');
+    const second = () => rows(box)[1] as HTMLElement;
+    expect(box.style.getPropertyValue('--blame-font-size')).toBe('12px');
+    expect(box.style.getPropertyValue('--blame-line-height')).toBe('20px');
+    expect(second().style.transform).toBe('translateY(20px)');
+
+    act(() => setEditorPreferences({ ...original, fontSize: 18 }));
+    expect(box.style.getPropertyValue('--blame-font-size')).toBe('18px');
+    expect(box.style.getPropertyValue('--blame-line-height')).toBe('30px');
+    expect(second().style.height).toBe('30px');
+    expect(second().style.transform).toBe('translateY(30px)');
+    // 여섯 줄 × 30
+    expect((box.firstElementChild as HTMLElement).style.height).toBe('180px');
+  });
+
+  it('줄 영역에 초점이 있으면 배율 명령(⌘+/-)을 받는다', async () => {
+    clientOf();
+    render(<FileHistoryDoc doc={docOf()} />);
+    const box = await region();
+    await shows(box, 'three changed');
+    act(() => box.focus());
+    let handled = false;
+    act(() => {
+      handled = executeCommand('editor.zoomIn');
+    });
+    expect(handled).toBe(true);
+    expect(getEditorPreferences().zoomPercent).toBe(110);
+    expect(box.style.getPropertyValue('--blame-line-height')).toBe('22px');
+  });
+
+  it('다른 시점에 가 있는 동안 글자 크기를 바꿔도, 뒤로 돌아오면 떠나기 전에 보던 줄이 맨 위다', async () => {
+    /** 300줄짜리 시점 (원문 앞 글자로 시점을 구분한다) */
+    const long = (oid: string, mark: string) =>
+      blameOf(
+        ...Array.from({ length: 300 }, (_, i): [string, number, string] => [
+          oid,
+          i + 1,
+          `${mark} ${i}`,
+        ]),
+      );
+    clientOf({
+      blame: vi.fn<IpcClient['blame']>(async (_s, _path, rev) =>
+        rev === B ? long(B, 'b') : long(A, 'a'),
+      ),
+    });
+    // jsdom 은 스크롤 높이를 늘 0 으로 알린다: 가상 스크롤이 이동 목표를 "갈 수 있는 끝"(0)으로 자르지 않게, 브라우저처럼
+    // 안쪽 상자의 높이를 알린다
+    const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight');
+    Object.defineProperty(Element.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: Element) {
+        const inner = this.firstElementChild as HTMLElement | null;
+        return Number.parseFloat(inner?.style.height ?? '') || 0;
+      },
+    });
+    // jsdom 에는 요소의 scrollTo 가 없다: 가상 스크롤의 이동이 본문 위치를 바꾸고 scroll 이벤트를 내게 한다
+    const scrollTo = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = function stub(this: Element, options?: ScrollToOptions | number) {
+      const top = typeof options === 'number' ? options : options?.top;
+      if (top === undefined || top === this.scrollTop) return;
+      this.scrollTop = top;
+      // 브라우저처럼 scroll 이벤트는 다음 차례에 온다
+      setTimeout(() => this.dispatchEvent(new Event('scroll')), 0);
+    } as Element['scrollTo'];
+    /** 가상 스크롤이 제 이동이 닿았는지 다음 프레임에 확인하고 끝낼 때까지 기다린다 (그 전의 스크롤은 되돌린다) */
+    const settled = () => act(() => new Promise<void>((done) => setTimeout(done, 60)));
+    try {
+      render(<FileHistoryDoc doc={docOf()} />);
+      const box = await region();
+      await shows(box, 'a 0');
+      await settled();
+      // A 시점에서 101번째 줄을 맨 위에 두고 본다 (줄 높이 20)
+      box.scrollTop = 2000;
+      fireEvent.scroll(box);
+      await shows(box, 'a 100');
+      // 목록에서 B 시점으로 간다
+      fireEvent.click(commitOptions()[1] as HTMLElement);
+      const old = await region(OLD);
+      await waitFor(() =>
+        expect(rows(old).some((row) => row.lastElementChild?.textContent?.startsWith('b '))).toBe(
+          true,
+        ),
+      );
+      await settled();
+      // A 를 떠나 있는 동안 글자 크기를 키운다 (줄 높이 30)
+      act(() => setEditorPreferences({ ...original, fontSize: 18 }));
+      await settled();
+      fireEvent.click(screen.getByRole('button', { name: S.fileHistory.blame.back }));
+      const back = await region();
+      await shows(back, 'a 100');
+      // px 로 기억했다면 2000(67번째 줄)이다. 줄 단위라 같은 줄(101번째 = 100 × 30)로 돌아온다
+      expect(back.scrollTop).toBe(3000);
+      expect(rows(back)[0]?.lastElementChild?.textContent).not.toBe('a 0');
+    } finally {
+      Element.prototype.scrollTo = scrollTo;
+      if (scrollHeight) Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight);
+    }
+  });
+});
+
+describe('줄별 이력 보기: 텍스트 선택', () => {
+  const blameCss = readFileSync(
+    join(import.meta.dirname, '../features/history/BlameView.module.css'),
+    'utf8',
+  );
+  /** 선택자 하나의 선언 블록 (첫 번째) */
+  const rule = (selector: string) => {
+    const at = blameCss.indexOf(`${selector} {`);
+    return at < 0 ? '' : blameCss.slice(at, blameCss.indexOf('}', at));
+  };
+
+  it('원문 칸은 끌어서 선택할 수 있고, 메타·줄 번호 칸은 선택되지 않는다', async () => {
+    // 줄이 목록 항목(role="option")이라 전역 선택 정책이 줄 전체의 선택을 막는다 — 원문 칸에만 다시 켜야 한다
+    clientOf();
+    render(<FileHistoryDoc doc={docOf()} />);
+    const box = await region();
+    await shows(box, 'three changed');
+    expect(rows(box)[0]?.getAttribute('role')).toBe('option');
+    expect(rule('.code')).toContain('-webkit-user-select: text;');
+    expect(rule('.code')).toMatch(/\n\s*user-select: text;/);
+    for (const selector of ['.gutter', '.no']) {
+      expect(rule(selector), selector).toMatch(/\n\s*user-select: none;/);
+    }
   });
 });

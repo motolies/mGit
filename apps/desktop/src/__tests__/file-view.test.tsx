@@ -1,7 +1,8 @@
 import type { FsFile } from '@mgit/ipc';
 import { formatBytes, S } from '@mgit/ui';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { executeCommand } from '../command-registry';
 import {
   canHighlight,
   countLines,
@@ -11,6 +12,11 @@ import {
   splitLines,
   stripBom,
 } from '../features/workspace/FileView';
+import {
+  changeEditorZoom,
+  getEditorPreferences,
+  setEditorPreferences,
+} from '../store/editor-preferences';
 
 beforeAll(() => {
   Object.defineProperty(HTMLElement.prototype, 'clientHeight', { get: () => 600 });
@@ -176,5 +182,67 @@ describe('FileView — 텍스트로만 그린다 (FS-14)', () => {
     expect(lines.length).toBeGreaterThan(10);
     expect(lines.length).toBeLessThan(120);
     expect(screen.getByText(S.fileView.noHighlight)).toBeTruthy();
+  });
+});
+
+describe('FileView — 글자 크기는 편집기와 같다 (설정의 편집기 글자 크기 × 배율)', () => {
+  const original = getEditorPreferences();
+  afterEach(() => setEditorPreferences(original));
+
+  const text = Array.from({ length: 2_000 }, (_, i) => `line ${i}`).join('\n');
+  /** 2,000줄 파일을 그리고 본문을 돌려준다 */
+  const showLong = () => {
+    show(loaded({ kind: 'text', text, size: text.length }), 'big.log');
+    return screen.getByTestId('file-text');
+  };
+  /** 그려진 줄 (위에서부터) */
+  const drawn = (body: HTMLElement) => [
+    ...body.querySelectorAll<HTMLElement>('[style*="translateY"]'),
+  ];
+
+  it('글자 크기·줄 높이·줄 위치·전체 높이가 함께 바뀐다 (줄 위치가 옛 높이로 남지 않는다)', () => {
+    const body = showLong();
+    const inner = body.firstElementChild as HTMLElement;
+    expect(body.style.getPropertyValue('--file-font-size')).toBe('12px');
+    expect(body.style.getPropertyValue('--file-line-height')).toBe('20px');
+    expect(drawn(body)[1]?.style.transform).toBe('translateY(20px)');
+    expect(inner.style.height).toBe('40000px');
+
+    act(() => setEditorPreferences({ ...original, fontSize: 18 }));
+    expect(body.style.getPropertyValue('--file-font-size')).toBe('18px');
+    expect(body.style.getPropertyValue('--file-line-height')).toBe('30px');
+    expect(drawn(body)[1]?.style.height).toBe('30px');
+    expect(drawn(body)[1]?.style.transform).toBe('translateY(30px)');
+    expect(inner.style.height).toBe('60000px');
+
+    // 배율도 따른다: 18 × 110% = 19.8px, 줄 높이 33
+    act(() => changeEditorZoom(1));
+    expect(body.style.getPropertyValue('--file-font-size')).toBe('19.8px');
+    expect(drawn(body)[1]?.style.transform).toBe('translateY(33px)');
+  });
+
+  it('글자 크기가 바뀌어도 보던 줄이 맨 위에 남는다 (커질 때와 작아질 때)', () => {
+    const body = showLong();
+    // 101번째 줄이 맨 위
+    body.scrollTop = 2000;
+    fireEvent.scroll(body);
+    act(() => setEditorPreferences({ ...original, fontSize: 18 }));
+    expect(body.scrollTop).toBe(3000);
+    fireEvent.scroll(body);
+    expect(drawn(body).some((row) => row.textContent === '101line 100')).toBe(true);
+    act(() => setEditorPreferences({ ...original, fontSize: 12 }));
+    expect(body.scrollTop).toBe(2000);
+  });
+
+  it('본문에 초점이 있으면 배율 명령(⌘+/-)을 받는다', () => {
+    const body = showLong();
+    body.focus();
+    let handled = false;
+    act(() => {
+      handled = executeCommand('editor.zoomIn');
+    });
+    expect(handled).toBe(true);
+    expect(getEditorPreferences().zoomPercent).toBe(110);
+    expect(body.style.getPropertyValue('--file-line-height')).toBe('22px');
   });
 });

@@ -108,7 +108,8 @@
   min-width: 0;
   overflow: auto;
   font-family: var(--font-mono);
-  font-size: 12px;
+  /* 글자 크기와 줄 높이는 화면이 넣는다 (편집기 글자 크기 × 배율). 줄 높이는 가상 스크롤의 줄 높이와 같은 값이다 */
+  font-size: var(--file-font-size, 12px);
   outline: none;
 }
 
@@ -124,7 +125,7 @@
   right: 0;
   display: flex;
   align-items: center;
-  line-height: 20px;
+  line-height: var(--file-line-height, 20px);
   white-space: pre;
 }
 

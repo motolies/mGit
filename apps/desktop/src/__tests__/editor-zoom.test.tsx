@@ -3,7 +3,7 @@ import { useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Action } from '../actions';
 import { defaultShortcut } from '../command-keymap';
-import { EditorZoomControls, useEditorZoom } from '../components/EditorZoom';
+import { EditorZoomControls, useEditorMetrics, useEditorZoom } from '../components/EditorZoom';
 import { handleGlobalKey } from '../global-keys';
 import {
   changeEditorZoom,
@@ -30,6 +30,13 @@ function Pane() {
       </div>
       <input aria-label="search" />
     </div>
+  );
+}
+/** 글자 크기에서 정해지는 값을 그대로 적어 보인다. */
+function Metrics() {
+  const { fontSize, lineHeight, scalePercent } = useEditorMetrics();
+  return (
+    <output aria-label="metrics">{JSON.stringify({ fontSize, lineHeight, scalePercent })}</output>
   );
 }
 /** 실제 전역 라우터에 플랫폼별 배율 키 이벤트를 전달한다. */
@@ -128,5 +135,49 @@ describe('공통 본문 배율', () => {
     fireEvent.click(screen.getByText('110%'));
     expect(getEditorPreferences().zoomPercent).toBe(100);
     expect(defaultShortcut('view.toolCommit', true)).toBe('mod+0');
+  });
+});
+
+describe('편집기 글자 크기 설정', () => {
+  /** 화면에 적힌 값 */
+  const shown = () =>
+    JSON.parse(screen.getByLabelText('metrics').textContent ?? '{}') as {
+      fontSize: number;
+      lineHeight: number;
+      scalePercent: number;
+    };
+
+  it('글자 크기가 없던 예전 설정과 범위를 벗어난 값·소수는 12 로 읽고, 양 끝 값은 그대로 둔다', () => {
+    const { fontSize: _size, ...legacy } = original;
+    expect(normalizeEditorPreferences(legacy).fontSize).toBe(12);
+    for (const fontSize of [7, 33, 13.5, Number.NaN]) {
+      expect(normalizeEditorPreferences({ ...legacy, fontSize }).fontSize).toBe(12);
+    }
+    expect(normalizeEditorPreferences({ ...legacy, fontSize: 8 }).fontSize).toBe(8);
+    expect(normalizeEditorPreferences({ ...legacy, fontSize: 32 }).fontSize).toBe(32);
+  });
+
+  it('화면 글자는 설정 크기 × 배율이고, 줄 높이는 정수 px, 미리보기 배율은 12px 를 100 으로 본 값이다', () => {
+    render(<Metrics />);
+    expect(shown()).toEqual({ fontSize: 12, lineHeight: 20, scalePercent: 100 });
+    act(() => setEditorPreferences({ ...original, fontSize: 16 }));
+    expect(shown().fontSize).toBe(16);
+    expect(shown().lineHeight).toBe(27);
+    expect(shown().scalePercent).toBeCloseTo(133.33, 2);
+    act(() => changeEditorZoom(1));
+    // 16 × 110% = 17.6px, 줄 높이 29.33 → 29
+    expect(shown().fontSize).toBeCloseTo(17.6, 5);
+    expect(shown().lineHeight).toBe(29);
+    expect(shown().scalePercent).toBeCloseTo(146.67, 2);
+  });
+
+  it('배율을 바꾸거나 글자 크기가 빠진 설정을 저장해도 글자 크기는 그대로다', () => {
+    setEditorPreferences({ ...original, fontSize: 16 });
+    changeEditorZoom(1);
+    changeEditorZoom(0);
+    expect(getEditorPreferences().fontSize).toBe(16);
+    const { fontSize: _size, ...settings } = original;
+    setEditorPreferences(settings);
+    expect(getEditorPreferences().fontSize).toBe(16);
   });
 });

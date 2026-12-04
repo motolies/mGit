@@ -33,6 +33,25 @@ export function writePref(key: string, value: unknown): void {
   }
 }
 
+/** 정수 설정의 허용 범위와 벗어났을 때 쓸 값. 저장값 검사·대화상자 검사·입력 칸의 min·max 가 같은 값을 쓴다 */
+export interface IntRange {
+  min: number;
+  max: number;
+  fallback: number;
+}
+
+/** 범위 안의 정수인지. 문자열·소수·NaN 은 아니다 */
+export function isIntInRange(value: unknown, range: IntRange): value is number {
+  return (
+    typeof value === 'number' && Number.isInteger(value) && value >= range.min && value <= range.max
+  );
+}
+
+/** 범위 안의 정수면 그대로, 아니면 범위의 기본값 */
+export function intInRange(value: unknown, range: IntRange): number {
+  return isIntInRange(value, range) ? value : range.fallback;
+}
+
 /** 설정을 지운다 (사라진 루트의 기록 등). 실패는 무시한다 */
 export function removePref(key: string): void {
   try {

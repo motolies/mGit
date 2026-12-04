@@ -2549,6 +2549,9 @@ export const ko = {
     codeFontMissing: (name: string) => `${name} (찾을 수 없음)`,
     codeFontFailed: (name: string) =>
       `글꼴 ${name} 을(를) 읽지 못해 JetBrains Mono 로 표시합니다. 설정은 그대로 둡니다.`,
+    // 글자 크기 (px). 편집기 쪽은 배율 100% 일 때의 크기이고 편집기·diff·병합·미리보기·줄별 이력·읽기 전용 보기가 따른다
+    editorFontSize: '편집기 글자 크기 (8–32)',
+    terminalFontSize: '터미널 글자 크기 (8–32)',
     save: '저장',
   },
   external: {

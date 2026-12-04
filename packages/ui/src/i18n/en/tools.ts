@@ -176,6 +176,8 @@ export const enTools: Pick<
     codeFontMissing: (name: string) => `${name} (not found)`,
     codeFontFailed: (name: string) =>
       `Could not read the font ${name}. Showing JetBrains Mono instead; your setting is kept`,
+    editorFontSize: 'Editor font size (8–32)',
+    terminalFontSize: 'Terminal font size (8–32)',
     save: 'Save',
   },
   external: {

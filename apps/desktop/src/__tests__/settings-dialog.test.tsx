@@ -10,8 +10,13 @@ import {
   familyPreference,
   saveCodeFontPreference,
 } from '../store/code-font';
-import { getEditorPreferences, setEditorPreferences } from '../store/editor-preferences';
+import {
+  changeEditorZoom,
+  getEditorPreferences,
+  setEditorPreferences,
+} from '../store/editor-preferences';
 import type { LanguagePreference } from '../store/language';
+import { getTerminalFontSize, setTerminalFontSize } from '../store/terminal-preferences';
 import type { ThemePreference } from '../store/theme';
 import { installDialogStub, removeDialogStub, tick } from './dialog-stub';
 
@@ -161,6 +166,7 @@ describe('설정 대화상자 (⌘,)', () => {
       await tick();
       expect(getEditorPreferences()).toEqual({
         zoomPercent: 100,
+        fontSize: 12,
         printWidth: 180,
         formatOnSave: true,
         currentBlame: false,
@@ -190,6 +196,102 @@ describe('설정 대화상자 (⌘,)', () => {
     } finally {
       setEditorPreferences(original);
     }
+  });
+
+  it('글자 크기 두 칸은 범위가 붙은 숫자 칸이고, 저장해야 적용되며 배율은 그대로 둔다', async () => {
+    const original = getEditorPreferences();
+    /** 숫자 칸 */
+    const spin = (name: string) => screen.getByRole('spinbutton', { name }) as HTMLInputElement;
+    const sizes = () => [getEditorPreferences().fontSize, getTerminalFontSize()];
+    try {
+      act(() => changeEditorZoom(1));
+      openSettings('ko');
+      render(<SettingsDialog />);
+      await tick();
+      // 숫자 칸은 포맷터 줄 길이·편집기 글자 크기·터미널 글자 크기 순이다
+      expect(
+        (screen.getAllByRole('spinbutton') as HTMLInputElement[]).map((input) => [
+          input.min,
+          input.max,
+          input.step,
+          input.value,
+        ]),
+      ).toEqual([
+        ['40', '1000', '1', String(original.printWidth)],
+        ['8', '32', '1', '12'],
+        ['8', '32', '1', '12'],
+      ]);
+      fireEvent.change(spin(S.settings.editorFontSize), { target: { value: '16' } });
+      fireEvent.change(spin(S.settings.terminalFontSize), { target: { value: '14' } });
+      // 저장하기 전에는 적용하지 않는다
+      expect(sizes()).toEqual([12, 12]);
+      submit();
+      await tick();
+      expect(sizes()).toEqual([16, 14]);
+      expect(getEditorPreferences().zoomPercent).toBe(110);
+      // 다시 열면 저장한 값이 처음 값이다
+      openSettings('ko');
+      await tick();
+      expect([
+        spin(S.settings.editorFontSize).value,
+        spin(S.settings.terminalFontSize).value,
+      ]).toEqual(['16', '14']);
+      // 고친 뒤 취소하면 그대로다
+      fireEvent.change(spin(S.settings.editorFontSize), { target: { value: '20' } });
+      fireEvent.click(screen.getByRole('button', { name: S.confirm.cancel }));
+      await tick();
+      expect(sizes()).toEqual([16, 14]);
+    } finally {
+      setEditorPreferences(original);
+      setTerminalFontSize(12);
+    }
+  });
+
+  it('숫자 칸이 범위를 벗어나거나 정수가 아니면 그 칸의 라벨을 오류로 보이고 저장하지 않는다', async () => {
+    const original = getEditorPreferences();
+    try {
+      for (const [label, value] of [
+        [S.settings.editorFontSize, '40'],
+        [S.settings.editorFontSize, ''],
+        [S.settings.terminalFontSize, '7'],
+        [S.settings.terminalFontSize, '12.5'],
+        [S.fileEditor.printWidth, '10'],
+      ] as const) {
+        const { externalAppsSet } = openSettings('ko');
+        render(<SettingsDialog />);
+        await tick();
+        fireEvent.change(screen.getByRole('spinbutton', { name: label }), { target: { value } });
+        submit();
+        await tick();
+        expect(screen.getByRole('alert').textContent, `${label}=${value}`).toBe(label);
+        expect(externalAppsSet).not.toHaveBeenCalled();
+        expect([getEditorPreferences(), getTerminalFontSize()]).toEqual([original, 12]);
+        cleanup();
+      }
+    } finally {
+      setEditorPreferences(original);
+      setTerminalFontSize(12);
+    }
+  });
+
+  it('단축키 쪽을 보는 중에도 숫자 칸의 오류가 보인다 (숨은 칸 때문에 아무 표시 없이 저장이 막히지 않는다)', async () => {
+    const { externalAppsSet } = openSettings('ko');
+    render(<SettingsDialog />);
+    await tick();
+    fireEvent.change(screen.getByRole('spinbutton', { name: S.settings.editorFontSize }), {
+      target: { value: '5' },
+    });
+    fireEvent.click(screen.getByRole('tab', { name: S.shortcuts.title }));
+    // 브라우저의 기본 검증은 숨은 칸에 말풍선을 띄우지 못해 조용히 저장을 막는다 — 이 폼은 저장 전 검사만 쓴다
+    expect((document.querySelector('dialog[open] form') as HTMLFormElement).noValidate).toBe(true);
+    submit();
+    await tick();
+    // 오류 문구는 탭 패널 밖에 있어 단축키 쪽에서도 보인다
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toBe(S.settings.editorFontSize);
+    expect(alert.closest('[role="tabpanel"]')).toBeNull();
+    expect(externalAppsSet).not.toHaveBeenCalled();
+    expect(getEditorPreferences().fontSize).toBe(12);
   });
 
   it('맨 위에 언어 select 가 있고 지금 선호가 처음 값이며, 그 아래 외부 앱 필드가 그대로 있다', async () => {

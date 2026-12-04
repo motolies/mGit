@@ -23,10 +23,14 @@ import { type Notice, notifyHub } from '../store/notify';
 import { disposeWorkspace, registerWorkspace } from '../store/session-registry';
 import { createWorkspaceStore, fileViewDoc, type WorkspaceStore } from '../store/workspace-store';
 
-vi.mock('../components/EditorZoom', () => ({
-  EditorZoomControls: () => null,
-  useEditorZoom: () => ({ zoomPercent: 100, fontKey: 0, fontSize: 12 }),
-}));
+vi.mock('../components/EditorZoom', () => {
+  const metrics = { zoomPercent: 100, fontKey: 0, fontSize: 12, lineHeight: 20, scalePercent: 100 };
+  return {
+    EditorZoomControls: () => null,
+    useEditorMetrics: () => metrics,
+    useEditorZoom: () => metrics,
+  };
+});
 
 const SESSION = 71;
 const ROOT = '/workspace';

@@ -3,6 +3,7 @@ import type {
   FsClipboard,
   FsLocation,
   FsOperationDecision,
+  FsOperationDecisionError,
   FsOperationItem,
   FsOperationOutcome,
   FsOperationPlan,
@@ -23,6 +24,31 @@ const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')
 const name = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const child = (path: string, base: string) => (path ? `${path}/${base}` : base);
 
+/** 실제 코어와 같은 이름 규칙을 메모리 파일시스템에도 적용한다. */
+function copyName(original: string, directory: boolean, occupied: (name: string) => boolean) {
+  const dot = directory || original.startsWith('.') ? -1 : original.lastIndexOf('.');
+  const stem = dot > 0 ? original.slice(0, dot) : original;
+  const extension = dot > 0 ? original.slice(dot) : '';
+  const match = /^(.*)-copy(?:-([0-9]+))?$/.exec(stem);
+  const base = match?.[1] ?? stem;
+  const previous = BigInt(match?.[2] ?? '1');
+  let index = match ? (previous < 1n ? 2n : previous + 1n) : 1n;
+  for (;;) {
+    const candidate = `${base}-copy${index === 1n ? '' : `-${index}`}${extension}`;
+    if (new TextEncoder().encode(candidate).length > 255 || !occupied(candidate)) return candidate;
+    index += 1n;
+  }
+}
+
+/** 새 이름의 경로 탈출·보호 이름·길이 오류는 실행 전에도 같은 사유로 표시한다. */
+function nameError(value: string | null | undefined): string | null {
+  if (!value?.trim()) return '이름을 입력해 주세요';
+  if (/[/\\\0]/.test(value)) return '이름에는 경로 구분자나 NUL을 사용할 수 없습니다';
+  if (['.', '..', '.git'].includes(value.toLowerCase())) return '보호된 이름입니다';
+  if (new TextEncoder().encode(value).length > 255) return '이름은 255바이트 이하여야 합니다';
+  return null;
+}
+
 /**
  * 실제 파일 API와 같은 준비·결정·부분 성공 계약을 목 트리에 적용한다. `locate` 를 주면 세션 경로를 (루트, 나머지)로 나누는
  * 데 그것을 쓴다 (그룹의 `별칭/…` 경로 — 맨 위·모르는 별칭은 거기서 거부한다). 없으면 세션 루트 기준 경로 그대로다
@@ -35,6 +61,7 @@ export function createMockFileOperations(
 ): Pick<
   IpcClient,
   | 'fsPrepareOperation'
+  | 'fsValidateOperationDecisions'
   | 'fsExecuteOperation'
   | 'fsCancelOperation'
   | 'fsOperationProgress'
@@ -67,6 +94,49 @@ export function createMockFileOperations(
     const entry = grants.get(source.token)?.locations[source.index];
     if (!entry) throw new Error('파일 입력이 만료되었습니다');
     return entry;
+  };
+  /** 활성 항목의 목적지만 예약하여 숨겨진 하위 결정은 검사에서 제외한다. */
+  const validate = (id: string, decisions: FsOperationDecision[]): FsOperationDecisionError[] => {
+    const prepared = plans.get(id);
+    if (!prepared) throw new Error('파일 작업 계획이 만료되었습니다');
+    const choices = new Map(decisions.map((decision) => [decision.itemId, decision]));
+    const errors = new Map<string, string>();
+    const destinations = new Map<string, string>();
+    const visit = (node: Node): void => {
+      let destination = node.destination;
+      if (node.item.error || !destination) return;
+      if (prepared.request.kind === 'move' && node.item.source === node.item.destination) return;
+      const choice = choices.get(node.item.id);
+      if (choice?.action === 'skip') return;
+      if (choice?.action === 'rename') {
+        const error = nameError(choice.name);
+        if (error) {
+          errors.set(node.item.id, error);
+          return;
+        }
+        destination = { ...destination, path: child(parent(destination.path), choice.name ?? '') };
+        if (fs.kind(destination.root, destination.path))
+          errors.set(node.item.id, '같은 이름의 항목이 이미 있습니다');
+      } else if (node.item.conflict !== 'none' && !choice) {
+        errors.set(node.item.id, '충돌 항목의 처리 방식을 선택해 주세요');
+      }
+      const path = absolute(destination);
+      if (path === node.item.source && ['overwrite', 'merge'].includes(choice?.action ?? ''))
+        errors.set(node.item.id, '원본과 대상이 같은 항목은 교체하거나 병합할 수 없습니다');
+      if (
+        choice?.action === 'merge' &&
+        (!node.item.directory || fs.kind(destination.root, destination.path) !== 'dir')
+      )
+        errors.set(node.item.id, '폴더끼리만 병합할 수 있습니다');
+      const previous = destinations.get(path);
+      if (previous) {
+        errors.set(previous, '이번 작업의 다른 항목과 이름이 같습니다');
+        errors.set(node.item.id, '이번 작업의 다른 항목과 이름이 같습니다');
+      } else destinations.set(path, node.item.id);
+      if (choice?.action === 'merge' && !errors.has(node.item.id)) node.children.forEach(visit);
+    };
+    prepared.nodes.forEach(visit);
+    return [...errors].map(([itemId, message]) => ({ itemId, message }));
   };
   /** 폴더 내부 충돌까지 준비한다. */
   const build = (
@@ -176,14 +246,66 @@ export function createMockFileOperations(
         node.children.forEach(visit);
       };
       nodes.forEach(visit);
+      if (request.kind === 'copy' || request.kind === 'move') {
+        const destinations = new Map<string, FsOperationItem[]>();
+        const noOps = nodes.filter(
+          (node) => request.kind === 'move' && node.item.source === node.item.destination,
+        );
+        const active = items.filter((item) => {
+          if (
+            noOps.some((node) => item.id === node.item.id || item.id.startsWith(`${node.item.id}/`))
+          ) {
+            item.conflict = 'none';
+            return false;
+          }
+          return !item.error && item.destination;
+        });
+        for (const item of active) {
+          const path = item.destination ?? '';
+          const siblings = destinations.get(path) ?? [];
+          siblings.push(item);
+          destinations.set(path, siblings);
+        }
+        for (const siblings of destinations.values()) {
+          if (siblings.length < 2) continue;
+          for (const item of siblings) {
+            if (item.conflict !== 'none') continue;
+            item.conflict = siblings.some((other) => other.directory !== item.directory)
+              ? 'type'
+              : item.directory
+                ? 'directory'
+                : 'file';
+          }
+        }
+        const reserved = new Set(destinations.keys());
+        for (const item of active) {
+          if (item.conflict === 'none' || !item.destination || !destination) continue;
+          const path = item.destination.slice(destination.root.length + 1);
+          const suggested = copyName(name(path), item.directory, (candidate) => {
+            const relative = child(parent(path), candidate);
+            return (
+              reserved.has(absolute({ root: destination.root, path: relative })) ||
+              fs.kind(destination.root, relative) !== null
+            );
+          });
+          item.suggestedName = suggested;
+          reserved.add(absolute({ root: destination.root, path: child(parent(path), suggested) }));
+        }
+      }
       const plan: FsOperationPlan = { id: `mock-operation-${++seq}`, kind: request.kind, items };
       plans.set(plan.id, { request, plan, nodes });
       progress.set(plan.id, { completed: 0, total: items.length, currentPath: null });
       return plan;
     },
+    async fsValidateOperationDecisions(id, decisions) {
+      return validate(id, decisions);
+    },
     async fsExecuteOperation(id, decisions) {
       const prepared = plans.get(id);
       if (!prepared) throw new Error('파일 작업 계획이 만료되었습니다');
+      const invalid = new Map(
+        validate(id, decisions).map((error) => [error.itemId, error.message]),
+      );
       plans.delete(id);
       const choices = new Map<string, FsOperationDecision>(decisions.map((d) => [d.itemId, d]));
       const items: FsOperationOutcome[] = [];
@@ -200,20 +322,21 @@ export function createMockFileOperations(
           });
         try {
           if (node.item.error) throw new Error(node.item.error);
+          if (invalid.has(node.item.id)) throw new Error(invalid.get(node.item.id));
+          if (prepared.request.kind === 'move' && node.item.source === node.item.destination) {
+            outcome('skipped');
+            return;
+          }
           if (choice?.action === 'skip') {
             outcome('skipped');
             return;
           }
           if (choice?.action === 'rename' && destination) {
-            if (
-              !choice.name ||
-              /[/\\]/.test(choice.name) ||
-              ['.', '..', '.git'].includes(choice.name.toLowerCase())
-            )
-              throw new Error('잘못된 이름입니다');
+            const error = nameError(choice.name);
+            if (error) throw new Error(error);
             destination = {
               root: destination.root,
-              path: child(parent(destination.path), choice.name),
+              path: child(parent(destination.path), choice.name ?? ''),
             };
           }
           const kind = prepared.request.kind;
@@ -232,6 +355,8 @@ export function createMockFileOperations(
             return;
           }
           const exists = fs.kind(destination.root, destination.path);
+          if (node.item.source === absolute(destination))
+            throw new Error('원본과 대상이 같은 항목은 교체하거나 병합할 수 없습니다');
           if (exists && choice?.action !== 'overwrite' && choice?.action !== 'merge')
             throw new Error('동일한 이름의 항목이 있습니다');
           if (choice?.action === 'merge' && exists === 'dir' && node.item.directory) {

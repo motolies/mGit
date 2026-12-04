@@ -386,6 +386,7 @@ export function createNullClient(): IpcClient {
     fsSaveFile: noSession,
     fsNormalizeLineEndings: noSession,
     fsPrepareOperation: noSession,
+    fsValidateOperationDecisions: noSession,
     fsExecuteOperation: noSession,
     fsCancelOperation: async () => {},
     fsOperationProgress: async () => ({ completed: 0, total: 0, currentPath: null }),

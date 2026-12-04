@@ -90,6 +90,7 @@ export type {
   FsLineEndingDto as FsLineEnding,
   FsLocation,
   FsOperationDecision,
+  FsOperationDecisionError,
   FsOperationItem,
   FsOperationKind,
   FsOperationOutcome,

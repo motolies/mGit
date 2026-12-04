@@ -66,38 +66,6 @@
 .progress {
   padding: 4px 8px;
 }
-.dialog {
-  color: var(--fg);
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  width: min(720px, 85vw);
-  max-height: 80vh;
-}
-.dialog h2 {
-  font-size: var(--font-size-title);
-}
-.dialog footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 12px;
-}
-.conflicts {
-  max-height: 55vh;
-  overflow: auto;
-}
-.conflict {
-  padding: 8px;
-  border-bottom: 1px solid var(--border);
-  overflow-wrap: anywhere;
-}
-.conflict select,
-.conflict input {
-  margin: 6px;
-  color: var(--fg);
-  background: var(--bg);
-}
 .host [data-drop-target="true"] {
   outline: 2px solid var(--accent-text);
   outline-offset: -2px;

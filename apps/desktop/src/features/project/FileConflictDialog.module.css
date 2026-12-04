@@ -1,0 +1,214 @@
+.dialog {
+  box-sizing: border-box;
+  width: 640px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: var(--font-size);
+  overflow: hidden;
+}
+
+/* 확정된 높이를 폼에 넘기되 닫힌 네이티브 대화상자는 보이지 않게 한다. */
+.dialog[open] {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.dialog:modal,
+.conflicts {
+  overscroll-behavior: contain;
+}
+
+.dialog::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.form {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.header,
+.footer {
+  flex: none;
+  padding: 16px;
+}
+
+.header {
+  border-bottom: 1px solid var(--border);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--font-size-title);
+  font-weight: 600;
+}
+
+.conflicts {
+  min-height: 0;
+  overflow: auto;
+  padding: 0 16px;
+}
+
+.conflict {
+  padding: 16px 0;
+  overflow-wrap: anywhere;
+}
+
+.conflict + .conflict {
+  border-top: 1px solid var(--border);
+}
+
+.filename {
+  margin: 0 0 10px;
+  font-size: var(--font-size-section);
+  font-weight: 600;
+}
+
+.details {
+  margin: 0 0 12px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.details > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.details dt {
+  min-width: 40px;
+}
+
+.details dd {
+  margin: 0;
+}
+
+.path,
+.metadata {
+  display: block;
+}
+
+.metadata {
+  margin-top: 2px;
+}
+
+.choices {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 0;
+  cursor: pointer;
+}
+
+.choice input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent-fill);
+}
+
+.recommended {
+  color: var(--accent-text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 10px 22px;
+}
+
+.field > label {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.input {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  min-height: var(--field-h);
+  padding: 4px 8px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.note {
+  margin: 0 0 8px 22px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.bulk {
+  margin-top: 8px;
+}
+
+.footer {
+  border-top: 1px solid var(--border);
+}
+
+.status {
+  color: var(--fg-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.status p {
+  margin: 0 0 8px;
+}
+
+.error,
+.warning {
+  color: var(--danger);
+}
+
+.error {
+  margin: 0;
+  font-size: 12px;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 공용 버튼의 채움·호버보다 우선하여 위험 표시를 유지한다. */
+.actions .danger,
+.actions .danger:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--danger-fg);
+}
+
+.actions .danger:focus-visible {
+  outline-offset: 2px;
+}

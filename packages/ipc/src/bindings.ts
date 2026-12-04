@@ -631,6 +631,8 @@ export const commands = {
 	folderCommitFileDiffDocument: (session: number, repo: string, oid: string, path: string, oldPath: string | null, full: boolean, options: DiffOptionsDto | null) => __TAURI_INVOKE<DiffDocument_Serialize>("folder_commit_file_diff_document", { session, repo, oid, path, oldPath, full, options }),
 	/**  안전한 계획을 생성하며 파일을 변경하지 않는다. */
 	fsPrepareOperation: (request: FsOperationRequest_Deserialize) => __TAURI_INVOKE<FsOperationPlan_Serialize>("fs_prepare_operation", { request }),
+	/**  이름과 항목별 결정만 검사하며 준비 계획이나 파일을 변경하지 않는다. */
+	fsValidateOperationDecisions: (id: string, decisions: FsOperationDecision_Deserialize[]) => __TAURI_INVOKE<FsOperationDecisionError[]>("fs_validate_operation_decisions", { id, decisions }),
 	/**  준비 계획의 변경 여부를 검사하고 항목별 결과를 반환한다. */
 	fsExecuteOperation: (id: string, decisions: FsOperationDecision_Deserialize[]) => __TAURI_INVOKE<FsOperationResult_Serialize>("fs_execute_operation", { id, decisions }),
 	/**  진행 중 파일 작업을 안전한 항목 경계에서 중단한다. */
@@ -2079,6 +2081,11 @@ export type FsLocation = {
 
 export type FsOperationDecision = FsOperationDecision_Serialize | FsOperationDecision_Deserialize;
 
+export type FsOperationDecisionError = {
+	itemId: string,
+	message: string,
+};
+
 export type FsOperationDecision_Deserialize = {
 	itemId: string,
 	action: FsDecisionAction,
@@ -2100,6 +2107,7 @@ export type FsOperationItem_Deserialize = {
 	directory: boolean,
 	conflict: FsConflictKind,
 	error?: string | null,
+	suggestedName?: string | null,
 	sourceSize?: number | null,
 	destinationSize?: number | null,
 	sourceMtimeMs?: number | null,
@@ -2113,6 +2121,7 @@ export type FsOperationItem_Serialize = {
 	directory: boolean,
 	conflict: FsConflictKind,
 	error: string | null,
+	suggestedName?: string,
 	sourceSize?: number | null,
 	destinationSize?: number | null,
 	sourceMtimeMs?: number | null,

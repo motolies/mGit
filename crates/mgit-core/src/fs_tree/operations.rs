@@ -63,6 +63,8 @@ pub struct FsOperationItem {
     pub conflict: FsConflictKind,
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_size: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub destination_size: Option<f64>,
@@ -99,6 +101,12 @@ pub struct FsOperationDecision {
     pub item_id: String,
     pub action: FsDecisionAction,
     pub name: Option<String>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FsOperationDecisionError {
+    pub item_id: String,
+    pub message: String,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -355,7 +363,14 @@ fn stamps_with(
 ) -> Result<Option<Stamps>, CoreError> {
     match fs::symlink_metadata(path) {
         Ok(_) => inspect(path, &mut budget, contents, memo).map(Some),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
         Err(e) => Err(e.into()),
     }
 }
@@ -688,6 +703,7 @@ impl FsOperations {
                             directory,
                             conflict: FsConflictKind::None,
                             error: Some(e.to_string()),
+                            suggested_name: None,
                             source_size: None,
                             destination_size: None,
                             source_mtime_ms: None,
@@ -703,6 +719,9 @@ impl FsOperations {
                         children: vec![],
                     },
                 });
+            }
+            if matches!(kind, FsOperationKind::Copy | FsOperationKind::Move) {
+                suggest_names(kind, &mut nodes)?;
             }
             Ok(nodes)
         })
@@ -747,6 +766,33 @@ impl FsOperations {
             },
         );
         Ok(plan)
+    }
+    /// 결정만 검사하고 준비 계획·진행률·파일은 그대로 둔다. 늦게 도착한 응답은 호출자가 버린다.
+    pub async fn validate_decisions(
+        &self,
+        id: &str,
+        decisions: Vec<FsOperationDecision>,
+    ) -> Result<Vec<FsOperationDecisionError>, CoreError> {
+        let prepared = self
+            .plans
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()
+            .ok_or_else(|| {
+                invalid(pick(
+                    "파일 작업 계획이 만료되었습니다",
+                    "The file operation plan has expired",
+                ))
+            })?;
+        if prepared.running.load(Ordering::Acquire) {
+            return Err(invalid(pick(
+                "파일 작업이 이미 실행 중입니다",
+                "The file operation is already running",
+            )));
+        }
+        run_blocking(move || validate_decisions(prepared.plan.kind, &prepared.nodes, &decisions))
+            .await
     }
     /// 진행률은 완료 이후에도 최근 작업에 대해 조회할 수 있다.
     pub fn progress(&self, id: &str) -> FsOperationProgress {
@@ -1130,6 +1176,7 @@ fn build_node(
             directory,
             conflict,
             error: None,
+            suggested_name: None,
             source_size: metadata_values(source.as_deref()).0,
             source_mtime_ms: metadata_values(source.as_deref()).1,
             destination_size: metadata_values(destination.as_deref()).0,
@@ -1151,6 +1198,401 @@ fn flatten(node: &Node, out: &mut Vec<FsOperationItem>) {
     for child in &node.children {
         flatten(child, out);
     }
+}
+
+/// 실제 이름 조회로 디렉터리의 대소문자 구분을 확인한다. 빈 폴더는 같은 장치의 부모를 확인하며 쓰지 않는다.
+fn directory_case_sensitive(directory: &Path) -> Result<bool, CoreError> {
+    let mut current = directory.to_path_buf();
+    loop {
+        for entry in fs::read_dir(&current)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let Some((at, character)) = name.char_indices().find(|(_, c)| c.is_ascii_alphabetic())
+            else {
+                continue;
+            };
+            let mut alternate = name.to_owned();
+            let flipped = if character.is_ascii_lowercase() {
+                character.to_ascii_uppercase()
+            } else {
+                character.to_ascii_lowercase()
+            };
+            alternate.replace_range(at..at + 1, &flipped.to_string());
+            let original = fs::symlink_metadata(entry.path())?;
+            match fs::symlink_metadata(current.join(alternate)) {
+                Ok(other) => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::MetadataExt;
+                        return Ok(original.dev() != other.dev() || original.ino() != other.ino());
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        let _ = (original, other);
+                        return Ok(false);
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let Some(parent) = current.parent() else {
+            return Ok(false);
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if fs::metadata(&current)?.dev() != fs::metadata(parent)?.dev() {
+                return Ok(false);
+            }
+        }
+        current = parent.to_path_buf();
+    }
+}
+
+#[derive(Default)]
+struct DestinationNames {
+    sensitive: HashMap<PathBuf, bool>,
+}
+impl DestinationNames {
+    /// 아직 없는 하위 경로도 가장 가까운 실제 폴더의 이름 판정으로 비교한다.
+    fn key(&mut self, path: &Path) -> Result<String, CoreError> {
+        let mut ancestor = path.parent().ok_or_else(|| {
+            invalid(pick(
+                "목적지 부모가 없습니다",
+                "The destination has no parent folder",
+            ))
+        })?;
+        while !ancestor.is_dir() {
+            ancestor = ancestor
+                .parent()
+                .ok_or_else(|| invalid(pick("상위 폴더가 없습니다", "No parent folder")))?;
+        }
+        let canonical = ancestor.canonicalize()?;
+        let sensitive = match self.sensitive.get(&canonical) {
+            Some(sensitive) => *sensitive,
+            None => {
+                let sensitive = directory_case_sensitive(&canonical)?;
+                self.sensitive.insert(canonical.clone(), sensitive);
+                sensitive
+            }
+        };
+        let normalized = canonical.join(
+            path.strip_prefix(ancestor)
+                .map_err(|_| invalid(pick("잘못된 목적지입니다", "Invalid destination")))?,
+        );
+        let name = display(&normalized);
+        Ok(if sensitive { name } else { name.to_lowercase() })
+    }
+}
+
+/// 대소문자 별칭도 원본과 같은 경로이면 같은 위치로 취급한다.
+fn same_location(node: &Node) -> bool {
+    match (&node.source, &node.destination) {
+        (Some(source), Some(destination)) => {
+            source == destination
+                || source
+                    .canonicalize()
+                    .ok()
+                    .zip(destination.canonicalize().ok())
+                    .is_some_and(|(source, destination)| source == destination)
+        }
+        _ => false,
+    }
+}
+
+/// 실제 목적지의 유무만 확인한다. 유형 충돌 아래의 경로는 아직 없는 경로다.
+fn destination_exists(path: &Path) -> Result<bool, CoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// 숨김 항목·폴더는 이름 전체, 일반 파일은 마지막 확장자 앞의 기존 복사 번호를 증가시킨다.
+fn copy_name_parts(name: &str, directory: bool) -> (&str, &str, String) {
+    let (stem, extension) = if !directory && !name.starts_with('.') {
+        name.rfind('.').map_or((name, ""), |dot| name.split_at(dot))
+    } else {
+        (name, "")
+    };
+    if let Some(base) = stem.strip_suffix("-copy") {
+        return (base, extension, "2".into());
+    }
+    if let Some((base, number)) = stem.rsplit_once("-copy-")
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+    {
+        let number = number.trim_start_matches('0');
+        return (
+            base,
+            extension,
+            if number.is_empty() || number == "1" {
+                "2".into()
+            } else {
+                next_copy_number(number)
+            },
+        );
+    }
+    (stem, extension, "1".into())
+}
+
+/// 숫자 길이에 제한을 두지 않고 증가시켜 큰 복사 번호에서도 중첩 접미사와 정수 넘침을 피한다.
+fn next_copy_number(number: &str) -> String {
+    let mut digits = number.as_bytes().to_vec();
+    for digit in digits.iter_mut().rev() {
+        if *digit != b'9' {
+            *digit += 1;
+            return digits.into_iter().map(char::from).collect();
+        }
+        *digit = b'0';
+    }
+    digits.insert(0, b'1');
+    digits.into_iter().map(char::from).collect()
+}
+
+/// 모든 원래 목적지를 먼저 예약하고 실제 파일과 예약 이름을 피해 수정 가능한 이름을 제안한다.
+fn suggest_names(kind: FsOperationKind, nodes: &mut [Node]) -> Result<(), CoreError> {
+    /// 같은 위치 이동은 하위 충돌도 표시하지 않는다.
+    fn clear_conflicts(node: &mut Node) {
+        node.item.conflict = FsConflictKind::None;
+        for child in &mut node.children {
+            clear_conflicts(child);
+        }
+    }
+    /// 작업 안의 목적지별 원본 종류를 모아 아직 없는 목적지의 충돌도 발견한다.
+    fn collect(
+        kind: FsOperationKind,
+        nodes: &mut [Node],
+        names: &mut DestinationNames,
+        planned: &mut HashMap<String, Vec<bool>>,
+    ) -> Result<(), CoreError> {
+        for node in nodes {
+            if kind == FsOperationKind::Move && same_location(node) {
+                clear_conflicts(node);
+                continue;
+            }
+            if node.item.error.is_some() {
+                continue;
+            }
+            if let Some(destination) = &node.destination {
+                planned
+                    .entry(names.key(destination)?)
+                    .or_default()
+                    .push(node.item.directory);
+            }
+            collect(kind, &mut node.children, names, planned)?;
+        }
+        Ok(())
+    }
+    /// 개별 제안도 예약해 같은 묶음의 다음 제안과 겹치지 않게 한다.
+    fn suggest(
+        kind: FsOperationKind,
+        nodes: &mut [Node],
+        names: &mut DestinationNames,
+        planned: &mut HashMap<String, Vec<bool>>,
+    ) -> Result<(), CoreError> {
+        for node in nodes {
+            if node.item.error.is_some() || (kind == FsOperationKind::Move && same_location(node)) {
+                continue;
+            }
+            if let Some(destination) = &node.destination {
+                let key = names.key(destination)?;
+                if let Some(kinds) = planned.get(&key)
+                    && kinds.len() > 1
+                    && node.item.conflict == FsConflictKind::None
+                {
+                    node.item.conflict = if kinds
+                        .iter()
+                        .any(|directory| *directory != node.item.directory)
+                    {
+                        FsConflictKind::Type
+                    } else if node.item.directory {
+                        FsConflictKind::Directory
+                    } else {
+                        FsConflictKind::File
+                    };
+                }
+                if node.item.conflict != FsConflictKind::None {
+                    let name = destination
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .ok_or_else(|| {
+                            invalid(pick(
+                                "파일 이름을 읽을 수 없습니다",
+                                "Cannot read the file name",
+                            ))
+                        })?;
+                    let (stem, extension, mut number) = copy_name_parts(name, node.item.directory);
+                    loop {
+                        let suffix = if number == "1" {
+                            "-copy".into()
+                        } else {
+                            format!("-copy-{number}")
+                        };
+                        let candidate = format!("{stem}{suffix}{extension}");
+                        // 길이 초과는 UI에서 수정할 수 있도록 제안값과 검증 사유를 함께 제공한다.
+                        if candidate.len() > mgit_model::REL_PATH_COMPONENT_MAX_BYTES {
+                            node.item.suggested_name = Some(candidate);
+                            break;
+                        }
+                        let path = destination.with_file_name(&candidate);
+                        let key = names.key(&path)?;
+                        if !planned.contains_key(&key) && !destination_exists(&path)? {
+                            planned.insert(key, vec![node.item.directory]);
+                            node.item.suggested_name = Some(candidate);
+                            break;
+                        }
+                        number = next_copy_number(&number);
+                    }
+                }
+            }
+            suggest(kind, &mut node.children, names, planned)?;
+        }
+        Ok(())
+    }
+    let mut names = DestinationNames::default();
+    let mut planned = HashMap::new();
+    collect(kind, nodes, &mut names, &mut planned)?;
+    suggest(kind, nodes, &mut names, &mut planned)
+}
+
+/// 새 이름은 공백뿐인 값·구분자를 먼저 거부하고 기존 경로 검증 계약을 재사용한다.
+fn validate_new_name(name: Option<&str>) -> Result<&str, CoreError> {
+    let name = name
+        .filter(|name| !name.trim().is_empty())
+        .ok_or_else(|| invalid(pick("새 이름을 입력해 주세요", "Enter a new name")))?;
+    if name.contains(['/', '\\']) {
+        return Err(invalid(pick(
+            "새 이름에는 경로 구분자를 사용할 수 없습니다",
+            "The new name cannot contain a path separator",
+        )));
+    }
+    parse(name)?;
+    Ok(name)
+}
+
+/// 펼쳐진 결정의 목적지만 비교한다. 부모의 새 이름·건너뛰기·교체는 하위 결정을 사용하지 않는다.
+fn validate_decisions(
+    kind: FsOperationKind,
+    nodes: &[Node],
+    decisions: &[FsOperationDecision],
+) -> Result<Vec<FsOperationDecisionError>, CoreError> {
+    /// 항목별 검증은 오류를 모으며 다른 항목의 검사도 계속한다.
+    fn visit(
+        kind: FsOperationKind,
+        nodes: &[Node],
+        decisions: &HashMap<&str, &FsOperationDecision>,
+        names: &mut DestinationNames,
+        planned: &mut HashMap<String, Vec<String>>,
+        errors: &mut Vec<FsOperationDecisionError>,
+    ) {
+        for node in nodes {
+            let decision = decisions.get(node.item.id.as_str()).copied();
+            if node.item.error.is_some()
+                || decision.is_some_and(|decision| decision.action == FsDecisionAction::Skip)
+                || (kind == FsOperationKind::Move && same_location(node))
+            {
+                continue;
+            }
+            let result = (|| {
+                let Some(destination) = &node.destination else {
+                    return Ok(());
+                };
+                let action = decision.map(|decision| decision.action);
+                let renamed = action == Some(FsDecisionAction::Rename);
+                let destination = if renamed {
+                    destination.with_file_name(validate_new_name(
+                        decision.and_then(|decision| decision.name.as_deref()),
+                    )?)
+                } else {
+                    destination.clone()
+                };
+                if let Some(root) = &node.destination_root {
+                    recheck(root, &destination)?;
+                }
+                if renamed && destination_exists(&destination)? {
+                    return Err(invalid(pick(
+                        "이미 사용 중인 이름입니다",
+                        "This name is already in use",
+                    )));
+                }
+                if !renamed && same_location(node) && kind == FsOperationKind::Copy {
+                    return Err(invalid(pick(
+                        "원본과 같은 항목에는 새 이름 또는 건너뛰기를 선택해 주세요",
+                        "Choose a new name or skip for the source item itself",
+                    )));
+                }
+                if node.item.conflict != FsConflictKind::None && action.is_none() {
+                    return Err(invalid(pick(
+                        "충돌 처리 방식을 선택해 주세요",
+                        "Choose how to handle the conflict",
+                    )));
+                }
+                if action == Some(FsDecisionAction::Merge)
+                    && (!node.item.directory || !destination.is_dir())
+                {
+                    return Err(invalid(pick(
+                        "폴더끼리만 병합할 수 있습니다",
+                        "Only folders can be merged",
+                    )));
+                }
+                planned
+                    .entry(names.key(&destination)?)
+                    .or_default()
+                    .push(node.item.id.clone());
+                Ok::<(), CoreError>(())
+            })();
+            if let Err(error) = result {
+                errors.push(FsOperationDecisionError {
+                    item_id: node.item.id.clone(),
+                    message: error.to_string(),
+                });
+            }
+            if decision.is_some_and(|decision| decision.action == FsDecisionAction::Merge) {
+                visit(kind, &node.children, decisions, names, planned, errors);
+            }
+        }
+    }
+    let mut names = DestinationNames::default();
+    let mut planned = HashMap::new();
+    let mut errors = Vec::new();
+    let decisions = decisions
+        .iter()
+        .map(|decision| (decision.item_id.as_str(), decision))
+        .collect();
+    visit(
+        kind,
+        nodes,
+        &decisions,
+        &mut names,
+        &mut planned,
+        &mut errors,
+    );
+    for ids in planned.values().filter(|ids| ids.len() > 1) {
+        for id in ids {
+            errors.push(FsOperationDecisionError {
+                item_id: id.clone(),
+                message: pick(
+                    "같은 작업의 다른 항목과 이름이 겹칩니다",
+                    "This name conflicts with another item in this operation",
+                )
+                .into(),
+            });
+        }
+    }
+    Ok(errors)
 }
 
 /// 게시 한 건의 복구 기록. 새 배치(`held`)는 복구본을 보관 폴더 안에 원래 이름으로 둔다:
@@ -1274,6 +1716,10 @@ impl Execution {
     }
     /// 사용자 결정과 준비 시점의 상태가 일치할 때만 파일을 바꾼다.
     fn apply(&mut self, node: &Node, destination: Option<&Path>) -> Result<(), CoreError> {
+        if self.kind == FsOperationKind::Move && same_location(node) {
+            self.outcome(node, destination, FsOutcomeStatus::Skipped, None);
+            return Ok(());
+        }
         let decision = self.decisions.get(&node.item.id).cloned();
         if decision
             .as_ref()
@@ -1313,23 +1759,19 @@ impl Execution {
             .as_ref()
             .is_some_and(|d| d.action == FsDecisionAction::Rename);
         if renamed {
-            let name = decision
-                .as_ref()
-                .and_then(|d| d.name.as_deref())
-                .ok_or_else(|| invalid(pick("새 이름이 필요합니다", "A new name is required")))?;
-            let parsed = parse(name)?;
-            if parsed.components().len() != 1 {
-                return Err(invalid(pick(
-                    "새 이름에는 경로 구분자를 사용할 수 없습니다",
-                    "The new name cannot contain a path separator",
-                )));
-            }
+            let name = validate_new_name(decision.as_ref().and_then(|d| d.name.as_deref()))?;
             dest = dest
                 .parent()
                 .ok_or_else(|| {
                     invalid(pick("루트는 변경할 수 없습니다", "Cannot change the root"))
                 })?
                 .join(name);
+        }
+        if !renamed && self.kind == FsOperationKind::Copy && same_location(node) {
+            return Err(invalid(pick(
+                "원본과 같은 항목에는 새 이름 또는 건너뛰기를 선택해 주세요",
+                "Choose a new name or skip for the source item itself",
+            )));
         }
         if let Some(root) = &node.destination_root {
             recheck(root, &dest)?;
@@ -1894,6 +2336,15 @@ mod tests {
             node: &Node,
             decisions: Vec<FsOperationDecision>,
         ) -> Vec<FsOperationOutcome> {
+            self.run_many(kind, std::slice::from_ref(node), decisions)
+        }
+        /// 같은 묶음에서 먼저 성공한 결과와 이후 실패가 함께 보존되는지 검사한다.
+        fn run_many(
+            &self,
+            kind: FsOperationKind,
+            nodes: &[Node],
+            decisions: Vec<FsOperationDecision>,
+        ) -> Vec<FsOperationOutcome> {
             let mut execution = Execution {
                 kind,
                 decisions: decisions
@@ -1903,16 +2354,409 @@ mod tests {
                 cancelled: Arc::new(AtomicBool::new(false)),
                 progress: Arc::new(Mutex::new(FsOperationProgress {
                     completed: 0,
-                    total: node_count(node),
+                    total: nodes.iter().map(node_count).sum(),
                     current_path: None,
                 })),
                 trash: self.trash.clone(),
                 journal_dir: self.journal.clone(),
                 outcomes: vec![],
             };
-            execution.node(node, None);
+            for node in nodes {
+                execution.node(node, None);
+            }
             execution.outcomes
         }
+    }
+    /// 권장 이름을 선택한 결정 목록을 만든다.
+    fn rename_choices(nodes: &[Node]) -> Vec<FsOperationDecision> {
+        nodes
+            .iter()
+            .map(|node| FsOperationDecision {
+                item_id: node.item.id.clone(),
+                action: FsDecisionAction::Rename,
+                name: node.item.suggested_name.clone(),
+            })
+            .collect()
+    }
+    /// 숨김 이름·마지막 확장자·폴더·기존 복사 번호를 언어에 관계없이 보존한다.
+    #[test]
+    fn copy_names_follow_stable_suffix_rules() {
+        for (name, directory, want) in [
+            (".env.example", false, ".env.example-copy"),
+            ("report.pdf", false, "report-copy.pdf"),
+            ("README", false, "README-copy"),
+            ("folder.name", true, "folder.name-copy"),
+            ("archive.tar.gz", false, "archive.tar-copy.gz"),
+            ("report-copy.pdf", false, "report-copy-2.pdf"),
+            ("report-copy-9.pdf", false, "report-copy-10.pdf"),
+            (".env.example-copy-2", false, ".env.example-copy-3"),
+            (
+                "README-copy-18446744073709551615",
+                false,
+                "README-copy-18446744073709551616",
+            ),
+        ] {
+            let (stem, extension, number) = copy_name_parts(name, directory);
+            let suffix = if number == "1" {
+                "-copy".into()
+            } else {
+                format!("-copy-{number}")
+            };
+            assert_eq!(format!("{stem}{suffix}{extension}"), want);
+        }
+    }
+    /// 실제 목적지와 아직 만들지 않은 원래 목적지·다른 제안의 이름까지 예약한다.
+    #[test]
+    fn suggestions_reserve_existing_and_planned_destinations() {
+        let f = Fixture::new();
+        write_at(&f.root.join("one/report.pdf"), "one");
+        write_at(&f.root.join("two/report.pdf"), "two");
+        write_at(&f.root.join("report-copy.pdf"), "reserved");
+        write_at(&f.other.join("report-copy-2.pdf"), "existing");
+        let mut nodes = vec![
+            f.node(Some("one/report.pdf"), "report.pdf", false),
+            f.node(Some("two/report.pdf"), "report.pdf", false),
+            f.node(Some("report-copy.pdf"), "report-copy.pdf", false),
+        ];
+        for (index, node) in nodes.iter_mut().enumerate() {
+            node.item.id = index.to_string();
+        }
+        suggest_names(FsOperationKind::Copy, &mut nodes).unwrap();
+        assert_eq!(nodes[0].item.conflict, FsConflictKind::File);
+        assert_eq!(nodes[1].item.conflict, FsConflictKind::File);
+        assert_eq!(
+            nodes[0].item.suggested_name.as_deref(),
+            Some("report-copy-3.pdf")
+        );
+        assert_eq!(
+            nodes[1].item.suggested_name.as_deref(),
+            Some("report-copy-4.pdf")
+        );
+        assert_eq!(nodes[2].item.suggested_name, None);
+        assert!(!f.other.join("report.pdf").exists());
+        assert!(!f.journal.exists());
+    }
+    /// 새 이름이 서로 겹치거나 원래 목적지를 차지하면 관련 항목마다 오류를 반환한다.
+    #[test]
+    fn validation_rejects_duplicate_and_invalid_names() {
+        let f = Fixture::new();
+        write_at(&f.root.join("a"), "a");
+        write_at(&f.root.join("b"), "b");
+        write_at(&f.other.join("a"), "old");
+        let mut nodes = vec![f.node(Some("a"), "a", false), f.node(Some("b"), "b", false)];
+        nodes[1].item.id = "1".into();
+        for name in [
+            "", "  ", "../bad", "a\\b", ".git", ".GIT", ".", "..", "a\0b", "a",
+        ] {
+            let choice = FsOperationDecision {
+                item_id: "0".into(),
+                action: FsDecisionAction::Rename,
+                name: Some(name.into()),
+            };
+            let errors = validate_decisions(FsOperationKind::Copy, &nodes, &[choice]).unwrap();
+            assert_eq!(errors.len(), 1, "{name:?}: {errors:?}");
+            assert_eq!(errors[0].item_id, "0");
+        }
+        let choice = FsOperationDecision {
+            item_id: "0".into(),
+            action: FsDecisionAction::Rename,
+            name: Some("b".into()),
+        };
+        let errors = validate_decisions(FsOperationKind::Copy, &nodes, &[choice]).unwrap();
+        assert_eq!(errors.len(), 2);
+        assert!(errors.iter().any(|error| error.item_id == "0"));
+        assert!(errors.iter().any(|error| error.item_id == "1"));
+        let choices = nodes
+            .iter()
+            .map(|node| FsOperationDecision {
+                item_id: node.item.id.clone(),
+                action: FsDecisionAction::Rename,
+                name: Some("same".into()),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            validate_decisions(FsOperationKind::Move, &nodes, &choices)
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+    /// 길이 초과 제안은 작업 준비를 실패시키지 않고 입력 오류로 수정할 수 있다.
+    #[test]
+    fn long_suggestion_remains_editable() {
+        let f = Fixture::new();
+        let name = "x".repeat(255);
+        write_at(&f.root.join(&name), "source");
+        write_at(&f.other.join(&name), "target");
+        let mut nodes = vec![f.node(Some(&name), &name, false)];
+        suggest_names(FsOperationKind::Copy, &mut nodes).unwrap();
+        assert_eq!(
+            nodes[0].item.suggested_name.as_deref(),
+            Some(format!("{name}-copy").as_str())
+        );
+        let mut decisions = rename_choices(&nodes);
+        assert_eq!(
+            validate_decisions(FsOperationKind::Copy, &nodes, &decisions)
+                .unwrap()
+                .len(),
+            1
+        );
+        decisions[0].name = Some("short".into());
+        assert!(
+            validate_decisions(FsOperationKind::Copy, &nodes, &decisions)
+                .unwrap()
+                .is_empty()
+        );
+    }
+    /// 부모 새 이름·건너뛰기는 잘못된 하위 결정을 무시하고 병합에서만 하위 오류를 보여준다.
+    #[test]
+    fn validation_only_checks_active_children() {
+        let f = Fixture::new();
+        write_at(&f.root.join("dir/file"), "new");
+        write_at(&f.other.join("dir/file"), "old");
+        let mut nodes = vec![f.node(Some("dir"), "dir", true)];
+        suggest_names(FsOperationKind::Copy, &mut nodes).unwrap();
+        let mut decisions = rename_choices(&nodes);
+        decisions.push(FsOperationDecision {
+            item_id: "0/0".into(),
+            action: FsDecisionAction::Rename,
+            name: Some("../bad".into()),
+        });
+        assert!(
+            validate_decisions(FsOperationKind::Copy, &nodes, &decisions)
+                .unwrap()
+                .is_empty()
+        );
+        decisions[0].action = FsDecisionAction::Skip;
+        assert!(
+            validate_decisions(FsOperationKind::Copy, &nodes, &decisions)
+                .unwrap()
+                .is_empty()
+        );
+        decisions[0].action = FsDecisionAction::Merge;
+        let errors = validate_decisions(FsOperationKind::Copy, &nodes, &decisions).unwrap();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].item_id, "0/0");
+    }
+    /// 파일 위로 폴더를 복사할 때 하위 목적지 부재가 유형 충돌 확인을 막지 않는다.
+    #[test]
+    fn directory_over_file_can_be_renamed_or_replaced() {
+        let f = Fixture::new();
+        write_at(&f.root.join("dir/child"), "new");
+        write_at(&f.other.join("dir"), "old");
+        let mut nodes = vec![f.node(Some("dir"), "dir", true)];
+        assert_eq!(nodes[0].item.conflict, FsConflictKind::Type);
+        suggest_names(FsOperationKind::Copy, &mut nodes).unwrap();
+        let choices = rename_choices(&nodes);
+        assert!(
+            validate_decisions(FsOperationKind::Copy, &nodes, &choices)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            f.run_many(FsOperationKind::Copy, &nodes, choices)[0].status,
+            FsOutcomeStatus::Committed
+        );
+        assert_eq!(fs::read_to_string(f.other.join("dir")).unwrap(), "old");
+        assert_eq!(
+            fs::read_to_string(f.other.join("dir-copy/child")).unwrap(),
+            "new"
+        );
+        let choices = vec![FsOperationDecision {
+            item_id: "0".into(),
+            action: FsDecisionAction::Overwrite,
+            name: None,
+        }];
+        assert!(
+            validate_decisions(FsOperationKind::Copy, &nodes, &choices)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            f.run_many(FsOperationKind::Copy, &nodes, choices)[0].status,
+            FsOutcomeStatus::Committed
+        );
+        assert_eq!(
+            fs::read_to_string(f.other.join("dir/child")).unwrap(),
+            "new"
+        );
+    }
+    /// 대소문자 비구분 목적지의 실제 이름과 아직 없는 예정 이름에도 같은 판정을 적용한다.
+    #[test]
+    fn destination_case_rules_apply_to_suggestions_and_validation() {
+        let f = Fixture::new();
+        write_at(&f.root.join("a.txt"), "a");
+        write_at(&f.root.join("b.txt"), "b");
+        write_at(&f.other.join("a.txt"), "old");
+        write_at(&f.other.join("A-COPY.TXT"), "existing");
+        let insensitive = f.other.join("a-copy.txt").exists();
+        assert_eq!(directory_case_sensitive(&f.other).unwrap(), !insensitive);
+        let mut nodes = vec![
+            f.node(Some("a.txt"), "a.txt", false),
+            f.node(Some("b.txt"), "b.txt", false),
+        ];
+        nodes[1].item.id = "1".into();
+        suggest_names(FsOperationKind::Copy, &mut nodes).unwrap();
+        assert_eq!(
+            nodes[0].item.suggested_name.as_deref(),
+            Some(if insensitive {
+                "a-copy-2.txt"
+            } else {
+                "a-copy.txt"
+            })
+        );
+        let choices = vec![
+            FsOperationDecision {
+                item_id: "0".into(),
+                action: FsDecisionAction::Rename,
+                name: Some("NEW.txt".into()),
+            },
+            FsOperationDecision {
+                item_id: "1".into(),
+                action: FsDecisionAction::Rename,
+                name: Some("new.TXT".into()),
+            },
+        ];
+        assert_eq!(
+            validate_decisions(FsOperationKind::Copy, &nodes, &choices)
+                .unwrap()
+                .len(),
+            if insensitive { 2 } else { 0 }
+        );
+    }
+    /// 검증 후 선점된 새 이름은 실패로 보고하되 먼저 성공한 이동과 실패 원본을 유지한다.
+    #[test]
+    fn claimed_name_keeps_partial_success_and_move_source() {
+        let f = Fixture::new();
+        for name in ["a", "b"] {
+            write_at(&f.root.join(name), "source");
+            write_at(&f.other.join(name), "old");
+        }
+        let mut nodes = vec![f.node(Some("a"), "a", false), f.node(Some("b"), "b", false)];
+        nodes[1].item.id = "1".into();
+        suggest_names(FsOperationKind::Move, &mut nodes).unwrap();
+        let choices = rename_choices(&nodes);
+        assert!(
+            validate_decisions(FsOperationKind::Move, &nodes, &choices)
+                .unwrap()
+                .is_empty()
+        );
+        write_at(&f.other.join("b-copy"), "claimed");
+        let result = f.run_many(FsOperationKind::Move, &nodes, choices);
+        assert_eq!(result[0].status, FsOutcomeStatus::Committed);
+        assert_eq!(result[1].status, FsOutcomeStatus::Failed);
+        assert!(!f.root.join("a").exists());
+        assert_eq!(
+            fs::read_to_string(f.other.join("a-copy")).unwrap(),
+            "source"
+        );
+        assert_eq!(fs::read_to_string(f.root.join("b")).unwrap(), "source");
+        assert_eq!(
+            fs::read_to_string(f.other.join("b-copy")).unwrap(),
+            "claimed"
+        );
+    }
+    /// 같은 위치 이동은 새 이름 결정도 무시하고 복사는 원본 덮어쓰기를 거부한다.
+    #[test]
+    fn same_location_move_is_always_skipped() {
+        let f = Fixture::new();
+        write_at(&f.root.join("file"), "source");
+        let node = build_node(
+            "0".into(),
+            Some(f.root.join("file")),
+            Some(f.root.join("file")),
+            Some(f.root.clone()),
+            Some(f.root.clone()),
+            false,
+            true,
+            &mut StampMemo::new(),
+        )
+        .unwrap();
+        let mut nodes = vec![node.clone()];
+        suggest_names(FsOperationKind::Move, &mut nodes).unwrap();
+        assert_eq!(nodes[0].item.conflict, FsConflictKind::None);
+        assert_eq!(nodes[0].item.suggested_name, None);
+        let choices = vec![FsOperationDecision {
+            item_id: "0".into(),
+            action: FsDecisionAction::Rename,
+            name: Some("changed".into()),
+        }];
+        assert!(
+            validate_decisions(FsOperationKind::Move, &nodes, &choices)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            f.run_many(FsOperationKind::Move, &nodes, choices)[0].status,
+            FsOutcomeStatus::Skipped
+        );
+        assert!(!f.root.join("changed").exists());
+        let choices = vec![FsOperationDecision {
+            item_id: "0".into(),
+            action: FsDecisionAction::Overwrite,
+            name: None,
+        }];
+        assert_eq!(
+            f.run(FsOperationKind::Copy, &node, choices)[0].status,
+            FsOutcomeStatus::Failed
+        );
+        assert_eq!(fs::read_to_string(f.root.join("file")).unwrap(), "source");
+    }
+    /// 반복 검증은 계획을 소비하지 않으며 취소 이후에는 계획을 찾을 수 없다.
+    #[tokio::test]
+    async fn public_validation_is_repeatable_and_non_mutating() {
+        let f = Fixture::new();
+        write_at(&f.root.join("file"), "source");
+        write_at(&f.other.join("file"), "old");
+        let mut nodes = vec![f.node(Some("file"), "file", false)];
+        suggest_names(FsOperationKind::Copy, &mut nodes).unwrap();
+        let choices = rename_choices(&nodes);
+        let operations = FsOperations::new(f.journal.clone(), f.trash.clone());
+        let mut items = Vec::new();
+        flatten(&nodes[0], &mut items);
+        operations.plans.lock().unwrap().insert(
+            "test".into(),
+            Prepared {
+                plan: FsOperationPlan {
+                    id: "test".into(),
+                    kind: FsOperationKind::Copy,
+                    items,
+                },
+                nodes,
+                cancel: Arc::new(AtomicBool::new(false)),
+                running: Arc::new(AtomicBool::new(false)),
+                progress: Arc::new(Mutex::new(FsOperationProgress::default())),
+            },
+        );
+        for _ in 0..2 {
+            assert!(
+                operations
+                    .validate_decisions("test", choices.clone())
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(operations.plans.lock().unwrap().len(), 1);
+            assert_eq!(
+                operations.plans.lock().unwrap()["test"]
+                    .progress
+                    .lock()
+                    .unwrap()
+                    .completed,
+                0
+            );
+        }
+        assert!(!f.other.join("file-copy").exists());
+        assert!(!f.journal.exists());
+        operations.cancel("test");
+        assert!(
+            operations
+                .validate_decisions("test", choices)
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read_to_string(f.root.join("file")).unwrap(), "source");
+        assert_eq!(fs::read_to_string(f.other.join("file")).unwrap(), "old");
     }
     /// 이 스레드에서 지금까지 내용 해시가 파일을 연 횟수를 읽는다.
     fn hash_reads() -> usize {

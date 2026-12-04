@@ -1,8 +1,8 @@
 //! 파일 작업 IPC. OS에서 받은 파일 경로를 토큰으로 바꾸고 코어의 상대 경로 경계를 유지한다.
 use crate::{error::IpcError, native_files, state::AppState};
 use mgit_core::{
-    FsOperationDecision, FsOperationPlan, FsOperationRequest, FsOperationResult, FsOperations,
-    FsRecoveryWarning, FsSource,
+    FsOperationDecision, FsOperationDecisionError, FsOperationPlan, FsOperationRequest,
+    FsOperationResult, FsOperations, FsRecoveryWarning, FsSource,
 };
 use serde::Serialize;
 use std::path::PathBuf;
@@ -80,6 +80,16 @@ pub async fn fs_execute_operation(
         .operations
         .execute(state.core()?.core.clone(), &id, decisions)
         .await?)
+}
+/// 이름과 항목별 결정만 검사하며 준비 계획이나 파일을 변경하지 않는다.
+#[tauri::command]
+#[specta::specta]
+pub async fn fs_validate_operation_decisions(
+    files: State<'_, FileOperationsState>,
+    id: String,
+    decisions: Vec<FsOperationDecision>,
+) -> Result<Vec<FsOperationDecisionError>, IpcError> {
+    Ok(files.operations.validate_decisions(&id, decisions).await?)
 }
 /// 진행 중 파일 작업을 안전한 항목 경계에서 중단한다.
 #[tauri::command]

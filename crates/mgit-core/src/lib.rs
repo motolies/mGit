@@ -118,9 +118,10 @@ pub use fs_tree::{
     FsLineEndingCounts, FsListing, FsSaveResult,
 };
 pub use fs_tree::{
-    FsConflictKind, FsDecisionAction, FsLocation, FsOperationDecision, FsOperationItem,
-    FsOperationKind, FsOperationOutcome, FsOperationPlan, FsOperationProgress, FsOperationRequest,
-    FsOperationResult, FsOperations, FsOutcomeStatus, FsRecoveryWarning, FsSource, FsTrash,
+    FsConflictKind, FsDecisionAction, FsLocation, FsOperationDecision, FsOperationDecisionError,
+    FsOperationItem, FsOperationKind, FsOperationOutcome, FsOperationPlan, FsOperationProgress,
+    FsOperationRequest, FsOperationResult, FsOperations, FsOutcomeStatus, FsRecoveryWarning,
+    FsSource, FsTrash,
 };
 pub use group::{
     GROUP_KEY_PREFIX, GROUP_NAME_MAX_CHARS, GROUPS_SETTING_KEY, GroupDef, GroupId, GroupMember,

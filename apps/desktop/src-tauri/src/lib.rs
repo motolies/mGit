@@ -316,6 +316,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands_folder::folder_commit_file_diff,
             commands_folder::folder_commit_file_diff_document,
             commands_fs_operations::fs_prepare_operation,
+            commands_fs_operations::fs_validate_operation_decisions,
             commands_fs_operations::fs_execute_operation,
             commands_fs_operations::fs_cancel_operation,
             commands_fs_operations::fs_operation_progress,

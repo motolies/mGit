@@ -54,6 +54,7 @@ import type {
   FsImage,
   FsLineEnding,
   FsOperationDecision,
+  FsOperationDecisionError,
   FsOperationPlan,
   FsOperationProgress,
   FsOperationRequest,
@@ -919,6 +920,11 @@ export interface IpcClient {
 
   /** Project 파일 작업을 준비하고 충돌 목록을 반환한다. */
   fsPrepareOperation(request: FsOperationRequest): Promise<FsOperationPlan>;
+  /** 파일이나 준비 계획을 변경하지 않고 활성 항목의 결정을 검사한다. */
+  fsValidateOperationDecisions(
+    id: string,
+    decisions: FsOperationDecision[],
+  ): Promise<FsOperationDecisionError[]>;
   /** 준비 이후 경로 변경을 재검증하고 항목별로 실행한다. */
   fsExecuteOperation(id: string, decisions: FsOperationDecision[]): Promise<FsOperationResult>;
   /** 다음 안전한 항목 경계에서 실행을 취소한다. */
@@ -1496,6 +1502,8 @@ export function createTauriClient(): IpcClient {
         ),
       ),
     fsPrepareOperation: (request) => call(() => commands.fsPrepareOperation(request)),
+    fsValidateOperationDecisions: (id, decisions) =>
+      call(() => commands.fsValidateOperationDecisions(id, decisions)),
     fsExecuteOperation: (id, decisions) => call(() => commands.fsExecuteOperation(id, decisions)),
     fsCancelOperation: (id) => voidCall(() => commands.fsCancelOperation(id)),
     fsOperationProgress: (id) => call(() => commands.fsOperationProgress(id)),

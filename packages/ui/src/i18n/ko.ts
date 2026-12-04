@@ -6,12 +6,10 @@ import { LANGUAGE_NAMES } from './language-names';
 
 const koProjectEdit = {
   newFile: '새 파일',
-  copySuffix: ' 복사본',
   source: '원본',
   destination: '대상',
   replaceType:
     '종류가 다른 항목입니다. 덮어쓰기는 대상 전체를 교체하고 기존 항목을 휴지통에 보관합니다.',
-  parentDecision: '상위 폴더의 건너뛰기 또는 새 이름 선택이 이 항목에도 적용됩니다.',
   changedDuringConfirm: '확인하는 동안 파일이 변경되었습니다. 작업을 다시 시도해 주세요.',
 
   protected: '저장소 루트 또는 하위 저장소가 포함된 폴더는 변경할 수 없습니다.',
@@ -24,12 +22,22 @@ const koProjectEdit = {
   collapse: '모두 접기',
   cancel: '취소',
   apply: '적용',
-  conflicts: '파일 이름 충돌',
+  conflicts: '같은 이름의 항목이 있습니다',
   overwrite: '덮어쓰기',
   merge: '폴더 병합',
   skip: '건너뛰기',
   newName: '새 이름',
-  all: '같은 종류에 적용',
+  move: '이동',
+  copyNewName: '새 이름으로 복사',
+  moveNewName: '새 이름으로 이동',
+  recommended: '권장',
+  replaceExisting: '기존 항목 교체',
+  applySameType: (count: number) => `같은 유형 ${count}개에 적용`,
+  childrenSkipped: (count: number) => `하위 충돌 ${count}개도 함께 건너뜁니다.`,
+  childrenRenamed: (count: number) =>
+    `하위 충돌 ${count}개는 새 이름의 폴더 안에 함께 처리합니다. 병합을 선택하면 개별 처리할 수 있습니다.`,
+  overwriteCount: (count: number) => `기존 항목 ${count}개를 덮어씁니다.`,
+  validating: '이름과 처리 방식을 확인하는 중…',
   invalid: '이름에는 /, \\, . 또는 ..을 사용할 수 없습니다.',
   working: '파일 작업 중…',
   confirmTrash: '선택한 항목을 휴지통으로 이동할까요?',

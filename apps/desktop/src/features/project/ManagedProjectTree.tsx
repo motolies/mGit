@@ -946,6 +946,8 @@ export function ManagedProjectTree({
       />
       {conflict ? (
         <FileConflictDialog
+          key={conflict.plan.id}
+          client={client}
           plan={conflict.plan}
           onResolve={(decisions) => {
             conflict.resolve(decisions);

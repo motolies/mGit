@@ -4,7 +4,7 @@
 import { ChangeSet, Compartment, EditorState, Text } from '@codemirror/state';
 import type { BlameLine, FsEditableFile, IpcClient } from '@mgit/ipc';
 import { createNullClient } from '@mgit/ipc';
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from 'zustand';
 import {
@@ -15,7 +15,12 @@ import {
   setGitBase,
 } from '../features/workspace/editor/annotations';
 import { FileEditor, headKeyOf } from '../features/workspace/FileEditor';
-import { setEditorPreferences } from '../store/editor-preferences';
+import {
+  BLAME_WIDTH,
+  getEditorPreferences,
+  setBlameWidth,
+  setEditorPreferences,
+} from '../store/editor-preferences';
 import { type EditorFile, fileEditors } from '../store/file-editor-store';
 import { clearSessionRegistry, registerSession } from '../store/session-registry';
 
@@ -121,6 +126,7 @@ beforeEach(() => {
     allBlame: false,
     changeMarkers: true,
     formatOnSave: false,
+    blameWidth: BLAME_WIDTH.fallback,
   });
 });
 afterEach(async () => {
@@ -283,6 +289,41 @@ describe('편집기의 blame·HEAD 원문 조회 시점', () => {
     await t.settle();
     expect(t.blameContents).toHaveBeenCalledTimes(2);
     expect(authors(blameOf(t.doc.state) ?? [])[0]).toBe('A1');
+  });
+
+  it('전체 줄 이력 칸의 너비는 설정을 따르고, 칸 경계를 끌면 저장되며 다시 조회하지 않는다', async () => {
+    act(() => setEditorPreferences({ ...getEditorPreferences(), allBlame: true }));
+    const t = await mountEditor();
+    await t.settle();
+    const editor = document.querySelector('.cm-editor') as HTMLElement;
+    const width = () => editor.style.getPropertyValue('--mgit-blame-width');
+    expect(width()).toBe('220px');
+    // 설정이 바뀌면(다른 편집기에서 끌어 저장) 이 편집기의 칸도 같은 너비가 된다
+    act(() => setBlameWidth(300));
+    expect(width()).toBe('300px');
+    // 여백 오른쪽 끝의 손잡이를 60px 끌어 놓으면 그 너비가 설정에 저장된다
+    expect(editor.querySelectorAll('.mgit-blame-gutter .mgit-git-marker').length).toBeGreaterThan(
+      0,
+    );
+    const handle = editor.querySelector('.mgit-blame-handle') as HTMLElement;
+    expect(handle.hidden).toBe(false);
+    fireEvent.pointerDown(handle, { clientX: 338, pointerId: 1, button: 0 });
+    fireEvent.pointerMove(handle, { clientX: 398, pointerId: 1 });
+    expect(getEditorPreferences().blameWidth).toBe(300);
+    act(() => {
+      fireEvent.pointerUp(handle, { clientX: 398, pointerId: 1 });
+    });
+    expect(getEditorPreferences().blameWidth).toBe(360);
+    expect(width()).toBe('360px');
+    // 다시 구성돼도 손잡이는 하나만 남는다
+    expect(editor.querySelectorAll('.mgit-blame-handle').length).toBe(1);
+    // 너비만 바뀌었으므로 blame 은 남아 있고 다시 조회하지 않는다
+    await t.settle();
+    expect(t.blameContents).toHaveBeenCalledTimes(1);
+    expect(authors(blameOf(t.doc.state) ?? [])).toEqual(['A1', 'A2', 'A3']);
+    expect(
+      document.querySelectorAll('.cm-editor .mgit-blame-gutter .mgit-git-marker').length,
+    ).toBeGreaterThan(0);
   });
 
   it('HEAD 비교 값은 branch·commit 으로 정한다', () => {

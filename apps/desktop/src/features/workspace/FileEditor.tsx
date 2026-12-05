@@ -29,7 +29,11 @@ import { EditorZoomControls, useEditorZoom } from '../../components/EditorZoom';
 import { useRovingToolbar } from '../../components/roving';
 import { isModalOpen } from '../../global-keys';
 import { useAppStore } from '../../store';
-import { getEditorPreferences, useEditorPreferences } from '../../store/editor-preferences';
+import {
+  getEditorPreferences,
+  setBlameWidth,
+  useEditorPreferences,
+} from '../../store/editor-preferences';
 import { type EditorFile, fileEditors } from '../../store/file-editor-store';
 import { getFolderStore, getSessionStore } from '../../store/session-registry';
 import { useEditorDoc, useEditorImageEpoch } from '../../store/use-file-editors';
@@ -460,6 +464,8 @@ export function FileEditor({
               current: prefs.currentBlame,
               all: prefs.allBlame,
               changes: prefs.changeMarkers,
+              blameWidth: prefs.blameWidth,
+              onBlameWidth: setBlameWidth,
               openCommit: (oid) => {
                 const folder = source ? getFolderStore(source.session) : undefined;
                 if (folder && repoPath) folder.getState().revealTimelineCommit(repoPath, oid);
@@ -481,6 +487,7 @@ export function FileEditor({
     prefs.currentBlame,
     prefs.allBlame,
     prefs.changeMarkers,
+    prefs.blameWidth,
     gitSession,
     repoPath,
   ]);

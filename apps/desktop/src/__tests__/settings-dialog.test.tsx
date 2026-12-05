@@ -174,6 +174,8 @@ describe('설정 대화상자 (⌘,)', () => {
         changeMarkers: false,
         autoCloseBrackets: false,
         multiRowTabs: false,
+        // 대화상자에 없는 칸 너비는 저장해도 그대로다
+        blameWidth: 220,
       });
       openSettings('ko');
       await tick();

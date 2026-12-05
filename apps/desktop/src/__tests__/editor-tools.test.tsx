@@ -9,11 +9,18 @@ import {
   annotationExtension,
   blameLabel,
   changedLines,
+  setGitBase,
 } from '../features/workspace/editor/annotations';
 import { formatText } from '../features/workspace/editor/formatter';
 import { formatterParser } from '../features/workspace/editor/formatter-language';
 import { FileEditor } from '../features/workspace/FileEditor';
-import { setEditorPreferences } from '../store/editor-preferences';
+import {
+  BLAME_WIDTH,
+  getEditorPreferences,
+  normalizeEditorPreferences,
+  setBlameWidth,
+  setEditorPreferences,
+} from '../store/editor-preferences';
 import { type EditorFile, fileEditors, fileText } from '../store/file-editor-store';
 
 vi.mock('../features/workspace/editor/formatter', () => ({ formatText: vi.fn() }));
@@ -27,6 +34,7 @@ beforeEach(() => {
     allBlame: false,
     changeMarkers: true,
     formatOnSave: false,
+    blameWidth: BLAME_WIDTH.fallback,
   });
   vi.mocked(formatText).mockReset();
 });
@@ -36,6 +44,47 @@ afterEach(async () => {
   fileEditors.releaseSession(session);
   vi.useRealTimers();
 });
+/** 줄마다 작성자가 다른 blame 두 줄 (`first`·`second`) */
+function blameLines() {
+  return ['first', 'second'].map((text, i) => ({
+    oid: String(i + 1).repeat(40),
+    origLine: i + 1,
+    line: i + 1,
+    author: i === 0 ? 'Kim' : 'Lee',
+    authorMail: '',
+    authorTime: 123,
+    summary: text,
+    boundary: false,
+    text,
+  }));
+}
+/** 주석 확장만 붙인 편집기를 만든다. 현재 줄·전체 줄 이력과 변경 표시를 모두 켠다 */
+function annotatedView(data: Partial<Parameters<typeof annotationExtension>[0]> = {}) {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const view = new EditorView({
+    parent: host,
+    state: EditorState.create({
+      doc: 'first\nsecond',
+      extensions: [
+        annotationExtension(
+          {
+            lines: blameLines(),
+            head: 'first\nsecond',
+            current: true,
+            all: true,
+            changes: true,
+            openCommit: vi.fn(),
+            preview: vi.fn(),
+            ...data,
+          },
+          'first\nsecond',
+        ),
+      ],
+    }),
+  });
+  return { host, view };
+}
 /** BOM과 CRLF를 가진 실제 공유 문서를 사용한다. */
 async function fixture(mount = true) {
   const client = {
@@ -178,41 +227,9 @@ describe('editor tools', () => {
       expect(formatterParser(path)).not.toBeNull();
     expect(formatterParser('image.png')).toBeNull();
   });
-  it('updates current-line attribution from cached metadata and links the commit', () => {
+  it('shows current-line attribution as inert text and links commits from the all-line column', () => {
     const openCommit = vi.fn();
-    const lines = ['first', 'second'].map((text, i) => ({
-      oid: String(i + 1).repeat(40),
-      origLine: i + 1,
-      line: i + 1,
-      author: i === 0 ? 'Kim' : 'Lee',
-      authorMail: '',
-      authorTime: 123,
-      summary: text,
-      boundary: false,
-      text,
-    }));
-    const host = document.createElement('div');
-    document.body.append(host);
-    const view = new EditorView({
-      parent: host,
-      state: EditorState.create({
-        doc: 'first\nsecond',
-        extensions: [
-          annotationExtension(
-            {
-              lines,
-              head: 'first\nsecond',
-              current: true,
-              all: true,
-              changes: true,
-              openCommit,
-              preview: vi.fn(),
-            },
-            'first\nsecond',
-          ),
-        ],
-      }),
-    });
+    const { host, view } = annotatedView({ openCommit });
     expect(host.querySelector('.mgit-inline-blame')?.textContent).toContain('Kim');
     // Blame는 코드 DOM 밖에 있어 줄 끝 커서·줄 높이·텍스트 선택에 포함되지 않는다.
     expect(view.contentDOM.querySelector('.mgit-inline-blame')).toBeNull();
@@ -221,16 +238,134 @@ describe('editor tools', () => {
     view.dispatch({ selection: { anchor: 6 } });
     expect(host.querySelector('.mgit-inline-blame')?.textContent).toContain('Lee');
     view.dispatch({ selection: { anchor: view.state.doc.line(2).to } });
-    const blame = host.querySelector('.mgit-inline-blame') as HTMLButtonElement;
+    // 줄 끝 표시는 눌리지 않는 글자다: 단추가 아니고, 누름을 가로채지 않으며, 눌러도 로그로 가지 않는다
+    const blame = host.querySelector('.mgit-inline-blame') as HTMLElement;
+    expect(blame.tagName).toBe('DIV');
+    expect(blame.hasAttribute('title')).toBe(false);
+    expect(getComputedStyle(blame).pointerEvents).toBe('none');
     const position = view.state.selection.main.head;
-    expect(fireEvent.mouseDown(blame)).toBe(false);
+    expect(fireEvent.mouseDown(blame)).toBe(true);
     expect(view.state.selection.main.head).toBe(position);
     expect(view.contentDOM.textContent).toBe('firstsecond');
     blame.click();
+    expect(openCommit).not.toHaveBeenCalled();
+    // 로그 이동은 전체 줄 칸의 줄 표시가 맡는다
+    const markers = host.querySelectorAll<HTMLElement>('.mgit-blame-gutter .mgit-git-marker');
+    expect([...markers].map((marker) => marker.textContent?.split(' ')[0])).toEqual(['Kim', 'Lee']);
+    markers[1]?.click();
+    expect(openCommit).toHaveBeenCalledTimes(1);
     expect(openCommit).toHaveBeenCalledWith('2'.repeat(40));
     view.destroy();
     expect(host.querySelector('.mgit-inline-blame')).toBeNull();
     host.remove();
+  });
+  it('resizes the all-line attribution column by dragging the handle at the right end of the gutters', () => {
+    const openCommit = vi.fn();
+    const onBlameWidth = vi.fn();
+    const { host, view } = annotatedView({ openCommit, onBlameWidth, blameWidth: 220 });
+    const handle = host.querySelector('.mgit-blame-handle') as HTMLElement;
+    // 손잡이는 이력 칸 안이 아니라 여백 전체의 오른쪽 끝(접기 표시 뒤, 본문과의 경계)에 있다
+    expect(handle.parentElement?.classList.contains('cm-gutters')).toBe(true);
+    expect(handle.closest('.mgit-blame-gutter')).toBeNull();
+    expect(handle.hidden).toBe(false);
+    expect(getComputedStyle(handle).cursor).toBe('col-resize');
+    const width = () => view.dom.style.getPropertyValue('--mgit-blame-width');
+    expect(width()).toBe('220px');
+    // 오른쪽 단추로는 끌기가 시작되지 않는다
+    fireEvent.pointerDown(handle, { clientX: 300, pointerId: 1, button: 2 });
+    fireEvent.pointerMove(handle, { clientX: 400, pointerId: 1 });
+    fireEvent.pointerUp(handle, { clientX: 400, pointerId: 1 });
+    expect(width()).toBe('220px');
+    expect(onBlameWidth).not.toHaveBeenCalled();
+    // 눌러 끌면 포인터를 따라 너비가 바뀌고 범위(80–800)를 넘지 않는다. 누름은 편집기 포커스·선택을 건드리지 않는다
+    expect(fireEvent.mouseDown(handle, { clientX: 300, button: 0 })).toBe(false);
+    expect(fireEvent.pointerDown(handle, { clientX: 300, pointerId: 1, button: 0 })).toBe(false);
+    expect(handle.classList.contains('mgit-blame-resizing')).toBe(true);
+    fireEvent.pointerMove(handle, { clientX: 380, pointerId: 1 });
+    expect(width()).toBe('300px');
+    fireEvent.pointerMove(handle, { clientX: -1000, pointerId: 1 });
+    expect(width()).toBe('80px');
+    fireEvent.pointerMove(handle, { clientX: 5000, pointerId: 1 });
+    expect(width()).toBe('800px');
+    // 다른 포인터의 움직임은 받지 않는다
+    fireEvent.pointerMove(handle, { clientX: 320, pointerId: 9 });
+    expect(width()).toBe('800px');
+    fireEvent.pointerMove(handle, { clientX: 420, pointerId: 1 });
+    expect(onBlameWidth).not.toHaveBeenCalled();
+    // 놓을 때 한 번만 알린다. 그 뒤의 움직임은 너비를 바꾸지 않는다
+    fireEvent.pointerUp(handle, { clientX: 420, pointerId: 1 });
+    expect(width()).toBe('340px');
+    expect(onBlameWidth).toHaveBeenCalledTimes(1);
+    expect(onBlameWidth).toHaveBeenCalledWith(340);
+    expect(handle.classList.contains('mgit-blame-resizing')).toBe(false);
+    fireEvent.pointerMove(handle, { clientX: 500, pointerId: 1 });
+    expect(width()).toBe('340px');
+    // 누르기만 하고 놓으면 알리지 않고, 취소되면 끌기 전 너비로 돌아간다
+    fireEvent.pointerDown(handle, { clientX: 300, pointerId: 2, button: 0 });
+    fireEvent.pointerUp(handle, { clientX: 300, pointerId: 2 });
+    fireEvent.pointerDown(handle, { clientX: 300, pointerId: 3, button: 0 });
+    fireEvent.pointerMove(handle, { clientX: 342, pointerId: 3 });
+    expect(width()).toBe('382px');
+    fireEvent.pointerCancel(handle, { pointerId: 3 });
+    expect(width()).toBe('340px');
+    expect(onBlameWidth).toHaveBeenCalledTimes(1);
+    // 좁은 편집기에서는 편집기 절반까지만 넓어진다
+    Object.defineProperty(view.dom, 'clientWidth', { configurable: true, value: 400 });
+    fireEvent.pointerDown(handle, { clientX: 300, pointerId: 4, button: 0 });
+    fireEvent.pointerMove(handle, { clientX: 900, pointerId: 4 });
+    expect(width()).toBe('200px');
+    fireEvent.pointerUp(handle, { clientX: 900, pointerId: 4 });
+    expect(onBlameWidth).toHaveBeenLastCalledWith(200);
+    // 놓는 이벤트 없이 잡은 포인터가 풀리면 그때의 너비로 끝나고, 뒤따르는 움직임은 너비를 바꾸지 않는다
+    fireEvent.pointerDown(handle, { clientX: 300, pointerId: 5, button: 0 });
+    fireEvent.pointerMove(handle, { clientX: 280, pointerId: 5 });
+    expect(width()).toBe('180px');
+    handle.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: 5 }));
+    expect(handle.classList.contains('mgit-blame-resizing')).toBe(false);
+    expect(onBlameWidth).toHaveBeenLastCalledWith(180);
+    expect(onBlameWidth).toHaveBeenCalledTimes(3);
+    fireEvent.pointerMove(handle, { clientX: 100, pointerId: 5 });
+    expect(width()).toBe('180px');
+    // 끌기는 줄 표시를 누른 것이 아니다
+    expect(openCommit).not.toHaveBeenCalled();
+    view.destroy();
+    expect(width()).toBe('');
+    expect(host.querySelector('.mgit-blame-handle')).toBeNull();
+    host.remove();
+  });
+  it('shows the resize handle only while the all-line attribution column is shown', () => {
+    const off = annotatedView({ all: false });
+    expect((off.host.querySelector('.mgit-blame-handle') as HTMLElement).hidden).toBe(true);
+    off.view.destroy();
+    off.host.remove();
+    // 이력을 아직 못 읽었으면 칸이 접혀 있어 손잡이도 숨는다. 읽으면 드러난다
+    const pending = annotatedView({ lines: null });
+    const handle = pending.host.querySelector('.mgit-blame-handle') as HTMLElement;
+    expect(handle.hidden).toBe(true);
+    pending.view.dispatch({
+      effects: setGitBase.of({ lines: blameLines(), head: 'first\nsecond' }),
+    });
+    expect(handle.hidden).toBe(false);
+    pending.view.destroy();
+    pending.host.remove();
+  });
+  it('keeps the attribution column width in range and across other preference saves', () => {
+    const { blameWidth: _saved, ...legacy } = getEditorPreferences();
+    expect(normalizeEditorPreferences(legacy).blameWidth).toBe(220);
+    expect(normalizeEditorPreferences({ ...legacy, blameWidth: 5000 }).blameWidth).toBe(220);
+    expect(normalizeEditorPreferences({ ...legacy, blameWidth: 300.5 }).blameWidth).toBe(220);
+    expect(normalizeEditorPreferences({ ...legacy, blameWidth: 300 }).blameWidth).toBe(300);
+    setBlameWidth(300);
+    expect(getEditorPreferences().blameWidth).toBe(300);
+    // 설정 대화상자처럼 너비 없이 저장해도 지금 너비가 남는다
+    setEditorPreferences({ ...legacy, formatOnSave: true });
+    expect(getEditorPreferences().blameWidth).toBe(300);
+    setBlameWidth(5000);
+    expect(getEditorPreferences().blameWidth).toBe(800);
+    setBlameWidth(12.4);
+    expect(getEditorPreferences().blameWidth).toBe(80);
+    setBlameWidth(300.6);
+    expect(getEditorPreferences().blameWidth).toBe(301);
   });
   it('marks additions, modifications and deletions without inventing attribution', () => {
     expect([...changedLines('', 'new\n').values()].some((line) => line.kind === 'added')).toBe(

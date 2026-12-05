@@ -12,6 +12,10 @@ import {
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  NO_FAVORITE_OVERRIDES,
+  writeFavoriteOverrides,
+} from '../features/branches/branch-favorites';
 import { CommitDetail as SessionCommitDetail } from '../features/detail/CommitDetail';
 import { CommitDetailView } from '../features/detail/CommitDetailView';
 import type { ContainingLine } from '../features/detail/ContainingBranches';
@@ -164,6 +168,33 @@ describe('포함 branch 줄 (CD-03, 뷰)', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
+  it('HEAD 바로 뒤에 master 와 origin/master 를 나란히, 그다음 다른 브랜치를 짝지어 늘어놓는다', () => {
+    view({
+      load: {
+        state: 'ready',
+        refs: containing(true, '*master', 'development', 'origin/development', 'origin/master'),
+      },
+    });
+    expect(names()).toEqual([
+      'HEAD',
+      'master',
+      'origin/master',
+      'development',
+      'origin/development',
+    ]);
+  });
+
+  it('즐겨찾기 판정을 받으면 즐겨찾기 묶음을 main·master 다음, 현재 브랜치 앞에 둔다', () => {
+    view({
+      load: {
+        state: 'ready',
+        refs: containing(true, '*feature/x', 'alpha', 'master', 'staging', 'origin/staging'),
+      },
+      isFavorite: (n) => n === 'refs/heads/staging' || n === 'refs/heads/master',
+    });
+    expect(names()).toEqual(['HEAD', 'master', 'staging', 'origin/staging', 'feature/x', 'alpha']);
+  });
+
   it('0개: 어느 branch 에도 없다고 쓴다', () => {
     view({ load: { state: 'ready', refs: containing(false) } });
     expect(line()?.textContent).toBe(S.detail.containingNone);
@@ -291,6 +322,41 @@ describe('폴더 상세 칸의 포함 branch (CD-03, 컨테이너·스토어)', 
     await flush(CONTAINING_DEBOUNCE_MS);
     expect(spy).toHaveBeenCalledWith(FOLDER_ID, WEB, OID);
     expect(names()).toEqual(['HEAD', 'main', 'origin/main']);
+  });
+
+  it('브랜치 목록에서 폴더의 즐겨찾기를 바꾸면 줄을 곧바로 다시 늘어놓는다', async () => {
+    const { select } = setup(async () =>
+      containing(
+        true,
+        '*feature/x',
+        'alpha',
+        'master',
+        'staging',
+        'origin/master',
+        'origin/staging',
+      ),
+    );
+    select(WEB, OID);
+    await flush(CONTAINING_DEBOUNCE_MS);
+    expect(names()).toEqual([
+      'HEAD',
+      'master',
+      'origin/master',
+      'feature/x',
+      'alpha',
+      'staging',
+      'origin/staging',
+    ]);
+    act(() => writeFavoriteOverrides(ROOT, { on: ['refs/heads/staging'], off: [] }));
+    expect(names()).toEqual([
+      'HEAD',
+      'master',
+      'origin/master',
+      'staging',
+      'origin/staging',
+      'feature/x',
+      'alpha',
+    ]);
   });
 
   it('↓ 로 빠르게 훑는 동안은 묻지 않고, 멈춘 마지막 행만 한 번 묻는다', async () => {
@@ -521,6 +587,17 @@ describe('저장소 탭 상세의 포함 branch (CD-03, 컨테이너·세션 스
     await flush(CONTAINING_DEBOUNCE_MS);
     expect(spy.mock.calls.slice(2).map((c) => c[1])).toEqual([OID]);
     expect(names()).toEqual(['HEAD', 'main', 'origin/r2']);
+  });
+
+  it('그 저장소 경로의 즐겨찾기를 따라 늘어놓는다 (브랜치 패널과 같은 루트)', async () => {
+    writeFavoriteOverrides('/r', { on: ['refs/remotes/origin/staging'], off: [] });
+    const { store } = setup(async () =>
+      containing(true, '*main', 'alpha', 'staging', 'origin/staging'),
+    );
+    act(() => store.getState().selectCommit(OID));
+    await flush(CONTAINING_DEBOUNCE_MS);
+    expect(names()).toEqual(['HEAD', 'main', 'staging', 'origin/staging', 'alpha']);
+    writeFavoriteOverrides('/r', NO_FAVORITE_OVERRIDES);
   });
 
   it('WIP 를 고르면(상세가 없어지면) 예약한 읽기를 거둔다', async () => {

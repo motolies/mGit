@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { readPref, writePref } from '../../store/prefs';
 import { LOCAL_REF_PREFIX, REMOTE_REF_PREFIX } from './branch-tree-model';
 
@@ -19,8 +19,26 @@ export interface FavoriteOverrides {
 /** 아무것도 바꾸지 않은 상태 (기본 즐겨찾기만) */
 export const NO_FAVORITE_OVERRIDES: FavoriteOverrides = { on: [], off: [] };
 
-/** 기본으로 즐겨찾기인 브랜치 이름 */
-const DEFAULT_FAVORITE_BRANCHES: readonly string[] = ['main', 'master'];
+/** 기본으로 즐겨찾기인 브랜치 이름. 포함 브랜치 줄은 이 이름들을 즐겨찾기 여부와 상관없이 맨 앞에 둔다 */
+export const DEFAULT_FAVORITE_BRANCHES: readonly string[] = ['main', 'master'];
+
+/** 저장할 때마다 오르는 차례. 즐겨찾기를 읽는 화면이 다시 읽을 때를 안다 */
+let savedVersion = 0;
+/** 저장을 기다리는 화면들 */
+const saveListeners = new Set<() => void>();
+
+/** 저장 알림을 구독한다. 돌려받은 함수로 끊는다 */
+function subscribeSaves(listener: () => void): () => void {
+  saveListeners.add(listener);
+  return () => {
+    saveListeners.delete(listener);
+  };
+}
+
+/** 지금 저장 차례 (`useSyncExternalStore` 의 스냅샷 — 숫자라 매번 같은 값이면 다시 그리지 않는다) */
+function currentSavedVersion(): number {
+  return savedVersion;
+}
 
 /** 기본 즐겨찾기인지: 로컬 `main`·`master` 와 그 원격 짝 (`<원격>/main`, `<원격>/master`, 원격 이름 무관) */
 export function isDefaultFavorite(fullName: string): boolean {
@@ -91,7 +109,10 @@ export function readFavoriteOverrides(root: string): FavoriteOverrides {
   return parseFavoriteOverrides(readAll()[root]);
 }
 
-/** 한 루트의 즐겨찾기를 저장한다. 다른 루트의 값은 그대로 두고, 기본 상태로 돌아간 루트는 지운다 */
+/**
+ * 한 루트의 즐겨찾기를 저장한다. 다른 루트의 값은 그대로 두고, 기본 상태로 돌아간 루트는 지운다.
+ * 저장한 뒤 `useFavoritePredicate` 를 쓰는 화면(포함 브랜치 줄 등)에 알린다
+ */
 export function writeFavoriteOverrides(root: string, overrides: FavoriteOverrides): void {
   const all = { ...readAll() };
   if (overrides.on.length === 0 && overrides.off.length === 0) {
@@ -100,6 +121,24 @@ export function writeFavoriteOverrides(root: string, overrides: FavoriteOverride
     all[root] = { on: [...overrides.on], off: [...overrides.off] };
   }
   writePref(PREF_BRANCH_FAVORITES, all);
+  savedVersion += 1;
+  for (const listener of saveListeners) {
+    listener();
+  }
+}
+
+/**
+ * 한 루트의 즐겨찾기 판정 함수 (읽기 전용). 다른 화면(브랜치 패널)이 별표를 바꿔 저장하면 곧바로 새 판정으로 다시
+ * 그린다. 루트가 없으면 기본 즐겨찾기만 본다. 루트와 저장 차례가 같으면 같은 함수다
+ */
+export function useFavoritePredicate(root: string | null): (fullName: string) => boolean {
+  const version = useSyncExternalStore(subscribeSaves, currentSavedVersion);
+  return useMemo(() => {
+    // 저장 차례가 바뀌면 다시 읽는다 (차례 자체는 판정에 쓰지 않는다)
+    void version;
+    const overrides = root === null ? NO_FAVORITE_OVERRIDES : readFavoriteOverrides(root);
+    return (fullName: string) => isFavorite(overrides, fullName);
+  }, [root, version]);
 }
 
 /** 루트와 그 루트에서 읽은 즐겨찾기 */

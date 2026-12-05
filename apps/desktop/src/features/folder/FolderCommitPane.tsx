@@ -6,6 +6,7 @@ import { repoNameOf, useFolder, useWorkspace } from '../../store';
 import { diffArrival, orderedDiffFiles } from '../../store/diff-origin';
 import { sameSelection, type TimelineSelection } from '../../store/folder-store';
 import { commitDiffDoc, type OpenMode } from '../../store/workspace-store';
+import { useFavoritePredicate } from '../branches/branch-favorites';
 import { ChangedFilesTree } from '../detail/ChangedFilesTree';
 import { CommitDetailPane, DetailFilesMessage } from '../detail/CommitDetailPane';
 import { CommitDetailView } from '../detail/CommitDetailView';
@@ -30,6 +31,7 @@ export interface FolderCommitPaneProps {
  */
 export function FolderCommitPane({ onNavigate }: FolderCommitPaneProps) {
   const f = useFolder((st) => ({
+    path: st.path,
     selected: st.timeline.selected,
     detail: st.timeline.detail,
     info: st.timeline.info,
@@ -43,6 +45,8 @@ export function FolderCommitPane({ onNavigate }: FolderCommitPaneProps) {
   const openDoc = useWorkspace((w) => w.openDoc);
   // Blame·파일 히스토리·외부 도구는 그 커밋의 저장소 세션으로 연다 (W13 — 요청할 때만 열린다)
   const repoActions = useRepoSessionActions();
+  // 포함 branch 줄의 즐겨찾기 판정 (폴더 타임라인의 브랜치 목록과 같은 폴더 루트)
+  const isFavorite = useFavoritePredicate(f?.path ?? null);
 
   const selected = f?.selected ?? null;
   const state = f?.detail ?? null;
@@ -73,6 +77,7 @@ export function FolderCommitPane({ onNavigate }: FolderCommitPaneProps) {
     return {
       load: entry !== null && sameSelection(entry.of, shown) ? entry : { state: 'loading' },
       onRetry: () => f?.retryContaining(),
+      isFavorite,
     };
   };
 

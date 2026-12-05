@@ -187,11 +187,13 @@ pub struct ContainingRefs {
     pub timed_out: bool,
     /// HEAD(브랜치든 분리 HEAD 든)에서 그 커밋에 닿는지. 화면은 목록 맨 앞에 `HEAD` 로 보인다
     pub head: bool,
-    /// 현재 브랜치 → 로컬(이름순) → 원격(이름순). 원격 `HEAD` 심볼릭 ref 는 없다
+    /// 현재 브랜치 → 로컬(이름순) → 원격(이름순). 원격 `HEAD` 심볼릭 ref 는 없다.
+    /// 화면은 이 순서를 받아 짝(로컬 뒤에 같은 이름의 원격)·main/master·즐겨찾기로 다시 늘어놓는다
+    /// (`apps/desktop/src/features/detail/containing-order.ts`)
     pub branches: Vec<ContainingBranch>,
 }
 
-/// git 이 준 포함 브랜치를 화면 순서(현재 브랜치 → 로컬 → 원격, 각각 이름순)로 바꾼다
+/// git 이 준 포함 브랜치를 기본 순서(현재 브랜치 → 로컬 → 원격, 각각 이름순)로 바꾼다
 fn ordered(found: mgit_git::cmd::Containing) -> ContainingRefs {
     let mut branches: Vec<ContainingBranch> = found
         .branches

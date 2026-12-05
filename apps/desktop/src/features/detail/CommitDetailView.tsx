@@ -151,7 +151,12 @@ export function CommitDetailView({
       ) : null}
       {containing ? (
         // 커밋이 바뀌면 펼침을 새로 시작한다
-        <ContainingBranches key={d.oid} load={containing.load} onRetry={containing.onRetry} />
+        <ContainingBranches
+          key={d.oid}
+          load={containing.load}
+          onRetry={containing.onRetry}
+          isFavorite={containing.isFavorite}
+        />
       ) : null}
       <dl className={styles.meta}>
         {d.parents.length > 0 ? (

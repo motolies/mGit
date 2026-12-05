@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { useSession, useWorkspace } from '../../store';
 import { diffArrival, orderedDiffFiles } from '../../store/diff-origin';
 import { commitDiffDoc, type OpenMode } from '../../store/workspace-store';
+import { useFavoritePredicate } from '../branches/branch-favorites';
 import { openFileHistoryTab } from '../history/file-history';
 import { useCurrentFile } from '../workspace/use-current-file';
 import { ChangedFilesTree } from './ChangedFilesTree';
@@ -30,6 +31,8 @@ export function CommitDetail() {
     showContaining: st.showContaining,
     retryContaining: st.retryContaining,
   }));
+  // 포함 branch 줄의 즐겨찾기 판정 (브랜치 패널과 같은 루트 — 별표를 바꾸면 곧바로 다시 늘어놓는다)
+  const isFavorite = useFavoritePredicate(s.repoPath === '' ? null : s.repoPath);
   // 포함 branch (CD-03): 상세가 뜬 커밋만 스토어에 알린다 (스토어가 디바운스 뒤에 읽는다)
   const showContaining = s.showContaining;
   const shownOid = s.detail?.oid ?? null;
@@ -118,6 +121,7 @@ export function CommitDetail() {
             containing={{
               load: s.containing?.of === d.oid ? s.containing : { state: 'loading' },
               onRetry: s.retryContaining,
+              isFavorite,
             }}
           />
         ) : null

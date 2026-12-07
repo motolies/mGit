@@ -6,7 +6,9 @@ import {
   type IpcClient,
   type RepoOpened,
 } from '@mgit/ipc';
+import { S } from '@mgit/ui';
 import { describe, expect, it, vi } from 'vitest';
+import { type Notice, notifyHub } from '../store/notify';
 import { createSessionStore, DEFAULT_DIFF_OPTIONS } from '../store/session-store';
 import { documentOf } from './diff-document-fixture';
 
@@ -39,7 +41,7 @@ function client(): IpcClient {
         : { rows: [], total: 0, truncated: false },
     ),
     findRow: vi.fn(async (_s, oid: string) => (oid === OTHER ? 5 : null)),
-    checkout: vi.fn(async (_s, target: { kind: string; local?: string | null }) => {
+    checkout: vi.fn(async (_s, target: { kind: string; name?: string; local?: string | null }) => {
       if (target.kind === 'branch') {
         throw {
           kind: 'gitFailed',
@@ -48,6 +50,19 @@ function client(): IpcClient {
           stderr: 'overwritten',
           hint: { kind: 'dirtyWorkTree', files: ['a.txt'] },
         };
+      }
+      // 원격 checkout 이 이미 있던 로컬로 전환한 결과: develop 은 갱신, stale 은 갈라짐, same 은 이미 최신
+      if (target.kind === 'remoteBranch' && target.name === 'develop') {
+        return {
+          branch: 'develop',
+          update: { kind: 'updated' as const, from: OTHER, to: HEAD, commits: 2 },
+        };
+      }
+      if (target.kind === 'remoteBranch' && target.name === 'stale') {
+        return { branch: 'stale', update: { kind: 'diverged' as const, ahead: 1, behind: 2 } };
+      }
+      if (target.kind === 'remoteBranch' && target.name === 'same') {
+        return { branch: 'same', update: { kind: 'upToDate' as const } };
       }
       // 로컬 master 가 origin/master 를 추적하는데 fork/master 를 체크아웃하려는 상황
       if (target.kind === 'remoteBranch' && !target.local) {
@@ -59,6 +74,7 @@ function client(): IpcClient {
           upstream: 'refs/remotes/origin/master',
         };
       }
+      return null;
     }),
     deleteBranch: vi.fn(async (_s, _n: string, force: boolean) => {
       if (!force) {
@@ -270,6 +286,25 @@ describe('SessionStore (S3)', () => {
     );
     expect(store.getState().pendingHint).toBeNull();
     expect(store.getState().actionError).toBeNull();
+  });
+
+  it('원격 branch 체크아웃이 기존 로컬을 갱신했으면 "branch ← 커밋 N개", 갈라졌으면 사유를 알리고 이미 최신이면 조용하다', async () => {
+    const notices: Notice[] = [];
+    const before = notifyHub.setHandler((n) => notices.push(n));
+    try {
+      const { store, client: c } = setup();
+      for (const name of ['develop', 'stale', 'same']) {
+        await store.getState().checkout({ kind: 'remoteBranch', remote: 'origin', name });
+      }
+      expect(c.checkout).toHaveBeenCalledTimes(3);
+      expect(notices.map((n) => [n.kind, n.title])).toEqual([
+        ['success', S.branches.update.moved('develop', 2)],
+        ['info', S.branches.update.diverged('stale', 1, 2)],
+      ]);
+      expect(store.getState().actionError).toBeNull();
+    } finally {
+      notifyHub.setHandler(before);
+    }
   });
 
   it('부분 stage·discard 는 화면의 diff 옵션을 함께 보낸다', async () => {

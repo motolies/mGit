@@ -94,7 +94,7 @@ export function createNullClient(): IpcClient {
     commitDetail: noSession,
     commitContainingRefs: noSession,
     searchCommits: async () => ({ rows: [], total: 0, truncated: false }),
-    checkout: async () => {},
+    checkout: async () => null,
     createBranch: async () => {},
     renameBranch: async () => {},
     deleteBranch: async () => {},

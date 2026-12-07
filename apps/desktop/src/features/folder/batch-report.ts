@@ -81,8 +81,9 @@ export function commandStateText(out: CommandOutput): string {
 
 /**
  * 저장소 한 줄의 상태 글자: 취소됐으면 그 사유(`취소됨`·`실행 중에 취소했습니다 …`), `건너뜀: 사유`, 일괄 명령이면 종료
- * 코드·소요 시간, `실패`, 옮겼으면 `master ← commit 3개`·`이미 최신`, push 가 업스트림을 새로 지정했으면 `업스트림 새로
- * 지정: origin/x`, 그 밖의 성공은 `완료`. 거부된 push 와 합쳤지만 push 하지 못한 것은 `실패` 대신 그 사유다
+ * 코드·소요 시간, `실패`, 알릴 사유가 있는 성공(원격 checkout 의 갈라짐·앞섬)은 `완료 · 사유`, 옮겼으면 `master ← commit
+ * 3개`·`이미 최신`, push 가 업스트림을 새로 지정했으면 `업스트림 새로 지정: origin/x`, 그 밖의 성공은 `완료`. 거부된 push 와
+ * 합쳤지만 push 하지 못한 것은 `실패` 대신 그 사유다
  */
 export function repoResultState(r: RepoResult): string {
   const t = S.folder.batch;
@@ -101,6 +102,9 @@ export function repoResultState(r: RepoResult): string {
   }
   if (!r.ok) {
     return pushFailureState(r) ?? t.failed;
+  }
+  if (r.note) {
+    return t.okWithNote(r.note);
   }
   if (r.moved) {
     return r.moved.commits > 0
@@ -149,7 +153,8 @@ export function dirtySkippedCount(result: BatchResult): number {
 
 /**
  * 일괄 작업 결과를 토스트 문구로 옮긴다: 수(`batchSummary`), 건너뛰거나 실패한 저장소의 사유, 그다음 갱신한 저장소
- * (`저장소: master ← commit 3개`, push 가 업스트림을 새로 지정한 저장소는 `저장소: 업스트림 새로 지정: origin/x`). 줄이
+ * (`저장소: master ← commit 3개`, push 가 업스트림을 새로 지정한 저장소는 `저장소: 업스트림 새로 지정: origin/x`, 알릴
+ * 사유가 있는 성공은 `저장소: 완료 · 사유`). 줄이
  * 많으면 "외 N개" 로 줄인다. 커밋하지 않은 변경으로 건너뛴 저장소가 있으면 끝에 스태시 저장 후 다시 실행하라는 안내를
  * 붙인다 (줄 수 상한과 따로). 실패가 하나라도 있으면 오류 토스트다
  */
@@ -169,7 +174,8 @@ export function batchNotice(result: BatchResult): {
         (r.branchDeletion ||
           r.integration === 'squashed' ||
           (r.moved?.commits ?? 0) > 0 ||
-          !!r.upstreamSet),
+          !!r.upstreamSet ||
+          !!r.note),
     )
     .map((r) => `${r.name}: ${repoResultState(r)}`);
   const lines = [...problems, ...updates];

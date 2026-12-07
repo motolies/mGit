@@ -104,6 +104,7 @@ import type {
   RebaseStepPreview,
   RecentEntry,
   ReflogEntry,
+  RemoteCheckoutUpdate,
   RemoteProject,
   RemoteTag,
   RenameConflict,
@@ -265,7 +266,15 @@ export interface IpcClient {
     fields: SearchFields,
     limit: number,
   ): Promise<SearchResult>;
-  checkout(session: SessionId, target: CheckoutTarget, stashFirst: boolean): Promise<void>;
+  /**
+   * 체크아웃 (BR-02·03). 원격 브랜치는 그 ref 하나만 fetch 한 뒤 전환하고, 이미 있던 로컬로 전환했으면 그 업데이트
+   * 결과(`updated` 면 fast-forward 함, `ahead`·`diverged` 면 옮기지 않음)를 돌려준다. 그 밖에는 null
+   */
+  checkout(
+    session: SessionId,
+    target: CheckoutTarget,
+    stashFirst: boolean,
+  ): Promise<RemoteCheckoutUpdate | null>;
   createBranch(
     session: SessionId,
     name: string,
@@ -1190,7 +1199,7 @@ export function createTauriClient(): IpcClient {
         commands.searchCommits(session, query, fields.subject, fields.author, fields.hash, limit),
       ),
     checkout: (session, target, stashFirst) =>
-      voidCall(() => commands.checkout(session, target, stashFirst)),
+      call(() => commands.checkout(session, target, stashFirst)),
     createBranch: (session, name, start, checkout) =>
       voidCall(() => commands.createBranch(session, name, start, checkout)),
     renameBranch: (session, oldName, newName) =>

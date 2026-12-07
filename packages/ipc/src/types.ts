@@ -179,6 +179,7 @@ export type {
   RefLabel,
   ReflogEntry,
   RefMove,
+  RemoteCheckoutUpdateDto as RemoteCheckoutUpdate,
   RemoteInfo,
   RemoteProjectDto as RemoteProject,
   RemoteTagDto as RemoteTag,

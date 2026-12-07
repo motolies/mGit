@@ -171,16 +171,32 @@ pub(crate) fn fetch_args(target: &BranchTarget, progress: bool) -> Option<Vec<St
     if target.remote == "." {
         return None;
     }
+    Some(fetch_ref_args(
+        &target.remote,
+        &target.remote_ref,
+        &target.upstream,
+        progress,
+    ))
+}
+
+/// 원격 ref 하나를 원격 추적 ref 하나로만 받는 fetch 인자 (`fetch [--progress] --end-of-options <원격>
+/// +<원격 ref>:<추적 ref>`). 로컬 branch 가 아직 없는 원격 checkout 도 같은 인자를 쓴다 (`fetch_args` 의 본체)
+pub(crate) fn fetch_ref_args(
+    remote: &str,
+    remote_ref: &str,
+    tracking: &str,
+    progress: bool,
+) -> Vec<String> {
     let mut args = vec!["fetch".to_string()];
     if progress {
         args.push("--progress".into());
     }
     args.extend([
         "--end-of-options".into(),
-        target.remote.clone(),
-        format!("+{}:{}", target.remote_ref, target.upstream),
+        remote.to_string(),
+        format!("+{remote_ref}:{tracking}"),
     ]);
-    Some(args)
+    args
 }
 
 /// 로컬 branch 와 업스트림을 비교해 결과를 정한다 (ref 는 아직 옮기지 않는다). `rev-list --left-right --count` 의
@@ -410,6 +426,17 @@ mod tests {
         );
         // 로컬 branch 를 추적하면 받을 것이 없다
         assert_eq!(fetch_args(&target("."), false), None);
+        // 로컬 branch 가 없는 원격 checkout 도 같은 모양이다
+        assert_eq!(
+            fetch_ref_args("fork", "refs/heads/a/b", "refs/remotes/fork/a/b", true),
+            [
+                "fetch",
+                "--progress",
+                "--end-of-options",
+                "fork",
+                "+refs/heads/a/b:refs/remotes/fork/a/b"
+            ]
+        );
     }
 
     #[test]

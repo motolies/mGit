@@ -361,6 +361,10 @@ pub struct RepoResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub push_rejected: Option<PushRejected>,
+    /// 성공했지만 알릴 사유 (원격 브랜치 일괄 checkout 이 갈라짐·로컬이 앞섬으로 업데이트하지 않고 전환했을 때)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub note: Option<String>,
 }
 
 /// 일괄 작업 결과
@@ -401,6 +405,7 @@ impl From<mgit_core::BatchResult> for BatchResult {
                     skipped_dirty: r.skipped_dirty.then_some(true),
                     command: r.command.map(Into::into),
                     push_rejected: r.push_rejected,
+                    note: r.note,
                 })
                 .collect(),
             succeeded: b.succeeded,

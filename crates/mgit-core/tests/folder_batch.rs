@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{collector, core, core_on, core_watching, wait_for};
+use common::{collector, core, core_on, core_watching, push_from_clone, wait_for};
 use mgit_core::{
     BatchOp, BatchPullMode, CoreEvent, FolderSettings, NewUpstream, PushRemote, RepoCommitMessage,
     RepoSummary,
@@ -995,7 +995,7 @@ async fn batch_checkout_remote_uses_local_tracking_branches() {
         Some("커밋하지 않은 변경이 있습니다")
     );
 
-    // 다시 실행하면 이미 그 branch 인 저장소는 건너뛴다
+    // 다시 실행하면 이미 그 branch 인 저장소는 건너뛰지 않고 원격을 받아 최신인지 확인한다 (이미 최신: 받은 commit 0)
     let again = core
         .folder_batch(
             fid,
@@ -1008,10 +1008,10 @@ async fn batch_checkout_remote_uses_local_tracking_branches() {
         .await
         .unwrap();
     assert_eq!(again.results.len(), 1);
-    assert_eq!(
-        again.results[0].skipped.as_deref(),
-        Some("이미 해당 브랜치입니다")
-    );
+    let row = &again.results[0];
+    assert!(row.ok && row.skipped.is_none(), "{row:?}");
+    assert_eq!(row.moved.as_ref().map(|m| m.commits), Some(0), "{row:?}");
+    assert_eq!(create.git_ok(["branch", "--show-current"]).trim(), "feat");
 
     // 잘못된 원격·branch 이름은 거부한다
     for (remote, branch) in [
@@ -1032,6 +1032,174 @@ async fn batch_checkout_remote_uses_local_tracking_branches() {
             .await;
         assert!(res.is_err(), "{remote:?} {branch:?}");
     }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `path` 에 원격 `origin` 과 원격 브랜치 `feat` 를 가진 저장소를 만든다. 다른 clone 이 `feat` 에 `remote` 의 커밋을 더
+/// 올리므로 이 저장소의 `origin/feat` 추적 ref 는 받기 전까지 뒤처진다. (저장소, 원격 경로, 올리기 전 커밋, 원격 최신 커밋)
+fn stale_remote_feat(
+    path: &std::path::Path,
+    remote_commits: &[(&str, &str)],
+) -> (TestRepo, PathBuf, String, String) {
+    let mut repo = init_at(path);
+    repo.commit("base");
+    let remote = repo.add_bare_remote();
+    repo.git_ok(["push", "-q", "-u", "origin", "main"]);
+    repo.git_ok(["push", "-q", "origin", "main:feat"]);
+    let old = repo.git_ok(["rev-parse", "origin/feat"]).trim().to_string();
+    let new = if remote_commits.is_empty() {
+        old.clone()
+    } else {
+        push_from_clone(&remote, "feat", remote_commits)
+    };
+    (repo, remote, old, new)
+}
+
+/// 원격 브랜치 일괄 checkout 은 그 원격 브랜치 ref 하나만 받은 뒤 전환한다 (fetch 없이 오래된 추적 ref 에 서지 않는다).
+/// (a) 로컬 없음: 갓 받은 원격 커밋에서 추적 브랜치를 만든다
+/// (b) 로컬이 뒤처짐: fast-forward 하고 전환한다 (`moved`). 다른 원격 추적 ref(`origin/main`)는 받지 않는다
+/// (c) 갈라짐: 전환하지만 로컬 ref 는 그대로이고 사유(`note`)를 남긴다. 로컬이 앞섬도 같다
+/// (d) 이미 현재 브랜치이고 뒤처짐: `merge --ff-only` 로 작업 트리까지 갱신한다. 이미 최신이면 `moved.commits` 0
+/// (e) 원격에서 브랜치가 지워짐: fetch 가 실패하고 HEAD·브랜치는 그대로다
+#[tokio::test]
+async fn batch_checkout_remote_fetches_and_fast_forwards() {
+    let core = core().await;
+    let root = std::env::temp_dir().join(format!("mgit-batch-remote-ff-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let two = [("feat-1.txt", "1"), ("feat-2.txt", "2")];
+    // (a) create: 로컬 feat 없음
+    let (mut create, _, _, create_new) = stale_remote_feat(&root.join("create"), &two);
+    // (b) behind: 로컬 feat 가 origin/feat 를 추적하지만 뒤처졌다. 원격 main 도 앞서 있지만 받지 않아야 한다
+    let (mut behind, behind_remote, behind_old, behind_new) =
+        stale_remote_feat(&root.join("behind"), &two);
+    behind.git_ok(["branch", "-q", "--track", "feat", "origin/feat"]);
+    let main_tracking = behind
+        .git_ok(["rev-parse", "origin/main"])
+        .trim()
+        .to_string();
+    push_from_clone(&behind_remote, "main", &[("main-remote.txt", "m")]);
+    // (c) diverged: 로컬 feat 에만 커밋 하나, 원격에는 커밋 둘
+    let (mut diverged, _, _, diverged_new) = stale_remote_feat(&root.join("diverged"), &two);
+    diverged.git_ok(["branch", "-q", "--track", "feat", "origin/feat"]);
+    let diverged_local = diverged
+        .commit_on_ref("refs/heads/feat", "local feat")
+        .to_hex();
+    // (c') ahead: 로컬 feat 에만 커밋 하나, 원격은 그대로
+    let (mut ahead, _, _, _) = stale_remote_feat(&root.join("ahead"), &[]);
+    ahead.git_ok(["branch", "-q", "--track", "feat", "origin/feat"]);
+    let ahead_local = ahead
+        .commit_on_ref("refs/heads/feat", "local feat")
+        .to_hex();
+    // (d) current: 이미 feat 에 있고 뒤처졌다
+    let (mut current, _, _, current_new) = stale_remote_feat(&root.join("current"), &two);
+    current.git_ok(["checkout", "-q", "-b", "feat", "--track", "origin/feat"]);
+    // (d') fresh: 이미 feat 에 있고 최신이다
+    let (mut fresh, _, fresh_old, _) = stale_remote_feat(&root.join("fresh"), &[]);
+    fresh.git_ok(["checkout", "-q", "-b", "feat", "--track", "origin/feat"]);
+    // (e) gone: 원격에서 feat 가 지워졌지만 추적 ref 는 남았다 (로컬 feat 없음)
+    let (mut gone, gone_remote, gone_old, _) = stale_remote_feat(&root.join("gone"), &[]);
+    let gone_url = gone_remote.to_string_lossy().into_owned();
+    gone.git_ok(["push", "-q", &gone_url, "--delete", "feat"]);
+
+    let (sink, _rx) = collector();
+    let fid = core.open_folder(&root, sink).await.unwrap().session;
+    let r = core
+        .folder_batch(
+            fid,
+            BatchOp::CheckoutRemote {
+                remote: "origin".into(),
+                branch: "feat".into(),
+            },
+            &[],
+        )
+        .await
+        .unwrap();
+    let of = |name: &str| r.results.iter().find(|x| x.name == name).unwrap();
+    assert_eq!((r.succeeded, r.skipped, r.failed), (6, 0, 1), "{r:#?}");
+
+    // (a) 갓 받은 커밋에서 만든 추적 브랜치
+    assert!(
+        of("create").ok && of("create").moved.is_none(),
+        "{:?}",
+        of("create")
+    );
+    assert_eq!(current_branch(&mut create), "feat");
+    assert_eq!(create.git_ok(["rev-parse", "HEAD"]).trim(), create_new);
+    assert_eq!(upstream_of(&mut create, "feat"), "origin/feat");
+
+    // (b) fast-forward 뒤 전환. 받은 것은 그 원격 브랜치뿐이다
+    let moved = of("behind").moved.clone().unwrap();
+    assert_eq!(
+        (
+            moved.branch.as_str(),
+            moved.from.as_str(),
+            moved.to.as_str(),
+            moved.commits
+        ),
+        ("feat", behind_old.as_str(), behind_new.as_str(), 2)
+    );
+    assert_eq!(current_branch(&mut behind), "feat");
+    assert_eq!(behind.git_ok(["rev-parse", "HEAD"]).trim(), behind_new);
+    assert!(behind.path().join("feat-2.txt").exists());
+    assert_eq!(
+        behind.git_ok(["rev-parse", "origin/main"]).trim(),
+        main_tracking,
+        "다른 원격 추적 ref 는 받지 않는다"
+    );
+
+    // (c) 갈라짐·앞섬: 전환하지만 로컬 ref 는 그대로, 사유를 남긴다
+    let row = of("diverged");
+    assert!(
+        row.ok && row.skipped.is_none() && row.moved.is_none(),
+        "{row:?}"
+    );
+    assert_eq!(
+        row.note.as_deref(),
+        Some("로컬과 원격 이력이 갈라져 업데이트하지 않았습니다 (⇡1 ⇣2)")
+    );
+    assert_eq!(current_branch(&mut diverged), "feat");
+    assert_eq!(
+        diverged.git_ok(["rev-parse", "HEAD"]).trim(),
+        diverged_local
+    );
+    assert_eq!(
+        diverged.git_ok(["rev-parse", "origin/feat"]).trim(),
+        diverged_new,
+        "비교에 쓴 원격 추적 ref 는 받았다"
+    );
+    let row = of("ahead");
+    assert!(
+        row.ok && row.skipped.is_none() && row.moved.is_none(),
+        "{row:?}"
+    );
+    assert_eq!(
+        row.note.as_deref(),
+        Some("로컬 브랜치가 앞서 있습니다 (⇡1). 가져올 변경이 없습니다.")
+    );
+    assert_eq!(current_branch(&mut ahead), "feat");
+    assert_eq!(ahead.git_ok(["rev-parse", "HEAD"]).trim(), ahead_local);
+
+    // (d) 현재 브랜치: merge --ff-only 로 작업 트리까지 갱신, 이미 최신이면 받은 commit 0
+    assert_eq!(of("current").moved.as_ref().map(|m| m.commits), Some(2));
+    assert_eq!(current.git_ok(["rev-parse", "HEAD"]).trim(), current_new);
+    assert!(current.path().join("feat-1.txt").exists());
+    assert!(current.git_ok(["status", "--porcelain"]).trim().is_empty());
+    let row = of("fresh");
+    assert!(row.ok && row.skipped.is_none(), "{row:?}");
+    assert_eq!(row.moved.as_ref().map(|m| m.commits), Some(0));
+    assert_eq!(fresh.git_ok(["rev-parse", "HEAD"]).trim(), fresh_old);
+
+    // (e) fetch 실패: 전환하지 않고 실패로 남는다
+    let row = of("gone");
+    assert!(
+        !row.ok && row.skipped.is_none() && !row.cancelled,
+        "{row:?}"
+    );
+    assert!(row.message.contains("feat"), "{row:?}");
+    assert_eq!(current_branch(&mut gone), "main");
+    assert!(!has_branch(&mut gone, "feat"));
+    assert_eq!(gone.git_ok(["rev-parse", "origin/feat"]).trim(), gone_old);
     let _ = std::fs::remove_dir_all(&root);
 }
 

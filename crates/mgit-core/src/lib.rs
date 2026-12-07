@@ -83,7 +83,7 @@ mod write;
 
 pub use authors::AUTHORS_MAX;
 pub use backup_cleanup::BackupPrune;
-pub use branch::{CheckoutTarget, is_not_fully_merged};
+pub use branch::{CheckoutTarget, RemoteCheckoutUpdate, is_not_fully_merged};
 pub use branch_delete::{
     BranchDeleteLocalTarget, BranchDeleteTarget, BranchDeletionResult, BranchDeletionStatus,
     BranchDeletionStep, LocalBranchDeletionResult,

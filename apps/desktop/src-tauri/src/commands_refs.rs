@@ -306,7 +306,28 @@ pub async fn search_commits(
     })
 }
 
-/// 체크아웃 (BR-02·03). 실패 힌트는 `gitFailed.hint`
+/// 원격 브랜치 checkout 이 이미 있던 로컬 브랜치로 전환한 결과 (그 브랜치와 원격과의 업데이트 결과)
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteCheckoutUpdateDto {
+    /// 전환한 로컬 브랜치
+    pub branch: String,
+    /// 갓 받은 원격과 비교한 결과. `updated` 면 fast-forward 했고, `ahead`·`diverged` 면 옮기지 않고 전환했다
+    pub update: BranchUpdateDto,
+}
+
+impl From<mgit_core::RemoteCheckoutUpdate> for RemoteCheckoutUpdateDto {
+    /// 코어 구조체와 1:1
+    fn from(u: mgit_core::RemoteCheckoutUpdate) -> Self {
+        Self {
+            branch: u.branch,
+            update: u.update.into(),
+        }
+    }
+}
+
+/// 체크아웃 (BR-02·03). 실패 힌트는 `gitFailed.hint`. 원격 브랜치는 그 ref 하나만 fetch 한 뒤 전환하고(진행률은
+/// operation 이벤트), 이미 있던 로컬로 전환했으면 그 업데이트 결과를 돌려준다. 그 밖에는 null
 #[tauri::command]
 #[specta::specta]
 pub async fn checkout(
@@ -314,14 +335,14 @@ pub async fn checkout(
     session: u32,
     target: CheckoutTargetDto,
     stash_first: bool,
-) -> Result<(), IpcError> {
+) -> Result<Option<RemoteCheckoutUpdateDto>, IpcError> {
     let target: CheckoutTarget = target.try_into()?;
-    state
+    Ok(state
         .core()?
         .core
         .checkout(SessionId(session), target, stash_first)
-        .await?;
-    Ok(())
+        .await?
+        .map(Into::into))
 }
 
 /// 브랜치 생성

@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { type IpcClient, toIpcError } from '../client';
 import { createMockClient } from '../mock/mock-client';
-import { createMockRecorder, mockBatchLabel, mockIndexCommand } from '../mock/mock-console';
+import {
+  createMockRecorder,
+  mockBatchLabel,
+  mockFolderBatch,
+  mockIndexCommand,
+} from '../mock/mock-console';
+import { mockReason } from '../mock/mock-l10n';
 import { createMockScene, type MockFolderData, setMockFolderEntries } from '../mock/mock-workspace';
 import type { CommandLogRecord, SessionEvent } from '../types';
 
@@ -220,6 +226,56 @@ describe('folder 장면의 branch 업데이트와 pull 결과 (BR-09)', () => {
       ['auth-service', 'branch 없음', null],
       // web-console 은 staging 이 현재 branch 이고 변경이 있다 (더티 검사가 갈라짐 판정보다 먼저)
       ['web-console', '커밋하지 않은 변경이 있음', null],
+    ]);
+  });
+
+  it('원격 브랜치 checkout: 그 원격 branch 만 fetch 한 뒤 뒤처진 현재 branch 는 merge --ff-only, 이미 그 branch 여도 건너뛰지 않는다', async () => {
+    const { client, folder, repo, events } = await folderScene();
+    const result = await client.folderBatch(
+      folder,
+      { kind: 'checkoutRemote', remote: 'origin', branch: 'development' },
+      [],
+    );
+    const rows = result.results.map((r) => [
+      r.name,
+      r.ok,
+      r.skipped ?? null,
+      r.moved?.commits ?? null,
+      r.note ?? null,
+    ]);
+    // api-gateway: development 가 현재 branch 이고 뒤처졌다. 예전처럼 "이미 그 branch" 로 건너뛰지 않는다
+    expect(rows).toEqual([
+      ['api-gateway', true, null, 54, null],
+      ['auth-service', true, '커밋하지 않은 변경이 있음', null, null],
+      ['billing-service', true, null, 0, null],
+      ['catalog-service', true, '진행 중인 작업이 있음', null, null],
+      ['design-system', true, null, 0, null],
+      ['design-system-hotfix', true, '커밋하지 않은 변경이 있음', null, null],
+      ['infra-scripts', false, null, null, null],
+      ['web-console', true, '커밋하지 않은 변경이 있음', null, null],
+    ]);
+    const lines = brief(logged(events)).filter(([name]) => name === 'api-gateway');
+    expect(lines.map(([, line]) => line.split(' ').slice(0, 2).join(' '))).toEqual([
+      'fetch --end-of-options',
+      'merge --ff-only',
+    ]);
+    expect(lines[0]?.[1]).toContain('+refs/heads/development:refs/remotes/origin/development');
+    expect(await behindOf(client, folder, 'development', repo('api-gateway'))).toBe(0);
+
+    // 갈라진 현재 branch(web-console 의 staging)는 변경을 치우면 옮기지 않고 그대로 두며 사유를 note 로 싣는다
+    const data = createMockScene('folder').folder as MockFolderData;
+    setMockFolderEntries(data, repo('web-console'), []);
+    const { result: diverged } = mockFolderBatch(
+      data,
+      { kind: 'checkoutRemote', remote: 'origin', branch: 'staging' },
+      [repo('web-console')],
+    );
+    const [row] = diverged.results;
+    expect([row?.ok, row?.skipped, row?.moved, row?.note]).toEqual([
+      true,
+      null,
+      undefined,
+      mockReason.diverged(1, 2),
     ]);
   });
 

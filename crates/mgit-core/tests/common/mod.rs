@@ -96,6 +96,30 @@ fn isolated_config(mut cfg: CoreConfig) -> CoreConfig {
     cfg
 }
 
+/// 다른 clone 에서 원격 `branch` 에 커밋을 올린다 (`commits` 의 (경로, 내용)마다 파일을 쓰고 커밋 하나). 원격의 새
+/// 최신 커밋을 돌려준다. 테스트 저장소의 원격 추적 ref 는 그대로라 fetch 하지 않으면 뒤처진 채 남는다
+pub fn push_from_clone(remote: &std::path::Path, branch: &str, commits: &[(&str, &str)]) -> String {
+    let mut other = TestRepo::init();
+    let url = remote.to_string_lossy().into_owned();
+    other.git_ok(["remote", "add", "origin", &url]);
+    other.git_ok(["fetch", "-q", "origin"]);
+    other.git_ok([
+        "checkout",
+        "-q",
+        "-B",
+        branch,
+        "--track",
+        &format!("origin/{branch}"),
+    ]);
+    for (path, body) in commits {
+        other.write_file(path, body);
+        other.stage(&[path]);
+        other.commit_staged(&format!("remote {path}"));
+    }
+    other.git_ok(["push", "-q", "origin", branch]);
+    other.git_ok(["rev-parse", "HEAD"]).trim().to_string()
+}
+
 /// 이벤트를 채널로 모으는 sink
 pub fn collector() -> (Arc<dyn EventSink>, mpsc::UnboundedReceiver<CoreEvent>) {
     let (tx, rx) = mpsc::unbounded_channel();

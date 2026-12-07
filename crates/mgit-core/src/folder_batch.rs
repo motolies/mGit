@@ -132,9 +132,14 @@ pub enum BatchOp {
         name: String,
     },
     /// 원격 브랜치 `<remote>/<branch>` 를 로컬 추적 브랜치로 checkout 한다 (분리 HEAD 로 두지 않는다).
-    /// 저장소마다 같은 이름의 로컬 브랜치가 그 원격 브랜치를 추적하고 있으면 그것으로 전환하고,
-    /// 로컬 브랜치가 없으면 그 원격을 추적하는 브랜치를 만들어 전환한다. 같은 이름의 로컬 브랜치가
-    /// 업스트림이 없거나 다른 곳을 추적하는 저장소, 원격 브랜치가 없는 저장소는 건너뛴다
+    /// 같은 이름의 로컬 브랜치가 업스트림이 없거나 다른 곳을 추적하는 저장소, 원격 추적 ref 가 없는 저장소,
+    /// 진행 중 작업·커밋하지 않은 변경이 있는 저장소, 그 로컬 브랜치가 다른 워크트리에서 checkout 된 저장소는
+    /// 네트워크를 쓰기 전에 건너뛴다. 나머지는 그 원격 브랜치 ref 하나만 fetch(`+refs/heads/<b>:refs/remotes/<r>/<b>`)
+    /// 한 뒤 전환한다. fetch 가 실패하면 전환하지 않고 실패로 남긴다.
+    /// - 로컬 브랜치가 없으면 갓 받은 원격 추적 ref 에서 추적 브랜치를 만든다
+    /// - 로컬 브랜치가 그 원격을 추적하고 뒤처졌으면 fast-forward 한 뒤 전환한다 (이미 그 브랜치면 `merge --ff-only`)
+    /// - 이미 최신이면 전환만 한다. 갈라졌거나 로컬이 앞서면 옮기지 않고 전환하며 사유를 `RepoResult::note` 로 남긴다
+    ///
     /// (단일 저장소의 `CheckoutTarget::RemoteBranch` 와 같은 규칙)
     CheckoutRemote {
         remote: String,
@@ -589,6 +594,9 @@ pub struct RepoResult {
     /// 원격에 새 커밋이 있어 push 가 거부됐다 (일괄 push·`BatchOp::PullPush`). 서버 거부·인증 실패 같은 다른 실패에는 없다
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_rejected: Option<crate::PushRejected>,
+    /// 성공했지만 알릴 사유 (원격 checkout 이 갈라짐·로컬이 앞섬으로 업데이트하지 않고 전환했을 때)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 impl RepoResult {
@@ -608,6 +616,7 @@ impl RepoResult {
             skipped_dirty: false,
             command: None,
             push_rejected: None,
+            note: None,
         }
     }
 
@@ -1071,75 +1080,9 @@ async fn run_batch_one(
             }
             (strs(&["checkout", "-q", name, "--"]), false)
         }
+        // 명령 하나로 끝나지 않는다 (판정 → 원격 브랜치 fetch → 비교 → 이동·전환): 따로 돈다
         BatchOp::CheckoutRemote { remote, branch } => {
-            if in_op {
-                r.skip(reason::in_progress());
-                return r;
-            }
-            if dirty {
-                r.skip_dirty();
-                return r;
-            }
-            let tracking = format!("refs/remotes/{remote}/{branch}");
-            let local = format!("refs/heads/{branch}");
-            let upstreams =
-                match ref_upstreams(runner, &d.work_tree, &[local.as_str(), tracking.as_str()])
-                    .await
-                {
-                    Ok(map) => map,
-                    Err(e) => {
-                        r.message = e;
-                        return r;
-                    }
-                };
-            if !upstreams.contains_key(&tracking) {
-                r.skip(&tr!(
-                    "원격 브랜치가 없습니다: {remote}/{branch}",
-                    "Remote branch not found: {remote}/{branch}"
-                ));
-                return r;
-            }
-            match upstreams.get(&local) {
-                // 같은 이름의 로컬이 정확히 그 원격 브랜치를 추적한다: 그 로컬로 전환한다
-                Some(Some(upstream)) if upstream == &tracking => {
-                    if status.branch.head.as_deref() == Some(branch.as_str()) {
-                        r.skip(reason::already_on_branch());
-                        return r;
-                    }
-                    (strs(&["switch", "-q", "--end-of-options", branch]), false)
-                }
-                // 같은 이름의 로컬이 다른 곳을 추적하거나 업스트림이 없다. 그 로컬로 전환하면 고른 원격
-                // 브랜치와 무관한 커밋에 서게 되므로 건드리지 않는다 (단일 저장소의
-                // `LocalBranchTracksOther` 와 같은 상황. 일괄에서는 묻지 않고 건너뛴다)
-                Some(Some(upstream)) => {
-                    r.skip(&tr!(
-                        "로컬 브랜치 {branch}은(는) {}을(를) 추적 중입니다",
-                        "Local {branch} tracks {}",
-                        short_ref(upstream)
-                    ));
-                    return r;
-                }
-                Some(None) => {
-                    r.skip(&tr!(
-                        "로컬 브랜치 {branch}은(는) {remote}/{branch}을(를) 추적하지 않습니다",
-                        "Local {branch} does not track {remote}/{branch}"
-                    ));
-                    return r;
-                }
-                // 전체 ref 로 가리켜 `origin/x` 라는 로컬 브랜치가 있어도 모호하지 않게 한다
-                None => (
-                    strs(&[
-                        "switch",
-                        "-q",
-                        "--track",
-                        "-c",
-                        branch,
-                        "--end-of-options",
-                        &tracking,
-                    ]),
-                    false,
-                ),
-            }
+            return checkout_remote_one(&inner, &d, remote, branch, dirty, in_op, cancel, r).await;
         }
         BatchOp::Worktree {
             branch,
@@ -1449,6 +1392,177 @@ async fn update_branch_one(
         Ok(BranchUpdate::Ahead { commits }) => r.skip(&branch_update::ahead_reason(commits)),
         Ok(BranchUpdate::Diverged { ahead, behind }) => {
             r.skip(&branch_update::diverged_reason(ahead, behind));
+        }
+    }
+    r
+}
+
+/// 원격 브랜치 일괄 checkout (`BatchOp::CheckoutRemote`) 한 저장소. 호출자가 그 저장소의 쓰기 잠금을 쥐고 있다.
+/// 1. 네트워크를 쓰기 전에 건너뛸 저장소를 가른다: 진행 중 작업, 커밋하지 않은 변경, 원격 추적 ref 없음, 같은 이름의
+///    로컬이 업스트림이 없거나 다른 곳을 추적함, 그 로컬이 다른 워크트리에서 checkout 됨
+/// 2. 그 원격 브랜치 ref 하나만 fetch 한다 (취소하면 명령도 멈춘다, 원격 tag 캐시 처리는 일괄 fetch 와 같다).
+///    실패하면 전환하지 않는다
+/// 3. 로컬이 없으면 갓 받은 원격 추적 ref 에서 추적 브랜치를 만든다. 있으면 비교해 뒤처졌을 때만 fast-forward 하고
+///    전환한다 (`moved`). 이미 최신이면 `moved.commits` 0, 갈라짐·로컬이 앞섬은 옮기지 않고 전환하며 사유를 `note` 로
+#[allow(clippy::too_many_arguments)]
+async fn checkout_remote_one(
+    inner: &Arc<CoreInner>,
+    d: &Discovered,
+    remote: &str,
+    branch: &str,
+    dirty: bool,
+    in_op: bool,
+    cancel: CancelToken,
+    mut r: RepoResult,
+) -> RepoResult {
+    let runner = inner.runner();
+    if in_op {
+        r.skip(reason::in_progress());
+        return r;
+    }
+    if dirty {
+        r.skip_dirty();
+        return r;
+    }
+    let tracking = format!("refs/remotes/{remote}/{branch}");
+    let local = format!("refs/heads/{branch}");
+    let upstreams =
+        match ref_upstreams(runner, &d.work_tree, &[local.as_str(), tracking.as_str()]).await {
+            Ok(map) => map,
+            Err(e) => {
+                r.message = e;
+                return r;
+            }
+        };
+    if !upstreams.contains_key(&tracking) {
+        r.skip(&tr!(
+            "원격 브랜치가 없습니다: {remote}/{branch}",
+            "Remote branch not found: {remote}/{branch}"
+        ));
+        return r;
+    }
+    // 전환할 로컬 브랜치 (None 이면 새로 만든다)
+    let target = match upstreams.get(&local) {
+        // 같은 이름의 로컬이 정확히 그 원격 브랜치를 추적한다: 업데이트 판정에 쓸 위치를 읽는다
+        Some(Some(upstream)) if upstream == &tracking => {
+            match branch_update::inspect(runner, &d.work_tree, branch).await {
+                Ok(target) => Some(target),
+                Err(NotUpdatable::Failed(e)) => {
+                    r.message = e;
+                    return r;
+                }
+                // 다른 워크트리에서 checkout 중이면 git 도 전환을 거부한다: 받기 전에 그 사유로 건너뛴다
+                Err(why) => {
+                    r.skip(&why.message());
+                    return r;
+                }
+            }
+        }
+        // 같은 이름의 로컬이 다른 곳을 추적하거나 업스트림이 없다. 그 로컬로 전환하면 고른 원격
+        // 브랜치와 무관한 커밋에 서게 되므로 건드리지 않는다 (단일 저장소의
+        // `LocalBranchTracksOther` 와 같은 상황. 일괄에서는 묻지 않고 건너뛴다)
+        Some(Some(upstream)) => {
+            r.skip(&tr!(
+                "로컬 브랜치 {branch}은(는) {}을(를) 추적 중입니다",
+                "Local {branch} tracks {}",
+                short_ref(upstream)
+            ));
+            return r;
+        }
+        Some(None) => {
+            r.skip(&tr!(
+                "로컬 브랜치 {branch}은(는) {remote}/{branch}을(를) 추적하지 않습니다",
+                "Local {branch} does not track {remote}/{branch}"
+            ));
+            return r;
+        }
+        None => None,
+    };
+    // 그 원격 브랜치 ref 하나만 받는다 (원격 쪽 이름도 `refs/heads/<b>`). 원격에서 지워졌으면 git 이 실패하고 전환하지
+    // 않는다
+    let fetch = branch_update::fetch_ref_args(remote, &local, &tracking, false);
+    let tags_before = inner.tag_marks_at(&d.common_dir, &d.work_tree).await;
+    let (ok, msg) =
+        run_git_env_cancel(inner, &d.work_tree, &fetch, true, &[], Some(cancel.clone())).await;
+    if tags_before.is_some() {
+        let tags_after = inner.tag_marks_at(&d.common_dir, &d.work_tree).await;
+        inner.stale_if_tags_changed(&d.common_dir, tags_before, tags_after);
+    }
+    if !ok {
+        if cancel.is_cancelled() {
+            // 취소로 멈춘 fetch: 실패와 구분해 알린다 (전환하지 않았다)
+            r.skip(reason::interrupted());
+            r.cancelled = true;
+        }
+        r.message = msg;
+        return r;
+    }
+    let Some(target) = target else {
+        // 로컬이 없다: 갓 받은 원격 추적 ref 에서 추적 브랜치를 만든다. 전체 ref 로 가리켜 `origin/x` 라는 로컬
+        // 브랜치가 있어도 모호하지 않게 한다
+        let create = strs(&[
+            "switch",
+            "-q",
+            "--track",
+            "-c",
+            branch,
+            "--end-of-options",
+            &tracking,
+        ]);
+        (r.ok, r.message) = run_git(inner, &d.work_tree, &create, false).await;
+        return r;
+    };
+    let compared = match branch_update::compare(runner, &d.work_tree, &target).await {
+        Ok(compared) => compared,
+        Err(e) => {
+            r.message = e;
+            return r;
+        }
+    };
+    // 뒤처졌으면 먼저 옮긴다: 현재 브랜치면 `merge --ff-only`(작업 트리도 갱신), 아니면 `branch -f`. 옮긴 뒤 전환이
+    // 실패해도 앞으로만 옮긴 것이라 그대로 두고 실패로 알린다
+    if let BranchUpdate::Updated { to, .. } = &compared {
+        let (ok, msg) = run_git(
+            inner,
+            &d.work_tree,
+            &branch_update::ff_args(branch, target.current, to),
+            false,
+        )
+        .await;
+        r.message = msg;
+        if !ok {
+            return r;
+        }
+    }
+    if !target.current {
+        let switch = strs(&["switch", "-q", "--end-of-options", branch]);
+        let (ok, msg) = run_git(inner, &d.work_tree, &switch, false).await;
+        if !ok {
+            r.message = msg;
+            return r;
+        }
+    }
+    r.ok = true;
+    match compared {
+        BranchUpdate::Updated { from, to, commits } => {
+            r.moved = Some(RefMove {
+                branch: branch.to_string(),
+                from,
+                to,
+                commits,
+            });
+        }
+        BranchUpdate::UpToDate => {
+            r.moved = Some(RefMove {
+                branch: branch.to_string(),
+                from: target.oid.clone(),
+                to: target.oid,
+                commits: 0,
+            });
+        }
+        BranchUpdate::Ahead { commits } => r.note = Some(branch_update::ahead_reason(commits)),
+        BranchUpdate::Diverged { ahead, behind } => {
+            r.note = Some(branch_update::diverged_reason(ahead, behind));
         }
     }
     r

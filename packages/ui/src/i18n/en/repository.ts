@@ -819,7 +819,7 @@ export const enRepository: Pick<
       checkoutTargets: (n: number) =>
         `Of the ${formatNumber(n)} ${plural(n, 'repository', 'repositories')} with this branch, checks out in the checked ones`,
       checkoutTracking:
-        "A remote branch is checked out as the same-named local branch tracking this remote. If there's no local branch, one is created. Repositories whose same-named local branch doesn't track this remote are skipped",
+        "Fetches the remote branch first, then checks out the same-named local branch tracking this remote. If there's no local branch, one is created from the fetched commit; a local branch that is behind is fast-forwarded. A diverged or ahead local branch is checked out as is. Checking a repository already on that branch updates it. Repositories whose same-named local branch doesn't track this remote, or where the fetch fails, are not switched",
       // 브랜치 트리의 "여기서 새 branch…": 그 브랜치를 시작점으로 만든다. 대상 저장소를 체크 목록으로 확인받는다
       newBranchFromTitle: (start: string) => `New branch from ${start}`,
       newBranchFromTargets: (n: number) =>
@@ -925,6 +925,7 @@ export const enRepository: Pick<
       draftsNote: (names: string) =>
         `Repositories with unsaved edits: ${names}. Run after saving finishes`,
       ok: 'Done',
+      okWithNote: (note: string) => `Done · ${note}`,
       skipped: 'Skipped',
       failed: 'Failed',
       // 일괄 스태시 (셋째 묶음 G)

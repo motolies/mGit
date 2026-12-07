@@ -5,7 +5,7 @@
 // 기록을 어디로 보낼지(그 저장소를 품은 폴더 세션의 `folderCommandLogged`, 그 저장소를 연 세션의 `commandLogged`)는
 // `mock-client.ts` 가 정한다. 흉내 내지 않는 것: 읽기 명령(코어도 폴더로는 보내지 않는다), 충돌 해결의 보관 ref 쓰기
 // (`hash-object`·`mktree`·`commit-tree`·`update-ref`), 전역 `-c` 설정 인자, 일괄 작업 뒤의 상태 변화(push 해도 ahead 가
-// 그대로라 다시 하면 같은 결과다). 예외: pull·branch 업데이트(BR-09)가 옮긴 로컬 branch 는 ↓ 를 0 으로 만들고
+// 그대로라 다시 하면 같은 결과다). 예외: pull·branch 업데이트(BR-09)·원격 브랜치 checkout 이 옮긴 로컬 branch 는 ↓ 를 0 으로 만들고
 // (`applyMockBatchMoves` — 화면에서 업데이트 뒤 ↓ 가 사라지는 것을 보도록), 거부된 저장소를 합치고 다시 push 하면 ↑↓ 가
 // 0 이 된다 (`mock-pull-push.ts`)
 
@@ -314,6 +314,24 @@ function localBranchIn(
     ?.repos.find((r) => r.path === owner);
 }
 
+/**
+ * 그 저장소의 로컬 branch `name` 이 다른 워크트리에서 checkout 중이면 그 워크트리 경로 (코어 `NotUpdatable::OtherWorktree`
+ * 흉내): 워크트리에서 본 원 저장소의 현재 branch, 또는 원 저장소에서 본 워크트리의 현재 branch. 아니면 undefined
+ */
+function checkedOutElsewhere(
+  data: MockFolderData,
+  repo: string,
+  name: string,
+  local: FolderBranchIn,
+): string | undefined {
+  const owner = ownerOf(data, repo);
+  return repo !== owner && local.current
+    ? owner
+    : data.folderSummaries.find(
+        (s) => s.path !== repo && ownerOf(data, s.path) === owner && s.branch === name,
+      )?.path;
+}
+
 /** 옮긴 branch 흉내: 전후 커밋은 저장소·branch 로 고른 해시다. `commits` 0 이면 전후가 같다 */
 function movedOf(repo: string, branch: string, commits: number): RefMove {
   const from = oidOf(`${repo}:${branch}:from`);
@@ -537,6 +555,8 @@ function batchStep(
       return { command: ran(args, elapsedOf(key, 40, 160)) };
     }
     case 'checkoutRemote': {
+      // 코어 `checkout_remote_one` 흉내: 판정 → 그 원격 branch 만 fetch → 로컬이 없으면 만들고, 있으면 뒤처졌을 때만
+      // 옮긴 뒤(현재 branch 면 merge --ff-only) 전환한다. 갈라짐·앞섬은 옮기지 않고 전환하며 사유를 note 로 남긴다
       if (inOp) {
         return { skip: mockReason.inProgress() };
       }
@@ -547,21 +567,58 @@ function batchStep(
       if (!hasBranch(data, repo, tracking, true)) {
         return { skip: mockReason.remoteBranchMissing(tracking) };
       }
-      if (branch === op.branch) {
-        return { skip: mockReason.alreadyOnBranch() };
+      const local = localBranchIn(data, repo, op.branch);
+      const elsewhere = local && checkedOutElsewhere(data, repo, op.branch, local);
+      if (elsewhere !== undefined) {
+        return { skip: mockReason.otherWorktree(elsewhere) };
       }
-      const args = hasBranch(data, repo, op.branch, false)
-        ? ['switch', '-q', '--end-of-options', op.branch]
-        : [
-            'switch',
-            '-q',
-            '--track',
-            '-c',
-            op.branch,
-            '--end-of-options',
-            `refs/remotes/${tracking}`,
-          ];
-      return { command: ran(args, elapsedOf(key, 40, 160)) };
+      if (local?.gone) {
+        // 원격에서 사라졌다: 코어는 fetch 가 실패하고 전환하지 않는다
+        return { failed: `fatal: couldn't find remote ref refs/heads/${op.branch}` };
+      }
+      const fetched = ran(
+        [
+          'fetch',
+          '--end-of-options',
+          op.remote,
+          `+refs/heads/${op.branch}:refs/remotes/${tracking}`,
+        ],
+        elapsedOf(`${key}:fetch`, 380, 700),
+        `From ${url}`,
+      );
+      if (!local) {
+        const create = [
+          'switch',
+          '-q',
+          '--track',
+          '-c',
+          op.branch,
+          '--end-of-options',
+          `refs/remotes/${tracking}`,
+        ];
+        return { run: [fetched, ran(create, elapsedOf(key, 40, 160))] };
+      }
+      const current = branch === op.branch;
+      const switched = current
+        ? []
+        : [ran(['switch', '-q', '--end-of-options', op.branch], elapsedOf(key, 40, 160))];
+      const a = local.ahead ?? 0;
+      const b = local.behind ?? 0;
+      if (a > 0) {
+        const note = b > 0 ? mockReason.diverged(a, b) : mockReason.ahead(a);
+        return { run: [fetched, ...switched], result: { note } };
+      }
+      const moved = movedOf(repo, op.branch, b);
+      if (b === 0) {
+        return { run: [fetched, ...switched], moved };
+      }
+      const move = current
+        ? ['merge', '--ff-only', moved.to]
+        : ['branch', '-f', '--end-of-options', op.branch, moved.to];
+      return {
+        run: [fetched, ran(move, elapsedOf(`${key}:move`, 8, 40)), ...switched],
+        moved,
+      };
     }
     case 'updateBranch': {
       // 코어 `update_branch_one` 흉내: branch·업스트림 → (현재 branch 면 진행 중·더티) → 업스트림만 fetch → 비교 → 옮김
@@ -573,15 +630,7 @@ function batchStep(
       if (upstreamName === null) {
         return { skip: mockReason.noUpstream() };
       }
-      // 다른 워크트리에서 checkout 중이면 건드리지 않는다: 워크트리에서 본 원 저장소의 현재 branch, 또는 원 저장소에서 본
-      // 워크트리의 현재 branch
-      const owner = ownerOf(data, repo);
-      const elsewhere =
-        repo !== owner && local.current
-          ? owner
-          : data.folderSummaries.find(
-              (s) => s.path !== repo && ownerOf(data, s.path) === owner && s.branch === op.name,
-            )?.path;
+      const elsewhere = checkedOutElsewhere(data, repo, op.name, local);
       if (elsewhere !== undefined) {
         return { skip: mockReason.otherWorktree(elsewhere) };
       }

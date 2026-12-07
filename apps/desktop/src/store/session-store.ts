@@ -750,6 +750,10 @@ export interface SessionState {
   requestAvatars(emails: readonly (string | undefined)[]): void;
 
   // 브랜치·태그·병합 (S3)
+  /**
+   * 체크아웃. 원격 브랜치는 코어가 그 ref 를 받은 뒤 전환하고, 이미 있던 로컬로 전환했으면 그 업데이트 결과를 알린다
+   * (갱신 `master ← commit N개`, 로컬이 앞섬·갈라짐은 사유. 이미 최신이면 알리지 않는다)
+   */
   checkout(target: CheckoutTarget, stashFirst?: boolean): Promise<void>;
   createBranch(name: string, start: string | null, checkout: boolean): Promise<void>;
   renameBranch(oldName: string, newName: string): Promise<void>;
@@ -3194,7 +3198,12 @@ export function createSessionStore(
             }
             return null;
           },
-        ).then(() => {});
+        ).then((r) => {
+          // 원격 checkout 이 이미 있던 로컬을 갱신했거나 갱신하지 못한 사유 (BR-09 의 branch 업데이트와 같은 알림)
+          if (r && r.update.kind !== 'upToDate') {
+            notifyHub.notify(branchUpdateNotice(r.branch, r.update));
+          }
+        });
       },
 
       createBranch(name, start, checkout) {

@@ -3,9 +3,29 @@
 
 mod common;
 
-use common::{collector, core, wait_finished};
-use mgit_core::{CheckoutTarget, CoreError, GitHint, RefKind, is_not_fully_merged};
-use mgit_testkit::{Scenario, build};
+use common::{collector, core, push_from_clone, wait_finished};
+use mgit_core::{
+    BranchUpdate, CheckoutTarget, CoreError, CoreEvent, GitHint, RefKind, RemoteCheckoutUpdate,
+    is_not_fully_merged,
+};
+use mgit_testkit::{Scenario, TestRepo, build};
+
+/// `origin` 원격 브랜치 `name` 으로의 checkout 대상 (로컬 이름은 같은 이름)
+fn origin(name: &str) -> CheckoutTarget {
+    CheckoutTarget::RemoteBranch {
+        remote: "origin".into(),
+        name: name.into(),
+        local: None,
+    }
+}
+
+/// 지금 HEAD 커밋과 현재 브랜치 이름
+fn head_of(repo: &mut TestRepo) -> (String, String) {
+    (
+        repo.git_ok(["rev-parse", "HEAD"]).trim().to_string(),
+        repo.git_ok(["branch", "--show-current"]).trim().to_string(),
+    )
+}
 
 #[tokio::test]
 async fn create_checkout_rename_delete_branch() {
@@ -596,4 +616,200 @@ async fn remote_checkout_is_not_ambiguous_with_local_branch_of_same_short_name()
         feature.upstream.as_deref(),
         Some("refs/remotes/origin/feature")
     );
+}
+
+/// 단일 저장소 원격 checkout 도 그 원격 브랜치 ref 하나만 받은 뒤 전환한다 (BR-02, 진행 표시 `fetch`).
+/// (a) 로컬 없음: 갓 받은 커밋에서 추적 브랜치를 만든다 (결과 None)
+/// (b) 뒤처진 로컬(현재 아님): `branch -f` 로 옮기고(Undo `update <b>`) 전환한다
+/// (c) 갈라짐: 옮기지 않고 전환한다
+/// (d) 현재 브랜치가 뒤처짐: `merge --ff-only` 로 작업 트리까지 갱신한다. 다시 하면 이미 최신
+/// (e) 원격에서 지워짐: fetch 가 실패하고 아무것도 바꾸지 않는다
+/// 같은 이름의 로컬이 다른 원격을 추적하면 네트워크를 쓰기 전에 거부한다 (닿지 않는 원격이어도 fetch 오류가 아니다)
+#[tokio::test]
+async fn remote_checkout_fetches_then_fast_forwards() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(1));
+    let remote = repo.add_bare_remote();
+    let url = remote.to_string_lossy().into_owned();
+    repo.git_ok(["push", "-q", "-u", "origin", "main"]);
+    for b in ["fresh", "behind", "diverged", "cur", "gone"] {
+        repo.git_ok(["push", "-q", "origin", &format!("main:{b}")]);
+    }
+    let old = repo.head().to_hex();
+    repo.git_ok(["branch", "-q", "--track", "behind", "origin/behind"]);
+    repo.git_ok(["branch", "-q", "--track", "diverged", "origin/diverged"]);
+    let diverged_local = repo
+        .commit_on_ref("refs/heads/diverged", "local diverged")
+        .to_hex();
+    repo.git_ok(["branch", "-q", "--track", "cur", "origin/cur"]);
+    // 원격만 앞서게 한다: 이 저장소의 추적 ref 는 받기 전까지 old 에 머문다
+    let fresh_tip = push_from_clone(&remote, "fresh", &[("fresh.txt", "f")]);
+    let behind_tip = push_from_clone(&remote, "behind", &[("b1.txt", "1"), ("b2.txt", "2")]);
+    let diverged_tip = push_from_clone(&remote, "diverged", &[("d1.txt", "1"), ("d2.txt", "2")]);
+    let cur_tip = push_from_clone(&remote, "cur", &[("cur.txt", "c")]);
+    repo.git_ok(["push", "-q", &url, "--delete", "gone"]);
+    // 닿지 않는 원격 fork: 판정에서 거부되면 받으러 가지 않는다
+    repo.git_ok(["remote", "add", "fork", "/nonexistent/mgit-fork.git"]);
+    repo.git_ok(["update-ref", "refs/remotes/fork/behind", &old]);
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    let id = opened.session;
+
+    // (a) 갓 받은 커밋에서 추적 브랜치를 만든다. 받는 동안 진행 표시(fetch)가 열리고 닫힌다
+    let res = core.checkout(id, origin("fresh"), false).await.unwrap();
+    assert_eq!(res, None);
+    assert_eq!(head_of(&mut repo), (fresh_tip.clone(), "fresh".into()));
+    let mut fetch_op = None;
+    let mut finished = false;
+    while let Ok(e) = rx.try_recv() {
+        match e {
+            CoreEvent::OperationStarted {
+                op_id, kind, label, ..
+            } if kind == "fetch" => fetch_op = Some((op_id, label)),
+            CoreEvent::OperationFinished { op_id, ok, .. }
+                if fetch_op.as_ref().map(|(id, _)| *id) == Some(op_id) =>
+            {
+                finished = ok;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        fetch_op.map(|(_, label)| label).as_deref(),
+        Some("fetch origin fresh")
+    );
+    assert!(finished, "진행 표시가 성공으로 닫힌다");
+
+    // (b) 뒤처진 로컬: fast-forward 한 뒤 전환, Undo 에 update behind
+    let res = core.checkout(id, origin("behind"), false).await.unwrap();
+    assert_eq!(
+        res,
+        Some(RemoteCheckoutUpdate {
+            branch: "behind".into(),
+            update: BranchUpdate::Updated {
+                from: old.clone(),
+                to: behind_tip.clone(),
+                commits: 2
+            }
+        })
+    );
+    assert_eq!(head_of(&mut repo), (behind_tip.clone(), "behind".into()));
+    assert!(repo.path().join("b2.txt").exists());
+    let (entries, _) = core.undo_entries(id).unwrap();
+    assert!(
+        entries.iter().any(|e| e.label == "update behind"),
+        "{entries:?}"
+    );
+
+    // (c) 갈라짐: 옮기지 않고 전환한다. 비교에 쓴 추적 ref 는 받았다
+    let res = core.checkout(id, origin("diverged"), false).await.unwrap();
+    assert_eq!(
+        res.map(|r| r.update),
+        Some(BranchUpdate::Diverged {
+            ahead: 1,
+            behind: 2
+        })
+    );
+    assert_eq!(
+        head_of(&mut repo),
+        (diverged_local.clone(), "diverged".into())
+    );
+    assert_eq!(
+        repo.git_ok(["rev-parse", "origin/diverged"]).trim(),
+        diverged_tip
+    );
+
+    // (d) 현재 브랜치가 뒤처짐: merge --ff-only. 다시 하면 이미 최신
+    core.checkout(id, CheckoutTarget::Branch("cur".into()), false)
+        .await
+        .unwrap();
+    let res = core.checkout(id, origin("cur"), false).await.unwrap();
+    assert_eq!(
+        res.map(|r| r.update),
+        Some(BranchUpdate::Updated {
+            from: old.clone(),
+            to: cur_tip.clone(),
+            commits: 1
+        })
+    );
+    assert_eq!(head_of(&mut repo), (cur_tip.clone(), "cur".into()));
+    assert!(repo.path().join("cur.txt").exists());
+    assert!(repo.git_ok(["status", "--porcelain"]).trim().is_empty());
+    let res = core.checkout(id, origin("cur"), false).await.unwrap();
+    assert_eq!(res.map(|r| r.update), Some(BranchUpdate::UpToDate));
+
+    // (e) 원격에서 지워진 브랜치: fetch 실패, HEAD·브랜치 그대로
+    let before = head_of(&mut repo);
+    assert!(core.checkout(id, origin("gone"), false).await.is_err());
+    assert_eq!(head_of(&mut repo), before);
+    assert!(
+        !repo
+            .git(["rev-parse", "--verify", "refs/heads/gone"])
+            .status
+            .success()
+    );
+
+    // 판정 거부는 받기 전: 닿지 않는 fork 를 받으려 했다면 fetch 오류였다
+    let err = core
+        .checkout(
+            id,
+            CheckoutTarget::RemoteBranch {
+                remote: "fork".into(),
+                name: "behind".into(),
+                local: None,
+            },
+            false,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, CoreError::LocalBranchTracksOther { .. }),
+        "{err:?}"
+    );
+    assert_eq!(head_of(&mut repo), before);
+}
+
+/// 이미 그 브랜치이고 뒤처졌는데 커밋하지 않은 변경 때문에 fast-forward 가 거부되면 `DirtyWorkTree` 힌트로 간다
+/// (대화상자의 "stash 후 전환" 흐름). stash 후 다시 하면 stash → `merge --ff-only` → pop 으로 받으며 변경을 지킨다
+#[tokio::test]
+async fn remote_checkout_current_branch_dirty_gives_hint_and_stash_first_updates() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(1));
+    let remote = repo.add_bare_remote();
+    repo.write_file("shared.txt", "a\nb\nc\nd\ne\n");
+    repo.stage(&["shared.txt"]);
+    repo.commit_staged("shared");
+    repo.git_ok(["push", "-q", "-u", "origin", "main"]);
+    let old = repo.head().to_hex();
+    let tip = push_from_clone(&remote, "main", &[("shared.txt", "A\nb\nc\nd\ne\n")]);
+    repo.write_file("shared.txt", "a\nb\nc\nd\nE\n");
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    let id = opened.session;
+
+    let err = core.checkout(id, origin("main"), false).await.unwrap_err();
+    match err.hint() {
+        Some(GitHint::DirtyWorkTree { files }) => assert_eq!(files, &["shared.txt"]),
+        other => panic!("예상 밖 힌트: {other:?} / {err:?}"),
+    }
+    assert_eq!(head_of(&mut repo), (old.clone(), "main".into()));
+    assert_eq!(repo.read_file("shared.txt"), "a\nb\nc\nd\nE\n");
+
+    let res = core.checkout(id, origin("main"), true).await.unwrap();
+    assert_eq!(
+        res,
+        Some(RemoteCheckoutUpdate {
+            branch: "main".into(),
+            update: BranchUpdate::Updated {
+                from: old,
+                to: tip.clone(),
+                commits: 1
+            }
+        })
+    );
+    assert_eq!(head_of(&mut repo), (tip, "main".into()));
+    assert_eq!(repo.read_file("shared.txt"), "A\nb\nc\nd\nE\n");
+    assert!(repo.git_ok(["stash", "list"]).trim().is_empty());
 }

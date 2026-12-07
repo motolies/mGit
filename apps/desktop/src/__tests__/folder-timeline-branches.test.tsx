@@ -1251,6 +1251,47 @@ describe('브랜치 checkout (BT-07)', () => {
     );
   });
 
+  it('원격 브랜치 checkout 결과: 갱신한 저장소는 "branch ← 커밋 N개", 갈라져 그대로 전환한 저장소는 "완료 · 사유" 로 알린다', async () => {
+    const note = '로컬과 원격 이력이 갈라져 업데이트하지 않았습니다 (⇡1 ⇣2)';
+    const result: BatchResult = {
+      label: '브랜치 일괄 전환: origin/hotfix',
+      results: [
+        {
+          path: pathOf('api'),
+          name: 'api',
+          ok: true,
+          skipped: null,
+          message: '',
+          moved: { branch: 'hotfix', from: 'a'.repeat(40), to: 'b'.repeat(40), commits: 3 },
+        },
+        { path: pathOf('docs'), name: 'docs', ok: true, skipped: null, message: '', note },
+      ],
+      succeeded: 2,
+      skipped: 0,
+      failed: 0,
+    };
+    await setup(async () => result);
+    await openCheckout(REMOTE('origin/hotfix'));
+    submit();
+    await tick();
+    // 새로 만든 브랜치·note 만 있는 줄은 "완료" 로 센다
+    expect(toasts()).toEqual([
+      [
+        'success',
+        result.label,
+        [
+          S.folder.batch.resultMoved(1, 0, 1, 0, 0),
+          `api: ${S.branches.update.moved('hotfix', 3)}`,
+          `docs: ${S.folder.batch.okWithNote(note)}`,
+        ].join('\n'),
+      ],
+    ]);
+    expect(result.results.map(repoResultState)).toEqual([
+      S.branches.update.moved('hotfix', 3),
+      `${S.folder.batch.ok} · ${note}`,
+    ]);
+  });
+
   it('원격 브랜치를 추적하는 로컬 짝이 이미 현재 브랜치인 저장소는 표시하고 체크를 빼 둔다', async () => {
     await setup();
     await openCheckout(REMOTE('origin/main'));

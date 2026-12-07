@@ -96,8 +96,11 @@ export const commands = {
 	commitContainingRefs: (session: number, oid: string) => __TAURI_INVOKE<ContainingRefsDto>("commit_containing_refs", { session, oid }),
 	/**  메시지·작성자·해시 검색 (GRAPH-06) */
 	searchCommits: (session: number, query: string, subject: boolean, author: boolean, hash: boolean, limit: number) => __TAURI_INVOKE<SearchResult>("search_commits", { session, query, subject, author, hash, limit }),
-	/**  체크아웃 (BR-02·03). 실패 힌트는 `gitFailed.hint` */
-	checkout: (session: number, target: CheckoutTargetDto_Deserialize, stashFirst: boolean) => __TAURI_INVOKE<null>("checkout", { session, target, stashFirst }),
+	/**
+	 *  체크아웃 (BR-02·03). 실패 힌트는 `gitFailed.hint`. 원격 브랜치는 그 ref 하나만 fetch 한 뒤 전환하고(진행률은
+	 *  operation 이벤트), 이미 있던 로컬로 전환했으면 그 업데이트 결과를 돌려준다. 그 밖에는 null
+	 */
+	checkout: (session: number, target: CheckoutTargetDto_Deserialize, stashFirst: boolean) => __TAURI_INVOKE<RemoteCheckoutUpdateDto | null>("checkout", { session, target, stashFirst }),
 	/**  브랜치 생성 */
 	createBranch: (session: number, name: string, start: string | null, checkout: boolean) => __TAURI_INVOKE<null>("create_branch", { session, name, start, checkout }),
 	/**  브랜치 이름 변경 */
@@ -3236,6 +3239,14 @@ export type RegisteredFileDto = {
 	name: string,
 };
 
+/**  원격 브랜치 checkout 이 이미 있던 로컬 브랜치로 전환한 결과 (그 브랜치와 원격과의 업데이트 결과) */
+export type RemoteCheckoutUpdateDto = {
+	/**  전환한 로컬 브랜치 */
+	branch: string,
+	/**  갓 받은 원격과 비교한 결과. `updated` 면 fast-forward 했고, `ahead`·`diverged` 면 옮기지 않고 전환했다 */
+	update: BranchUpdateDto,
+};
+
 /**  원격 하나 */
 export type RemoteInfo = RemoteInfo_Serialize | RemoteInfo_Deserialize;
 
@@ -3599,6 +3610,8 @@ export type RepoResult_Deserialize = {
 	command?: CommandOutputDto_Deserialize | null,
 	/**  원격에 새 커밋이 있어 push 가 거부됐다 (일괄 push·합치고 다시 push). 서버 거부·인증 실패 같은 다른 실패에는 없다 */
 	pushRejected?: PushRejected_Deserialize | null,
+	/**  성공했지만 알릴 사유 (원격 브랜치 일괄 checkout 이 갈라짐·로컬이 앞섬으로 업데이트하지 않고 전환했을 때) */
+	note?: string | null,
 };
 
 /**  저장소 하나의 결과 */
@@ -3625,6 +3638,8 @@ export type RepoResult_Serialize = {
 	command?: CommandOutputDto_Serialize,
 	/**  원격에 새 커밋이 있어 push 가 거부됐다 (일괄 push·합치고 다시 push). 서버 거부·인증 실패 같은 다른 실패에는 없다 */
 	pushRejected?: PushRejected_Serialize,
+	/**  성공했지만 알릴 사유 (원격 브랜치 일괄 checkout 이 갈라짐·로컬이 앞섬으로 업데이트하지 않고 전환했을 때) */
+	note?: string,
 };
 
 /**  `folder_release_repo_session` 응답. 이미 닫혔거나 잡지 않은 세션도 오류가 아니라 이 모양이다 */

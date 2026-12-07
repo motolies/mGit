@@ -451,7 +451,7 @@ impl Core {
         plan: ReplacePlan,
     ) -> Result<Vec<ReplaceOutcome>, CoreError> {
         let replacer = Replacer::new(&plan.pattern, &plan.replacement)?;
-        let space = self.fs_space(session)?;
+        let space = self.fs_directory_space(session)?;
         let mut repos = HashMap::new();
         let mut written = Vec::new();
         let mut out = Vec::with_capacity(plan.files.len());
@@ -480,7 +480,7 @@ impl Core {
         session: SessionId,
         items: Vec<ReplaceUndo>,
     ) -> Result<Vec<ReplaceUndoOutcome>, CoreError> {
-        let space = self.fs_space(session)?;
+        let space = self.fs_directory_space(session)?;
         let mut written = Vec::new();
         let mut out = Vec::with_capacity(items.len());
         for item in items {

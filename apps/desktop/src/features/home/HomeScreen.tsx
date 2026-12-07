@@ -15,6 +15,7 @@ export function HomeScreen() {
   const pickDirectory = useAppStore((s) => s.pickDirectory);
   const isOpening = useAppStore((s) => s.isOpening);
   const cloneOp = useAppStore((s) => s.cloneOp);
+  const openFiles = useAppStore((s) => s.openFiles);
   const openRepository = useAppStore((s) => s.openRepository);
   const openRepositoryAt = useAppStore((s) => s.openRepositoryAt);
   const setAppDialog = useAppStore((s) => s.setAppDialog);
@@ -118,6 +119,9 @@ export function HomeScreen() {
         {canReturn ? <Button onClick={returnToWorkspace}>{S.home.back}</Button> : null}
       </div>
       <div className={styles.actions}>
+        <Button disabled={isOpening} onClick={() => void openFiles()}>
+          {S.standaloneFiles.open}
+        </Button>
         <Button variant="primary" disabled={isOpening} onClick={() => void openRepository()}>
           {S.home.chooseDirectory}
         </Button>

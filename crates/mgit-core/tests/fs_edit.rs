@@ -664,3 +664,57 @@ async fn refuses_lossy_encoding_round_trips() {
         FsEncoding::EucKr.encode("한\n글\n").unwrap()
     );
 }
+
+/// 독립 파일은 원본만 읽고 저장하며 부모 폴더는 탐색하지 못한다.
+#[tokio::test]
+async fn standalone_file_scope_and_shared_identity() {
+    let mut repo = TestRepo::init();
+    repo.write_file("a.txt", "initial");
+    let core = core().await;
+    let path = repo.path().canonicalize().unwrap().join("a.txt");
+    let registered = core.register_file(None, &path).await.unwrap();
+    let original = editable(
+        core.fs_read_editable_file(registered.session, &registered.key)
+            .await
+            .unwrap(),
+    );
+    let (sink, mut events) = collector();
+    let repo_session = core.open_repo(repo.path(), sink).await.unwrap().session;
+    wait_finished(&mut events, repo_session).await;
+    let repository = editable(
+        core.fs_read_editable_file(repo_session, "a.txt")
+            .await
+            .unwrap(),
+    );
+    assert_eq!(original.1, repository.1);
+    assert!(
+        core.fs_read_editable_file(registered.session, "../a.txt")
+            .await
+            .is_err()
+    );
+    assert!(
+        core.fs_list_dir(registered.session, "", None)
+            .await
+            .is_err()
+    );
+    assert!(
+        core.register_file(None, &repo.path().join(".git/config"))
+            .await
+            .is_err()
+    );
+    assert!(matches!(
+        core.fs_save_file(registered.session, &registered.key, &original.0, "saved")
+            .await
+            .unwrap(),
+        FsSaveResult::Saved { .. }
+    ));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "saved");
+    core.release_file(registered.session, &registered.key)
+        .unwrap();
+    assert!(
+        core.fs_read_editable_file(registered.session, &registered.key)
+            .await
+            .is_err()
+    );
+    core.close_file_session(registered.session);
+}

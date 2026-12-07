@@ -35,6 +35,7 @@ const GROUP_TOP_REASON: (&str, &str) = (
 pub(crate) enum FsSpace {
     /// 디렉터리 하나가 루트다. 요청 경로는 이 루트 기준이고, 빈 문자열은 루트 자신이다
     Dir(PathBuf),
+    Files(std::collections::BTreeMap<String, PathBuf>),
     /// 가상 그룹: 첫 구성요소(별칭)가 멤버를 고르고 나머지는 그 멤버 루트 기준이다. 빈 문자열은 그룹 맨 위다
     Group(Vec<GroupMount>),
 }
@@ -66,6 +67,29 @@ impl FsSpace {
     /// 모르는 별칭·저장소가 아니게 된 멤버는 거부, 없는 멤버는 그 루트로 넘겨 하류가 "없음"으로 답하게 한다
     pub(crate) fn locate(&self, rel: &str) -> Result<Located, CoreError> {
         match self {
+            FsSpace::Files(files) => {
+                let path = files.get(rel).ok_or_else(|| {
+                    rejected(rel, ("등록하지 않은 파일입니다", "File is not registered"))
+                })?;
+                let checked = crate::file_session::checked_file_path(path)?;
+                if checked != *path {
+                    return Err(rejected(
+                        rel,
+                        ("파일 경로가 바뀌었습니다", "File path changed"),
+                    ));
+                }
+                Ok(Located::Under {
+                    root: path
+                        .parent()
+                        .ok_or_else(|| rejected(rel, ("잘못된 경로", "Invalid path")))?
+                        .to_path_buf(),
+                    rest: path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                })
+            }
             FsSpace::Dir(root) => Ok(Located::Under {
                 root: root.clone(),
                 rest: rel.to_owned(),
@@ -97,6 +121,7 @@ impl FsSpace {
     /// (별칭, 멤버 루트)다
     pub(crate) fn roots(&self) -> Vec<(String, PathBuf)> {
         match self {
+            FsSpace::Files(_) => Vec::new(),
             FsSpace::Dir(root) => vec![(String::new(), root.clone())],
             FsSpace::Group(mounts) => mounts
                 .iter()

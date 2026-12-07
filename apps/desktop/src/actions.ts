@@ -68,6 +68,7 @@ export type ActionApp = Pick<
   | 'cloneRepository'
   | 'initRepository'
   | 'openRepository'
+  | 'openFiles'
   | 'tabPinned'
   | 'closeTabByKey'
   | 'setTabPinned'
@@ -997,7 +998,7 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'view.focusEditor',
       title: S.actions.focusEditor,
       group: 'view',
-      enabled: hasRepo || inFolder,
+      enabled: hasRepo || inFolder || ctx.tabKind === 'files',
       run: () => focusTop('editor'),
     },
     // Commit 도구 창 (W14, 5.7절, ⌘0 — 활성화 규칙): Project 자리에 열고 변경 목록에 포커스한다. 폴더 탭·저장소 탭 모두
@@ -1180,6 +1181,13 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       run: () => {
         if (activeId !== null) app.moveTabBy(activeId, 1);
       },
+    },
+    {
+      id: 'file.open',
+      title: S.standaloneFiles.open,
+      group: 'repo',
+      enabled: !app.isOpening,
+      run: () => void app.openFiles(),
     },
     // 터미널 명령 `mgit` 설치 (설정 창의 같은 단추). 바로 끝나지 않으면 설정 창에서 이어 간다. 기본 키는 없다
     {

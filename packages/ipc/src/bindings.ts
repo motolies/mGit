@@ -672,6 +672,14 @@ export const commands = {
 	 *  2,000 (1~50,000 으로 맞춘다). 루트 밖·`..`·절대 경로·`.git`·링크 나열·경로 중간의 링크는 거부한다
 	 */
 	fsListDir: (session: number, dir: string, limit: number | null) => __TAURI_INVOKE<FsDirListingDto_Serialize>("fs_list_dir", { session, dir, limit }),
+	/**  외부 경로는 파일을 열기 전에 종류와 접근 경계를 확인한다. */
+	classifyOpenPath: (path: string) => __TAURI_INVOKE<OpenPathDto>("classify_open_path", { path }),
+	/**  파일 하나를 기존 또는 새 파일 세션에 등록한다. */
+	registerFile: (session: number | null, path: string) => __TAURI_INVOKE<RegisteredFileDto>("register_file", { session, path }),
+	/**  닫기 확인을 마친 등록 파일을 해제한다. */
+	releaseFile: (session: number, key: string) => __TAURI_INVOKE<null>("release_file", { session, key }),
+	/**  닫기 확인을 마친 파일 세션을 해제한다. */
+	closeFileSession: (session: number) => __TAURI_INVOKE<null>("close_file_session", { session }),
 	/**  세션 루트 기준 상대 경로의 파일 하나를 텍스트로 읽는다 (FS-01~08). 상한은 1 MiB */
 	fsReadFile: (session: number, path: string) => __TAURI_INVOKE<FsFileDto>("fs_read_file", { session, path }),
 	/**  세션 루트의 이미지를 정규 파일과 5 MiB 상한 안에서 읽는다. */
@@ -2880,6 +2888,12 @@ export type OpKind = "merge" | "rebase" | "cherryPick" | "revert" | "bisect" | "
 /**  병합류 결과 */
 export type OpOutcome = "clean" | "conflicts";
 
+/**  외부 열기 경로의 종류와 정규화된 실제 경로다. */
+export type OpenPathDto = {
+	directory: boolean,
+	path: string,
+};
+
 /**  출처 commit */
 export type OriginCommitDto = {
 	oid: string,
@@ -3212,6 +3226,14 @@ export type ReflogEntry = {
 	oid: string,
 	subject: string,
 	time: number | null,
+};
+
+/**  등록 파일을 가리키는 내부 키와 표시 경로다. */
+export type RegisteredFileDto = {
+	session: number,
+	key: string,
+	path: string,
+	name: string,
 };
 
 /**  원격 하나 */

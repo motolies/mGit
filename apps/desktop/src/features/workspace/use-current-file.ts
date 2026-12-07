@@ -6,7 +6,7 @@ import { baseName, joinRoot, repoToRootIn } from '../../store/fs-path';
 import { dirSpace, type RootSpace } from '../../store/root-space';
 import { tabSpace } from '../../store/session-space';
 import { type DocRequest, type EditorDoc, fileViewDoc } from '../../store/workspace-store';
-import { revealLabel } from '../project/file-actions-menu';
+import { openInItems, revealLabel } from '../project/file-actions-menu';
 
 /**
  * 저장소 기준 경로를 현재 워크스페이스의 파일 탭으로 바꾼다. 과거 이름을 추측하거나 복원하지 않는다. 디렉터리 하나인
@@ -35,11 +35,11 @@ export function currentFileDocIn(
 }
 
 /** 활성 탭의 (id, 키). 탭이 없으면 null — 탭 공간(`tabSpace`)을 얻는 재료 */
-function useActiveKey(): { id: number; key: string } | null {
+function useActiveKey(): { id: number; key: string; files: boolean } | null {
   return useAppStore(
     useShallow((s) => {
       const meta = s.activeSessionId === null ? undefined : s.sessions[s.activeSessionId];
-      return meta ? { id: meta.id, key: meta.path } : null;
+      return meta ? { id: meta.id, key: meta.path, files: meta.kind === 'files' } : null;
     }),
   );
 }
@@ -77,12 +77,13 @@ export function currentFileTabMenu(
   ];
 }
 
-/** 파일을 가리키는 모든 탭에서 같은 경로 복사·Project 표시·Finder 동작을 제공한다. */
+/** 일반 파일 탭은 Finder·터미널을 공유하며 Files에서는 두 동작만, diff에서는 기존 경로 메뉴를 제공한다. */
 export function useEditorFileMenu(): (doc: EditorDoc) => MenuItem[] {
   const editCurrent = useCurrentFile();
   const active = useActiveKey();
   const setLeftTool = useAppStore((s) => s.setLeftTool);
   const openExternal = useAppStore((s) => s.openExternal);
+  const openInTerminal = useAppStore((s) => s.openInTerminal);
   const reveal = useFileTree((s) => s.reveal);
   return (doc) => {
     const space = active === null ? null : tabSpace(active.id, active.key);
@@ -90,6 +91,16 @@ export function useEditorFileMenu(): (doc: EditorDoc) => MenuItem[] {
     const relative = doc.kind === 'file' ? doc.path : repoToRootIn(space, doc.repoPath, doc.path);
     // 파일 탭은 탭의 공간에서, diff 탭은 그 저장소에서 실제 경로를 얻는다 (실제 경로가 없으면 Finder·경로 복사를 뺀다)
     const absolute = doc.kind === 'file' ? space.toAbs(doc.path) : joinRoot(doc.repoPath, doc.path);
+    const openItems =
+      absolute === null
+        ? []
+        : doc.kind === 'file'
+          ? openInItems(absolute, {
+              reveal: (path) => void openExternal('reveal', path),
+              terminal: (path) => void openInTerminal(path),
+            })
+          : [{ label: revealLabel(), onSelect: () => void openExternal('reveal', absolute) }];
+    if (active?.files) return doc.kind === 'file' ? openItems : [];
     return menuGroups([
       currentFileTabMenu(doc, editCurrent),
       [
@@ -104,9 +115,7 @@ export function useEditorFileMenu(): (doc: EditorDoc) => MenuItem[] {
               },
             ]
           : []),
-        ...(absolute !== null
-          ? [{ label: revealLabel(), onSelect: () => void openExternal('reveal', absolute) }]
-          : []),
+        ...openItems,
       ],
       [
         ...(absolute !== null

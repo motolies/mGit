@@ -62,6 +62,7 @@ import { FileBackupsDialog } from './features/safety/FileBackupsDialog';
 import { ReflogDialog } from './features/safety/ReflogDialog';
 import { WorkspaceSearch } from './features/search/WorkspaceSearch';
 import { commandSourceKey, commandSourceOf } from './features/workspace/editor-hints';
+import { FilesWorkspace } from './features/workspace/FilesWorkspace';
 import {
   ConflictLeaveDialog,
   FolderCloseDialog,
@@ -116,6 +117,7 @@ function pickApp(s: AppStore): ActionApp {
     cloneRepository: s.cloneRepository,
     initRepository: s.initRepository,
     openRepository: showHomeAction,
+    openFiles: s.openFiles,
     tabPinned: s.tabPinned,
     closeTabByKey: s.closeTabByKey,
     setTabPinned: s.setTabPinned,
@@ -441,7 +443,7 @@ function StripePane() {
   const dockTool = useAppStore((s) => shownDock(s).tool);
   const toggleLeftTool = useAppStore((s) => s.toggleLeftTool);
   const toggleDock = useAppStore((s) => s.toggleDock);
-  if (tabKind === null) {
+  if (tabKind === null || tabKind === 'files') {
     return null;
   }
   return (
@@ -502,6 +504,7 @@ function CenterPane({ commands }: { commands: CommandSource }) {
   if (activeKind === null) {
     return <HomeScreen />;
   }
+  if (activeKind === 'files') return <FilesWorkspace />;
   if (activeKind === 'folder') {
     return <FolderWorkspace commands={commands} />;
   }

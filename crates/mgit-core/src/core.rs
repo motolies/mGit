@@ -93,6 +93,8 @@ pub struct CoreInner {
     /// 폴더 세션 (MR). 저장소 세션과 id 공간을 공유한다
     pub(crate) folders:
         Mutex<std::collections::HashMap<SessionId, Arc<crate::folder::FolderSession>>>,
+    pub(crate) file_sessions:
+        Mutex<HashMap<SessionId, std::collections::BTreeMap<String, PathBuf>>>,
     write_locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
     pub(crate) ops: OperationRegistry,
     command_log: Mutex<VecDeque<CommandLogRecord>>,
@@ -370,6 +372,7 @@ impl Core {
             sessions: RwLock::new(HashMap::new()),
             next_id: AtomicU32::new(1),
             folders: Mutex::new(std::collections::HashMap::new()),
+            file_sessions: Mutex::new(HashMap::new()),
             write_locks: Mutex::new(HashMap::new()),
             ops: OperationRegistry::default(),
             command_log: Mutex::new(VecDeque::new()),

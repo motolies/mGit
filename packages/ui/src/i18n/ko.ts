@@ -46,6 +46,17 @@ const koProjectEdit = {
 };
 
 export const ko = {
+  standaloneFiles: {
+    closeTitle: '저장하지 않은 변경',
+    title: '파일',
+    open: '파일 열기…',
+    save: '저장',
+    manual: '수동 저장',
+    closeMessage: '변경 내용을 저장하시겠습니까?',
+    dropOpen: '파일·폴더 열기',
+    dropCopy: '이 폴더에 복사',
+  },
+
   treeView: { options: '보기 옵션', compactFolders: '폴더 경로 압축' },
   comparison: {
     resizeFiles: '파일 목록 너비 조절',

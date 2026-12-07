@@ -29,11 +29,16 @@ type TabRow = 'top' | 'child';
 function kindLabel(meta: SessionMeta): string {
   if (isGroupKey(meta.path)) return S.group.kind;
   if (meta.worktree) return S.folder.kind.worktree;
-  return meta.kind === 'folder' ? S.home.folder : S.home.repo;
+  return meta.kind === 'files'
+    ? S.standaloneFiles.title
+    : meta.kind === 'folder'
+      ? S.home.folder
+      : S.home.repo;
 }
 
 /** 목록·툴팁에 쓰는 탭의 온전한 이름. 그룹은 경로 대신 그룹 이름이다 */
 function fullTitle(meta: SessionMeta): string {
+  if (meta.kind === 'files') return S.standaloneFiles.title;
   return isGroupKey(meta.path) ? S.group.tabTitle(meta.name) : `${kindLabel(meta)}: ${meta.path}`;
 }
 
@@ -41,12 +46,17 @@ function fullTitle(meta: SessionMeta): string {
 function rootCellText(meta: SessionMeta): string {
   if (isGroupKey(meta.path)) return S.toolbar.rootTab.group;
   if (meta.worktree) return S.toolbar.rootTab.worktree;
-  return meta.kind === 'folder' ? S.toolbar.rootTab.folder : S.toolbar.rootTab.repo;
+  return meta.kind === 'files'
+    ? S.standaloneFiles.title
+    : meta.kind === 'folder'
+      ? S.toolbar.rootTab.folder
+      : S.toolbar.rootTab.repo;
 }
 
 /** 탭 종류 아이콘. 연결된 워크트리가 아닌 저장소는 어디서 열었든 아이콘이 없다 */
 function KindIcon({ meta }: { meta: SessionMeta }) {
   if (isGroupKey(meta.path)) return <span aria-hidden="true">{GROUP_GLYPH}</span>;
+  if (meta.kind === 'files') return <Icon name="file" />;
   if (meta.kind === 'folder') return <Icon name="folder" />;
   return meta.worktree ? <Icon name="worktree" /> : null;
 }

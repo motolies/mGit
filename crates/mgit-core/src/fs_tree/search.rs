@@ -267,7 +267,7 @@ impl Core {
         cancel: CancelToken,
     ) -> Result<WorkspaceSearchResult, CoreError> {
         check_scope(&query.filter.scope)?;
-        self.fs_space(session)?;
+        self.fs_directory_space(session)?;
         let search = match Search::new(query) {
             Ok(search) => search,
             Err(problem) => {
@@ -316,7 +316,12 @@ impl Core {
     ) -> Result<Vec<SearchRoot>, CoreError> {
         let gate = Arc::new(Semaphore::new(ROOTS_AT_ONCE));
         let mut set = JoinSet::new();
-        for (index, (prefix, root)) in self.fs_space(session)?.roots().into_iter().enumerate() {
+        for (index, (prefix, root)) in self
+            .fs_directory_space(session)?
+            .roots()
+            .into_iter()
+            .enumerate()
+        {
             let Some(rel) = member_scope(&prefix, &filter.scope) else {
                 continue;
             };

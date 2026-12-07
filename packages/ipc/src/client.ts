@@ -884,6 +884,13 @@ export interface IpcClient {
    * 원문·파일 식별 키·revision을 조회한다. `encoding` 을 주면 그 인코딩으로만 읽고(사용자가 고른 인코딩 — 읽을 수 없는
    * 바이트가 있거나 다시 쓰면 바이트가 달라지면 `lossy`), 없으면 BOM·UTF-8·후보(EUC-KR·Shift_JIS) 차례로 정한다 (R2)
    */
+  classifyOpenPath(path: string): Promise<{ directory: boolean; path: string }>;
+  registerFile(
+    session: SessionId | null,
+    path: string,
+  ): Promise<{ session: SessionId; key: string; path: string; name: string }>;
+  releaseFile(session: SessionId, key: string): Promise<void>;
+  closeFileSession(session: SessionId): Promise<void>;
   fsReadEditableFile(
     session: SessionId,
     path: string,
@@ -1528,6 +1535,10 @@ export function createTauriClient(): IpcClient {
     fsListDir: (session, dir, limit) => call(() => commands.fsListDir(session, dir, limit ?? null)),
     fsReadFile: (session, path) => call(() => commands.fsReadFile(session, path)),
     fsReadImage: (session, path) => call(() => commands.fsReadImage(session, path)),
+    classifyOpenPath: (path) => call(() => commands.classifyOpenPath(path)),
+    registerFile: (session, path) => call(() => commands.registerFile(session, path)),
+    releaseFile: (session, key) => voidCall(() => commands.releaseFile(session, key)),
+    closeFileSession: (session) => voidCall(() => commands.closeFileSession(session)),
     fsReadEditableFile: (session, path, encoding) =>
       call(() => commands.fsReadEditableFile(session, path, encoding ?? null)),
     fsFileStamps: (session, paths) => call(() => commands.fsFileStamps(session, paths)),

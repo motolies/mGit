@@ -1,3 +1,4 @@
+import { S } from '@mgit/ui';
 /** 네이티브 드롭 위치에 대응하는 Project 디렉터리다. */
 export interface ProjectDropTarget {
   session: number;
@@ -40,4 +41,21 @@ export function highlightProjectDrop(target: ProjectDropTarget | null): void {
   for (const element of document.querySelectorAll('[data-native-drop-target]'))
     element.removeAttribute('data-native-drop-target');
   target?.element.setAttribute('data-native-drop-target', '');
+}
+
+/** 드롭할 위치가 원본 열기인지 Project 복사인지 접근 가능한 안내를 표시한다. */
+export function showDropHint(target: ProjectDropTarget | null, visible: boolean): void {
+  let hint = document.getElementById('native-file-drop-hint');
+  if (!visible) {
+    hint?.remove();
+    return;
+  }
+  if (!hint) {
+    hint = document.createElement('div');
+    hint.id = 'native-file-drop-hint';
+    hint.setAttribute('role', 'status');
+    hint.setAttribute('aria-live', 'polite');
+    document.body.append(hint);
+  }
+  hint.textContent = target ? S.standaloneFiles.dropCopy : S.standaloneFiles.dropOpen;
 }

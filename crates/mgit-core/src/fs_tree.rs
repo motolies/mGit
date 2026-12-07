@@ -34,6 +34,7 @@ use std::ffi::OsStr;
 use std::fs::{File, FileType, Metadata};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::PoisonError;
 use std::time::UNIX_EPOCH;
 
 use mgit_l10n::{pick, tr};
@@ -167,7 +168,7 @@ impl Core {
         let limit = limit
             .unwrap_or(FS_LIST_DEFAULT_LIMIT)
             .clamp(1, FS_LIST_MAX_LIMIT) as usize;
-        let (root, dir) = match self.fs_space(session)?.locate(dir)? {
+        let (root, dir) = match self.fs_directory_space(session)?.locate(dir)? {
             Located::Under { root, rest } => (root, rest),
             Located::GroupTop(mounts) => return Ok(list_group_top(&mounts, limit)),
         };
@@ -189,7 +190,29 @@ impl Core {
         if let Ok(repo) = inner.get(session) {
             return Ok(FsSpace::Dir(repo.info.work_tree.clone()));
         }
+        if let Some(files) = inner
+            .file_sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&session)
+        {
+            return Ok(FsSpace::Files(files.clone()));
+        }
         Ok(inner.folders_get(session)?.fs_space())
+    }
+    /// 파일 전용 세션은 디렉터리 탐색과 구조 변경을 할 수 없다.
+    pub(crate) fn fs_directory_space(&self, session: SessionId) -> Result<FsSpace, CoreError> {
+        let space = self.fs_space(session)?;
+        if matches!(space, FsSpace::Files(_)) {
+            return Err(CoreError::Invalid(
+                mgit_l10n::pick(
+                    "파일 전용 세션에서 지원하지 않는 작업입니다",
+                    "Unsupported in file-only session",
+                )
+                .into(),
+            ));
+        }
+        Ok(space)
     }
 }
 

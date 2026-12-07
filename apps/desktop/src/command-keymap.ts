@@ -39,6 +39,7 @@ const os = (mac: string | null, other: string | null): DefaultKey => ({ mac, oth
 export const DEFAULT_KEYMAP: Readonly<Record<string, KeymapEntry>> = {
   // 저장소·탭
   'repo.open': mg('mod+o'),
+  'file.open': NONE,
   'repo.clone': NONE,
   'repo.init': NONE,
   'repo.close': mg('mod+w'),

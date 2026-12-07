@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { nativePopup } from './features/find/popup/native-platform';
 import { findPopup } from './features/find/popup/popup-window';
 import { installFileEditorLifecycle } from './file-editor-lifecycle';
-import { dropBlocked, highlightProjectDrop, projectDropTarget } from './project-drop';
+import { dropBlocked, highlightProjectDrop, projectDropTarget, showDropHint } from './project-drop';
 import { Root } from './Root';
 import { isNativeRuntime } from './runtime';
 import { mockRowCount, useAppStore } from './store';
@@ -79,6 +79,7 @@ export async function bootstrap(): Promise<void> {
           const payload = event.payload;
           if (payload.type === 'leave' || dropBlocked()) {
             highlightProjectDrop(null);
+            showDropHint(null, false);
             return;
           }
           try {
@@ -87,9 +88,11 @@ export async function bootstrap(): Promise<void> {
             const target = projectDropTarget(payload.position, scale);
             if (payload.type !== 'drop') {
               highlightProjectDrop(target);
+              showDropHint(target, true);
               return;
             }
             highlightProjectDrop(null);
+            showDropHint(null, false);
             if (!target) {
               await useAppStore.getState().openPaths(payload.paths);
               return;
@@ -102,6 +105,7 @@ export async function bootstrap(): Promise<void> {
             );
           } catch (error) {
             highlightProjectDrop(null);
+            showDropHint(null, false);
             useAppStore.getState().notice({
               kind: 'error',
               title: S.textContext.importError,

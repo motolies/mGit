@@ -598,3 +598,65 @@ describe('수정 시각만 바뀐 파일 (#5)', () => {
     expect(doc.revision).toBe(f.revision());
   });
 });
+
+describe('명시적 저장 정책', () => {
+  it('예약된 자동 저장과 암묵적 flush를 막고 별칭에서도 유지한다', async () => {
+    const f = fixture();
+    const doc = await f.open();
+    edit(f.store, doc, 'manual');
+    await f.store.makeManual(doc);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(f.disk()).toBe('start\n');
+    expect(await f.store.flush()).toBe(false);
+    expect(await f.open(2, 'alias.ts')).toBe(doc);
+    expect(doc.saveMode).toBe('manual');
+    expect(await f.store.save(doc)).toBe(true);
+    expect(f.disk()).toBe('manual');
+  });
+});
+
+it('수동 저장 진행 중 추가 입력은 후속 자동 저장하지 않는다', async () => {
+  const f = fixture();
+  const doc = await f.open();
+  await f.store.makeManual(doc);
+  edit(f.store, doc, 'first');
+  const pending = deferred<FsSaveResult>();
+  f.save.mockReturnValueOnce(pending.promise);
+  const saving = f.store.save(doc);
+  edit(f.store, doc, 'second');
+  pending.resolve({ kind: 'saved', revision: '2' });
+  expect(await saving).toBe(true);
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(f.save).toHaveBeenCalledTimes(1);
+  expect(doc.dirty).toBe(true);
+  expect(doc.state.doc.toString()).toBe('second');
+});
+
+it('같은 문서의 동시 수동 전환 뒤 편집 잠금이 남지 않는다', async () => {
+  const f = fixture();
+  const doc = await f.open();
+  edit(f.store, doc, 'first');
+  const pending = deferred<FsSaveResult>();
+  f.save.mockReturnValueOnce(pending.promise);
+  const saving = f.store.save(doc);
+  const first = f.store.makeManual(doc);
+  const second = f.store.makeManual(doc);
+  pending.resolve({ kind: 'saved', revision: '2' });
+  await Promise.all([saving, first, second]);
+  expect(doc.mutationLocked).not.toBe(true);
+  edit(f.store, doc, 'after');
+  expect(doc.state.doc.toString()).toBe('after');
+});
+
+it('인코딩을 골라 다시 열어도 수동 저장을 유지한다', async () => {
+  const f = fixture();
+  const doc = await f.open();
+  await f.store.makeManual(doc);
+  expect(f.store.chooseEncoding(1, 'a.ts', 'utf8')).toBe(true);
+  const reopened = await f.open();
+  expect(reopened.saveMode).toBe('manual');
+  edit(f.store, reopened, 'changed');
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(f.save).not.toHaveBeenCalled();
+  expect(f.disk()).toBe('start\n');
+});

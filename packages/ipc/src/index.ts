@@ -12,7 +12,7 @@ export {
   isEmptyCommitFilter,
   isListModeQuery,
 } from './commit-filter';
-export { pickDirectory } from './dialog';
+export { pickDirectory, pickFiles } from './dialog';
 export { GraphRangeCache, type GraphRangeCacheOptions, type GraphSlice } from './graph-cache';
 export { folderTimelineSource, type GraphSource, tauriGraphSource } from './graph-source';
 export { createMockClient, emptyRepoState, type MockClientOptions } from './mock/mock-client';

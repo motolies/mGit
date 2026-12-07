@@ -8,14 +8,14 @@ export function FileEditorCloseDialog() {
   return (
     <ConfirmDialog
       open={pending !== null}
-      title={S.fileEditor.closeTitle}
-      message={S.fileEditor.closeMessage}
+      title={pending?.manual ? S.standaloneFiles.closeTitle : S.fileEditor.closeTitle}
+      message={pending?.manual ? S.standaloneFiles.closeMessage : S.fileEditor.closeMessage}
       items={pending?.paths}
-      confirmLabel={S.fileEditor.discardChanges}
-      secondaryLabel={S.fileEditor.retrySave}
-      danger
-      onConfirm={() => choose('discard')}
-      onSecondary={() => choose('retry')}
+      confirmLabel={pending?.manual ? S.standaloneFiles.save : S.fileEditor.discardChanges}
+      secondaryLabel={pending?.manual ? S.fileEditor.discardChanges : S.fileEditor.retrySave}
+      danger={!pending?.manual}
+      onConfirm={() => choose(pending?.manual ? 'retry' : 'discard')}
+      onSecondary={() => choose(pending?.manual ? 'discard' : 'retry')}
       onCancel={() => choose('cancel')}
     />
   );

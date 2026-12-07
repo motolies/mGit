@@ -3,3 +3,15 @@
   outline-offset: -2px;
   background: var(--bg-selected);
 }
+
+#native-file-drop-hint {
+  position: fixed;
+  inset: auto 24px 24px auto;
+  z-index: 10000;
+  padding: 12px 18px;
+  border: 2px solid var(--accent-text);
+  border-radius: 8px;
+  color: var(--text-primary);
+  background: var(--bg-panel);
+  pointer-events: none;
+}

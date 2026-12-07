@@ -524,7 +524,7 @@ impl FsOperations {
         match source {
             FsSource::Session { session, path } => {
                 let (root, rest) = core
-                    .fs_space(SessionId(*session))?
+                    .fs_directory_space(SessionId(*session))?
                     .locate(path)?
                     .into_under(path)?;
                 checked(&root, &rest, false)
@@ -565,7 +565,7 @@ impl FsOperations {
             .map(|d| {
                 // 그룹 맨 위는 대상이 아니다 (쓰기 거부)
                 let (root, rest) = core
-                    .fs_space(SessionId(d.session))?
+                    .fs_directory_space(SessionId(d.session))?
                     .locate(&d.path)?
                     .into_under(&d.path)?;
                 let root = root.canonicalize()?;
@@ -616,7 +616,7 @@ impl FsOperations {
                     path: request,
                 } => {
                     let (root, _) = core
-                        .fs_space(SessionId(*session))?
+                        .fs_directory_space(SessionId(*session))?
                         .locate(request)?
                         .into_under(request)?;
                     root.canonicalize()?

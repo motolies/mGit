@@ -380,6 +380,10 @@ export function createNullClient(): IpcClient {
     fsListDir: noSession,
     fsReadFile: noSession,
     fsReadImage: noSession,
+    classifyOpenPath: async (path) => ({ directory: true, path }),
+    registerFile: noSession,
+    releaseFile: async () => {},
+    closeFileSession: async () => {},
     fsReadEditableFile: noSession,
     // 표지를 모르면(null) 편집기는 예전처럼 원문을 다시 읽는다
     fsFileStamps: async (_session, paths) => paths.map(() => null),

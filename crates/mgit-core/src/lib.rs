@@ -25,6 +25,8 @@ mod core;
 mod credentials;
 mod error;
 mod events;
+mod file_session;
+pub use file_session::RegisteredFile;
 mod folder;
 mod folder_amend;
 mod folder_auto_fetch;

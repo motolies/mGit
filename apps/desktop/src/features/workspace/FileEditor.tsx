@@ -188,6 +188,7 @@ function DocMarkdownPreview({
 /** 탭이 사라져도 남는 EditorState를 표시하며 디스크 충돌은 명시적 확인 후 해결한다. */
 export function FileEditor({
   doc,
+  plainTextOnly = false,
   repoTools,
   repoPath,
   source,
@@ -196,6 +197,7 @@ export function FileEditor({
   onOpenPath,
 }: {
   doc: EditorFile;
+  plainTextOnly?: boolean;
   repoPath?: string | null;
   source?: PreviewSource;
   refreshEpoch?: number;
@@ -493,7 +495,7 @@ export function FileEditor({
   ]);
 
   const [wrap, setWrap] = useState(doc.wrap);
-  const markdown = isMarkdown(source?.path ?? doc.path);
+  const markdown = !plainTextOnly && isMarkdown(source?.path ?? doc.path);
   const viewState = markdownViewState(doc.fileKey);
   const [mode, setMode] = useState(viewState.mode);
   const [ratio, setRatio] = useState(viewState.ratio);
@@ -813,6 +815,7 @@ export function FileEditor({
               pressed={wrap}
               onClick={() => setWrap(!wrap)}
             />
+            {doc.saveMode === 'manual' ? <span>{S.standaloneFiles.manual}</span> : null}
             {markdown && source ? (
               <ToolGroup segmented label={S.markdown.viewMode}>
                 {(['edit', 'preview', 'split'] as const).map((value) => (

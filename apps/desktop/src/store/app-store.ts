@@ -56,6 +56,7 @@ import { describeError } from './errors';
 import { markExplicitRefresh } from './explicit-refresh';
 import { guardFileEditorClose } from './file-editor-close';
 import { fileEditors } from './file-editor-store';
+import { clearFileSession, registerFilePath, releaseFilePath } from './file-sessions';
 import { createFolderStore } from './folder-store';
 import {
   finishOpenGroupEdit,
@@ -141,6 +142,7 @@ import {
   conflictDocId,
   createWorkspaceStore,
   docRepoPath,
+  fileViewDoc,
   isSessionDoc,
   openConflictDraft,
   repoSessionDocs,
@@ -280,6 +282,7 @@ export function gitDockTabsFor(kind: TabKind | null): readonly GitDockTab[] {
  * 저장된 상태는 건드리지 않으므로, 그 탭을 쓸 수 있는 탭으로 돌아오면 다시 그 탭이 보인다
  */
 export function effectiveDock(dock: DockState, kind: TabKind | null): DockState {
+  if (kind === 'files' && dock.tool !== 'terminal') return dockHidden(dock);
   const tabs = gitDockTabsFor(kind);
   if (dock.tool !== 'git' || tabs.includes(dock.gitTab)) {
     return dock;
@@ -352,7 +355,7 @@ export type GroupDialogRequest =
 /** 탭 하나의 직렬화 가능한 메타데이터. 나머지 상태는 세션·폴더 스토어에 있다 */
 export interface SessionMeta {
   id: SessionId;
-  kind: 'repo' | 'folder';
+  kind: 'repo' | 'folder' | 'files';
   path: string;
   name: string;
   /** 폴더 탭에서 연 하위 저장소면 그 폴더 세션 */
@@ -392,6 +395,7 @@ export interface AppStoreDeps {
   client: IpcClient;
   /** 폴더 선택 대화상자. `title` 은 창 제목 그대로다 (부르는 흐름이 용도에 맞게 정한다). 취소하면 null */
   pickDirectory: (title: string, defaultPath?: string) => Promise<string | null>;
+  pickFiles?: (title: string) => Promise<string[]>;
 }
 
 export interface AppStore {
@@ -622,6 +626,8 @@ export interface AppStore {
    * 여러 경로를 차례로 연다 (DnD·CLI 인자·두 번째 실행·콜드 스타트 복원). `parentOf`(`{ 자식 경로: 부모 경로 }`)를 주면
    * 그 부모 경로의 탭이 이미 열려 있을 때 하위 탭으로 연다 — 콜드 스타트 복원만 넘긴다. 부모가 없으면 독립 탭이다
    */
+  openFiles(): Promise<void>;
+  openFileAt(path: string): Promise<void>;
   openPaths(paths: readonly string[], parentOf?: Readonly<Record<string, string>>): Promise<void>;
   closeSession(id: SessionId): Promise<void>;
   /**
@@ -1011,7 +1017,7 @@ export function createAppStore(deps: AppStoreDeps) {
       const { sessions, sessionOrder } = get();
       const paths = sessionOrder.flatMap((id) => {
         const m = sessions[id];
-        return m ? [m.path] : [];
+        return m && m.kind !== 'files' ? [m.path] : [];
       });
       deps.client.openTabsSet(paths).catch(() => {});
       writePref(PREF_TAB_PARENTS, tabParentPaths(sessionOrder, sessions));
@@ -1028,10 +1034,15 @@ export function createAppStore(deps: AppStoreDeps) {
 
     // 세트 루트 → 그 세트에서 마지막으로 본 탭 (메모리에만 둔다). 활성 탭을 바꾸는 곳이 여럿이라 구독으로 적는다
     const lastInSet = new Map<SessionId, SessionId>();
+    const lastUsed = new Map<SessionId, number>();
+    let usedSequence = 0;
+    let fileOpenQueue: Promise<void> = Promise.resolve();
     api.subscribe((now, before) => {
       const id = now.activeSessionId;
-      if (id !== null && id !== before.activeSessionId && now.sessions[id])
+      if (id !== null && id !== before.activeSessionId && now.sessions[id]) {
         lastInSet.set(tabRoot(id, now.sessions), id);
+        lastUsed.set(id, ++usedSequence);
+      }
     });
     /** 그 세트에서 마지막으로 본 탭. 닫혔거나 다른 세트로 갈렸으면 루트 */
     const lastTabIn = (root: SessionId): SessionId => {
@@ -1067,6 +1078,7 @@ export function createAppStore(deps: AppStoreDeps) {
 
     /** 탭의 편집기 감시를 건다. 다시 여는 중인 루트는 최근 파일만 먼저 본다 */
     const watchEditorOf = (meta: SessionMeta) => {
+      if (meta.kind === 'files') return;
       const ws = getWorkspaceStore(meta.id);
       if (!ws) return;
       stopEditorWatch(meta.id);
@@ -2474,13 +2486,148 @@ export function createAppStore(deps: AppStoreDeps) {
         void get().loadGroups();
       },
 
+      async openFiles() {
+        const pick = deps.pickFiles ?? (await import('@mgit/ipc')).pickFiles;
+        const paths = await pick(S.standaloneFiles.open);
+        await get().openPaths(paths);
+      },
+
+      openFileAt(absolute) {
+        const run = async () => {
+          const app = get();
+          const candidates = app.sessionOrder
+            .flatMap((id, index) => {
+              const meta = app.sessions[id];
+              if (!meta) return [];
+              const space = tabSpace(id, meta.path);
+              const path = space?.toRel(absolute);
+              if (!path) return [];
+              const ws = getWorkspaceStore(id);
+              const docs = ws ? [...ws.getState().docs, ...(ws.getState().split?.docs ?? [])] : [];
+              const existing = docs.find((doc) => doc.kind === 'file' && doc.path === path);
+              return [{ id, path, ws, existing, index, depth: absolute.length - path.length }];
+            })
+            .sort(
+              (a, b) =>
+                Number(!!b.existing) - Number(!!a.existing) ||
+                Number(b.id === app.activeSessionId) - Number(a.id === app.activeSessionId) ||
+                (a.existing && b.existing ? 0 : b.depth - a.depth) ||
+                (lastUsed.get(b.id) ?? 0) - (lastUsed.get(a.id) ?? 0) ||
+                b.index - a.index,
+            );
+          const found = candidates[0];
+          if (found?.ws) {
+            const doc = await fileEditors.open(deps.client, found.id, found.path);
+            if ('fileKey' in doc) {
+              await fileEditors.makeManual(doc);
+              fileEditors.reveal(doc, doc.state.selection.main.head, {
+                session: found.id,
+                path: found.path,
+              });
+            }
+            set({ activeSessionId: found.id, homeVisible: false });
+            if (found.existing) {
+              found.ws.getState().pinDoc(found.existing.id);
+              found.ws.getState().revealDoc(found.existing.id);
+            } else
+              found.ws.getState().openDoc(
+                fileViewDoc({
+                  path: found.path,
+                  name: absolute.split('/').at(-1) ?? absolute,
+                  repoPath:
+                    app.sessions[found.id]?.kind === 'repo'
+                      ? (app.sessions[found.id]?.path ?? null)
+                      : null,
+                  repoName:
+                    app.sessions[found.id]?.kind === 'repo'
+                      ? (app.sessions[found.id]?.name ?? null)
+                      : null,
+                }),
+                'pinned',
+              );
+            return;
+          }
+          const opened = Object.values(get().sessions).find((tab) => tab.kind === 'files');
+          const registered = await deps.client.registerFile(opened?.id ?? null, absolute);
+          const id = registered.session;
+          registerFilePath(id, registered.key, registered.path);
+          let ws = getWorkspaceStore(id);
+          if (!ws) {
+            ws = createWorkspaceStore('files', {
+              beforeCloseFile: (path) => guardFileEditorClose([{ session: id, path }]),
+            });
+            registerWorkspace(id, ws);
+            addTab({
+              id,
+              kind: 'files',
+              path: `mgit-files:${id}`,
+              name: S.standaloneFiles.title,
+              parent: null,
+            });
+            ws.subscribe((now, before) => {
+              const docs = [...now.docs, ...(now.split?.docs ?? [])];
+              for (const old of [...before.docs, ...(before.split?.docs ?? [])]) {
+                if (old.kind === 'file' && !docs.some((d) => d.id === old.id)) {
+                  const shared = fileEditors.get(id, old.path);
+                  if (shared && fileEditors.isHeld(shared)) continue;
+                  releaseFilePath(id, old.path);
+                  void deps.client.releaseFile(id, old.path).catch(() => {});
+                }
+              }
+              if (before.docs.length > 0 && docs.length === 0) void get().closeSession(id);
+            });
+          }
+          try {
+            const doc = await fileEditors.open(deps.client, id, registered.key);
+            if ('fileKey' in doc) {
+              await fileEditors.makeManual(doc);
+              fileEditors.reveal(doc, doc.state.selection.main.head, {
+                session: id,
+                path: registered.key,
+              });
+            }
+            set({ activeSessionId: id, homeVisible: false });
+            ws.getState().openDoc(
+              fileViewDoc({
+                path: registered.key,
+                name: registered.name,
+                repoPath: null,
+                repoName: null,
+              }),
+              'pinned',
+            );
+          } catch (error) {
+            fileEditors.release(id, registered.key);
+            releaseFilePath(id, registered.key);
+            await deps.client.releaseFile(id, registered.key);
+            if (!ws.getState().docs.length && !ws.getState().split?.docs.length)
+              await get().closeSession(id);
+            throw error;
+          }
+        };
+        const pending = fileOpenQueue.then(run);
+        fileOpenQueue = pending.catch(() => {});
+        return pending;
+      },
+
       async openPaths(paths, parentOf = {}) {
+        const failures: string[] = [];
         for (const p of paths) {
           // 저장한 탭 목록의 그룹 키(`mgit-group:<id>`)는 그룹으로, 나머지는 경로로 연다
           const group = groupIdOf(p);
           if (group !== null) {
             await get().openGroupAt(group);
           } else {
+            try {
+              const classified = await deps.client.classifyOpenPath(p);
+              if (!classified.directory) {
+                await get().openFileAt(classified.path);
+                continue;
+              }
+            } catch (error) {
+              failures.push(`${p}: ${describeError(error)}`);
+              continue;
+            }
             // 저장 순서상 부모가 먼저 열린다. 부모 경로의 탭이 없으면(열지 못했으면) 독립 탭으로 연다
             const parentPath = parentOf[p];
             const { sessions, sessionOrder } = get();
@@ -2489,8 +2636,15 @@ export function createAppStore(deps: AppStoreDeps) {
                 ? (sessionOrder.find((id) => sessions[id]?.path === parentPath) ?? null)
                 : null;
             await get().openRepositoryAt(p, parent);
+            if (get().lastError) failures.push(`${p}: ${get().lastError}`);
           }
         }
+        if (failures.length)
+          get().notice({
+            kind: 'error',
+            title: S.standaloneFiles.open,
+            message: failures.join('\n'),
+          });
       },
 
       async loadGroups() {
@@ -2708,7 +2862,10 @@ export function createAppStore(deps: AppStoreDeps) {
           sessionOrder: order,
           activeSessionId:
             activeSessionId === id || current.activeSessionId === id
-              ? tabAfterClose(current.sessionOrder, current.sessions, id, lastTabIn)
+              ? meta.kind === 'files'
+                ? ([...order].sort((a, b) => (lastUsed.get(b) ?? 0) - (lastUsed.get(a) ?? 0))[0] ??
+                  null)
+                : tabAfterClose(current.sessionOrder, current.sessions, id, lastTabIn)
               : current.activeSessionId,
           repoSessions:
             meta.kind === 'folder' ? otherLedgers : withoutSession(current.repoSessions, id),
@@ -2725,7 +2882,10 @@ export function createAppStore(deps: AppStoreDeps) {
           disposeIfUnused(session);
         }
         try {
-          if (meta.kind === 'folder') {
+          if (meta.kind === 'files') {
+            clearFileSession(id);
+            await deps.client.closeFileSession(id);
+          } else if (meta.kind === 'folder') {
             disposeFolder(id);
             await deps.client.closeFolder(id);
           } else {
@@ -2859,6 +3019,7 @@ export function createAppStore(deps: AppStoreDeps) {
       },
 
       toggleDock(tool, gitTab) {
+        if (activeTabKind(get()) === 'files' && tool !== 'terminal') return;
         setDock(dockToggled(get().dock, tool, gitTab));
         if (get().dock.tool === 'terminal' && get().terminals.length === 0) {
           get().openTerminal();
@@ -2896,6 +3057,7 @@ export function createAppStore(deps: AppStoreDeps) {
       },
 
       toggleLeftTool(tool) {
+        if (activeTabKind(get()) === 'files') return;
         const shown = effectiveLeftTool(get().leftTool, prToolAvailable(get()));
         get().setLeftTool(shown === tool ? null : tool);
       },

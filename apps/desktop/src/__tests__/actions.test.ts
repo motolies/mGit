@@ -1522,3 +1522,22 @@ describe('터미널 명령 설치 (app.installCli)', () => {
     });
   });
 });
+
+it('독립 파일 작업 공간은 편집기 포커스만 켜고 저장소 도구는 켜지 않는다', () => {
+  const context = ctx({ active: 2, tabKind: 'files', dock: { tool: 'git', maximized: true } });
+  const actions = Object.fromEntries(buildActions(context).map((action) => [action.id, action]));
+  expect(actions['view.focusEditor']?.enabled).toBe(true);
+  for (const id of [
+    'sync.fetch',
+    'sync.pull',
+    'sync.push',
+    'view.focusSidebar',
+    'view.toolCommit',
+  ]) {
+    expect(actions[id]?.enabled).toBe(false);
+  }
+  actions['view.focusEditor']?.run();
+  expect(context.app.setDockMaximized).toHaveBeenCalledWith(false);
+  expect(context.app.toggleDock).not.toHaveBeenCalled();
+  expect(context.app.setLeftTool).not.toHaveBeenCalled();
+});

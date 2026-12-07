@@ -4,6 +4,7 @@ import type { Strings } from '../../strings';
 // 영어 사전: 앱·상태·작업 공간·브랜치·필터·프로젝트·커밋·변경·diff 구역 (ko.ts 의 같은 구역과 키가 같다)
 export const enWorkspace: Pick<
   Strings,
+  | 'standaloneFiles'
   | 'treeView'
   | 'comparison'
   | 'find'
@@ -33,6 +34,16 @@ export const enWorkspace: Pick<
   | 'commit'
   | 'diff'
 > = {
+  standaloneFiles: {
+    closeTitle: 'Unsaved changes',
+    title: 'Files',
+    open: 'Open Files…',
+    save: 'Save',
+    manual: 'Manual save',
+    closeMessage: 'Save changes before closing?',
+    dropOpen: 'Open files and folders',
+    dropCopy: 'Copy into this folder',
+  },
   treeView: { options: 'View options', compactFolders: 'Compact folders' },
   find: {
     title: 'Find in Files',

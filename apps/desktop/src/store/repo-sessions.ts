@@ -238,7 +238,7 @@ export function asBorrowed(ledgers: RepoSessionLedgers, session: SessionId): Rep
 /** 범위 세션 판정에 필요한 앱 상태 */
 export interface ScopeInput {
   /** 활성 탭의 id 와 종류. 탭이 없으면 null */
-  tab: { id: SessionId; kind: 'repo' | 'folder' } | null;
+  tab: { id: SessionId; kind: 'repo' | 'folder' | 'files' } | null;
   ledgers: RepoSessionLedgers;
   /** 폴더 탭의 활성 저장소 (워크스페이스 스토어). 저장소 탭·없으면 null */
   activeRepo: string | null;
@@ -250,7 +250,7 @@ export interface ScopeInput {
  */
 export function scopeSessionId(input: ScopeInput): SessionId | null {
   const { tab, ledgers, activeRepo } = input;
-  if (tab === null) {
+  if (tab === null || tab.kind === 'files') {
     return null;
   }
   if (tab.kind === 'repo') {

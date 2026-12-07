@@ -189,6 +189,11 @@ export function FileViewDoc({
     <EncodingMenu encoding={encoding} guessed={guessed} chosen={chosen} onChoose={chooseEncoding} />
   );
 
+  const displayPath =
+    tab?.kind === 'files' && session !== undefined && key !== null
+      ? (tabSpace(session, key)?.toAbs(doc.path) ?? doc.name)
+      : doc.path;
+
   // 이동·덮어쓰기에서 공유 별칭이 합쳐지면 이미 열린 대상 탭도 최신 문서를 사용한다.
   const current = session === undefined ? result : (aliased ?? result);
   if (current && 'fileKey' in current)
@@ -199,6 +204,7 @@ export function FileViewDoc({
         repoTools={repoTools}
         repoPath={doc.repoPath}
         source={{ client, session, path: doc.path }}
+        plainTextOnly={tab?.kind === 'files'}
         refreshEpoch={explicitRefresh}
         onEncoding={chooseEncoding}
         onOpenPath={onOpenPath}
@@ -207,7 +213,7 @@ export function FileViewDoc({
   if (current?.kind === 'mixedLineEndings') {
     return (
       <MixedLineEndingsView
-        path={doc.path}
+        path={displayPath}
         file={current}
         repoTools={repoTools}
         encoding={encodingMenu(encodingOf(current), current.guessed === true)}
@@ -231,7 +237,7 @@ export function FileViewDoc({
     const name = encodingName(current.encoding);
     return (
       <FileView
-        path={doc.path}
+        path={displayPath}
         repoTools={repoTools}
         encoding={encodingMenu(current.encoding, current.guessed)}
         banner={
@@ -269,7 +275,7 @@ export function FileViewDoc({
     ) : null;
   return (
     <FileView
-      path={doc.path}
+      path={displayPath}
       repoTools={repoTools}
       banner={banner}
       encoding={pickable ? encodingMenu(null, false) : null}

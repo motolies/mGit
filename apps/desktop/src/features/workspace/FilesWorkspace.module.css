@@ -1,0 +1,12 @@
+/* 독립 파일도 WorkspaceShell.area와 같은 높이·포커스 계약을 제공한다.
+   BottomDock 본문은 block이므로 이 세로 flex가 SplitEditorArea의 flex 높이를 확정한다. */
+.editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  outline: none;
+  background: var(--bg);
+  contain: layout size;
+}

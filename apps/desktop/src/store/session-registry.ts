@@ -1,5 +1,6 @@
 import type { GraphRangeCache, SessionId } from '@mgit/ipc';
 import { fileEditors } from './file-editor-store';
+import { fileSessionSpace } from './file-sessions';
 import type { SessionStore } from './session-store';
 import type { WorkspaceStore } from './workspace-store';
 
@@ -24,7 +25,10 @@ function refreshEditors(): void {
  * 세션마다 그 작업 트리 기준 경로로 되돌린다
  */
 export async function refreshEditedFile(id: SessionId, path: string): Promise<void> {
-  const space = registry.get(id)?.store.getState().space ?? folders.get(id)?.getState().space;
+  const space =
+    registry.get(id)?.store.getState().space ??
+    folders.get(id)?.getState().space ??
+    fileSessionSpace(id);
   const absolute = space?.toAbs(path);
   if (!absolute) return;
   await Promise.all(

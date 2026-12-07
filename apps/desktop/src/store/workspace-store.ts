@@ -21,7 +21,7 @@ import {
 } from './session-store';
 
 /** 워크스페이스의 루트: 저장소 하나 / 여러 저장소가 든 폴더 */
-export type RootKind = 'repo' | 'folder';
+export type RootKind = 'repo' | 'folder' | 'files';
 
 /**
  * 커밋 하나의 파일 diff 문서 (ED-03, 읽기 전용). 폴더 탭은 저장소 세션 없이 폴더 API 로 읽는다 (CD-05).

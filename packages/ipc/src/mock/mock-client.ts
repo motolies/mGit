@@ -419,6 +419,8 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
   /** 쓰기 명령 기록을 만든다 (W19 ② 폴더 콘솔 — 번호는 장면의 탭 기록과 겹치지 않는다) */
   const recordCommand = createMockRecorder();
   let nextId = 1;
+  let fileKeySequence = 0;
+  const standaloneFiles = new Map<number, Map<string, { root: string; path: string }>>();
   let nextPty = 1;
   /** 일괄 작업의 진행 이벤트 번호 */
   let nextOpId = 1;
@@ -701,6 +703,12 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
    * 루트 기준 그대로다. 잘못된 그룹 경로·모르는 별칭은 거부한다
    */
   const fsAt = (session: SessionId, path: string): MockGroupLocated | 'top' => {
+    const registered = standaloneFiles.get(session);
+    if (registered) {
+      const file = registered.get(path);
+      if (!file) throw mockGroupTopRejected();
+      return { ...file, present: true };
+    }
     const group = folders.get(session)?.group;
     if (group === undefined) return { root: fsRootOf(session), path, present: true };
     return mockGroupLocate(groupStore.info(group).members, path);
@@ -1202,6 +1210,49 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
   /** 장면이 채우는 메서드. 아래에서 널 스텁 위에 덮어쓴다 (장면이 없으면 비어 있다) */
   const sceneMethods: Partial<IpcClient> = scene
     ? {
+        async classifyOpenPath(path) {
+          const roots = [...sessions.values()]
+            .map((s) => s.path)
+            .concat(scene.folder ? [scene.folder.path] : []);
+          const root = roots
+            .filter((r) => path.startsWith(`${r}/`))
+            .sort((a, b) => b.length - a.length)[0];
+          if (!root) return { directory: true, path };
+          const kind = scene.fs.kind(root, path.slice(root.length + 1));
+          if (kind === 'file') return { directory: false, path };
+          if (kind === 'dir') return { directory: true, path };
+          throw mockGroupTopRejected();
+        },
+        async registerFile(session, absolute) {
+          const roots = [...sessions.values()]
+            .map((s) => s.path)
+            .concat(scene.folder ? [scene.folder.path] : []);
+          const root = roots
+            .filter((r) => absolute.startsWith(`${r}/`))
+            .sort((a, b) => b.length - a.length)[0];
+          if (!root) throw mockGroupTopRejected();
+          const path = absolute.slice(root.length + 1);
+          if (scene.fs.kind(root, path) !== 'file') throw mockGroupTopRejected();
+          const id = session ?? nextId++;
+          let entries = standaloneFiles.get(id);
+          if (!entries) {
+            if (session !== null) throw mockGroupTopRejected();
+            entries = new Map();
+            standaloneFiles.set(id, entries);
+          }
+          const name = absolute.split('/').at(-1) ?? path;
+          const key =
+            [...entries].find(([, f]) => f.root === root && f.path === path)?.[0] ??
+            `${++fileKeySequence}/${name}`;
+          entries.set(key, { root, path });
+          return { session: id, key, path: absolute, name };
+        },
+        async releaseFile(session, key) {
+          standaloneFiles.get(session)?.delete(key);
+        },
+        async closeFileSession(session) {
+          standaloneFiles.delete(session);
+        },
         // 시작 인자처럼 한 번만 돌려준다
         async takeStartupPaths() {
           const paths = startupTaken ? [] : scene.startupPaths;
@@ -2306,6 +2357,7 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
         },
         // 그룹 세션은 `별칭/…` 경로다 (코어 `FsSpace::Group`): 맨 위는 별칭만 나열하고 파일로는 거부, 없는 멤버 아래는 "없음"
         async fsListDir(session, dir, limit) {
+          if (standaloneFiles.has(session)) throw mockGroupTopRejected();
           countMockCall('fsListDir');
           const g = globalThis as { __mgitMockFsDirs?: string[] };
           g.__mgitMockFsDirs ??= [];
@@ -2323,6 +2375,7 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
           return at.present ? scene.fs.read(at.root, at.path) : { kind: 'missing' };
         },
         async fsReadImage(session, path) {
+          if (standaloneFiles.has(session)) throw mockGroupTopRejected();
           countMockCall('fsReadImage');
           const at = fsTarget(session, path);
           return at.present ? scene.fs.readImage(at.root, at.path) : { kind: 'missing' };

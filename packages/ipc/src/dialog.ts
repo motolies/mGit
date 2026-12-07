@@ -10,3 +10,9 @@ export async function pickDirectory(title: string, defaultPath?: string): Promis
   });
   return typeof result === 'string' ? result : null;
 }
+
+/** 여러 일반 파일을 고른다. 취소하면 빈 목록이다. */
+export async function pickFiles(title: string): Promise<string[]> {
+  const result = await open({ directory: false, multiple: true, title });
+  return typeof result === 'string' ? [result] : (result ?? []);
+}

@@ -713,3 +713,80 @@ mod tests {
         assert!(message.ends_with("\"../x\""), "{message}");
     }
 }
+
+/// 외부 열기 경로의 종류와 정규화된 실제 경로다.
+#[derive(Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenPathDto {
+    pub directory: bool,
+    pub path: String,
+}
+
+/// 등록 파일을 가리키는 내부 키와 표시 경로다.
+#[derive(Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RegisteredFileDto {
+    pub session: u32,
+    pub key: String,
+    pub path: String,
+    pub name: String,
+}
+
+/// 외부 경로는 파일을 열기 전에 종류와 접근 경계를 확인한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn classify_open_path(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<OpenPathDto, IpcError> {
+    let (directory, path) = state
+        .core()?
+        .core
+        .classify_open_path(std::path::Path::new(&path))
+        .await?;
+    Ok(OpenPathDto {
+        directory,
+        path: path.to_string_lossy().into_owned(),
+    })
+}
+
+/// 파일 하나를 기존 또는 새 파일 세션에 등록한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn register_file(
+    state: State<'_, AppState>,
+    session: Option<u32>,
+    path: String,
+) -> Result<RegisteredFileDto, IpcError> {
+    let f = state
+        .core()?
+        .core
+        .register_file(session.map(SessionId), std::path::Path::new(&path))
+        .await?;
+    Ok(RegisteredFileDto {
+        session: f.session.0,
+        key: f.key,
+        path: f.path,
+        name: f.name,
+    })
+}
+
+/// 닫기 확인을 마친 등록 파일을 해제한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn release_file(
+    state: State<'_, AppState>,
+    session: u32,
+    key: String,
+) -> Result<(), IpcError> {
+    state.core()?.core.release_file(SessionId(session), &key)?;
+    Ok(())
+}
+
+/// 닫기 확인을 마친 파일 세션을 해제한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn close_file_session(state: State<'_, AppState>, session: u32) -> Result<(), IpcError> {
+    state.core()?.core.close_file_session(SessionId(session));
+    Ok(())
+}

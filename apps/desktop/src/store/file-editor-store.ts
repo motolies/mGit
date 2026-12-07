@@ -13,6 +13,7 @@ export interface EditorSource {
   onSaved?: () => void;
 }
 export interface EditorFile {
+  saveMode: 'auto' | 'manual';
   fileKey: string;
   path: string;
   revision: string;
@@ -186,6 +187,7 @@ function markOf(doc: EditorFile): EditorMark | null {
  */
 export class FileEditorStore {
   private files = new Map<string, EditorFile>();
+  private manualReopens = new Set<string>();
   private aliases = new Map<string, EditorFile>();
   private opening = new Map<string, Promise<EditorOpenResult>>();
   /** 탭이 아닌 화면이 잡은 문서와 그 수 (`hold`) */
@@ -380,6 +382,7 @@ export class FileEditorStore {
         const controls = new Compartment();
         const annotations = new Compartment();
         doc = {
+          saveMode: 'auto',
           fileKey: file.fileKey,
           path,
           revision: file.revision,
@@ -412,6 +415,7 @@ export class FileEditorStore {
         this.files.set(file.fileKey, doc);
       }
       doc.sources.set(key, source);
+      if (this.manualReopens.delete(key)) await this.makeManual(doc);
       this.aliases.set(key, doc);
       this.emit(doc);
       return doc;
@@ -446,11 +450,32 @@ export class FileEditorStore {
     this.emit(doc);
   }
 
+  /** 드롭으로 연 공유 문서는 진행 저장을 마친 뒤 수동 저장으로 유지한다. */
+  async makeManual(doc: EditorFile): Promise<void> {
+    if (doc.saveMode === 'manual') {
+      if (doc.inflight) await doc.inflight;
+      return;
+    }
+    doc.saveMode = 'manual';
+    clearTimeout(doc.timer);
+    doc.timer = undefined;
+    const wasLocked = doc.mutationLocked;
+    doc.mutationLocked = true;
+    this.emit(doc);
+    try {
+      if (doc.inflight) await doc.inflight;
+    } finally {
+      doc.mutationLocked = wasLocked;
+      this.emit(doc);
+    }
+  }
+
   /** 입력이 멈춘 뒤 1초에 저장하고 조합 중에는 타이머를 만들지 않는다. */
   private schedule(doc: EditorFile): void {
     clearTimeout(doc.timer);
     doc.timer = undefined;
     if (
+      doc.saveMode === 'manual' ||
       doc.mutationLocked ||
       !doc.dirty ||
       doc.composing ||
@@ -535,10 +560,12 @@ export class FileEditorStore {
   }
 
   /** 닫기 전에 저장 중 추가된 입력까지 모두 반영한다. 실패나 조합 중이면 닫지 않는다. */
-  async flush(session?: SessionId, path?: string): Promise<boolean> {
+  async flush(session?: SessionId, path?: string, explicit = false): Promise<boolean> {
     for (const doc of this.documents(session, path)) {
+      if (!explicit && doc.saveMode === 'manual' && (doc.dirty || doc.inflight)) return false;
       do {
-        if (!(await this.save(doc))) return false;
+        if (!(await (explicit && doc.explicitSave ? doc.explicitSave() : this.save(doc))))
+          return false;
       } while (doc.dirty || doc.inflight);
     }
     return true;
@@ -902,13 +929,18 @@ export class FileEditorStore {
     const key = sourceKey(session, path);
     if (encoding === null) this.encodings.delete(key);
     else this.encodings.set(key, encoding);
-    if (doc) this.release(session, path);
-    else this.emit();
+    if (doc) {
+      if (doc.saveMode === 'manual') this.manualReopens.add(key);
+      this.release(session, path);
+    } else this.emit();
     return true;
   }
 
   /** 세션 종료 시 그 세션의 모든 별칭과 고른 인코딩을 해제한다. */
   releaseSession(session: SessionId): void {
+    for (const key of this.manualReopens) {
+      if (JSON.parse(key)[0] === session) this.manualReopens.delete(key);
+    }
     for (const key of [...this.encodings.keys()])
       if (JSON.parse(key)[0] === session) this.encodings.delete(key);
     this.release(session);

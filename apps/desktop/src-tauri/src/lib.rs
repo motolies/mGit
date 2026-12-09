@@ -472,7 +472,7 @@ pub fn run() {
             app_state.set_startup_paths(existing_paths(argv.iter(), &cwd));
             app.manage(app_state);
             app.manage(pty::PtyState::default());
-            install_quit_guard(app.handle())?;
+            install_menu_guards(app.handle())?;
             find_window::create_main(app.handle())?;
             Ok(())
         })
@@ -517,42 +517,62 @@ pub fn run() {
         });
 }
 
-/// 네이티브 기본 Quit은 macOS의 terminate:로 곧바로 종료하므로 같은 제목의 일반 메뉴로 교체한다.
-/// 일반 메뉴 이벤트는 창 닫기와 같은 프런트 저장 확인을 거치고, OS 편집 메뉴는 그대로 유지한다.
-fn install_quit_guard(app: &tauri::AppHandle) -> tauri::Result<()> {
+/// 저장 확인을 거치는 Quit 메뉴 id
+const GUARDED_QUIT: &str = "mgit-guarded-quit";
+/// 단축키 없는 Close Window 메뉴 id
+const CLOSE_WINDOW: &str = "mgit-close-window";
+
+/// 네이티브 기본 메뉴의 종료 경로를 앱 규칙에 맞춘다. 앱 종료는 ⌘Q(와 창의 닫기 단추)로만 한다.
+/// - Quit: macOS 의 terminate: 는 곧바로 종료하므로 같은 제목의 일반 메뉴로 바꿔 프런트 저장 확인을 거치게 한다.
+/// - Close Window: macOS 기본 항목의 ⌘W(performClose:)는 웹뷰가 막지 않은 ⌘W(터미널·대화상자·한글 조합 중)까지 받아
+///   하나뿐인 메인 창을 닫아 앱을 끝내므로, 같은 제목의 단축키 없는 일반 메뉴로 바꾼다. 고르면 포커스된 창만 닫는다.
+/// 같은 자리에 넣어 바꾸므로 메뉴 모양은 그대로이고, OS 편집 메뉴도 그대로 둔다.
+fn install_menu_guards(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
     let menu = Menu::default(app)?;
-    let native_quit = PredefinedMenuItem::quit(app, None)?;
-    let quit_text = native_quit.text()?;
-    let guarded_quit = MenuItem::with_id(
-        app,
-        "mgit-guarded-quit",
-        &quit_text,
-        true,
-        Some("CmdOrCtrl+Q"),
-    )?;
+    let quit_text = PredefinedMenuItem::quit(app, None)?.text()?;
+    let close_text = PredefinedMenuItem::close_window(app, None)?.text()?;
+    let guarded_quit = MenuItem::with_id(app, GUARDED_QUIT, &quit_text, true, Some("CmdOrCtrl+Q"))?;
     for item in menu.items()? {
         let MenuItemKind::Submenu(submenu) = item else {
             continue;
         };
         for (position, child) in submenu.items()?.into_iter().enumerate() {
-            if let MenuItemKind::Predefined(predefined) = child
-                && predefined.text()? == quit_text
-            {
+            let MenuItemKind::Predefined(predefined) = child else {
+                continue;
+            };
+            let text = predefined.text()?;
+            if text == quit_text {
                 submenu.remove(&predefined)?;
                 submenu.insert(&guarded_quit, position)?;
+            } else if text == close_text {
+                // File·Window 두 메뉴에 있으므로 자리마다 새 항목을 만든다
+                let close = MenuItem::with_id(app, CLOSE_WINDOW, &close_text, true, None::<&str>)?;
+                submenu.remove(&predefined)?;
+                submenu.insert(&close, position)?;
             }
         }
     }
     app.set_menu(menu)?;
-    app.on_menu_event(|app, event| {
-        if event.id().as_ref() == "mgit-guarded-quit" {
+    app.on_menu_event(|app, event| match event.id().as_ref() {
+        GUARDED_QUIT => {
             if let Some(window) = app.get_webview_window(find_window::MAIN) {
                 let _ = window.emit("mgit-close-requested", ());
             } else {
                 app.exit(0);
             }
         }
+        // performClose: 와 같이 포커스된 창에 닫기 요청을 보낸다 (메인이면 저장 확인 뒤 종료, 찾기 창이면 그 창만)
+        CLOSE_WINDOW => {
+            if let Some(window) = app
+                .webview_windows()
+                .into_values()
+                .find(|w| w.is_focused().unwrap_or(false))
+            {
+                let _ = window.close();
+            }
+        }
+        _ => {}
     });
     Ok(())
 }

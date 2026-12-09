@@ -2120,6 +2120,81 @@ describe('멀티 레포 로컬 브랜치 삭제', () => {
     await tick();
     expect(lastRevs()).toEqual({ kind: 'solo', name: 'hotfix' });
     expect(toasts()[0]?.[2]).toContain('not fully merged');
+    // 코어가 미병합 커밋을 남기지 않은 실패에는 강제 삭제를 묻지 않는다
+    expect(dialog()).toBeNull();
+  });
+
+  describe('병합되지 않아 남은 저장소의 강제 삭제', () => {
+    const OID = 'a'.repeat(40);
+    /** 안전 삭제: api 는 지우고 docs 는 미병합으로 남긴다. 강제 삭제: docs 를 지운다 */
+    const deletions: IpcClient['folderBatch'] = async (_session, op) =>
+      op.kind === 'forceDeleteBranch'
+        ? {
+            label: 'force hotfix',
+            results: [{ path: pathOf('docs'), name: 'docs', ok: true, skipped: null, message: '' }],
+            succeeded: 1,
+            skipped: 0,
+            failed: 0,
+          }
+        : {
+            label: 'delete hotfix',
+            results: [
+              { path: pathOf('api'), name: 'api', ok: true, skipped: null, message: '' },
+              {
+                path: pathOf('docs'),
+                name: 'docs',
+                ok: false,
+                skipped: null,
+                message: "error: the branch 'hotfix' is not fully merged",
+                notMerged: OID,
+              },
+            ],
+            succeeded: 1,
+            skipped: 0,
+            failed: 1,
+          };
+
+    /** 삭제 체크 목록을 제출하고 이어서 뜬 강제 삭제 확인 창을 준다 */
+    async function deleteUntilForce() {
+      await openDelete('hotfix');
+      submit();
+      await tick();
+      return dialog() as HTMLDialogElement;
+    }
+
+    it('확인하면 그 저장소·확인한 커밋으로만 강제 삭제하고 합친 결과를 한 번 알린다', async () => {
+      const { batch } = await setup(deletions);
+      const confirm = await deleteUntilForce();
+      const copy = S.folder.localDeletion;
+      expect(confirm.textContent).toContain(copy.forceTitle('hotfix'));
+      expect(confirm.textContent).toContain(copy.forceMessage(1));
+      expect(within(confirm).getByText('docs')).toBeTruthy();
+      expect(toasts()).toEqual([]);
+      act(() => fireEvent.click(within(confirm).getByRole('button', { name: copy.forceConfirm })));
+      await tick();
+      expect(batch).toHaveBeenCalledTimes(2);
+      expect(batch).toHaveBeenLastCalledWith(
+        FOLDER_ID,
+        {
+          kind: 'forceDeleteBranch',
+          name: 'hotfix',
+          targets: [{ path: pathOf('docs'), oid: OID }],
+        },
+        [pathOf('docs')],
+      );
+      expect(toasts()).toEqual([['success', 'delete hotfix', S.folder.batch.result(2, 0, 0)]]);
+    });
+
+    it('취소하면 강제 삭제하지 않고 안전 삭제 결과를 알린다', async () => {
+      const { batch } = await setup(deletions);
+      const confirm = await deleteUntilForce();
+      act(() => fireEvent.click(within(confirm).getByRole('button', { name: S.confirm.cancel })));
+      await tick();
+      expect(batch).toHaveBeenCalledTimes(1);
+      expect(toasts()).toHaveLength(1);
+      expect(toasts()[0]?.[0]).toBe('error');
+      expect(toasts()[0]?.[2]).toContain('not fully merged');
+    });
   });
 
   it('모든 체크 해제 또는 취소는 삭제를 실행하지 않는다', async () => {

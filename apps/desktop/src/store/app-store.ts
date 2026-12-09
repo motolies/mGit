@@ -695,6 +695,8 @@ export interface AppStore {
   openTerminal(cwd?: string, title?: string, initialInput?: string | null): void;
   /** 터미널 탭을 닫는다. 마지막 탭이 닫히면 보이던 터미널 도구 창도 숨긴다 */
   closeTerminal(id: number): void;
+  /** 활성 터미널 탭을 닫는다 (터미널 안의 ⌘W). 닫은 뒤 남은 터미널 탭이 있는지 돌려준다 */
+  closeActiveTerminal(): boolean;
   setActiveTerminal(id: number): void;
   markTerminalExited(id: number, code: number | null): void;
   /** 터미널 탭의 초기 입력을 지운다 (셸에 보낸 뒤 — 다시 마운트돼도 명령을 다시 실행하지 않게) */
@@ -3104,6 +3106,12 @@ export function createAppStore(deps: AppStoreDeps) {
         if (rest.length === 0 && get().dock.tool === 'terminal') {
           setDock(dockHidden(get().dock));
         }
+      },
+
+      closeActiveTerminal() {
+        const id = get().activeTerminal;
+        if (id !== null) get().closeTerminal(id);
+        return get().terminals.length > 0;
       },
 
       setActiveTerminal(id) {

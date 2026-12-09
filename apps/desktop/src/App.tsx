@@ -119,7 +119,7 @@ function pickApp(s: AppStore): ActionApp {
     openRepository: showHomeAction,
     openFiles: s.openFiles,
     tabPinned: s.tabPinned,
-    closeTabByKey: s.closeTabByKey,
+    closeActiveTerminal: s.closeActiveTerminal,
     setTabPinned: s.setTabPinned,
     moveTabBy: s.moveTabBy,
     setActiveSession: s.setActiveSession,

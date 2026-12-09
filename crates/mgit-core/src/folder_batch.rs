@@ -12,8 +12,8 @@ use mgit_git::cmd::{
 };
 use mgit_l10n::{pick, tr};
 use mgit_model::{
-    BranchHeader, CancelToken, EnvProfile, FoundRepo, GitError, GitOutput, GitRequest, GitRunner,
-    StatusEntry, StatusSummary,
+    BranchHeader, CancelToken, EnvProfile, FoundRepo, GitError, GitHint, GitOutput, GitRequest,
+    GitRunner, StatusEntry, StatusSummary, classify_stderr,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
@@ -28,6 +28,7 @@ use crate::folder::{FolderSession, canonical_paths, remote_names, repo_name};
 use crate::folder_amend::{self, AmendPlan, AmendTarget};
 use crate::messages;
 use crate::refname::check_ref_name;
+use crate::safety::{backup_ref_args, new_backup_name};
 
 /// 변경 보기의 동시 저장소 수
 const READ_CONCURRENCY: usize = 8;
@@ -107,8 +108,15 @@ pub enum BatchOp {
         targets: Vec<BranchDeleteTarget>,
     },
     /// 선택한 저장소의 로컬 브랜치를 미병합 커밋을 보호하며 삭제한다.
+    /// 병합되지 않아 지우지 않은 저장소는 결과의 `RepoResult::not_merged` 에 그때의 커밋을 남긴다
     DeleteBranch {
         name: String,
+    },
+    /// `DeleteBranch` 가 미병합으로 남긴 저장소에서, 사용자가 확인한 커밋 그대로인 브랜치만 백업 ref 를 만든 뒤
+    /// `git branch -D` 로 강제 삭제한다. 확인 뒤 브랜치가 움직였으면 지우지 않고 실패로 남긴다
+    ForceDeleteBranch {
+        name: String,
+        targets: Vec<BranchTip>,
     },
     Fetch {
         prune: bool,
@@ -211,6 +219,10 @@ impl BatchOp {
                 "로컬 브랜치 일괄 삭제: {name}",
                 "Delete local branch: {name}"
             ),
+            BatchOp::ForceDeleteBranch { name, .. } => tr!(
+                "로컬 브랜치 강제 삭제: {name}",
+                "Force delete local branch: {name}"
+            ),
             BatchOp::Fetch { .. } => pick("원격 정보 일괄 가져오기", "Batch fetch").into(),
             BatchOp::Pull => pick("원격 변경 일괄 가져오기", "Batch pull").into(),
             BatchOp::Push { .. } => pick("일괄 푸시", "Batch push").into(),
@@ -288,6 +300,10 @@ impl BatchOp {
             BatchOp::Checkout { name }
             | BatchOp::UpdateBranch { name }
             | BatchOp::DeleteBranch { name } => check_ref_name(name),
+            BatchOp::ForceDeleteBranch { name, targets } => {
+                check_ref_name(name)?;
+                validate_tips(targets)
+            }
             BatchOp::RenameBranch { from, to } => {
                 check_ref_name(from)?;
                 check_ref_name(to)?;
@@ -331,6 +347,35 @@ impl BatchOp {
             _ => Ok(()),
         }
     }
+}
+
+/// 강제 삭제를 확인한 저장소와 그때 브랜치가 가리키던 커밋 (`BatchOp::ForceDeleteBranch`)
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchTip {
+    pub path: String,
+    pub oid: String,
+}
+
+/// 강제 삭제 대상 검증: 비어 있지 않고, 저장소가 겹치지 않으며, 커밋이 전체 길이의 16진수 해시다
+fn validate_tips(targets: &[BranchTip]) -> Result<(), CoreError> {
+    if targets.is_empty() {
+        return Err(CoreError::Invalid("No deletion targets".into()));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for target in targets {
+        if !seen.insert(&target.path) {
+            return Err(CoreError::Invalid("Duplicate deletion target".into()));
+        }
+        let hex = target.oid.bytes().all(|b| b.is_ascii_hexdigit());
+        if !matches!(target.oid.len(), 40 | 64) || !hex {
+            return Err(CoreError::Invalid(format!(
+                "Invalid commit id: {}",
+                target.oid
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// ref 전체 이름을 화면용 짧은 이름으로 (`refs/remotes/origin/x` → `origin/x`)
@@ -597,6 +642,9 @@ pub struct RepoResult {
     /// 성공했지만 알릴 사유 (원격 checkout 이 갈라짐·로컬이 앞섬으로 업데이트하지 않고 전환했을 때)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// 병합되지 않아 지우지 않은 로컬 브랜치의 그때 커밋 (`BatchOp::DeleteBranch`). 강제 삭제 확인에 쓴다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_merged: Option<String>,
 }
 
 impl RepoResult {
@@ -617,6 +665,7 @@ impl RepoResult {
             command: None,
             push_rejected: None,
             note: None,
+            not_merged: None,
         }
     }
 
@@ -725,6 +774,125 @@ async fn ref_upstreams(
             })
         })
         .collect())
+}
+
+/// 로컬 브랜치 `name` 이 가리키는 커밋 (없으면 None). for-each-ref 패턴은 `name/하위` 도 맞추므로 이름이 정확히 같은
+/// 줄만 받는다
+async fn branch_tip(
+    runner: &dyn GitRunner,
+    work_tree: &Path,
+    name: &str,
+) -> Result<Option<String>, String> {
+    let reference = format!("refs/heads/{name}");
+    let req = GitRequest::new(
+        work_tree,
+        [
+            "for-each-ref",
+            "--format=%(refname)%00%(objectname)",
+            reference.as_str(),
+        ],
+    )
+    .with_env(EnvProfile::ReadInteractive);
+    let out = runner.run(req).await.map_err(|e| e.to_string())?;
+    if !out.exit.success() {
+        return Err(mgit_model::redact_text(out.exit.stderr.trim()));
+    }
+    Ok(out.stdout_lossy().lines().find_map(|line| {
+        let (found, oid) = line.split_once('\0')?;
+        (found == reference).then(|| oid.to_string())
+    }))
+}
+
+/// 저장소 하나의 로컬 브랜치 삭제 (`DeleteBranch`·`ForceDeleteBranch`). 진행 중 작업이 있거나 브랜치가 없으면 건너뛴다.
+/// - 안전 삭제(`expected` 없음): `git branch -d`. 병합되지 않아 거부되면 그때 커밋을 `not_merged` 에 남긴다
+/// - 강제 삭제(`expected` 있음): 커밋이 확인 때와 같을 때만 백업 ref 를 만들고 `git branch -D`. 백업을 못 만들면 지우지 않는다
+///
+/// 두 경우 모두 git 의 현재·다른 워크트리 checkout 보호는 그대로다
+async fn delete_branch_one(
+    inner: &CoreInner,
+    work_tree: &Path,
+    name: &str,
+    expected: Option<&str>,
+    in_op: bool,
+    cancel: CancelToken,
+    mut r: RepoResult,
+) -> RepoResult {
+    if in_op {
+        r.skip(reason::in_progress());
+        return r;
+    }
+    let tip = match branch_tip(inner.runner(), work_tree, name).await {
+        Ok(Some(tip)) => tip,
+        Ok(None) => {
+            r.skip(reason::no_branch());
+            return r;
+        }
+        Err(error) => {
+            r.message = error;
+            return r;
+        }
+    };
+    let Some(expected) = expected else {
+        let (ok, message) = run_git_env_cancel(
+            inner,
+            work_tree,
+            &strs(&["branch", "-d", "--", name]),
+            false,
+            &[],
+            Some(cancel),
+        )
+        .await;
+        if !ok && classify_stderr(&message) == Some(GitHint::NotFullyMerged) {
+            r.not_merged = Some(tip);
+        }
+        r.ok = ok;
+        r.message = message;
+        return r;
+    };
+    if !tip.eq_ignore_ascii_case(expected) {
+        r.message = reason::changed_since_preview().into();
+        return r;
+    }
+    // 지우는 커밋은 다른 곳에서 닿지 않을 수 있으므로 백업 ref 를 먼저 남긴다 (SF-04, 앱의 백업 묶음에 보인다)
+    let (backup, _) = new_backup_name(name);
+    let (ok, message) = run_git_env_cancel(
+        inner,
+        work_tree,
+        &backup_ref_args(&backup, &tip, "branch delete"),
+        false,
+        &[],
+        Some(cancel.clone()),
+    )
+    .await;
+    if !ok {
+        r.message = tr!(
+            "백업을 만들지 못해 지우지 않았습니다: {message}",
+            "Not deleted because the backup could not be created: {message}"
+        );
+        return r;
+    }
+    let (ok, message) = run_git_env_cancel(
+        inner,
+        work_tree,
+        &strs(&["branch", "-D", "--", name]),
+        false,
+        &[],
+        Some(cancel),
+    )
+    .await;
+    if !ok {
+        // 지우지 못했으면(다른 워크트리에서 사용 중 등) 브랜치가 그대로이므로 방금 만든 백업을 거둔다
+        let _ = run_git(
+            inner,
+            work_tree,
+            &strs(&["update-ref", "-d", &backup, &tip]),
+            false,
+        )
+        .await;
+    }
+    r.ok = ok;
+    r.message = message;
+    r
 }
 
 /// 폴더 설정 키. `key` 는 세션 키(`FolderSession::key`)다 (그룹을 지울 때도 이 키로 지운다)
@@ -881,7 +1049,10 @@ async fn run_batch_one(
     // 확인창이 승인한 저장소에만 하는 작업은 스캔한 경로가 그대로 작업 트리의 루트일 때만 돈다
     if matches!(
         &*op,
-        BatchOp::Merge { .. } | BatchOp::Rebase { .. } | BatchOp::PullPush { .. }
+        BatchOp::Merge { .. }
+            | BatchOp::Rebase { .. }
+            | BatchOp::PullPush { .. }
+            | BatchOp::ForceDeleteBranch { .. }
     ) && d.work_tree != found.path
     {
         r.skip(pick(
@@ -947,35 +1118,24 @@ async fn run_batch_one(
         BatchOp::RunCommand { .. } => unreachable!("command handled above"),
         BatchOp::PullPush { .. } => unreachable!("pull and push handled above"),
         BatchOp::DeleteBranch { name } => {
-            if in_op {
-                r.skip(reason::in_progress());
-                return r;
-            }
-            let reference = format!("refs/heads/{name}");
-            let found = match ref_upstreams(runner, &d.work_tree, &[reference.as_str()]).await {
-                Ok(found) => found,
-                Err(error) => {
-                    r.message = error;
-                    return r;
-                }
-            };
-            if !found.contains_key(&reference) {
-                r.skip(reason::no_branch());
-                return r;
-            }
             // Git 자체의 미병합·현재 및 연결 워크트리 보호를 유지하며 강제 삭제하지 않는다.
-            let (ok, message) = run_git_env_cancel(
+            return delete_branch_one(&inner, &d.work_tree, name, None, in_op, cancel, r).await;
+        }
+        BatchOp::ForceDeleteBranch { name, targets } => {
+            let Some(target) = targets.iter().find(|t| Path::new(&t.path) == found.path) else {
+                r.skip("No confirmed deletion target");
+                return r;
+            };
+            return delete_branch_one(
                 &inner,
                 &d.work_tree,
-                &strs(&["branch", "-d", "--", name]),
-                false,
-                &[],
-                Some(cancel),
+                name,
+                Some(&target.oid),
+                in_op,
+                cancel,
+                r,
             )
             .await;
-            r.ok = ok;
-            r.message = message;
-            return r;
         }
         BatchOp::Fetch { prune } => {
             let mut a = strs(&["fetch", "--all"]);
@@ -1641,6 +1801,9 @@ impl Core {
             BatchOp::PullPush { targets, .. } => {
                 Some(targets.iter().map(|t| PathBuf::from(&t.path)).collect())
             }
+            BatchOp::ForceDeleteBranch { targets, .. } => {
+                Some(targets.iter().map(|t| PathBuf::from(&t.path)).collect())
+            }
             _ => None,
         };
         if let Some(paths) = &integration_paths {
@@ -1671,6 +1834,16 @@ impl Core {
                 BatchOp::Push {
                     new_upstream: Some(plan),
                 }
+            }
+            // 강제 삭제 대상도 저장소 목록과 같은 기준(정규화한 경로)으로 맞춰야 저장소마다 확인한 커밋을 찾는다
+            BatchOp::ForceDeleteBranch { name, mut targets } => {
+                for target in &mut targets {
+                    let path = PathBuf::from(&target.path);
+                    if let Some(path) = canonical_paths(std::slice::from_ref(&path)).pop() {
+                        target.path = path.display().to_string();
+                    }
+                }
+                BatchOp::ForceDeleteBranch { name, targets }
             }
             other => other,
         };

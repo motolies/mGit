@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use common::{collector, core, core_on, core_watching, push_from_clone, wait_for};
 use mgit_core::{
-    BatchOp, BatchPullMode, CoreEvent, FolderSettings, NewUpstream, PushRemote, RepoCommitMessage,
-    RepoSummary,
+    BatchOp, BatchPullMode, BranchTip, CoreEvent, FolderSettings, NewUpstream, PushRemote,
+    RepoCommitMessage, RepoSummary,
 };
 use mgit_git::{RunnerConfig, TokioGitRunner};
 use mgit_model::{
@@ -1439,6 +1439,187 @@ async fn batch_delete_branch_preserves_unmerged_and_checked_out_branches() {
             "{outcome:?}"
         );
     }
+    // 병합 안 됨으로 실패한 저장소만 그때 커밋을 남긴다 (checkout 보호로 실패한 저장소에는 없다)
+    let row = |name: &str| result.results.iter().find(|row| row.name == name).unwrap();
+    assert_eq!(row("b").not_merged, Some(branch_oid(&mut unmerged, "done")));
+    for name in ["a", "current", "linked", "missing"] {
+        assert_eq!(row(name).not_merged, None, "{name}");
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// 로컬 branch 가 가리키는 커밋
+fn branch_oid(repo: &mut TestRepo, name: &str) -> String {
+    repo.git_ok(["rev-parse", &format!("refs/heads/{name}")])
+        .trim()
+        .to_string()
+}
+
+/// 백업 묶음(`refs/mgit/backup/<branch>/…`)에 남은 커밋들
+fn backup_oids(repo: &mut TestRepo, branch: &str) -> Vec<String> {
+    repo.git_ok([
+        "for-each-ref",
+        "--format=%(objectname)",
+        &format!("refs/mgit/backup/{branch}/"),
+    ])
+    .lines()
+    .map(str::to_string)
+    .collect()
+}
+
+/// 안전 삭제가 미병합으로 남긴 저장소를 강제 삭제한다: 확인한 커밋 그대로면 백업 후 지우고, 확인 뒤 움직인 브랜치·
+/// 다른 워크트리에서 쓰는 브랜치는 지우지 않으며, 이미 없는 브랜치는 건너뛴다
+#[tokio::test]
+async fn batch_force_delete_branch_backs_up_and_checks_confirmed_commit() {
+    let core = core().await;
+    let (root, mut a, mut b) = two_repos("force-delete");
+    for repo in [&mut a, &mut b] {
+        repo.git_ok(["checkout", "-q", "-b", "done"]);
+        repo.commit("unfinished work");
+        repo.git_ok(["checkout", "-q", "main"]);
+    }
+    let mut linked = init_at(&root.join("linked"));
+    linked.commit("base");
+    linked.git_ok(["branch", "done"]);
+    let linked_path = root.join("linked-worktree");
+    linked.git_ok([
+        "worktree",
+        "add",
+        "-q",
+        linked_path.to_str().unwrap(),
+        "done",
+    ]);
+    let mut wt = TestRepo::at(&linked_path);
+    wt.commit("unfinished in worktree");
+    let mut gone = init_at(&root.join("gone"));
+    gone.commit("base");
+    gone.git_ok(["checkout", "-q", "-b", "done"]);
+    gone.commit("unfinished work");
+    gone.git_ok(["checkout", "-q", "main"]);
+    let (sink, _) = collector();
+    let folder = core.open_folder(&root, sink).await.unwrap();
+    let paths = ["a", "b", "linked", "gone"].map(|name| root.join(name));
+    let safe = core
+        .folder_batch(
+            folder.session,
+            BatchOp::DeleteBranch {
+                name: "done".into(),
+            },
+            &paths,
+        )
+        .await
+        .unwrap();
+    // 확인창이 받는 대상: 미병합으로 남은 저장소와 그때 커밋. 다른 워크트리에서 쓰는 브랜치는 git 이 병합 검사 전에
+    // 거부하므로 대상이 아니다
+    let mut targets: Vec<BranchTip> = safe
+        .results
+        .iter()
+        .filter_map(|row| {
+            Some(BranchTip {
+                path: row.path.display().to_string(),
+                oid: row.not_merged.clone()?,
+            })
+        })
+        .collect();
+    assert_eq!(targets.len(), 3, "{safe:?}");
+    let confirmed_a = branch_oid(&mut a, "done");
+    let confirmed_linked = branch_oid(&mut linked, "done");
+    // 확인한 뒤 다른 워크트리에서 쓰게 된 브랜치도 강제 삭제가 지우지 않는다
+    targets.push(BranchTip {
+        path: root.join("linked").display().to_string(),
+        oid: confirmed_linked.clone(),
+    });
+    // 확인한 뒤 b 의 브랜치가 움직이고, gone 의 브랜치는 다른 곳에서 지워진다
+    b.git_ok(["checkout", "-q", "done"]);
+    b.commit("more work after confirm");
+    b.git_ok(["checkout", "-q", "main"]);
+    gone.git_ok(["branch", "-D", "done"]);
+    let selected: Vec<PathBuf> = targets.iter().map(|t| PathBuf::from(&t.path)).collect();
+    let forced = core
+        .folder_batch(
+            folder.session,
+            BatchOp::ForceDeleteBranch {
+                name: "done".into(),
+                targets,
+            },
+            &selected,
+        )
+        .await
+        .unwrap();
+    let row = |name: &str| forced.results.iter().find(|row| row.name == name).unwrap();
+    assert!(row("a").ok && row("a").skipped.is_none(), "{forced:?}");
+    assert!(!has_branch(&mut a, "done"));
+    assert_eq!(backup_oids(&mut a, "done"), vec![confirmed_a]);
+    assert!(!row("b").ok, "{forced:?}");
+    assert!(has_branch(&mut b, "done"));
+    assert!(backup_oids(&mut b, "done").is_empty());
+    assert!(!row("linked").ok, "{forced:?}");
+    assert!(has_branch(&mut linked, "done"));
+    assert_eq!(branch_oid(&mut linked, "done"), confirmed_linked);
+    assert!(backup_oids(&mut linked, "done").is_empty());
+    assert!(
+        row("gone").ok && row("gone").skipped.is_some(),
+        "{forced:?}"
+    );
+    assert_eq!(forced.succeeded, 1, "{forced:?}");
+    assert_eq!(forced.skipped, 1, "{forced:?}");
+    assert_eq!(forced.failed, 2, "{forced:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// 강제 삭제는 확인한 대상과 고른 저장소가 같아야 하고, 빈·중복·잘못된 커밋 대상은 거부한다
+#[tokio::test]
+async fn batch_force_delete_branch_rejects_unconfirmed_targets() {
+    let core = core().await;
+    let (root, mut a, mut b) = two_repos("force-targets");
+    for repo in [&mut a, &mut b] {
+        repo.git_ok(["checkout", "-q", "-b", "done"]);
+        repo.commit("unfinished work");
+        repo.git_ok(["checkout", "-q", "main"]);
+    }
+    let (sink, _) = collector();
+    let folder = core.open_folder(&root, sink).await.unwrap();
+    let tip = |path: PathBuf, oid: String| BranchTip {
+        path: path.display().to_string(),
+        oid,
+    };
+    let oid_a = branch_oid(&mut a, "done");
+    let force = |targets: Vec<BranchTip>| BatchOp::ForceDeleteBranch {
+        name: "done".into(),
+        targets,
+    };
+    let cases = [
+        (force(vec![]), vec![root.join("a")]),
+        (
+            force(vec![tip(root.join("a"), oid_a.clone())]),
+            vec![root.join("b")],
+        ),
+        (
+            force(vec![
+                tip(root.join("a"), oid_a.clone()),
+                tip(root.join("a"), oid_a.clone()),
+            ]),
+            vec![root.join("a")],
+        ),
+        (
+            force(vec![tip(root.join("a"), "HEAD".into())]),
+            vec![root.join("a")],
+        ),
+        (
+            force(vec![tip(root.join("outside"), oid_a.clone())]),
+            vec![],
+        ),
+    ];
+    for (op, repos) in cases {
+        assert!(
+            core.folder_batch(folder.session, op.clone(), &repos)
+                .await
+                .is_err(),
+            "{op:?}"
+        );
+    }
+    assert!(has_branch(&mut a, "done"));
+    assert!(has_branch(&mut b, "done"));
     let _ = std::fs::remove_dir_all(root);
 }
 

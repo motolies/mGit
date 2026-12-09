@@ -206,6 +206,23 @@ describe('공통 명령 라우팅', () => {
     expect(prepare.run).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])(
+    '터미널 안의 탭 닫기는 ⌘ 조합일 때만 앱이 받아 처리한다 (Ctrl+W 는 셸의 단어 지우기) mac=%s',
+    (mac) => {
+      vi.spyOn(navigator, 'platform', 'get').mockReturnValue(mac ? 'MacIntel' : 'Win32');
+      document.body.innerHTML =
+        '<div data-terminal><textarea class="xterm-helper-textarea"></textarea></div>';
+      const target = document.querySelector('textarea') as HTMLElement;
+      const close = action('repo.close', 'mod+w');
+      const e = event('w', mac ? { metaKey: true } : { ctrlKey: true }, target);
+      expect(terminalPassKey(e, [close])).toBe(mac);
+      dispatch(e, [close]);
+      // 앱이 받으면 키를 막아 네이티브 창 닫기(⌘W)로 새지 않고, 받지 않으면 셸로 그대로 간다
+      expect(e.defaultPrevented).toBe(mac);
+      expect(close.run).toHaveBeenCalledTimes(mac ? 1 : 0);
+    },
+  );
+
   it.each(['mod+shift+k', 'ctrl+alt+u'])(
     'Push(%s)는 글을 쓰는 자리에서만 받고 찾거나 이름을 적는 칸에서는 받지 않는다',
     (shortcut) => {

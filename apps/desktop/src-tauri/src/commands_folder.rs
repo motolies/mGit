@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use mgit_core::{
-    AmendPreview, AmendTarget, BatchMergeMode, BatchOp, BatchPullMode, FolderSettings, IndexTarget,
-    IndexWriteResult, IntegrationOutcome, IntegrationPreview, IntegrationTarget, PullPushMode,
-    PullPushTarget, PushRejected, SessionId, SkipReason,
+    AmendPreview, AmendTarget, BatchMergeMode, BatchOp, BatchPullMode, BranchTip, FolderSettings,
+    IndexTarget, IndexWriteResult, IntegrationOutcome, IntegrationPreview, IntegrationTarget,
+    PullPushMode, PullPushTarget, PushRejected, SessionId, SkipReason,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -101,6 +101,11 @@ pub enum BatchOpDto {
     },
     DeleteBranch {
         name: String,
+    },
+    /// `deleteBranch` 가 미병합으로 남긴 저장소에서 확인한 커밋 그대로인 브랜치만 백업 후 강제 삭제(`git branch -D`)
+    ForceDeleteBranch {
+        name: String,
+        targets: Vec<BranchTip>,
     },
     Fetch {
         prune: bool,
@@ -223,6 +228,9 @@ impl From<BatchOpDto> for BatchOp {
                 targets: targets.into_iter().map(Into::into).collect(),
             },
             BatchOpDto::DeleteBranch { name } => BatchOp::DeleteBranch { name },
+            BatchOpDto::ForceDeleteBranch { name, targets } => {
+                BatchOp::ForceDeleteBranch { name, targets }
+            }
             BatchOpDto::Fetch { prune } => BatchOp::Fetch { prune },
             BatchOpDto::Pull => BatchOp::Pull,
             BatchOpDto::Push { new_upstream } => BatchOp::Push {
@@ -365,6 +373,10 @@ pub struct RepoResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub note: Option<String>,
+    /// 병합되지 않아 지우지 않은 로컬 브랜치의 그때 커밋 (로컬 브랜치 일괄 삭제). 강제 삭제 확인에 쓴다
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub not_merged: Option<String>,
 }
 
 /// 일괄 작업 결과
@@ -406,6 +418,7 @@ impl From<mgit_core::BatchResult> for BatchResult {
                     command: r.command.map(Into::into),
                     push_rejected: r.push_rejected,
                     note: r.note,
+                    not_merged: r.not_merged,
                 })
                 .collect(),
             succeeded: b.succeeded,

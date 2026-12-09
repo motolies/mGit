@@ -40,6 +40,7 @@ export function rewritesWorkTree(op: BatchOp, currentBranch?: string | null): bo
     case 'worktree':
     case 'renameBranch':
     case 'deleteBranch':
+    case 'forceDeleteBranch':
     case 'deleteRemoteBranch':
     case 'deleteLocalBranches':
       return false;

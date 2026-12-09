@@ -158,6 +158,8 @@ export function mockBatchLabel(op: BatchOp): string {
       return pick(`일괄 업데이트: ${op.name}`, `Batch update: ${op.name}`);
     case 'deleteBranch':
       return pick(`로컬 브랜치 일괄 삭제: ${op.name}`, `Delete local branch: ${op.name}`);
+    case 'forceDeleteBranch':
+      return pick(`로컬 브랜치 강제 삭제: ${op.name}`, `Force delete local branch: ${op.name}`);
     case 'renameBranch':
       return pick(`일괄 이름 바꾸기: ${op.from} → ${op.to}`, `Batch rename: ${op.from} → ${op.to}`);
     case 'stashPush': {
@@ -314,6 +316,11 @@ function localBranchIn(
     ?.repos.find((r) => r.path === owner);
 }
 
+/** 그 저장소의 로컬 branch `name` 이 가리키는 커밋 흉내 (같은 저장소·이름이면 늘 같은 값) */
+export function mockBranchTip(data: MockFolderData, repo: string, name: string): string {
+  return oidOf(`${ownerOf(data, repo)}:${name}:tip`);
+}
+
 /**
  * 그 저장소의 로컬 branch `name` 이 다른 워크트리에서 checkout 중이면 그 워크트리 경로 (코어 `NotUpdatable::OtherWorktree`
  * 흉내): 워크트리에서 본 원 저장소의 현재 branch, 또는 원 저장소에서 본 워크트리의 현재 branch. 아니면 undefined
@@ -344,7 +351,7 @@ function movedOf(repo: string, branch: string, commits: number): RefMove {
  */
 type BatchStep =
   | { skip: string; dirty?: true }
-  | { failed: string }
+  | { failed: string; notMerged?: string }
   | { command: MockCommand; upstreamSet?: string; rejected?: PushRejected }
   | { run: MockCommand[]; moved?: RefMove; result?: Partial<RepoResult> };
 
@@ -683,8 +690,34 @@ function batchStep(
       );
       if (local.current || checkedOut)
         return { failed: 'Cannot delete a branch checked out in a worktree' };
-      if ((local.ahead ?? 0) > 0) return { failed: 'Branch is not fully merged' };
+      if ((local.ahead ?? 0) > 0)
+        return {
+          failed: 'Branch is not fully merged',
+          notMerged: mockBranchTip(data, repo, op.name),
+        };
       return { command: ran(['branch', '-d', '--', op.name], elapsedOf(key, 8, 30)) };
+    }
+    case 'forceDeleteBranch': {
+      // 코어 `delete_branch_one` 흉내: 진행 중 → 브랜치 없음 → 확인한 커밋과 다름 → checkout 보호 → `branch -D`
+      const target = op.targets.find((t) => t.path === repo);
+      if (!target) return { skip: 'No confirmed deletion target' };
+      if (inOp) return { skip: mockReason.inProgress() };
+      const local = localBranchIn(data, repo, op.name);
+      if (!local) return { skip: mockReason.noBranch() };
+      if (target.oid !== mockBranchTip(data, repo, op.name))
+        return {
+          failed: pick(
+            '확인 이후 브랜치 또는 커밋이 변경되었습니다. 다시 확인하세요.',
+            'Branch or commit changed after confirmation. Preview again.',
+          ),
+        };
+      const owner = ownerOf(data, repo);
+      const checkedOut = data.folderSummaries.find(
+        (item) => ownerOf(data, item.path) === owner && item.branch === op.name,
+      );
+      if (local.current || checkedOut)
+        return { failed: 'Cannot delete a branch checked out in a worktree' };
+      return { command: ran(['branch', '-D', '--', op.name], elapsedOf(key, 8, 30)) };
     }
     case 'renameBranch': {
       // 코어 `rename_args` 흉내: branch 없음 → 새 이름 있음 → `branch -m` (현재 branch·다른 워크트리 branch 도 바꾼다)
@@ -804,6 +837,8 @@ export function mockFolderBatch(
   repos: readonly string[],
 ): MockBatchRun {
   if (op.kind === 'deleteBranch' && repos.length === 0) throw new Error('No deletion targets');
+  if (op.kind === 'forceDeleteBranch' && op.targets.length === 0)
+    throw new Error('No deletion targets');
   if (op.kind === 'pullPush' && op.targets.length === 0) {
     throw new Error('No confirmed integration targets');
   }
@@ -939,7 +974,14 @@ export function mockFolderBatch(
       };
     }
     if ('failed' in step) {
-      return { path, name, ok: false, skipped: null, message: step.failed };
+      return {
+        path,
+        name,
+        ok: false,
+        skipped: null,
+        message: step.failed,
+        ...(step.notMerged ? { notMerged: step.notMerged } : {}),
+      };
     }
     if ('run' in step) {
       for (const command of step.run) {
@@ -1263,7 +1305,7 @@ export function applyMockBatchDeletes(
   op: BatchOp,
   results: readonly RepoResult[],
 ): void {
-  if (op.kind !== 'deleteBranch') return;
+  if (op.kind !== 'deleteBranch' && op.kind !== 'forceDeleteBranch') return;
   const owners = new Set(
     results
       .filter((result) => result.ok && !result.skipped)

@@ -424,7 +424,7 @@ describe('저장소 탭의 단축키 (WS-20, W21)', () => {
     expect(focusedArea()).toBe('git-detail');
   });
 
-  it('⌘W: 에디터에 포커스가 있으면 에디터 탭만 닫고, 밖이면 저장소 탭을 닫는다 (결정 7번)', async () => {
+  it('⌘W: 에디터에 포커스가 있으면 에디터 탭만 닫고, 밖이면 저장소 탭을 닫지 않는다 (결정 7번)', async () => {
     const { st, ws, id } = await mountRepo();
     const requestCloseSession = vi.fn(async () => {});
     act(() => useAppStore.setState({ requestCloseSession }));
@@ -441,9 +441,11 @@ describe('저장소 탭의 단축키 (WS-20, W21)', () => {
     // 에디터 밖(로그)
     press('9', /Mac/.test(navigator.platform ?? '') ? { metaKey: true } : { altKey: true });
     await tick();
+    expect(focusedArea()).toBe('git-log');
     press('w', MOD);
     await tick();
-    expect(requestCloseSession).toHaveBeenCalledWith(id);
+    expect(requestCloseSession).not.toHaveBeenCalled();
+    expect(useAppStore.getState().activeSessionId).toBe(id);
   });
 
   it('⌘F·⌘⇧G 는 로그 탭이 숨겨져 있으면 열고 찾기 줄을 열거나 필터 바의 텍스트 칸으로 간다 (W26)', async () => {

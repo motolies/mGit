@@ -32,6 +32,7 @@ import {
 } from './batch-stash';
 import styles from './FolderExtra.module.css';
 import { commandDangers, formatGitCommand, parseGitCommand } from './git-command';
+import { mergeForcedDeletion, notMergedTips } from './local-branch-delete';
 import { resolveRejectedPush } from './push-rejected-flow';
 import { readRecentCommands, recordRecentCommand } from './recent-commands';
 
@@ -1028,7 +1029,46 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
     return { result, to, paths };
   };
 
-  /** 로컬 브랜치는 사용 중인 저장소를 제외하고 선택한 곳에서만 안전 삭제한다. */
+  /**
+   * 안전 삭제가 병합되지 않아 남긴 저장소를 한 번 더 묻고, 확인하면 그 저장소들만 강제 삭제해 결과를 합친다. 코어는 확인한
+   * 커밋 그대로인 브랜치만 백업 뒤 지운다. 남은 저장소가 없거나, 취소했거나, 그사이 다른 일괄 작업·탭 전환이 있었으면 안전
+   * 삭제 결과를 그대로 돌려준다
+   */
+  const forceUnmerged = async (name: string, first: BatchResult): Promise<BatchResult> => {
+    const pending = notMergedTips(first);
+    if (pending.length === 0) return first;
+    const copy = S.folder.localDeletion;
+    const confirmed = await dialogs.confirm({
+      title: copy.forceTitle(name),
+      message: copy.forceMessage(pending.length),
+      items: pending.map((tip) => tip.name),
+      expandableItems: true,
+      danger: true,
+      confirmLabel: copy.forceConfirm,
+    });
+    const live = folderId === null ? undefined : getFolderStore(folderId)?.getState();
+    if (
+      !confirmed ||
+      !live ||
+      live.batchRunning ||
+      useAppStore.getState().activeSessionId !== folderId
+    )
+      return first;
+    const forced = await live.runBatch(
+      {
+        kind: 'forceDeleteBranch',
+        name,
+        targets: pending.map(({ path, oid }) => ({ path, oid })),
+      },
+      pending.map((tip) => tip.path),
+    );
+    return forced ? mergeForcedDeletion(first, forced) : first;
+  };
+
+  /**
+   * 로컬 브랜치는 사용 중인 저장소를 제외하고 선택한 곳에서 안전 삭제한다. 병합되지 않아 남은 저장소는 확인을 거쳐 강제
+   * 삭제하고(`forceUnmerged`), 두 결과를 합쳐 한 번 알린다
+   */
   const deleteBranch = async (
     name: string,
     candidates: readonly CheckoutCandidate[],
@@ -1083,7 +1123,8 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
         .filter((repo) => bool(values, integrationRepoKey(repo.path)))
         .map((repo) => repo.path);
       if (paths.length === 0) return null;
-      const result = await current.runBatch({ kind: 'deleteBranch', name }, paths);
+      const first = await current.runBatch({ kind: 'deleteBranch', name }, paths);
+      const result = first ? await forceUnmerged(name, first) : first;
       report?.(result);
       // 지운 저장소가 있으면 로그 범위를 맞춘다(다시 읽기 포함, 다시 실행에서도). 없으면 다시 읽기만 한다
       if (result?.succeeded) {

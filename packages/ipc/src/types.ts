@@ -29,6 +29,7 @@ export type {
   BranchDeletionStatus,
   BranchDeletionStep,
   BranchHeader,
+  BranchTip,
   BranchUpdateDto as BranchUpdate,
   ChangedFile,
   CheckoutTargetDto as CheckoutTarget,

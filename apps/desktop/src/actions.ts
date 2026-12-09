@@ -70,7 +70,7 @@ export type ActionApp = Pick<
   | 'openRepository'
   | 'openFiles'
   | 'tabPinned'
-  | 'closeTabByKey'
+  | 'closeActiveTerminal'
   | 'setTabPinned'
   | 'moveTabBy'
   | 'setActiveSession'
@@ -186,7 +186,7 @@ export interface ActionContext {
   promptColumns: () => void;
   /**
    * 에디터 공간의 활성 탭을 닫는다 (결정 7번 — ⌘W 는 에디터에 포커스가 있을 때만 에디터 탭을 닫는다). 닫을 탭이 없으면
-   * false. 주지 않으면 ⌘W 는 언제나 탭(폴더·저장소)을 닫는다
+   * false. 주지 않으면 ⌘W 는 터미널 밖에서 아무것도 닫지 않는다
    */
   closeEditorDoc?: () => boolean;
   /**
@@ -636,14 +636,20 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       run: ctx.startInit,
     },
     {
-      // 결정 7번: 에디터에 포커스가 있으면 에디터 탭을 닫고(닫을 탭이 없으면 아무것도 하지 않는다 — 마지막 에디터 탭을
-      // 닫은 뒤 한 번 더 눌러 폴더 탭이 닫히지 않게), 아니면 탭(폴더·저장소)을 닫는다. 고정한 탭은 닫지 않고 알린다. 초안·하위
-      // 탭 확인은 각 닫기의 몫이다
+      // 결정 7번: 에디터에 포커스가 있으면 에디터 탭을 닫는다(닫을 탭이 없으면 아무것도 하지 않는다). 고정한 탭은 닫지 않고
+      // 알리고, 초안 확인은 그 닫기의 몫이다. 터미널(탭 줄 포함)에 포커스가 있으면 활성 터미널 탭만 닫고, 남은 터미널이
+      // 없으면(도구 창이 숨는다) 포커스를 에디터 공간으로 돌린다 — 남은 터미널은 활성이 되며 스스로 포커스를 받는다.
+      // 그 밖의 자리에서는 아무것도 닫지 않는다 — 폴더·저장소 탭은 이 키로 닫지 않고 탭의 ×·우클릭 메뉴·탭 줄의 Delete 로
+      // 닫는다 (포커스가 에디터 밖에 있을 때 탭 전체가 닫히는 실수를 막는다). 키는 그대로 받아 네이티브 창 닫기로 새지 않는다
       id: 'repo.close',
       title: S.actions.closeTab,
       group: 'repo',
       enabled: activeId !== null,
       run: () => {
+        if (commandTarget()?.closest('[data-terminal]')) {
+          if (!app.closeActiveTerminal()) focusEditorSoon();
+          return;
+        }
         if (ctx.tabKind !== null && ctx.closeEditorDoc && focusIsIn('editor')) {
           // 닫힌 탭과 함께 포커스가 사라지므로 화면이 바뀐 뒤 에디터 공간(다음 활성 문서)에 다시 준다
           if (ctx.closeEditorDoc()) {
@@ -652,10 +658,6 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
                 focusPanel('editor');
             }, 0);
           }
-          return;
-        }
-        if (activeId !== null) {
-          void app.closeTabByKey(activeId);
         }
       },
     },

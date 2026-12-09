@@ -56,6 +56,7 @@ export function retryModeOf(op: BatchOp): RetryMode | null {
       return 'confirm';
     case 'deleteRemoteBranch':
     case 'deleteLocalBranches':
+    case 'forceDeleteBranch':
       return null;
   }
 }
@@ -184,6 +185,7 @@ export async function retryFailed(
       return;
     case 'deleteRemoteBranch':
     case 'deleteLocalBranches':
+    case 'forceDeleteBranch':
       return;
   }
 }

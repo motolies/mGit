@@ -201,9 +201,15 @@ export function matchingAction(e: KeyboardEvent, actions: readonly Action[]): Ac
     )[0];
 }
 
-/** xterm과 전역 키 처리기가 공유하는 전달 정책. 일반 셸 키는 기본적으로 남긴다. */
+/**
+ * xterm과 전역 키 처리기가 공유하는 전달 정책. 일반 셸 키는 기본적으로 남긴다.
+ * 탭 닫기(`repo.close`)는 ⌘ 조합일 때만 넘겨 활성 터미널 탭을 닫는다 — 넘기지 않으면 막히지 않은 ⌘W 가 네이티브 창 닫기로
+ * 새어 나간다. Ctrl 조합(Windows·Linux 기본 Ctrl+W)은 셸의 단어 지우기라 셸에 남긴다
+ */
 export function terminalPassKey(e: KeyboardEvent, actions: readonly Action[]): boolean {
   if (isImeKey(e) || isModalOpen()) return false;
   const action = matchingAction(e, actions);
-  return !!action && TERMINAL_COMMANDS.has(action.id);
+  if (!action) return false;
+  if (action.id === 'repo.close') return e.metaKey && !e.ctrlKey;
+  return TERMINAL_COMMANDS.has(action.id);
 }

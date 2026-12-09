@@ -221,4 +221,21 @@ describe('터미널에서 열기', () => {
     expect(openInTerminal).toHaveBeenCalledTimes(1);
     expect(store.getState().terminals).toHaveLength(1);
   });
+
+  it('활성 터미널 탭 닫기(⌘W)는 활성 탭만 닫고 남은 탭이 있는지 알린다. 마지막 탭이면 도구 창도 숨는다', async () => {
+    const { store } = await setup({});
+    expect(store.getState().closeActiveTerminal()).toBe(false);
+    store.getState().openTerminal('/a');
+    store.getState().openTerminal('/b');
+    const [first, second] = store.getState().terminals;
+    expect(store.getState().activeTerminal).toBe(second?.id);
+    expect(store.getState().closeActiveTerminal()).toBe(true);
+    expect(store.getState().terminals.map((t) => t.id)).toEqual([first?.id]);
+    expect(store.getState().activeTerminal).toBe(first?.id);
+    expect(store.getState().dock.tool).toBe('terminal');
+    expect(store.getState().closeActiveTerminal()).toBe(false);
+    expect(store.getState().terminals).toEqual([]);
+    expect(store.getState().activeTerminal).toBeNull();
+    expect(store.getState().dock.tool).not.toBe('terminal');
+  });
 });

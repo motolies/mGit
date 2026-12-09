@@ -154,6 +154,42 @@ describe('ConfirmDialog 의 세 번째 선택지', () => {
   });
 });
 
+describe('PromptDialog 글자 칸은 적은 글자를 바꾸지 않는다', () => {
+  it('글자 칸이 OS 의 자동 대문자·자동 교정·맞춤법 검사를 끈다', async () => {
+    render(
+      <PromptDialog
+        open
+        title="t"
+        fields={[{ key: 'name', label: '이름' }]}
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    await tick();
+    const input = screen.getByLabelText('이름');
+    expect(input.getAttribute('autocapitalize')).toBe('off');
+    expect(input.getAttribute('autocorrect')).toBe('off');
+    expect(input.getAttribute('spellcheck')).toBe('false');
+  });
+
+  it.each(['abc', 'Abc', 'feature/Abc-dEF'])('대소문자를 적은 그대로 넘긴다: %s', async (name) => {
+    const onConfirm = vi.fn();
+    render(
+      <PromptDialog
+        open
+        title="t"
+        fields={[{ key: 'name', label: '이름' }]}
+        onConfirm={onConfirm}
+        onCancel={() => {}}
+      />,
+    );
+    await tick();
+    fireEvent.change(screen.getByLabelText('이름'), { target: { value: name } });
+    fireEvent.submit(document.querySelector('form') as HTMLFormElement);
+    expect(onConfirm).toHaveBeenCalledWith({ name });
+  });
+});
+
 describe('PromptDialog 입력 유지', () => {
   it('부모가 인라인 fields 로 다시 그려도 입력값이 남는다', async () => {
     const field = (initial: string) => [{ key: 'secret', label: '비밀번호', initial }];

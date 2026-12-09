@@ -773,4 +773,47 @@ describe('폴더 로컬 브랜치 안전 삭제', () => {
       before.branches.filter((item) => item.remote),
     );
   });
+  it('강제 삭제는 빈 대상을 거부하고, 확인한 커밋과 다르면 지우지 않는다', async () => {
+    const { client, folder } = await folderScene();
+    const before = await client.folderBranches(folder, []);
+    const branch = before.branches.find(
+      (item) => !item.remote && item.repos.some((repo) => !repo.current),
+    );
+    const repo = branch?.repos.find((item) => !item.current);
+    if (!branch || !repo) throw new Error('No deletable branch fixture');
+    await expect(
+      client.folderBatch(folder, { kind: 'forceDeleteBranch', name: branch.name, targets: [] }, [
+        repo.path,
+      ]),
+    ).rejects.toThrow();
+    const stale = await client.folderBatch(
+      folder,
+      {
+        kind: 'forceDeleteBranch',
+        name: branch.name,
+        targets: [{ path: repo.path, oid: '0'.repeat(40) }],
+      },
+      [repo.path],
+    );
+    expect(stale.results[0]).toMatchObject({ ok: false, skipped: null });
+    expect(
+      (await client.folderBranches(folder, [])).branches
+        .find((item) => item.name === branch.name && !item.remote)
+        ?.repos.map((item) => item.path),
+    ).toContain(repo.path);
+  });
+  it('현재 브랜치라 지우지 못한 실패에는 미병합 커밋을 남기지 않는다', async () => {
+    const { client, folder } = await folderScene();
+    const before = await client.folderBranches(folder, []);
+    const branch = before.branches.find(
+      (item) => !item.remote && item.repos.some((repo) => repo.current && (repo.ahead ?? 0) > 0),
+    );
+    const repo = branch?.repos.find((item) => item.current && (item.ahead ?? 0) > 0);
+    if (!branch || !repo) throw new Error('No unmerged current branch fixture');
+    const result = await client.folderBatch(folder, { kind: 'deleteBranch', name: branch.name }, [
+      repo.path,
+    ]);
+    expect(result.results[0]?.ok).toBe(false);
+    expect(result.results[0]?.notMerged).toBeUndefined();
+  });
 });

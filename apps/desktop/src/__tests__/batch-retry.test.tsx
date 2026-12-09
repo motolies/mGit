@@ -161,6 +161,7 @@ describe('다시 실행 규칙', () => {
         { kind: 'rebase', reference: 'refs/heads/x', targets: [] },
         { kind: 'deleteRemoteBranch', targets: [], deleteLocal: false },
         { kind: 'deleteLocalBranches', targets: [] },
+        { kind: 'forceDeleteBranch', name: 'x', targets: [] },
         { kind: 'stashPush', batch: 'b1', message: null, includeUntracked: false },
         { kind: 'stashPop', batch: 'b1' },
       ] as BatchOp[]
@@ -180,6 +181,7 @@ describe('다시 실행 규칙', () => {
       rebase: 'confirm',
       deleteRemoteBranch: null,
       deleteLocalBranches: null,
+      forceDeleteBranch: null,
       stashPush: 'confirm',
       stashPop: 'confirm',
     });

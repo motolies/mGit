@@ -350,6 +350,10 @@ export function PromptDialog({
                   id={id}
                   type={f.type === 'password' ? 'password' : 'text'}
                   className={styles.input}
+                  // 이름·주소를 적는 칸이다. OS 의 자동 대문자·자동 교정이 적은 글자를 바꾸지 못하게 한다
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
                   // biome-ignore lint/a11y/noAutofocus: 대화상자의 첫 입력 칸이다 (필드를 함수로 그려 린트가 <dialog> 조상을 보지 못한다)
                   autoFocus={index === 0}
                   list={suggestions.length > 0 && f.type !== 'password' ? listId : undefined}

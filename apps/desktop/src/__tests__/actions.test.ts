@@ -51,7 +51,7 @@ function ctx(
     setLeftTool: vi.fn(),
     openRepository: vi.fn(async () => {}),
     tabPinned: new Set<number>(),
-    closeTabByKey: vi.fn(async () => {}),
+    closeActiveTerminal: vi.fn(() => false),
     setTabPinned: vi.fn(),
     moveTabBy: vi.fn(() => true),
     setActiveSession: vi.fn(),
@@ -743,7 +743,7 @@ describe('영역 포커스 동작 (5.7절)', () => {
     expect(c.app.setLeftTool).toHaveBeenCalledWith('pullRequests');
   });
 
-  it('저장소 탭의 ⌘W 도 에디터에 포커스가 있으면 에디터 탭만 닫고, 밖이면 탭을 닫는다 (결정 7번, W21)', () => {
+  it('저장소 탭의 ⌘W 도 에디터에 포커스가 있으면 에디터 탭만 닫고, 밖이면 아무것도 닫지 않는다 (결정 7번, W21)', () => {
     panels('editor*', 'git-log*');
     const closeEditorDoc = vi.fn(() => true);
     const c = { ...ctx({ active: 2, session: {} }), closeEditorDoc };
@@ -751,11 +751,39 @@ describe('영역 포커스 동작 (5.7절)', () => {
     focusPanel('editor');
     close?.run();
     expect(closeEditorDoc).toHaveBeenCalledTimes(1);
-    expect(c.app.closeTabByKey).not.toHaveBeenCalled();
+    // 폴더·저장소 탭은 이 키로 닫지 않는다 — 동작이 탭을 닫을 길(closeTabByKey)을 아예 받지 않는다
     focusPanel('git-log');
     close?.run();
     expect(closeEditorDoc).toHaveBeenCalledTimes(1);
-    expect(c.app.closeTabByKey).toHaveBeenCalledWith(2);
+    expect(close?.enabled).toBe(true);
+    expect('closeTabByKey' in c.app).toBe(false);
+  });
+
+  it('터미널(탭 줄 포함)에 포커스가 있으면 ⌘W 는 활성 터미널 탭만 닫고, 마지막 터미널이면 포커스를 편집기로 돌린다', () => {
+    vi.useFakeTimers();
+    panels('editor*');
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<div data-terminal><button type="button">tab</button><textarea></textarea></div>',
+    );
+    const closeEditorDoc = vi.fn(() => true);
+    const c = { ...ctx({ active: 2, session: {} }), closeEditorDoc };
+    const closeTerminal = vi.mocked(c.app.closeActiveTerminal);
+    closeTerminal.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    const close = byId(c)['repo.close'];
+    const shell = document.querySelector('textarea') as HTMLElement;
+    shell.focus();
+    close?.run();
+    vi.runAllTimers();
+    // 남은 터미널이 있으면 포커스는 새 활성 터미널이 가져간다 (여기서는 옮기지 않는다)
+    expect(closeTerminal).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(shell);
+    (document.querySelector('[data-terminal] button') as HTMLElement).focus();
+    close?.run();
+    vi.runAllTimers();
+    expect(closeTerminal).toHaveBeenCalledTimes(2);
+    expect(focused()).toBe('editor>inner');
+    expect(closeEditorDoc).not.toHaveBeenCalled();
   });
 
   it('저장소 탭의 새 영역 동작도 사용자 재지정을 따른다 (WS-20)', () => {

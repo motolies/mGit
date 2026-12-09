@@ -983,7 +983,9 @@ export type BatchMergeMode = "default" | "noFf" | "ffOnly" | "squash";
 export type BatchOpDto = BatchOpDto_Serialize | BatchOpDto_Deserialize;
 
 /**  일괄 작업 */
-export type BatchOpDto_Deserialize = { kind: "merge"; reference: string; mode: BatchMergeMode; targets: IntegrationTarget[] } | { kind: "rebase"; reference: string; targets: IntegrationTarget[] } | { kind: "deleteRemoteBranch"; targets: BranchDeleteTarget_Deserialize[]; deleteLocal: boolean } | { kind: "deleteLocalBranches"; targets: BranchDeleteTarget_Deserialize[] } | { kind: "deleteBranch"; name: string } | { kind: "fetch"; prune: boolean } | { kind: "pull" } | 
+export type BatchOpDto_Deserialize = { kind: "merge"; reference: string; mode: BatchMergeMode; targets: IntegrationTarget[] } | { kind: "rebase"; reference: string; targets: IntegrationTarget[] } | { kind: "deleteRemoteBranch"; targets: BranchDeleteTarget_Deserialize[]; deleteLocal: boolean } | { kind: "deleteLocalBranches"; targets: BranchDeleteTarget_Deserialize[] } | { kind: "deleteBranch"; name: string } | 
+/**  `deleteBranch` 가 미병합으로 남긴 저장소에서 확인한 커밋 그대로인 브랜치만 백업 후 강제 삭제(`git branch -D`) */
+{ kind: "forceDeleteBranch"; name: string; targets: BranchTip[] } | { kind: "fetch"; prune: boolean } | { kind: "pull" } | 
 /**  업스트림으로 push. `newUpstream` 이 있으면 업스트림이 없는 branch 를 새 업스트림으로 게시한다 (없으면 건너뜀) */
 { kind: "push"; newUpstream?: NewUpstreamDto_Deserialize | null } | { kind: "createBranch"; name: string; checkout: boolean; 
 /**  시작점 ref. 없으면 저장소마다 자기 HEAD. 이 ref 가 없는 저장소는 건너뛴다 */
@@ -1013,7 +1015,9 @@ startPoint?: string | null } | { kind: "checkout"; name: string } |
 { kind: "pullPush"; mode: PullPushMode; targets: PullPushTarget[] };
 
 /**  일괄 작업 */
-export type BatchOpDto_Serialize = { kind: "merge"; reference: string; mode: BatchMergeMode; targets: IntegrationTarget[] } | { kind: "rebase"; reference: string; targets: IntegrationTarget[] } | { kind: "deleteRemoteBranch"; targets: BranchDeleteTarget_Serialize[]; deleteLocal: boolean } | { kind: "deleteLocalBranches"; targets: BranchDeleteTarget_Serialize[] } | { kind: "deleteBranch"; name: string } | { kind: "fetch"; prune: boolean } | { kind: "pull" } | 
+export type BatchOpDto_Serialize = { kind: "merge"; reference: string; mode: BatchMergeMode; targets: IntegrationTarget[] } | { kind: "rebase"; reference: string; targets: IntegrationTarget[] } | { kind: "deleteRemoteBranch"; targets: BranchDeleteTarget_Serialize[]; deleteLocal: boolean } | { kind: "deleteLocalBranches"; targets: BranchDeleteTarget_Serialize[] } | { kind: "deleteBranch"; name: string } | 
+/**  `deleteBranch` 가 미병합으로 남긴 저장소에서 확인한 커밋 그대로인 브랜치만 백업 후 강제 삭제(`git branch -D`) */
+{ kind: "forceDeleteBranch"; name: string; targets: BranchTip[] } | { kind: "fetch"; prune: boolean } | { kind: "pull" } | 
 /**  업스트림으로 push. `newUpstream` 이 있으면 업스트림이 없는 branch 를 새 업스트림으로 게시한다 (없으면 건너뜀) */
 { kind: "push"; newUpstream: NewUpstreamDto_Serialize | null } | { kind: "createBranch"; name: string; checkout: boolean; 
 /**  시작점 ref. 없으면 저장소마다 자기 HEAD. 이 ref 가 없는 저장소는 건너뛴다 */
@@ -1206,6 +1210,12 @@ export type BranchHeader_Serialize = {
 	upstream: string | null,
 	ahead: number,
 	behind: number,
+};
+
+/**  강제 삭제를 확인한 저장소와 그때 브랜치가 가리키던 커밋 (`BatchOp::ForceDeleteBranch`) */
+export type BranchTip = {
+	path: string,
+	oid: string,
 };
 
 /**  branch 업데이트 결과 (BR-09) */
@@ -3612,6 +3622,8 @@ export type RepoResult_Deserialize = {
 	pushRejected?: PushRejected_Deserialize | null,
 	/**  성공했지만 알릴 사유 (원격 브랜치 일괄 checkout 이 갈라짐·로컬이 앞섬으로 업데이트하지 않고 전환했을 때) */
 	note?: string | null,
+	/**  병합되지 않아 지우지 않은 로컬 브랜치의 그때 커밋 (로컬 브랜치 일괄 삭제). 강제 삭제 확인에 쓴다 */
+	notMerged?: string | null,
 };
 
 /**  저장소 하나의 결과 */
@@ -3640,6 +3652,8 @@ export type RepoResult_Serialize = {
 	pushRejected?: PushRejected_Serialize,
 	/**  성공했지만 알릴 사유 (원격 브랜치 일괄 checkout 이 갈라짐·로컬이 앞섬으로 업데이트하지 않고 전환했을 때) */
 	note?: string,
+	/**  병합되지 않아 지우지 않은 로컬 브랜치의 그때 커밋 (로컬 브랜치 일괄 삭제). 강제 삭제 확인에 쓴다 */
+	notMerged?: string,
 };
 
 /**  `folder_release_repo_session` 응답. 이미 닫혔거나 잡지 않은 세션도 오류가 아니라 이 모양이다 */

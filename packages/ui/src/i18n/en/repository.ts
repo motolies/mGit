@@ -671,10 +671,14 @@ export const enRepository: Pick<
       menu: 'Delete local branch…',
       title: (name: string) => `Delete local branch: ${name}`,
       message:
-        'Delete the local branch in the selected repositories. Remote branches are kept. Unmerged branches and branches used by another worktree are protected. Results are reported for each repository.',
+        'Delete the local branch in the selected repositories. Remote branches are kept. Branches used by another worktree are protected. Unmerged branches can be force-deleted after one more confirmation. Results are reported for each repository.',
       current: 'This is the current branch.',
       noneEligible: 'No repositories can be selected. Check the reason shown for each repository.',
       confirm: 'Delete selected local branches',
+      forceTitle: (name: string) => `Force delete unmerged branch? ${name}`,
+      forceMessage: (count: number) =>
+        `The branch in the ${count} ${count === 1 ? 'repository' : 'repositories'} below has unmerged commits, so it was not deleted. Force deleting backs up the branch in each repository first; you can restore it from the app's Backups group for 30 days. Repositories whose branch changed after this confirmation are left alone.`,
+      forceConfirm: 'Force delete all',
     },
     integration: {
       pendingEditor: 'There are unsaved edits or a file save in progress.',
@@ -1010,6 +1014,7 @@ export const enRepository: Pick<
         deleteRemoteBranch: 'Batch delete remote branch',
         deleteBranch: 'Batch delete local branch',
         deleteLocalBranches: 'Batch force-delete local branches',
+        forceDeleteBranch: 'Force delete local branch',
         stashPush: 'Batch stash',
         stashPop: 'Batch stash pop',
         commit: 'Batch commit',

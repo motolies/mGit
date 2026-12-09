@@ -254,6 +254,12 @@ function SettingsForm({
       initial: editorPrefs.autoCloseBrackets,
     },
     {
+      key: 'scrollPastEnd',
+      label: S.fileEditor.scrollPastEnd,
+      type: 'checkbox',
+      initial: editorPrefs.scrollPastEnd,
+    },
+    {
       key: 'currentBlame',
       label: S.fileEditor.currentBlame,
       type: 'checkbox',
@@ -399,6 +405,7 @@ function SettingsForm({
         fontSize: numberOf('editorFontSize'),
         formatOnSave: bool(values, 'formatOnSave'),
         autoCloseBrackets: bool(values, 'autoCloseBrackets'),
+        scrollPastEnd: bool(values, 'scrollPastEnd'),
         currentBlame: bool(values, 'currentBlame'),
         allBlame: bool(values, 'allBlame'),
         changeMarkers: bool(values, 'changeMarkers'),

@@ -2,6 +2,7 @@ import {
   type DiffActions,
   type DiffArrival,
   type DiffCopy,
+  type DiffEditTarget,
   type DiffMode,
   type DiffNavigation,
   type DiffPick,
@@ -97,8 +98,8 @@ export interface DiffPaneViewProps {
   onBack?: () => void;
   /** 있으면 외부 diff 도구 버튼 (저장소 세션이 필요하다) */
   onDifftool?: () => void;
-  /** 현재 디스크의 파일을 별도 편집 탭으로 연다 */
-  onEditCurrent?: () => void;
+  /** 현재 디스크의 파일을 별도 편집 탭으로 연다. `at` 은 diff 에서 보던 줄이다 (새 파일 쪽 줄이 없으면 없다) */
+  onEditCurrent?: (at?: DiffEditTarget) => void;
   /** 있으면 hunk·줄 단위 stage·되돌리기 (쓰기 동작). 읽기 전용 diff 는 주지 않는다 */
   actions?: DiffActions;
   /** 있으면 변경을 로컬로 복사하는 화살표를 둔다 (`actions` 와 함께 쓰지 않는다) */
@@ -332,7 +333,11 @@ export function DiffPaneView({
       <div {...tools} className={styles.options} role="toolbar" aria-label={S.diff.viewToolbar}>
         <EditorZoomControls />
         {onEditCurrent ? (
-          <ToolButton icon="edit" label={S.fileView.editCurrent} onClick={onEditCurrent} />
+          <ToolButton
+            icon="edit"
+            label={S.fileView.editCurrent}
+            onClick={() => onEditCurrent(navigation?.editTarget() ?? undefined)}
+          />
         ) : null}
         <ToolButton
           icon="search"

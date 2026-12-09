@@ -12,6 +12,8 @@ export interface EditorPreferences {
   formatOnSave: boolean;
   /** 괄호·따옴표 자동 닫기. 저장값이 없던 예전 설정도 켜짐으로 읽는다 */
   autoCloseBrackets: boolean;
+  /** 마지막 줄 아래로도 스크롤해 파일 끝을 화면 위쪽에 둘 수 있게 한다. 저장값이 없던 예전 설정도 켜짐으로 읽는다 */
+  scrollPastEnd: boolean;
   /** 넘친 편집기 탭을 여러 줄로 보일지. 끄면 한 줄이고 가로로 스크롤한다. 저장값이 없던 예전 설정도 켜짐으로 읽는다 */
   multiRowTabs: boolean;
   /** 전체 줄 수정 이력 칸의 너비 (px). 칸 경계를 끌어 바꾼다. 저장값이 없던 예전 설정은 220 으로 읽는다 */
@@ -22,6 +24,7 @@ type LaterPreference =
   | 'zoomPercent'
   | 'fontSize'
   | 'autoCloseBrackets'
+  | 'scrollPastEnd'
   | 'multiRowTabs'
   | 'blameWidth';
 /** 설정 입력: 배율과 나중에 더한 선택 항목은 빠져도 된다(지금 값·기본값을 유지) */
@@ -42,6 +45,7 @@ const defaults: EditorPreferences = {
   printWidth: PRINT_WIDTH.fallback,
   formatOnSave: false,
   autoCloseBrackets: true,
+  scrollPastEnd: true,
   multiRowTabs: true,
   blameWidth: BLAME_WIDTH.fallback,
 };
@@ -58,6 +62,7 @@ export function normalizeEditorPreferences(next: EditorPreferencesInput): Editor
     changeMarkers: next.changeMarkers === true,
     formatOnSave: next.formatOnSave === true,
     autoCloseBrackets: next.autoCloseBrackets !== false,
+    scrollPastEnd: next.scrollPastEnd !== false,
     multiRowTabs: next.multiRowTabs !== false,
     printWidth: intInRange(next.printWidth, PRINT_WIDTH),
     blameWidth: intInRange(next.blameWidth, BLAME_WIDTH),

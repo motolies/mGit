@@ -111,6 +111,27 @@ describe('shared file editor documents', () => {
     expect(doc.status).toBe('saved');
   });
 
+  it('keeps the hooks of a tab that opens while a hookless open of the same path is still reading', async () => {
+    const f = fixture();
+    const reading = deferred<FsEditableFile>();
+    f.read.mockImplementationOnce(() => reading.promise);
+    // "현재 파일 편집" 이 탭을 연 뒤 줄 이동을 위해 훅 없이 먼저 읽기 시작한다
+    const first = f.store.open(f.client, 1, 'a.ts');
+    const onDirty = vi.fn();
+    const onSaved = vi.fn();
+    // 그 읽기가 끝나기 전에 탭이 훅과 함께 연다
+    const tab = f.store.open(f.client, 1, 'a.ts', { onDirty, onSaved });
+    reading.resolve(f.snapshot());
+    const [doc, same] = (await Promise.all([first, tab])) as EditorFile[];
+    expect(same).toBe(doc);
+    expect(f.read).toHaveBeenCalledOnce();
+    edit(f.store, doc as EditorFile, 'changed');
+    expect(onDirty).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.disk()).toBe('changed');
+    expect(onSaved).toHaveBeenCalledOnce();
+  });
+
   it('shares drafts and undo across folder/repository aliases and pins both', async () => {
     const f = fixture();
     const pin1 = vi.fn();

@@ -7,7 +7,7 @@ import type { SessionId } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
-import { focusTargetIn } from '../../actions';
+import { focusIn } from '../../actions';
 import { registerCommand } from '../../command-registry';
 import type { MenuItem } from '../../components/ContextMenu';
 import { useAppStore, useWorkspace } from '../../store';
@@ -200,7 +200,7 @@ export function SplitEditorArea({
       const element = rootRef.current?.querySelector<HTMLElement>(`[data-editor-group="${other}"]`);
       if (!element) return;
       focusGroup?.(other);
-      focusTargetIn(element).focus();
+      focusIn(element);
     };
     const make = (group: EditorGroupId) => ({
       splitRight: (id: string) => splitDoc?.(id, group),

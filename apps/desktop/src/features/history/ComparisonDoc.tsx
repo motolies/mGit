@@ -918,7 +918,7 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
                 options={ws.options}
                 onOptionsChange={ws.setOptions}
                 onLoadFull={() => setFull(true)}
-                onEditCurrent={() => edit(doc.repoPath, path, doc.repoName)}
+                onEditCurrent={(at) => edit(doc.repoPath, path, doc.repoName, at)}
                 findKey={doc}
                 handle={pane}
                 path={path}

@@ -772,6 +772,7 @@ export const ko = {
     allBlame: '전체 줄 수정 이력',
     changeMarkers: '편집기 변경 표시',
     autoCloseBrackets: '괄호·따옴표 자동 닫기',
+    scrollPastEnd: '마지막 줄 아래로 스크롤',
     multiRowTabs: '편집기 탭 여러 줄',
     // 위 줄의 들여쓰기 표시 (파일 내용으로 추정, 탭이 필요한 Makefile 등은 늘 탭)
     indentTabs: '탭',

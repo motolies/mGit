@@ -127,6 +127,7 @@ describe('설정 대화상자 (⌘,)', () => {
       allBlame: false,
       changeMarkers: true,
       autoCloseBrackets: true,
+      scrollPastEnd: true,
       multiRowTabs: true,
     });
     try {
@@ -146,6 +147,9 @@ describe('설정 대화상자 (⌘,)', () => {
       const autoClose = screen.getByRole('checkbox', {
         name: S.fileEditor.autoCloseBrackets,
       }) as HTMLInputElement;
+      const pastEnd = screen.getByRole('checkbox', {
+        name: S.fileEditor.scrollPastEnd,
+      }) as HTMLInputElement;
       const multiRow = screen.getByRole('checkbox', {
         name: S.fileEditor.multiRowTabs,
       }) as HTMLInputElement;
@@ -155,9 +159,10 @@ describe('설정 대화상자 (⌘,)', () => {
         all.checked,
         markers.checked,
         autoClose.checked,
+        pastEnd.checked,
         multiRow.checked,
-      ]).toEqual([false, true, false, true, true, true]);
-      for (const control of [format, current, all, markers, autoClose, multiRow])
+      ]).toEqual([false, true, false, true, true, true, true]);
+      for (const control of [format, current, all, markers, autoClose, pastEnd, multiRow])
         fireEvent.click(control);
       fireEvent.change(screen.getByRole('spinbutton', { name: S.fileEditor.printWidth }), {
         target: { value: '180' },
@@ -173,6 +178,7 @@ describe('설정 대화상자 (⌘,)', () => {
         allBlame: true,
         changeMarkers: false,
         autoCloseBrackets: false,
+        scrollPastEnd: false,
         multiRowTabs: false,
         // 대화상자에 없는 칸 너비는 저장해도 그대로다
         blameWidth: 220,

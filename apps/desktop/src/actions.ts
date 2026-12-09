@@ -277,6 +277,15 @@ export function focusTargetIn(panel: HTMLElement): HTMLElement {
 }
 
 /**
+ * 영역 안의 키보드 대상(`focusTargetIn`)에 포커스를 준다. 편집기 본문이면 스크롤을 막는다 — 브라우저가 화면 밖의
+ * 커서(파일을 열고 스크롤만 했으면 1번 줄)로 스크롤해, 보던 자리를 잃지 않게
+ */
+export function focusIn(panel: HTMLElement): void {
+  const target = focusTargetIn(panel);
+  target.focus({ preventScroll: target.matches('.cm-content') });
+}
+
+/**
  * 영역에 키보드 포커스를 준다 (UX-10, W19 ③). 영역 안의 키보드 대상(`focusTargetIn`)부터. 그 이름의 영역이 화면에
  * 없으면(접힌 도구 창이 아직 그려지지 않았다 등) 아무것도 하지 않는다 — 옛 배치로 가는 폴백은 W21 에서 걷었다
  */
@@ -290,7 +299,7 @@ export function focusPanel(name: PanelName): void {
   }
   // 편집기를 나눴으면 지금 그룹 안에서 찾는다 (R3)
   const scope = panel.querySelector<HTMLElement>('[data-editor-current="true"]') ?? panel;
-  focusTargetIn(scope).focus();
+  focusIn(scope);
 }
 
 /** 지금 키보드 포커스가 그 영역(`data-panel`) 안에 있는지 */

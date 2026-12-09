@@ -425,7 +425,15 @@ function ChangesView(props: ChangesViewProps) {
               options={view.options}
               onOptionsChange={view.setOptions}
               onLoadFull={() => setFull(true)}
-              onEditCurrent={() => edit(doc.repoPath, doc.path, doc.repoName)}
+              // 단추는 고정 파일을 연다 — 다른 파일의 diff 를 보는 중이면 그 줄은 이 파일의 줄이 아니라 넘기지 않는다
+              onEditCurrent={(at) =>
+                edit(
+                  doc.repoPath,
+                  doc.path,
+                  doc.repoName,
+                  shown.path === pinnedPath ? at : undefined,
+                )
+              }
               findKey={doc}
               handle={pane}
               arrival={arrival}
@@ -527,7 +535,7 @@ function WorktreeChanges({
           options={view.options}
           onOptionsChange={view.setOptions}
           onLoadFull={() => setFull(true)}
-          onEditCurrent={() => edit(doc.repoPath, doc.path, doc.repoName)}
+          onEditCurrent={(at) => edit(doc.repoPath, doc.path, doc.repoName, at)}
           findKey={doc}
           handle={pane}
           arrival={arrival}

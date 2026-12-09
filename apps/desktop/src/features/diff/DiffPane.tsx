@@ -179,7 +179,7 @@ function DiffPaneBody({ s, repoName }: { s: DiffSlice; repoName?: string }) {
         onLoadFull={() => void s.loadFull()}
         onBack={repoName === undefined ? s.closeFile : undefined}
         onDifftool={s.diffTool === null ? undefined : difftool}
-        onEditCurrent={() => editCurrent(s.repoPath, path, s.repoName)}
+        onEditCurrent={(at) => editCurrent(s.repoPath, path, s.repoName, at)}
         submoduleLog={submoduleLog}
         actions={
           readOnly

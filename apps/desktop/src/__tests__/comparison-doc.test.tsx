@@ -1,4 +1,4 @@
-import { createNullClient, type FsEditableFile } from '@mgit/ipc';
+import { createNullClient, type FileDiff, type FsEditableFile } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Profiler } from 'react';
@@ -130,7 +130,7 @@ const doc = (): ComparisonTarget => ({
 });
 
 describe('현재 파일 편집', () => {
-  it('단추는 다른 diff 처럼 diff 도구 모음에 하나 있고 보고 있는 파일을 연다', async () => {
+  it('단추는 다른 diff 처럼 diff 도구 모음에 하나 있고 보고 있는 파일을 보던 줄과 함께 연다', async () => {
     const client = createNullClient();
     client.resolveRevision = vi.fn(async (_session, rev) =>
       rev === 'main' ? 'a'.repeat(40) : 'b'.repeat(40),
@@ -138,7 +138,32 @@ describe('현재 파일 편집', () => {
     client.compareRefs = vi.fn(async () => [
       { path: 'a.txt', oldPath: null, change: { kind: 'modified' as const } },
     ]);
-    client.compareFileDiffDocument = vi.fn(async () => documentOf());
+    // 새 2번 줄을 고친 diff: 처음 열면 그 변경으로 옮겨 가므로 단추가 그 줄을 넘긴다
+    const changed: FileDiff = {
+      oldPath: 'a.txt',
+      newPath: 'a.txt',
+      change: { kind: 'modified' },
+      binary: null,
+      truncated: false,
+      totalLines: 3,
+      nonUtf8: false,
+      hunks: [
+        {
+          oldStart: 1,
+          oldLines: 3,
+          newStart: 1,
+          newLines: 3,
+          section: '',
+          lines: [
+            { kind: 'context', oldNo: 1, newNo: 1, text: 'a', noNewline: false },
+            { kind: 'del', oldNo: 2, newNo: null, text: 'b', noNewline: false },
+            { kind: 'add', oldNo: null, newNo: 2, text: 'B', noNewline: false },
+            { kind: 'context', oldNo: 3, newNo: 3, text: 'c', noNewline: false },
+          ],
+        },
+      ],
+    };
+    client.compareFileDiffDocument = vi.fn(async () => documentOf(changed));
     state.client = client;
     render(<ComparisonDoc doc={doc()} />);
     await screen.findByRole('grid', { name: 'a.txt' });
@@ -148,7 +173,10 @@ describe('현재 파일 편집', () => {
       within(toolbar).getByRole('button', { name: S.fileView.editCurrent }),
     ]);
     fireEvent.click(buttons[0] as HTMLElement);
-    expect(state.edit).toHaveBeenCalledWith('/repo', 'a.txt', 'repo');
+    expect(state.edit).toHaveBeenCalledWith('/repo', 'a.txt', 'repo', {
+      line: 2,
+      align: 'center',
+    });
   });
 });
 

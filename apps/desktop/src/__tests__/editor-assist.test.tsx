@@ -19,8 +19,13 @@ import type { Action } from '../actions';
 import { defaultShortcut } from '../command-keymap';
 import { annotationExtension } from '../features/workspace/editor/annotations';
 import { handleGlobalKey } from '../global-keys';
-import { getEditorPreferences, setEditorPreferences } from '../store/editor-preferences';
+import {
+  getEditorPreferences,
+  normalizeEditorPreferences,
+  setEditorPreferences,
+} from '../store/editor-preferences';
 import { fileEditors } from '../store/file-editor-store';
+import { removePref, writePref } from '../store/prefs';
 import { setupEditorHarness, type } from './editor-harness';
 
 const { openEditor } = setupEditorHarness(9700);
@@ -487,5 +492,52 @@ describe('찾기의 현재 항목', () => {
       findNext(view);
     });
     expect(backgrounds()).toEqual([other, 'var(--accent-fill)', other]);
+  });
+});
+
+describe('마지막 줄 아래로 스크롤 (설정)', () => {
+  /** 본문 아래 여백(인라인 padding-bottom). 설정을 끈 편집기는 빈 문자열이다 */
+  const pastEndPadding = (content: HTMLElement) => content.style.paddingBottom;
+
+  it('켜져 있으면 본문 아래에 여백을 두고, 설정을 바꾸면 열린 편집기를 다시 만들지 않고 여백을 넣고 뺀다', async () => {
+    act(() => setEditorPreferences({ ...getEditorPreferences(), scrollPastEnd: true }));
+    const { view, content } = await openEditor('a.txt', 'one\ntwo\n');
+    const rebuilt = vi.spyOn(view, 'setState');
+    // jsdom 은 편집기 높이를 재지 못해 CodeMirror 의 첫 값이 남는다. 값보다 있는지만 본다
+    expect(pastEndPadding(content)).toMatch(/^\d+(\.\d+)?px$/);
+    act(() => setEditorPreferences({ ...getEditorPreferences(), scrollPastEnd: false }));
+    expect(pastEndPadding(content)).toBe('');
+    act(() => setEditorPreferences({ ...getEditorPreferences(), scrollPastEnd: true }));
+    expect(pastEndPadding(content)).toMatch(/^\d+(\.\d+)?px$/);
+    expect(rebuilt).not.toHaveBeenCalled();
+  });
+
+  it('꺼 둔 채 여는 편집기에는 여백이 없다', async () => {
+    act(() => setEditorPreferences({ ...getEditorPreferences(), scrollPastEnd: false }));
+    const { content } = await openEditor('a.txt', 'one\ntwo\n');
+    expect(pastEndPadding(content)).toBe('');
+  });
+
+  it('앱을 켰을 때 저장값이 없거나 예전 설정이면 켜짐이고, 끈 값은 그대로다', async () => {
+    const KEY = 'mgit.editor.preferences';
+    /** 저장된 설정으로 앱을 새로 켰을 때의 값 (모듈을 다시 읽는다) */
+    const started = async (saved: object | null) => {
+      if (saved) writePref(KEY, saved);
+      else removePref(KEY);
+      vi.resetModules();
+      return (await import('../store/editor-preferences')).getEditorPreferences().scrollPastEnd;
+    };
+    const { scrollPastEnd: _pastEnd, ...legacy } = getEditorPreferences();
+    try {
+      expect(await started(null)).toBe(true);
+      expect(await started(legacy)).toBe(true);
+      expect(await started({ ...legacy, scrollPastEnd: false })).toBe(false);
+    } finally {
+      removePref(KEY);
+    }
+    expect(normalizeEditorPreferences(legacy).scrollPastEnd).toBe(true);
+    expect(normalizeEditorPreferences({ ...legacy, scrollPastEnd: false }).scrollPastEnd).toBe(
+      false,
+    );
   });
 });

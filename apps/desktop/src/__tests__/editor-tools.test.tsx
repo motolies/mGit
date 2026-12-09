@@ -128,6 +128,28 @@ describe('editor tools', () => {
     expect(doc.revealPosition).toBeUndefined();
   });
 
+  it('a reveal keeps its alignment until the editor consumes it (diff top line → editor top)', async () => {
+    const scroll = vi.spyOn(EditorView, 'scrollIntoView');
+    try {
+      const doc = await fixture(false);
+      const source = [...doc.sources.values()][0];
+      if (!source) throw new Error('Missing fixture source');
+      act(() => fileEditors.reveal(doc, 6, { session, path: 'a.ts' }, 'start'));
+      expect(doc.revealAlign).toBe('start');
+      render(<FileEditor doc={doc} source={source} />);
+      expect(scroll).toHaveBeenCalledWith(6, { y: 'start' });
+      expect(doc.revealAlign).toBeUndefined();
+      expect(doc.revealPosition).toBeUndefined();
+      // 정렬을 주지 않은 요청(검색 결과)은 예전처럼 가운데다
+      scroll.mockClear();
+      act(() => fileEditors.reveal(doc, 2));
+      expect(scroll).toHaveBeenCalledWith(2, { y: 'center' });
+      expect(doc.revealAlign).toBeUndefined();
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
   it('workspace search modifiers propagate while ordinary editor search stays local', async () => {
     await fixture();
     const content = screen.getByRole('textbox', { name: S.fileEditor.content });

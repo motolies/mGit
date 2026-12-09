@@ -689,6 +689,7 @@ export const enWorkspace: Pick<
     allBlame: 'All line attribution',
     changeMarkers: 'Editor change markers',
     autoCloseBrackets: 'Auto-close brackets and quotes',
+    scrollPastEnd: 'Scroll past the last line',
     multiRowTabs: 'Show editor tabs in multiple rows',
     // 위 줄의 들여쓰기 표시 (파일 내용으로 추정, 탭이 필요한 Makefile 등은 늘 탭)
     indentTabs: 'Tabs',

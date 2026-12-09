@@ -6,6 +6,7 @@ import {
   buildUnifiedRows,
   changeStarts,
   hunkHeader,
+  newLineAtRow,
   pairChanges,
   rowOfNewLine,
 } from '../rows';
@@ -313,5 +314,99 @@ describe('새 파일 줄 번호로 행 찾기', () => {
     };
     expect(rowOfNewLine(buildUnifiedRows(deleted), 1)).toBe(-1);
     expect(rowOfNewLine([], 1)).toBe(-1);
+  });
+});
+
+describe('행의 새 파일 줄 (현재 파일 편집)', () => {
+  /** 줄 하나 */
+  const line = (kind: 'context' | 'add' | 'del', oldNo: number | null, newNo: number | null) => ({
+    kind,
+    oldNo,
+    newNo,
+    text: `${kind} ${newNo ?? oldNo}`,
+    noNewline: false,
+  });
+  /** 구간들로 된 diff */
+  const diffOf = (...hunks: FileDiff['hunks']): FileDiff => ({
+    oldPath: 'a.ts',
+    newPath: 'a.ts',
+    change: { kind: 'modified' },
+    binary: null,
+    hunks,
+    truncated: false,
+    totalLines: 8,
+    nonUtf8: false,
+  });
+  // 구간 둘: 새 10~13번 줄(옛 11번 → 새 11·12번), 새 40~41번 줄(그 위에서 옛 38번을 지움)
+  const diff = diffOf(
+    {
+      oldStart: 10,
+      oldLines: 3,
+      newStart: 10,
+      newLines: 4,
+      section: '',
+      lines: [
+        line('context', 10, 10),
+        line('del', 11, null),
+        line('add', null, 11),
+        line('add', null, 12),
+        line('context', 12, 13),
+      ],
+    },
+    {
+      oldStart: 38,
+      oldLines: 3,
+      newStart: 40,
+      newLines: 2,
+      section: '',
+      lines: [line('del', 38, null), line('context', 39, 40), line('context', 40, 41)],
+    },
+  );
+
+  it('통합 보기: 공통·추가 줄은 그 줄, 짝 있는 삭제 줄은 짝의 줄, 짝 없는 삭제 줄·구간 머리 줄은 아래 첫 줄', () => {
+    const rows = buildUnifiedRows(diff);
+    // 0 머리 · 1 공통 10 · 2 삭제(짝 11) · 3 추가 11 · 4 추가 12 · 5 공통 13 · 6 머리 · 7 삭제(짝 없음) · 8 공통 40 · 9 공통 41
+    expect(rows.map((_, index) => newLineAtRow(rows, index))).toEqual([
+      10, 10, 11, 11, 12, 13, 40, 40, 40, 41,
+    ]);
+  });
+
+  it('좌우 보기: 오른쪽이 빈 행(지운 줄이 더 많음)은 지운 자리 아래의 첫 줄이다', () => {
+    const rows = buildSplitRows(sample());
+    // 0 머리 · 1 공통 1 · 2 삭제 2 | 추가 2 · 3 삭제 3 | 빈 칸 · 4 공통 3
+    expect(rows.map((_, index) => newLineAtRow(rows, index))).toEqual([1, 1, 2, 3, 3]);
+  });
+
+  it('아래에 새 줄이 없으면(파일 끝에서 지움) 위쪽 마지막 줄의 다음 줄이다', () => {
+    const tail = diffOf({
+      oldStart: 1,
+      oldLines: 2,
+      newStart: 1,
+      newLines: 1,
+      section: '',
+      lines: [line('context', 1, 1), line('del', 2, null)],
+    });
+    for (const rows of [buildUnifiedRows(tail), buildSplitRows(tail)]) {
+      expect(newLineAtRow(rows, rows.length - 1)).toBe(2);
+    }
+  });
+
+  it('새 파일 쪽 줄이 하나도 없으면(파일 삭제·빈 목록) null 이다', () => {
+    const deleted: FileDiff = {
+      ...diffOf({
+        oldStart: 1,
+        oldLines: 2,
+        newStart: 0,
+        newLines: 0,
+        section: '',
+        lines: [line('del', 1, null), line('del', 2, null)],
+      }),
+      newPath: null,
+      change: { kind: 'deleted' },
+    };
+    for (const rows of [buildUnifiedRows(deleted), buildSplitRows(deleted)]) {
+      expect(rows.map((_, index) => newLineAtRow(rows, index))).toEqual([null, null, null]);
+    }
+    expect(newLineAtRow([], 0)).toBeNull();
   });
 });

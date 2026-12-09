@@ -167,6 +167,29 @@ function newLineOf(row: DiffRow): number | null {
 }
 
 /**
+ * 그 행이 가리키는 새 파일 쪽 줄 번호 ("현재 파일 편집" 이 편집기에서 보일 줄). 행에 새 파일 쪽 줄이 없으면(통합 보기의 삭제 줄,
+ * 좌우 보기에서 오른쪽이 빈 행, 구간 머리 줄) 통합 보기의 짝(바뀐 줄) → 아래쪽 첫 새 줄 → 위쪽 마지막 새 줄의 다음 줄 차례로
+ * 정한다 — 지운 줄은 지운 자리의 줄로 간다. 새 파일 쪽 줄이 하나도 없으면(파일을 지운 diff, 빈 diff) null
+ */
+export function newLineAtRow(rows: readonly DiffRow[], index: number): number | null {
+  const row = rows[index];
+  const own = row ? newLineOf(row) : null;
+  if (own !== null) return own;
+  if (row?.kind === 'line' && row.pair?.line.newNo != null) return row.pair.line.newNo;
+  for (let below = index + 1; below < rows.length; below += 1) {
+    const next = rows[below];
+    const at = next ? newLineOf(next) : null;
+    if (at !== null) return at;
+  }
+  for (let above = Math.min(index, rows.length) - 1; above >= 0; above -= 1) {
+    const previous = rows[above];
+    const at = previous ? newLineOf(previous) : null;
+    if (at !== null) return at + 1;
+  }
+  return null;
+}
+
+/**
  * 새 파일 기준 `line` 번째 줄이 있는 행. 그 줄이 행 목록에 없으면("변경 주변" 보기에서 접힌 구간의 줄, 파일 범위를 넘는
  * 줄 번호) 줄 번호가 가장 가까운 행이다 — 그 줄에 가장 가까운 구간의 가장자리가 된다. 같은 거리면 위쪽 행. 새 파일 쪽
  * 줄이 하나도 없으면(파일을 지운 diff, 빈 diff) -1

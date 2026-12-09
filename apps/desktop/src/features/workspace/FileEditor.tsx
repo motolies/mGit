@@ -3,6 +3,7 @@ import { indentOnInput, syntaxHighlighting } from '@codemirror/language';
 import { highlightSelectionMatches, openSearchPanel, searchKeymap } from '@codemirror/search';
 import { EditorState, type Extension } from '@codemirror/state';
 import {
+  scrollPastEnd as allowScrollPastEnd,
   drawSelection,
   EditorView,
   highlightActiveLine,
@@ -97,9 +98,14 @@ function indentLabel(unit: string): string {
 
 /**
  * 일반 파일 편집기 확장. 저장과 조합 이벤트는 문서 저장소에 전달한다. 편집 보조(`editingAssist`)의 키 묶음은
- * 기본 keymap 보다 앞에 둔다(Backspace 의 괄호 쌍 지우기가 먼저)
+ * 기본 keymap 보다 앞에 둔다(Backspace 의 괄호 쌍 지우기가 먼저). `scrollPastEnd` 가 켜져 있으면 본문 아래에 편집기 높이만큼
+ * 여백을 두어 마지막 줄도 화면 맨 위까지 올릴 수 있다 (파일 편집기만, 찾기 창 미리보기·병합·diff 는 그대로)
  */
-function extensions(doc: EditorFile, autoCloseBrackets: boolean): Extension {
+function extensions(
+  doc: EditorFile,
+  autoCloseBrackets: boolean,
+  scrollPastEnd: boolean,
+): Extension {
   const readOnly = doc.mutationLocked === true;
   return [
     editorTheme,
@@ -170,6 +176,7 @@ function extensions(doc: EditorFile, autoCloseBrackets: boolean): Extension {
       },
     }),
     doc.wrap ? EditorView.lineWrapping : [],
+    scrollPastEnd ? allowScrollPastEnd() : [],
   ];
 }
 
@@ -224,8 +231,9 @@ export function FileEditor({
    */
   const syncState = (view: EditorView) => {
     if (view.state === doc.state) return;
+    const { autoCloseBrackets, scrollPastEnd } = getEditorPreferences();
     const { state } = doc.state.update({
-      effects: doc.controls.reconfigure(extensions(doc, getEditorPreferences().autoCloseBrackets)),
+      effects: doc.controls.reconfigure(extensions(doc, autoCloseBrackets, scrollPastEnd)),
     });
     fileEditors.update(doc, state);
     if (!replaceState(view, state)) pendingScroll.current ??= savedPlace(doc);
@@ -615,8 +623,9 @@ export function FileEditor({
       },
     });
     viewRef.current = view;
+    const { autoCloseBrackets, scrollPastEnd } = getEditorPreferences();
     view.dispatch({
-      effects: doc.controls.reconfigure(extensions(doc, getEditorPreferences().autoCloseBrackets)),
+      effects: doc.controls.reconfigure(extensions(doc, autoCloseBrackets, scrollPastEnd)),
     });
     // 다시 연 문서는 보던 자리로 (처음 여는 문서는 맨 위라 되돌릴 것이 없다)
     const place = savedPlace(doc);
@@ -645,10 +654,15 @@ export function FileEditor({
     }
     if (view && ownsReveal && !host.current?.closest('[hidden], [inert]')) {
       if (doc.revealPosition !== undefined) {
-        // 보여 달라는 위치가 있으면 되돌릴 자리보다 먼저다
+        // 보여 달라는 위치가 있으면 되돌릴 자리보다 먼저다 (자리는 요청이 정한다 — diff 의 맨 위 줄은 맨 위)
         pendingScroll.current = null;
-        view.dispatch({ effects: EditorView.scrollIntoView(doc.revealPosition, { y: 'center' }) });
+        view.dispatch({
+          effects: EditorView.scrollIntoView(doc.revealPosition, {
+            y: doc.revealAlign ?? 'center',
+          }),
+        });
         delete doc.revealPosition;
+        delete doc.revealAlign;
       }
       if (focus) {
         view.focus();
@@ -682,9 +696,11 @@ export function FileEditor({
     if (!view) return;
     doc.wrap = wrap;
     view.dispatch({
-      effects: doc.controls.reconfigure(extensions(doc, prefs.autoCloseBrackets)),
+      effects: doc.controls.reconfigure(
+        extensions(doc, prefs.autoCloseBrackets, prefs.scrollPastEnd),
+      ),
     });
-  }, [doc, wrap, doc.mutationLocked, prefs.autoCloseBrackets]);
+  }, [doc, wrap, doc.mutationLocked, prefs.autoCloseBrackets, prefs.scrollPastEnd]);
 
   // 언어 파서는 파일명으로 늦게 읽으며 큰 문서는 편집을 유지하고 강조만 끈다.
   // biome-ignore lint/correctness/useExhaustiveDependencies: generation은 원문 교체 뒤 언어 확장을 다시 적용하는 신호다.

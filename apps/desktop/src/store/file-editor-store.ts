@@ -5,6 +5,8 @@ import { S } from '@mgit/ui';
 import { describeError } from './errors';
 
 export type EditorStatus = 'saved' | 'pending' | 'saving' | 'error' | 'conflict';
+/** 보여 달라는 위치를 편집기 화면의 가운데·맨 위 중 어디에 둘지 */
+export type RevealAlign = 'center' | 'start';
 export interface EditorSource {
   session: SessionId;
   path: string;
@@ -43,6 +45,8 @@ export interface EditorFile {
   controls: Compartment;
   annotations: Compartment;
   revealPosition?: number;
+  /** `revealPosition` 을 화면 어디에 둘지 (없으면 가운데) */
+  revealAlign?: RevealAlign;
   revealFocus?: { session: SessionId; path: string };
   explicitSave?: () => Promise<boolean>;
   sources: Map<string, EditorSource>;
@@ -87,6 +91,12 @@ export function readEditable(
 /** 편집 조회 결과의 인코딩 (예전 응답·목에는 없다 — UTF-8) */
 export function encodingOf(file: { encoding?: FsEncoding | null }): FsEncoding {
   return file.encoding ?? 'utf8';
+}
+
+/** 1부터 센 줄·열을 문서 위치로 바꾼다. 줄은 문서의 줄 범위로, 열은 그 줄 끝까지로 자른다 */
+export function linePosition(state: EditorState, line: number, column = 1): number {
+  const at = state.doc.line(Math.max(1, Math.min(line, state.doc.lines)));
+  return Math.min(at.to, at.from + Math.max(0, column - 1));
 }
 
 /** BOM을 편집기 밖에 보관하고 줄 끝은 내부 LF로 표현한다. */
@@ -331,11 +341,17 @@ export class FileEditorStore {
     );
   }
 
-  /** 검색 결과의 위치를 공유 문서와 실제 화면에 전달한다. */
-  reveal(doc: EditorFile, position: number, focus?: { session: SessionId; path: string }): void {
+  /** 검색 결과·diff 에서 보던 위치를 공유 문서와 실제 화면에 전달한다. `align` 은 화면에 둘 자리다 (기본 가운데) */
+  reveal(
+    doc: EditorFile,
+    position: number,
+    focus?: { session: SessionId; path: string },
+    align: RevealAlign = 'center',
+  ): void {
     const anchor = Math.max(0, Math.min(position, doc.state.doc.length));
     doc.state = doc.state.update({ selection: { anchor } }).state;
     doc.revealPosition = anchor;
+    doc.revealAlign = align;
     if (focus) doc.revealFocus = focus;
     this.emit(doc);
   }
@@ -361,7 +377,14 @@ export class FileEditorStore {
       return existing;
     }
     const pending = this.opening.get(key);
-    if (pending) return pending;
+    // 같은 경로를 읽는 중이면 그 읽기를 함께 쓰고 이번 훅은 읽은 뒤 위처럼 합친다 — 훅 없이 먼저 연 쪽("현재 파일 편집"의
+    // 줄 이동)이 있어도 뒤이어 연 탭의 훅(수정하면 고정, 저장 뒤 갱신)을 잃지 않는다
+    if (pending)
+      return pending.then((result) => {
+        const doc = this.aliases.get(key);
+        if (doc) doc.sources.set(key, { ...doc.sources.get(key), ...source });
+        return result;
+      });
     const readAs = this.encodings.get(key) ?? null;
     const request = (async () => {
       const file = await readEditable(client, session, path, readAs);

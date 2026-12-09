@@ -48,6 +48,7 @@ import {
   chunkAt,
   type DiffRow,
   type LineRef,
+  newLineAtRow,
   rowOfNewLine,
 } from './rows';
 import {
@@ -141,6 +142,17 @@ export interface DiffNavigation {
   reveal(row: number): boolean;
   /** 한 화면씩 옮길 때의 행 수 (이어 보도록 한 행을 남긴다) */
   pageRows(): number;
+  /**
+   * "현재 파일 편집" 이 편집기에서 보일 줄. 마지막으로 옮겨 간 행(F7·찾기·변경 위치 띠)이 아직 보이면 그 줄을 가운데에,
+   * 스크롤해 벗어났으면 화면 맨 위 줄을 맨 위에 둔다. 새 파일 쪽 줄이 없는 diff(파일 삭제·빈 diff)면 null
+   */
+  editTarget(): DiffEditTarget | null;
+}
+
+/** 편집기에서 보일 새 파일 기준 줄 (1부터)과 그 줄을 둘 자리 */
+export interface DiffEditTarget {
+  line: number;
+  align: 'center' | 'start';
 }
 
 export interface DiffArrival {
@@ -1081,6 +1093,18 @@ export function DiffView({
         ? chunkRows[countAtOrBelow(chunkRows, at)]
         : chunkRows[countBelow(chunkRows, at) - 1];
     };
+    /**
+     * 편집기에서 보일 줄 (누르는 그때 계산해 스크롤마다 다시 등록하지 않는다). 기준 위치가 정수면 옮겨 간 행이 보이는 것이라
+     * 그 행·가운데, 반정수(맨 위 행 − 0.5)면 맨 위 행·맨 위다
+     */
+    const editTarget = (): DiffEditTarget | null => {
+      const at = anchorPosition();
+      const current = rowsRef.current;
+      const row = Math.max(0, Math.min(current.length - 1, Math.ceil(at)));
+      const line = newLineAtRow(current, row);
+      if (line === null) return null;
+      return { line, align: Number.isInteger(at) ? 'center' : 'start' };
+    };
     return onNavigationReady(element, {
       available: chunkRows.length > 0,
       canMove: (direction) => target(direction) !== undefined,
@@ -1106,6 +1130,7 @@ export function DiffView({
       matchText: findText,
       reveal,
       pageRows,
+      editTarget,
     });
   }, [
     chunkRows,

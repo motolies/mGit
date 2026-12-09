@@ -563,6 +563,52 @@ describe('파일 이력 탭: 로그에서 보기·보기 방식·상태', () => 
     expect(state.edit).toHaveBeenCalledWith(REPO, PATH, 'repo');
   });
 
+  it('diff 도구 모음의 "현재 파일 편집" 은 보던 파일의 diff 면 보던 줄과, 다른 파일의 diff 면 줄 없이 보던 파일을 연다', async () => {
+    // 모든 파일이 새 2번 줄을 고친 diff 다 (처음 열면 그 변경으로 옮겨 간다)
+    clientOf({
+      commitFileDiffDocument: vi.fn<IpcClient['commitFileDiffDocument']>(
+        async (_s, _oid, path, oldPath) =>
+          documentOf({
+            oldPath: oldPath ?? path,
+            newPath: path,
+            change: { kind: 'modified' },
+            binary: null,
+            hunks: [
+              {
+                oldStart: 1,
+                oldLines: 3,
+                newStart: 1,
+                newLines: 3,
+                section: '',
+                lines: [
+                  { kind: 'context', oldNo: 1, newNo: 1, text: 'a', noNewline: false },
+                  { kind: 'del', oldNo: 2, newNo: null, text: 'b', noNewline: false },
+                  { kind: 'add', oldNo: null, newNo: 2, text: 'B', noNewline: false },
+                  { kind: 'context', oldNo: 3, newNo: 3, text: 'c', noNewline: false },
+                ],
+              },
+            ],
+            truncated: false,
+            totalLines: 3,
+            nonUtf8: false,
+          }),
+      ),
+    });
+    render(<FileHistoryDoc doc={docOf()} />);
+    await grid(PATH);
+    const edit = () =>
+      within(screen.getByRole('toolbar', { name: S.diff.viewToolbar })).getByRole('button', {
+        name: S.fileView.editCurrent,
+      });
+    fireEvent.click(edit());
+    expect(state.edit).toHaveBeenLastCalledWith(REPO, PATH, 'repo', { line: 2, align: 'center' });
+    // 다른 파일의 diff 를 보는 중: 단추는 여전히 보던 파일을 열지만 그 줄은 이 파일의 줄이 아니다
+    fireEvent.click(treeItem('b.ts'));
+    await grid('src/b.ts');
+    fireEvent.click(edit());
+    expect(state.edit).toHaveBeenLastCalledWith(REPO, PATH, 'repo', undefined);
+  });
+
   it('이력을 읽지 못하면 목록에 오류를 보이고, 취소된 요청의 오류는 보이지 않는다', async () => {
     clientOf({
       fileHistory: vi.fn<IpcClient['fileHistory']>(async () => {

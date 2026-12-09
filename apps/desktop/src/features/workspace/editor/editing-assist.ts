@@ -3,6 +3,7 @@ import { bracketMatching, foldGutter, foldKeymap, indentUnit } from '@codemirror
 import { EditorState, type Extension, Prec } from '@codemirror/state';
 import { crosshairCursor, EditorView, keymap, rectangularSelection } from '@codemirror/view';
 import { S } from '@mgit/ui';
+import { hangulGuard } from './hangul-guard';
 import { EDITOR_TAB_SIZE } from './indentation';
 import { stablePhrases } from './phrases';
 
@@ -49,8 +50,9 @@ function foldPhrases(): Record<string, string> {
  * 파일 편집기의 편집 보조: 괄호 짝 강조, 괄호·따옴표 자동 닫기, 접기 여백·접기 키, 다중 커서(⌘D·⌘클릭·⌘⌥↑↓·
  * ⌥드래그 사각 선택), 파일별 들여쓰기. 자동 완성은 넣지 않는다. 키 묶음은 편집기의 기본 keymap 보다 앞에 두어야
  * Backspace 가 자동으로 닫은 괄호 쌍을 함께 지운다(같은 키는 앞의 묶음이 먼저 받는다). 접기 여백은 우선순위를 낮춰
- * 줄 번호·변경 표시·Blame 여백 뒤, 본문 바로 앞에 둔다. 한글 조합 중에는 CodeMirror 가 키 묶음을 돌리지 않고 자동
- * 닫기 입력 처리도 조합이 시작된 동안 비켜서므로 조합을 깨지 않는다
+ * 줄 번호·변경 표시·Blame 여백 뒤, 본문 바로 앞에 둔다. 조합 이벤트가 오는 동안에는 CodeMirror 가 키 묶음을 돌리지 않고
+ * 자동 닫기 입력 처리도 비켜선다. 다만 macOS 의 한글 입력은 평소 조합 이벤트 없이 글자를 바꿔 넣는 방식으로 오고
+ * (WebKit 274700), 세션 도중 조합 표시 방식으로 바뀌기도 한다 — 그때 음절이 구두점으로 바뀌는 일은 `hangulGuard` 가 막는다
  */
 export function editingAssist(options: EditingAssistOptions): Extension {
   const autoClose = options.autoCloseBrackets && !options.readOnly;
@@ -62,6 +64,7 @@ export function editingAssist(options: EditingAssistOptions): Extension {
     crosshairCursor(),
     bracketMatching(),
     autoClose ? closeBrackets() : [],
+    options.readOnly ? [] : hangulGuard(),
     Prec.low(foldGutter()),
     EditorState.phrases.of(foldPhrases()),
     assistTheme,

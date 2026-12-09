@@ -1,7 +1,7 @@
 // 검색 결과(파일에서 찾기·빠른 열기)의 파일을 열고 그 위치를 보인다.
 import type { IpcClient, SessionId } from '@mgit/ipc';
 import { getWorkspaceStore } from '../../store';
-import { type EditorOpenResult, fileEditors } from '../../store/file-editor-store';
+import { type EditorOpenResult, fileEditors, linePosition } from '../../store/file-editor-store';
 import { tabSpace } from '../../store/session-space';
 import { fileViewDoc } from '../../store/workspace-store';
 
@@ -41,8 +41,7 @@ export async function openHit(
     );
   // 최근 파일 기록은 연 탭이 보이게 될 때 앱 스토어의 감시(`watchRecentFiles`)가 한다 (어느 길로 열었든 같게)
   if ('fileKey' in doc) {
-    const line = doc.state.doc.line(Math.min(hit.line, doc.state.doc.lines));
-    const pos = Math.min(line.to, line.from + hit.column - 1);
+    const pos = linePosition(doc.state, hit.line, hit.column);
     doc.scrollTop = Math.max(0, (hit.line - 5) * 20);
     // 파일 열기가 비동기여도 해당 문서가 마운트될 때 정확한 편집기가 요청을 소비한다.
     fileEditors.reveal(doc, pos, focus ? { session, path: hit.path } : undefined);

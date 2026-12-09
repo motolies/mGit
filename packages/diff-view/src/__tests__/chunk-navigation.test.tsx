@@ -235,6 +235,62 @@ describe('긴 덩어리와 현재 덩어리 표시', () => {
   });
 });
 
+describe('현재 파일 편집이 편집기에서 보일 줄 (editTarget)', () => {
+  it.each(['unified', 'split'] as const)(
+    '%s: 옮겨 간 덩어리가 보이면 그 첫 줄을 가운데, 스크롤해 벗어나면 화면 맨 위 줄을 맨 위에 둔다',
+    async (mode) => {
+      const { grid, nav, move } = await open(mode, true);
+      // 처음 열면 ① 의 첫 행(옛 78 → 새 78)
+      expect(nav()?.editTarget()).toEqual({ line: 78, align: 'center' });
+      // F7 로 ② (옛 83~94 → 새 83~86): 첫 행이 지운 줄이어도 새 파일의 그 자리 줄이다
+      await move(1);
+      expect(nav()?.editTarget()).toEqual({ line: 83, align: 'center' });
+      // 덩어리가 아직 화면 안이면 조금 스크롤해도 그대로다
+      act(() => {
+        grid.scrollTop += 100;
+        fireEvent.scroll(grid);
+      });
+      await flush();
+      expect(nav()?.editTarget()).toEqual({ line: 83, align: 'center' });
+      // 200행이 맨 위가 되도록 스크롤하면 그 행의 새 줄이 편집기 맨 위로 간다 (덩어리 뒤 행 100 = 새 87번 줄)
+      const top = mode === 'unified' ? 200 : 195;
+      act(() => {
+        grid.scrollTop = top * 20;
+        fireEvent.scroll(grid);
+      });
+      await flush();
+      expect(nav()?.editTarget()).toEqual({ line: 187, align: 'start' });
+    },
+  );
+
+  it('스크롤해도 탐색 손잡이를 다시 등록하지 않는다 (누를 때 계산한다)', async () => {
+    const ready = vi.fn((_el: HTMLElement, _nav: DiffNavigation) => () => {});
+    const { diff, document } = twoChunks();
+    render(
+      <DiffView
+        diff={diff}
+        document={document}
+        path="a.txt"
+        mode="unified"
+        fullFile
+        initialHeight={600}
+        onNavigationReady={ready}
+      />,
+    );
+    await flush();
+    const calls = ready.mock.calls.length;
+    const grid = scroller();
+    // 맨 위를 80행(① 바로 뒤 문맥, 새 79번 줄)으로: ①(78행)은 벗어났지만 덩어리 차례는 그대로다
+    act(() => {
+      grid.scrollTop = 80 * 20;
+      fireEvent.scroll(grid);
+    });
+    await settle();
+    expect(ready.mock.calls.length).toBe(calls);
+    expect(ready.mock.lastCall?.[1].editTarget()).toEqual({ line: 79, align: 'start' });
+  });
+});
+
 describe('변경 위치 띠는 누른 높이에 가장 가까운 덩어리로 간다 (L-1)', () => {
   it('가운데가 가장 가까운 표시를 고르고, 같으면 앞 덩어리다', () => {
     // 300행 문서의 10·12·14행 (띠 100px → 표시 가운데 5.83·6.5·7.17px — 표시 높이 5px 보다 촘촘하다)

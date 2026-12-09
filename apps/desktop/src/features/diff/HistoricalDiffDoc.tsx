@@ -138,7 +138,7 @@ export function HistoricalDiffDoc({ doc }: { doc: CommitDiffTarget | RangeDiffTa
       options={ws.options}
       onOptionsChange={ws.setOptions}
       onLoadFull={() => setFullTarget(targetKey)}
-      onEditCurrent={() => editCurrent(repoPath, path, doc.repoName)}
+      onEditCurrent={(at) => editCurrent(repoPath, path, doc.repoName, at)}
       findKey={doc.origin}
       onDifftool={
         !hasDiffTool

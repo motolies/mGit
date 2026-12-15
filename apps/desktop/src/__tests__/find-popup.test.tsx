@@ -184,6 +184,31 @@ afterEach(() => {
 });
 
 describe('mirrorDocument', () => {
+  it('제목 변경은 스타일을 읽지 않고 숨은 창은 다시 보일 때 최신 테마와 스타일을 반영한다', async () => {
+    document.head.innerHTML = '<title>main</title><style>a{}</style>';
+    const doc = otherWindow().document;
+    const mirror = mirrorDocument(document, doc);
+    const scan = vi.spyOn(document.head, 'querySelectorAll');
+    document.title = 'other';
+    await settle();
+    expect(scan).not.toHaveBeenCalled();
+    const visibility = vi.spyOn(doc, 'visibilityState', 'get').mockReturnValue('hidden');
+    const style = document.head.querySelector('style');
+    if (!style) throw Error('no style');
+    style.textContent = 'b{}';
+    document.documentElement.dataset.theme = 'dark';
+    await settle();
+    expect(scan).not.toHaveBeenCalled();
+    expect(doc.head.textContent).toBe('a{}');
+    visibility.mockReturnValue('visible');
+    doc.dispatchEvent(new Event('visibilitychange'));
+    expect(doc.head.textContent).toBe('b{}');
+    expect(doc.documentElement.dataset.theme).toBe('dark');
+    mirror.stop();
+    scan.mockRestore();
+    visibility.mockRestore();
+  });
+
   it('스타일과 루트 속성을 맞추고 바뀌면 따라간다', async () => {
     document.head.innerHTML =
       '<style>a{}</style><link rel="stylesheet" href="/x.css"><script></script><style>b{}</style>';

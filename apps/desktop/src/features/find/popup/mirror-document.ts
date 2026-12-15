@@ -95,9 +95,33 @@ export function mirrorDocument(source: Document, target: Document): DocumentMirr
 
   syncStyles();
   syncRoot();
-  const styles = new MutationObserver(syncStyles);
+  // 창 제목만 바뀔 때 스타일 전체를 다시 읽지 않는다. 숨은 창의 변경은 보일 때 한 번 반영한다.
+  let stylesDirty = false;
+  let rootDirty = false;
+  const applyVisible = () => {
+    if (target.visibilityState === 'hidden') return;
+    if (stylesDirty) syncStyles();
+    if (rootDirty) syncRoot();
+    stylesDirty = false;
+    rootDirty = false;
+  };
+  const styles = new MutationObserver((records) => {
+    if (
+      records.every(
+        (record) =>
+          record.target.nodeName === 'TITLE' || record.target.parentElement?.nodeName === 'TITLE',
+      )
+    )
+      return;
+    stylesDirty = true;
+    applyVisible();
+  });
+  target.addEventListener('visibilitychange', applyVisible);
   styles.observe(source.head, { childList: true, characterData: true, subtree: true });
-  const root = new MutationObserver(syncRoot);
+  const root = new MutationObserver(() => {
+    rootDirty = true;
+    applyVisible();
+  });
   root.observe(source.documentElement, { attributes: true });
   return {
     ready: Promise.race([
@@ -105,6 +129,7 @@ export function mirrorDocument(source: Document, target: Document): DocumentMirr
       new Promise<void>((resolve) => setTimeout(resolve, STYLE_WAIT_MS)),
     ]).then(() => loadUsedFonts(source, target)),
     stop: () => {
+      target.removeEventListener('visibilitychange', applyVisible);
       styles.disconnect();
       root.disconnect();
     },

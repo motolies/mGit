@@ -34,7 +34,7 @@ export interface PerfRecorder {
   /** IPC 호출 하나 (기록기 자신의 쓰기 명령은 버린다) */
   ipc(name: string, start: number, end: number, ok: boolean): void;
   /** 1초 단위로 묶어 셀 값 하나를 더한다 (`kind` 마다 따로 묶는다: 이벤트 종류별 수, 영역별 렌더 수) */
-  count(kind: string, key: string, n?: number): void;
+  count(kind: string, key: string, n?: number, windowId?: string): void;
   /** 지난 초의 묶음을 닫고 쌓인 줄을 내보낸다 (메모리 모드는 묶음만 닫는다) */
   flush(): Promise<void>;
   /** 메모리 모드에서 모은 줄 (지난 초의 묶음을 닫은 뒤). 파일 모드는 아직 내보내지 않은 줄 */
@@ -56,6 +56,8 @@ export const round = (n: number): number => Math.round(n * 10) / 10;
 
 /** 1초 묶음 하나 */
 interface Bucket {
+  kind: string;
+  windowId: string | undefined;
   sec: number;
   counts: Record<string, number>;
 }
@@ -96,9 +98,14 @@ export function createRecorder(options: RecorderOptions): PerfRecorder {
   };
 
   /** `kind` 의 묶음을 줄로 닫는다 */
-  const close = (kind: string, bucket: Bucket) => {
-    buckets.delete(kind);
-    add({ t: bucket.sec * 1000, kind, counts: bucket.counts });
+  const close = (id: string, bucket: Bucket) => {
+    buckets.delete(id);
+    add({
+      t: bucket.sec * 1000,
+      kind: bucket.kind,
+      counts: bucket.counts,
+      ...(bucket.windowId ? { windowId: bucket.windowId } : {}),
+    });
   };
 
   /** 지금 초보다 앞선 묶음을 모두 닫는다 */
@@ -115,16 +122,17 @@ export function createRecorder(options: RecorderOptions): PerfRecorder {
       if (SELF_CALLS.has(name)) return;
       add({ t: round(start), kind: 'ipc', name, ms: round(end - start), ok });
     },
-    count(kind, key, n = 1) {
+    count(kind, key, n = 1, windowId) {
+      const id = windowId ? `${windowId}:${kind}` : kind;
       const sec = Math.floor(now() / 1000);
-      let bucket = buckets.get(kind);
+      let bucket = buckets.get(id);
       if (bucket && bucket.sec !== sec) {
-        close(kind, bucket);
+        close(id, bucket);
         bucket = undefined;
       }
       if (!bucket) {
-        bucket = { sec, counts: {} };
-        buckets.set(kind, bucket);
+        bucket = { kind, windowId, sec, counts: {} };
+        buckets.set(id, bucket);
       }
       bucket.counts[key] = (bucket.counts[key] ?? 0) + n;
       schedule();

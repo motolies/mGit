@@ -1,6 +1,7 @@
 import { observeMethods, setIpcObserver } from '@mgit/ipc';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { watchFrames } from '../perf/browser';
+import { watchWorkWindow } from '../perf/install';
 import { watchInteractions } from '../perf/interaction';
 import { perfMode } from '../perf/mode';
 import { createRecorder, type PerfEntry } from '../perf/recorder';
@@ -368,4 +369,72 @@ describe('느린 상호작용·휠·렌더 시간 (F-3)', () => {
     ]);
     stop();
   });
+});
+
+it('분리된 창의 기록은 메인 시각으로 모으고 창을 숨기거나 닫을 때 예약을 거둔다', () => {
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const host = frame.contentWindow;
+  if (!host) throw new Error('missing frame');
+  const recorder = createRecorder({ now: () => 3400, sink: null });
+  const callbacks = new Map<number, FrameRequestCallback>();
+  let seq = 0;
+  host.requestAnimationFrame = (cb) => {
+    callbacks.set(++seq, cb);
+    return seq;
+  };
+  host.cancelAnimationFrame = (id) => {
+    callbacks.delete(id);
+  };
+  const tick = (time: number) => {
+    const work = [...callbacks.values()];
+    callbacks.clear();
+    for (const cb of work) cb(time);
+  };
+  const visible = vi.spyOn(host.document, 'visibilityState', 'get').mockReturnValue('visible');
+  Object.defineProperty(host.performance, 'timeOrigin', { value: performance.timeOrigin + 3000 });
+  const panel = host.document.createElement('div');
+  panel.dataset.panel = 'editor';
+  host.document.body.append(panel);
+  const stop = watchWorkWindow(recorder, 'work-test', host);
+  try {
+    recorder.count('wheel', 'n');
+    tick(100);
+    panel.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaX: 5 }));
+    tick(230);
+    recorder.cut();
+    expect(recorder.entries()).toContainEqual(
+      expect.objectContaining({
+        t: 3100,
+        ms: 130,
+        kind: 'frame',
+        windowId: 'work-test',
+        input: expect.objectContaining({ type: 'wheel', panel: 'editor' }),
+      }),
+    );
+    expect(recorder.entries().filter((e) => e.kind === 'wheel')).toEqual([
+      { kind: 'wheel', t: 3000, counts: { n: 1 } },
+      { kind: 'wheel', t: 3000, windowId: 'work-test', counts: { n: 1, x: 1 } },
+    ]);
+    panel.click();
+    expect(callbacks.size).toBe(2);
+    visible.mockReturnValue('hidden');
+    host.document.dispatchEvent(new Event('visibilitychange'));
+    expect(callbacks.size).toBe(0);
+    visible.mockReturnValue('visible');
+    host.document.dispatchEvent(new Event('visibilitychange'));
+    expect(callbacks.size).toBe(1);
+    panel.click();
+    stop();
+    recorder.clear();
+    panel.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    host.document.dispatchEvent(new Event('visibilitychange'));
+    recorder.cut();
+    expect(callbacks.size).toBe(0);
+    expect(recorder.entries()).toEqual([]);
+  } finally {
+    stop();
+    visible.mockRestore();
+    frame.remove();
+  }
 });

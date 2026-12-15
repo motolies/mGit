@@ -21,6 +21,8 @@ export interface PerfHandle {
   clear(): void;
   /** 이번 초의 묶음까지 닫는다 (측정 구간의 끝) */
   cut(): void;
+  /** 별도 작업 창의 프레임과 입력을 같은 기록기에 모은다 */
+  watchWindow(id: string, win: Window): () => void;
   /**
    * 외부 저장소의 알림 수를 1초 묶음(`stores` 줄: 이름 → 알림 수)으로 센다. 세는 구독자 하나를 더할 뿐 저장소 동작은
    * 바꾸지 않는다. 해제 함수를 준다
@@ -112,8 +114,36 @@ export function installPerfRecorder(
     flush: recorder.flush,
     clear: recorder.clear,
     cut: recorder.cut,
+    watchWindow: (id, win) => watchWorkWindow(recorder, id, win),
     watchStore: (name, subscribe) => subscribe(() => recorder.count('stores', name)),
     selftest: (value = '1') => selftest(value, true),
   };
   return recorder;
+}
+
+/** 창의 시각은 그 문서 기준으로 재고 기록할 때 메인 원점으로 맞춘다. 초 단위 묶음은 메인의 시계를 쓴다 */
+export function watchWorkWindow(recorder: PerfRecorder, id: string, host: Window): () => void {
+  if (host === window || host.closed) return () => {};
+  const delta = host.performance.timeOrigin - performance.timeOrigin;
+  const offset = Number.isFinite(delta) ? delta : performance.now() - host.performance.now();
+  const local: PerfRecorder = {
+    ...recorder,
+    push: (entry) => recorder.push({ ...entry, t: round(entry.t + offset), windowId: id }),
+    count: (kind, key, n) => recorder.count(kind, key, n, id),
+  };
+  const cleanups: (() => void)[] = [];
+  const stop = () => {
+    for (const cleanup of cleanups.splice(0)) cleanup();
+  };
+  try {
+    cleanups.push(watchFrames(local, { host }));
+    cleanups.push(watchInteractions(local, { host }));
+    cleanups.push(watchViewport(local, { host }));
+    host.addEventListener('pagehide', stop, { once: true });
+    cleanups.push(() => host.removeEventListener('pagehide', stop));
+  } catch (error) {
+    stop();
+    console.warn('mGit window performance recorder could not start', error);
+  }
+  return stop;
 }

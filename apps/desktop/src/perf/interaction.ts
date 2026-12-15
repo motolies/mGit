@@ -14,6 +14,7 @@ interface EventTimingEntry {
 }
 
 export interface InteractionWatchOptions {
+  host?: Window;
   /** 이보다 오래 걸린 상호작용만 남긴다 (ms, 기본 50) */
   threshold?: number;
   /** 지금 시각 */
@@ -28,7 +29,8 @@ export interface InteractionWatchOptions {
 }
 
 /** 브라우저가 Event Timing(`event` 항목)을 내는지 */
-function supportsEventTiming(): boolean {
+function supportsEventTiming(host: Window): boolean {
+  const PerformanceObserver = host.document.defaultView?.PerformanceObserver;
   return (
     typeof PerformanceObserver !== 'undefined' &&
     (PerformanceObserver.supportedEntryTypes ?? []).includes('event')
@@ -37,10 +39,13 @@ function supportsEventTiming(): boolean {
 
 /** Event Timing 관찰을 건다 */
 function observeEvents(
+  host: Window,
   onEntries: (entries: EventTimingEntry[]) => void,
   threshold: number,
 ): () => void {
-  const observer = new PerformanceObserver((list) =>
+  const Observer = host.document.defaultView?.PerformanceObserver;
+  if (!Observer) return () => {};
+  const observer = new Observer((list) =>
     onEntries(list.getEntries() as unknown as EventTimingEntry[]),
   );
   // durationThreshold 는 16ms 아래로 내릴 수 없다
@@ -63,13 +68,14 @@ export function watchInteractions(
   recorder: PerfRecorder,
   options: InteractionWatchOptions = {},
 ): () => void {
+  const host = options.host ?? window;
   const threshold = options.threshold ?? 50;
-  const now = options.now ?? (() => performance.now());
+  const now = options.now ?? (() => host.performance.now());
   const cleanups: (() => void)[] = [];
-  const supported = (options.eventTimingSupported ?? supportsEventTiming)();
+  const supported = options.eventTimingSupported?.() ?? supportsEventTiming(host);
   if (supported) {
     cleanups.push(
-      (options.observeEventTiming ?? observeEvents)((entries) => {
+      (options.observeEventTiming ?? observeEvents.bind(null, host))((entries) => {
         for (const entry of entries) {
           if (entry.duration < threshold) continue;
           recorder.push({
@@ -109,11 +115,11 @@ export function watchInteractions(
       recorder.count('handlers', `${type}:ms`, round(ms));
       if (ms > 16) recorder.count('handlers', `${type}:over16`);
     };
-    window.addEventListener(type, begin, { capture: true, passive: true });
-    window.addEventListener(type, end, { passive: true });
+    host.addEventListener(type, begin, { capture: true, passive: true });
+    host.addEventListener(type, end, { passive: true });
     cleanups.push(() => {
-      window.removeEventListener(type, begin, { capture: true });
-      window.removeEventListener(type, end);
+      host.removeEventListener(type, begin, { capture: true });
+      host.removeEventListener(type, end);
     });
   }
   // 휠 통계 (창 bubble — 앞의 리스너가 기본 동작을 취소했는지 본다)
@@ -122,8 +128,8 @@ export function watchInteractions(
     if (event.deltaX !== 0) recorder.count('wheel', 'x');
     if (event.defaultPrevented) recorder.count('wheel', 'prevented');
   };
-  window.addEventListener('wheel', wheel, { passive: true });
-  cleanups.push(() => window.removeEventListener('wheel', wheel));
+  host.addEventListener('wheel', wheel, { passive: true });
+  cleanups.push(() => host.removeEventListener('wheel', wheel));
   return () => {
     for (const cleanup of cleanups) cleanup();
   };

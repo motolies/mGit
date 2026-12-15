@@ -1,5 +1,7 @@
 //! 작업 창은 메인 웹뷰가 그리는 빈 문서다. 세션과 커맨드 권한은 메인에만 둔다.
+use std::collections::HashSet;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewWindow, Window, WindowEvent};
 
@@ -11,6 +13,7 @@ use crate::find_window::MAIN;
 pub struct WorkWindows {
     pending: Mutex<Option<String>>,
     active: Mutex<String>,
+    measuring: Mutex<HashSet<String>>,
 }
 
 /// 메인과 찾기 창 등 다른 라벨을 작업 창으로 등록하지 않는다.
@@ -135,6 +138,38 @@ pub fn active(app: &AppHandle) -> Option<WebviewWindow> {
         .or_else(|| app.get_webview_window(MAIN))
 }
 
+/// 12ms 동안 들어온 이동·크기 변경을 모아 마지막 좌표를 한 번만 읽는다.
+/// 예약 중 사라진 창은 무시하고, 다음 움직임을 놓치지 않도록 조회 전에 예약을 푼다.
+fn schedule_bounds(window: &Window) {
+    let app = window.app_handle().clone();
+    let label = window.label();
+    {
+        let state = app.state::<WorkWindows>();
+        let Ok(mut pending) = state.measuring.lock() else {
+            return;
+        };
+        if pending.contains(label) {
+            return;
+        }
+        pending.insert(label.to_owned());
+    }
+    let id = label.to_owned();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(12)).await;
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Ok(mut pending) = handle.state::<WorkWindows>().measuring.lock() {
+                pending.remove(&id);
+            }
+            if let Some(target) = handle.get_webview_window(&id)
+                && let Ok(rect) = bounds(&target.as_ref().window())
+            {
+                let _ = handle.emit_to(MAIN, "mgit-work-bounds", rect);
+            }
+        });
+    });
+}
+
 /// 팝업에는 권한을 주지 않고 수명과 파일 드롭을 메인 웹뷰로 보낸다.
 pub fn event(window: &Window, event: &WindowEvent) {
     let id = window.label();
@@ -144,17 +179,10 @@ pub fn event(window: &Window, event: &WindowEvent) {
     }
     #[cfg(target_os = "macos")]
     crate::fullscreen_focus::event(window, event);
-    if matches!(
-        event,
-        WindowEvent::Moved(_)
-            | WindowEvent::Resized(_)
-            | WindowEvent::ScaleFactorChanged { .. }
-            | WindowEvent::Focused(true)
-    ) && let Ok(rect) = bounds(window)
-    {
-        let _ = app.emit_to(MAIN, "mgit-work-bounds", rect);
-    }
     match event {
+        WindowEvent::Moved(_)
+        | WindowEvent::Resized(_)
+        | WindowEvent::ScaleFactorChanged { .. } => schedule_bounds(window),
         WindowEvent::Focused(true) => {
             if let Ok(mut active) = app.state::<WorkWindows>().active.lock() {
                 id.clone_into(&mut active);

@@ -11,6 +11,7 @@ import { readPref, writePref } from './store/prefs';
 import { tabRoot } from './store/tab-order';
 import { localOrder, owner, switchWindow, transfer, windowView } from './store/window-state';
 import {
+  focusedWorkWindow,
   mainWorkWindow,
   setFocusedWorkWindow,
   setPreparingWorkWindow,
@@ -53,9 +54,10 @@ function error(cause: unknown) {
 export function focusShell(id: string) {
   const w = shell(id);
   if (!w) return;
-  setFocusedWorkWindow(w);
-  recent = [id, ...recent.filter((key) => key !== id)];
   const s = store.getState();
+  if (s.focusedWindow === id && recent[0] === id) return;
+  setFocusedWorkWindow(w);
+  if (recent[0] !== id) recent = [id, ...recent.filter((key) => key !== id)];
   if (s.focusedWindow !== id) store.setState(switchWindow(s, id));
 }
 
@@ -89,9 +91,11 @@ async function prepare(id: string, point?: { x: number; y: number }): Promise<Sh
     const mirror = mirrorDocument(document, doc);
     const off = installDialogTabCycle(doc);
     const unguard = installFullscreenEscapeGuard(popup);
+    const unwatch = window.__mgitPerf?.watchWindow(id, popup);
     dispose = () => {
       off();
       unguard();
+      unwatch?.();
       mirror.stop();
     };
     await mirror.ready;
@@ -119,18 +123,33 @@ async function retire(id: string, destroyed = false, explicit = false) {
   if (!shell(id)) return;
   w.dispose?.();
   useShells.setState(next, true);
+  recent = recent.filter((key) => key !== id);
   const backgroundWindows = { ...store.getState().backgroundWindows };
   delete backgroundWindows[id];
   store.setState({ backgroundWindows });
-  save();
+  if (!busy) save();
 }
 
 function roots(s: AppStore, key: string) {
   return localOrder(s, key).filter((id) => tabRoot(id, s.sessions) === id);
 }
+let pendingFocusSave: number | undefined;
+/** 포커스만 빠르게 오가는 동안에는 최종 창 순서만 기록한다 */
+function scheduleFocusSave() {
+  window.clearTimeout(pendingFocusSave);
+  pendingFocusSave = window.setTimeout(flushWindowLayout, 200);
+}
+
+/** 닫기·종료 시 마지막 창 선택을 설정 쓰기 대기열에 먼저 넣는다 */
+export function flushWindowLayout() {
+  if (pendingFocusSave !== undefined) save();
+}
+
 /** 1차 복원 자료인 열린 경로와 따로 저장하므로 읽을 때 실제로 열린 루트만 배치한다 */
 function save() {
   if (!ready) return;
+  window.clearTimeout(pendingFocusSave);
+  pendingFocusSave = undefined;
   const s = store.getState();
   const layouts = listWorkWindows().map(({ id, window: w }) => {
     const view = windowView(s, id);
@@ -138,7 +157,8 @@ function save() {
     const tab = active === null ? null : s.sessions[active];
     if (!w.closed) {
       const title = runtimeProfile().title;
-      w.document.title = tab ? `${tab.name} — ${title}` : title;
+      const name = tab ? `${tab.name} — ${title}` : title;
+      if (w.document.title !== name) w.document.title = name;
     }
     return {
       id,
@@ -193,7 +213,8 @@ export async function moveToWindow(
     store.setState(update);
     focusShell(key);
     store.getState().persistTabs();
-    await native.workWindowFocus(key);
+    // 새 창은 workWindowShow 단계에서 이미 앞으로 가져왔다.
+    if (target && !shell(key)?.window.document.hasFocus()) await native.workWindowFocus(key);
     await retire(source);
   } catch (cause) {
     error(cause);
@@ -223,7 +244,7 @@ export async function mergeWindows(target: string) {
     store.setState(s);
     focusShell(target);
     s.persistTabs();
-    await native.workWindowFocus(target);
+    if (!shell(target)?.window.document.hasFocus()) await native.workWindowFocus(target);
     for (const { id } of others) await retire(id);
   } catch (cause) {
     error(cause);
@@ -360,20 +381,17 @@ export async function installWorkWindows(client: IpcClient, quit: () => void) {
     if (!ready) return;
     if (s.focusedWindow !== prev.focusedWindow) {
       const w = shell(s.focusedWindow);
-      if (w && !w.window.document.hasFocus() && !busy)
+      if (w && w.window !== focusedWorkWindow() && !w.window.document.hasFocus() && !busy)
         void client.workWindowFocus(w.id).catch(error);
       if (w) {
-        recent = [w.id, ...recent.filter((key) => key !== w.id)];
+        if (recent[0] !== w.id) recent = [w.id, ...recent.filter((key) => key !== w.id)];
         setFocusedWorkWindow(w);
       }
     }
-    if (
-      !busy &&
-      (s.sessionOrder !== prev.sessionOrder ||
-        s.activeSessionId !== prev.activeSessionId ||
-        s.focusedWindow !== prev.focusedWindow)
-    )
-      save();
+    if (busy) return;
+    if (s.sessionOrder !== prev.sessionOrder) save();
+    else if (s.focusedWindow !== prev.focusedWindow) scheduleFocusSave();
+    else if (s.activeSessionId !== prev.activeSessionId) save();
   });
   return restore;
 }

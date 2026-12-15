@@ -59,11 +59,23 @@ export function localOrder(s: AppStore, key = s.focusedWindow) {
   return ids;
 }
 
+// Zustand 스냅샷은 변경마다 교체된다. 같은 스냅샷을 읽는 모든 선택자가 창마다 한 번 만든 결과를 공유한다.
+const viewsByState = new WeakMap<AppStore, Map<string, AppStore>>();
+
 /** 셸에서 읽는 창별 상태 */
 export function windowView(s: AppStore, key: string): AppStore {
+  let views = viewsByState.get(s);
+  const cached = views?.get(key);
+  if (cached) return cached;
   const sessionOrder = localOrder(s, key);
   if (sessionOrder === s.sessionOrder) return s;
-  return { ...s, ...s.backgroundWindows[key], sessionOrder };
+  const view = { ...s, ...s.backgroundWindows[key], sessionOrder };
+  if (!views) {
+    views = new Map();
+    viewsByState.set(s, views);
+  }
+  views.set(key, view);
+  return view;
 }
 
 /** 포커스가 있는 창의 도구와 선택을 기존 앱 명령들이 읽도록 교체한다 */

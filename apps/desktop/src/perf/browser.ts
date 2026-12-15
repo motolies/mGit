@@ -12,6 +12,7 @@ interface LastInput {
 }
 
 export interface FrameWatchOptions {
+  host?: Window;
   /** 기준 (ms, 기본 50) */
   threshold?: number;
   /** 지금 시각 */
@@ -31,7 +32,7 @@ export interface FrameWatchOptions {
 
 /** 요소가 속한 앱 영역 이름 (`data-panel`, 분할 패널의 `true` 는 뺀다). 없으면 null */
 export function panelOf(target: EventTarget | null): string | null {
-  const element = target instanceof Element ? target : null;
+  const element = (target as Node | null)?.nodeType === 1 ? (target as Element) : null;
   return (
     element?.closest('[data-panel]:not([data-panel="true"])')?.getAttribute('data-panel') ?? null
   );
@@ -39,23 +40,40 @@ export function panelOf(target: EventTarget | null): string | null {
 
 /** rAF 안에서 보낸 메시지는 그 프레임을 그린 뒤에 돈다 — "다음 그리기" 시각을 얻는다 */
 function defaultAfterPaint(
+  host: Window,
   raf: (callback: (time: number) => void) => number,
-): (callback: () => void) => void {
-  const channel = typeof MessageChannel === 'undefined' ? null : new MessageChannel();
-  const queue: (() => void)[] = [];
-  if (channel)
-    channel.port1.onmessage = () => {
-      queue.shift()?.();
-    };
-  return (callback) =>
-    raf(() => {
-      if (channel) {
-        queue.push(callback);
-        channel.port2.postMessage(null);
-      } else {
-        setTimeout(callback, 0);
+  cancelRaf: (handle: number) => void,
+) {
+  // 입력은 한 번에 하나만 잰다. 창이 숨거나 닫히면 이미 예약한 그리기도 버린다.
+  let frame: number | null = null;
+  let timer: number | null = null;
+  let channel: MessageChannel | null = null;
+  const cancel = () => {
+    if (frame !== null) cancelRaf(frame);
+    if (timer !== null) host.clearTimeout(timer);
+    channel?.port1.close();
+    channel?.port2.close();
+    frame = null;
+    timer = null;
+    channel = null;
+  };
+  const schedule = (callback: () => void) => {
+    frame = raf(() => {
+      frame = null;
+      const Channel = host.document.defaultView?.MessageChannel;
+      if (!Channel) {
+        timer = host.setTimeout(callback, 0);
+        return;
       }
+      channel ??= new Channel();
+      channel.port1.onmessage = () => {
+        if (channel) channel.port1.onmessage = null;
+        callback();
+      };
+      channel.port2.postMessage(null);
     });
+  };
+  return { schedule, cancel };
 }
 
 /**
@@ -63,11 +81,14 @@ function defaultAfterPaint(
  * 새로 잰다. 해제 함수를 준다
  */
 export function watchFrames(recorder: PerfRecorder, options: FrameWatchOptions = {}): () => void {
+  const host = options.host ?? window;
+  const { document } = host;
   const threshold = options.threshold ?? LONG_FRAME_MS;
-  const now = options.now ?? (() => performance.now());
-  const raf = options.raf ?? ((callback) => requestAnimationFrame(callback));
-  const cancelRaf = options.cancelRaf ?? ((handle) => cancelAnimationFrame(handle));
-  const afterPaint = options.afterPaint ?? defaultAfterPaint(raf);
+  const now = options.now ?? (() => host.performance.now());
+  const raf = options.raf ?? ((callback) => host.requestAnimationFrame(callback));
+  const cancelRaf = options.cancelRaf ?? ((handle) => host.cancelAnimationFrame(handle));
+  const paint = defaultAfterPaint(host, raf, cancelRaf);
+  const afterPaint = options.afterPaint ?? paint.schedule;
   let last = 0;
   let handle: number | null = null;
   let lastInput: LastInput | null = null;
@@ -102,6 +123,10 @@ export function watchFrames(recorder: PerfRecorder, options: FrameWatchOptions =
   const stop = () => {
     if (handle !== null) cancelRaf(handle);
     handle = null;
+    paint.cancel();
+    measuring = false;
+    lastInput = null;
+    lastTarget = null;
     last = 0;
   };
   const onVisibility = () => {
@@ -111,6 +136,7 @@ export function watchFrames(recorder: PerfRecorder, options: FrameWatchOptions =
 
   /** 입력을 직전 입력으로 남기고, 키·클릭이면 다음 그리기까지 잰다 (한 번에 하나만) */
   const onInput = (event: Event) => {
+    if (handle === null) return;
     // 이벤트 시각이 문서 시간 원점 기준이 아니면(옛 엔진) 지금 시각을 쓴다
     const stamp = event.timeStamp > 0 && event.timeStamp <= now() + 1 ? event.timeStamp : now();
     if (event.target !== lastTarget) {
@@ -122,6 +148,7 @@ export function watchFrames(recorder: PerfRecorder, options: FrameWatchOptions =
     measuring = true;
     const input = lastInput;
     afterPaint(() => {
+      if (!measuring) return;
       measuring = false;
       const ms = now() - input.t;
       if (ms > threshold)
@@ -136,19 +163,18 @@ export function watchFrames(recorder: PerfRecorder, options: FrameWatchOptions =
   };
 
   const inputs = ['keydown', 'pointerdown', 'click', 'wheel'] as const;
-  for (const type of inputs)
-    window.addEventListener(type, onInput, { capture: true, passive: true });
+  for (const type of inputs) host.addEventListener(type, onInput, { capture: true, passive: true });
   document.addEventListener('visibilitychange', onVisibility);
   if (document.visibilityState === 'visible') start();
   return () => {
     stop();
-    for (const type of inputs) window.removeEventListener(type, onInput, { capture: true });
+    for (const type of inputs) host.removeEventListener(type, onInput, { capture: true });
     document.removeEventListener('visibilitychange', onVisibility);
   };
 }
 
 /** 창 크기 (CSS px)·배율·화면 크기 — `start`·`resize`·자가 진단 줄이 같이 쓴다 */
-export function viewportOf(): {
+export function viewportOf(host: Window = window): {
   width: number;
   height: number;
   dpr: number;
@@ -156,11 +182,11 @@ export function viewportOf(): {
   screenHeight: number | null;
 } {
   return {
-    width: window.innerWidth,
-    height: window.innerHeight,
-    dpr: window.devicePixelRatio,
-    screenWidth: window.screen?.width ?? null,
-    screenHeight: window.screen?.height ?? null,
+    width: host.innerWidth,
+    height: host.innerHeight,
+    dpr: host.devicePixelRatio,
+    screenWidth: host.screen?.width ?? null,
+    screenHeight: host.screen?.height ?? null,
   };
 }
 
@@ -170,16 +196,17 @@ export function viewportOf(): {
  */
 export function watchViewport(
   recorder: PerfRecorder,
-  options: { delayMs?: number; now?: () => number } = {},
+  options: { host?: Window; delayMs?: number; now?: () => number } = {},
 ): () => void {
+  const host = options.host ?? window;
   const delayMs = options.delayMs ?? 500;
-  const now = options.now ?? (() => performance.now());
+  const now = options.now ?? (() => host.performance.now());
   const keyOf = (v: ReturnType<typeof viewportOf>) => `${v.width}x${v.height}@${v.dpr}`;
-  let last = keyOf(viewportOf());
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let last = keyOf(viewportOf(host));
+  let timer: number | null = null;
   const settle = () => {
     timer = null;
-    const v = viewportOf();
+    const v = viewportOf(host);
     const key = keyOf(v);
     if (key === last) return;
     last = key;
@@ -192,12 +219,12 @@ export function watchViewport(
     });
   };
   const onResize = () => {
-    if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(settle, delayMs);
+    if (timer !== null) host.clearTimeout(timer);
+    timer = host.setTimeout(settle, delayMs);
   };
-  window.addEventListener('resize', onResize);
+  host.addEventListener('resize', onResize);
   return () => {
-    if (timer !== null) clearTimeout(timer);
-    window.removeEventListener('resize', onResize);
+    if (timer !== null) host.clearTimeout(timer);
+    host.removeEventListener('resize', onResize);
   };
 }

@@ -16,13 +16,16 @@ import { useModal } from '../../components/use-modal';
 import { useAppStore } from '../../store';
 import { readRecentFiles } from '../../store/recent-files';
 import { fileListCache, filesStamp } from './file-list';
-import { presentRecent, rankFiles, repoOf } from './fuzzy';
+import { presentRecent, rankFiles, repoOf, splitHit } from './fuzzy';
 import { openHit } from './open-hit';
 import { useSearchPanel } from './search-state';
+import { useDialogWidth, type WidthEdge } from './use-dialog-width';
 import styles from './WorkspaceSearch.module.css';
 
 /** 빠른 열기 결과 줄 수 */
 const QUICK_OPEN_LIMIT = 100;
+/** 너비를 바꾸는 손잡이가 있는 가장자리 */
+const WIDTH_EDGES: readonly WidthEdge[] = ['w', 'e'];
 
 /** 빠른 열기(⌘P)와 최근 파일(⌘E) 창. 내용 검색은 찾기 창(`FindWindow`)이 한다 */
 export function WorkspaceSearch() {
@@ -36,6 +39,7 @@ export function WorkspaceSearch() {
   const root = useAppStore((s) => (session === null ? '' : (s.sessions[session]?.path ?? '')));
   const restoreAfterClose = useRef(true);
   const dialog = useModal(mode !== null, { restoreFocus: () => restoreAfterClose.current });
+  const sizing = useDialogWidth();
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   const [selection, setSelection] = useState(0);
@@ -160,7 +164,12 @@ export function WorkspaceSearch() {
     }
   };
   return (
-    <dialog ref={dialog} className={styles.dialog} onClose={() => close()}>
+    <dialog
+      ref={dialog}
+      className={styles.dialog}
+      style={sizing.width === null ? undefined : { width: sizing.width }}
+      onClose={() => close()}
+    >
       <div className={styles.body}>
         <header>
           <strong>
@@ -175,6 +184,11 @@ export function WorkspaceSearch() {
           ref={input}
           role="combobox"
           aria-autocomplete="list"
+          // macOS 의 자동 교정·입력 제안 풍선이 뜨면 ↑↓ 가 결과 목록이 아니라 풍선으로 간다
+          autoComplete="off"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
           aria-expanded={items.length > 0}
           aria-controls={listId}
           aria-activedescendant={items[selection] ? `${listId}-${selection}` : undefined}
@@ -239,6 +253,9 @@ export function WorkspaceSearch() {
             {virtual.getVirtualItems().map((row) => {
               const item = items[row.index];
               if (!item) return null;
+              // 폴더와 파일 이름을 따로 그려 긴 폴더는 앞을 줄이고 파일 이름은 다 보이게 한다
+              const hit = splitHit(item.path, item.positions);
+              const repo = repoOf(item.path, fileList?.repos ?? []) || root.split('/').pop();
               return (
                 <div
                   key={row.key}
@@ -270,14 +287,40 @@ export function WorkspaceSearch() {
                     void open(item.path);
                   }}
                 >
-                  <MatchedText text={item.path} positions={item.positions} />
-                  <small>{repoOf(item.path, fileList?.repos ?? []) || root.split('/').pop()}</small>
+                  <span className={styles.hitPath}>
+                    {hit.dir ? (
+                      <span className={styles.hitDir}>
+                        <bdi>
+                          <MatchedText text={hit.dir} positions={hit.dirPositions} />
+                        </bdi>
+                      </span>
+                    ) : null}
+                    <span className={styles.hitName}>
+                      <MatchedText text={hit.name} positions={hit.namePositions} />
+                    </span>
+                  </span>
+                  <small className={styles.hitRepo} title={repo}>
+                    <bdi>{repo}</bdi>
+                  </small>
                 </div>
               );
             })}
           </div>
         </div>
       </div>
+      {WIDTH_EDGES.map((edge) => (
+        // biome-ignore lint/a11y/useSemanticElements: 포인터로 끄는 창 너비 손잡이다(<hr> 로는 끌 수 없다)
+        <div
+          key={edge}
+          className={styles.edge}
+          data-edge={edge}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={S.workspaceSearch.resizeWidth}
+          onPointerDown={(event) => sizing.onResizeStart(edge, event)}
+          onDoubleClick={sizing.onReset}
+        />
+      ))}
     </dialog>
   );
 }

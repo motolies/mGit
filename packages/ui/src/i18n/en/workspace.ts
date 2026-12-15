@@ -111,6 +111,7 @@ export const enWorkspace: Pick<
     cancel: 'Cancel',
     results: (n: number) => `${n} results`,
     skipped: (n: number) => ` · ${n} skipped`,
+    resizeWidth: 'Resize window width',
     replaceWith: 'Replace with',
     replacePlaceholder: 'Replace with ($1 for groups in regex mode)',
     replaceOpen: 'Replace…',

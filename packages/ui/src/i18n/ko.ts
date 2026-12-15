@@ -196,6 +196,7 @@ export const ko = {
     cancel: '취소',
     results: (n: number) => `${n}개 결과`,
     skipped: (n: number) => ` · 건너뜀 ${n}개`,
+    resizeWidth: '창 너비 조절',
     // 여러 파일 바꾸기
     replaceWith: '바꿀 내용',
     replacePlaceholder: '바꿀 내용 (정규식이면 $1 로 묶음)',

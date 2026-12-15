@@ -1,5 +1,8 @@
+/* 기본 너비. 손잡이로 바꾼 너비는 style 의 width 로 오고, 화면보다 크면 max-width 가 줄인다 (훅의 범위와 같다) */
 .dialog {
-  width: min(760px, 90vw);
+  box-sizing: border-box;
+  width: min(960px, 90vw);
+  max-width: 90vw;
   padding: 0;
   color: var(--fg);
   background: var(--bg-panel);
@@ -29,10 +32,10 @@
   overflow: auto;
   min-height: 0;
 }
+/* 폴더와 파일 이름은 붙여 그리므로 사이 간격이 없다. 저장소 이름 앞 간격은 .hitRepo 가 둔다 */
 .hit {
   display: flex;
   width: 100%;
-  gap: 12px;
   padding: 8px;
   text-align: left;
   border: 0;
@@ -43,16 +46,43 @@
 .hit[data-selected="true"] {
   background: var(--bg-hover);
 }
-.hit span,
-.hit code {
+/* 경로 칸: 저장소 이름이 쓰고 남은 자리를 모두 쓴다. 안에서 줄어드는 것은 폴더뿐이다.
+   줄어드는 몫을 비율로 나누면 파일 이름이 1px 미만만 줄어도 text-overflow 가 글자 두세 개를 … 로 바꾼다 */
+.hitPath {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+/* 폴더: 긴 경로는 앞을 줄인다 (파일 이름이 보이게).
+   <bdi> 로 감싸야 `_`·`/` 로 시작·끝나는 경로의 글자 순서가 rtl 에서 뒤집히지 않는다 */
+.hitDir {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 파일 이름: 줄지 않는다. 파일 이름 하나가 경로 칸보다 길 때만 뒤를 줄인다 */
+.hitName {
+  flex: 0 0 auto;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hit small {
+/* 저장소 이름: 오른쪽 끝에 붙고 줄의 35% 까지만 쓴다. 길면 앞을 줄이고 전체는 title 로 보인다 */
+.hitRepo {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  max-width: 35%;
+  padding-left: 12px;
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--fg-muted);
-  margin-left: auto;
-  flex-shrink: 0;
 }
 /* 빠른 열기에서 검색어와 맞은 글자 */
 .hit mark {
@@ -98,4 +128,25 @@
   background: var(--bg-selected);
   color: var(--fg);
   box-shadow: inset 3px 0 var(--accent-text);
+}
+/* 흐린 글자는 선택 배경 위에서 대비가 모자란다 */
+.hit[aria-selected="true"] .hitRepo {
+  color: var(--fg);
+}
+
+/* 너비를 바꾸는 손잡이: 좌우 가장자리 안쪽 6px. 모달 dialog 는 UA 스타일로 이미 위치 기준(position: fixed)이고
+   넘치면 스크롤(overflow: auto)되므로 position 을 덮지 않고 손잡이도 바깥으로 빼지 않는다 */
+.edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.edge[data-edge="w"] {
+  left: 0;
+}
+.edge[data-edge="e"] {
+  right: 0;
 }

@@ -350,6 +350,33 @@ export function presentRecent(recent: readonly string[], files: readonly string[
   return recent.filter((path) => present.has(path));
 }
 
+/** 결과 줄의 두 조각: 폴더와 파일 이름, 그리고 조각마다 맞은 위치 */
+export interface HitParts {
+  /** 끝의 `/` 까지의 폴더 부분. 루트의 파일이면 '' */
+  dir: string;
+  /** 폴더 안에서 맞은 위치 (경로 위치와 같다) */
+  dirPositions: number[];
+  /** 마지막 `/` 뒤의 파일 이름 */
+  name: string;
+  /** 파일 이름 안에서 맞은 위치 (파일 이름 첫 글자가 0) */
+  namePositions: number[];
+}
+
+/**
+ * 경로를 마지막 `/` 에서 폴더(`/` 포함)와 파일 이름으로 나누고, 맞은 위치(UTF-16 위치, 오름차순)도 두 조각으로 나눈다.
+ * 빠른 열기 결과 줄이 긴 폴더는 앞을 줄이고 파일 이름은 다 보이게 따로 그린다
+ */
+export function splitHit(path: string, positions: readonly number[]): HitParts {
+  const cut = path.lastIndexOf('/') + 1;
+  const dirPositions: number[] = [];
+  const namePositions: number[] = [];
+  for (const at of positions) {
+    if (at < cut) dirPositions.push(at);
+    else namePositions.push(at - cut);
+  }
+  return { dir: path.slice(0, cut), dirPositions, name: path.slice(cut), namePositions };
+}
+
 /** 파일을 품은 가장 긴 저장소 디렉터리 (루트 저장소는 ''). 어느 저장소에도 없으면 null */
 export function repoOf(path: string, repos: readonly string[]): string | null {
   let found: string | null = null;

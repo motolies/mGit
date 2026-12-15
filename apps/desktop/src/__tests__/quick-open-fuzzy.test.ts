@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { queryTokens, rankFiles, repoOf } from '../features/search/fuzzy';
+import { queryTokens, rankFiles, repoOf, splitHit } from '../features/search/fuzzy';
 
 /** 검색어로 고른 경로 순서 */
 function order(files: string[], query: string, recent: string[] = []): string[] {
@@ -98,6 +98,36 @@ describe('빠른 열기 퍼지 순위', () => {
     expect(repoOf('apps/webx/a.ts', repos)).toBe('apps');
     expect(repoOf('README.md', repos)).toBe('');
     expect(repoOf('loose/a.ts', ['apps'])).toBeNull();
+  });
+
+  it('결과 줄은 마지막 / 에서 폴더와 파일 이름으로 나누고 맞은 위치도 조각마다 나눈다', () => {
+    // 루트의 파일은 폴더가 비고 위치는 그대로 파일 이름 쪽이다
+    expect(splitHit('README.md', [0, 1])).toEqual({
+      dir: '',
+      dirPositions: [],
+      name: 'README.md',
+      namePositions: [0, 1],
+    });
+    // 폴더 안의 파일: 폴더는 끝의 / 까지, 파일 이름 위치는 파일 이름 첫 글자부터 센다
+    expect(splitHit('src/a/FileEditor.tsx', [6, 10])).toEqual({
+      dir: 'src/a/',
+      dirPositions: [],
+      name: 'FileEditor.tsx',
+      namePositions: [0, 4],
+    });
+    // 맞은 위치가 폴더(/ 포함)와 파일 이름에 걸치면 경계에서 나뉜다
+    expect(splitHit('src/fe.ts', [0, 3, 4, 5])).toEqual({
+      dir: 'src/',
+      dirPositions: [0, 3],
+      name: 'fe.ts',
+      namePositions: [0, 1],
+    });
+    // 순위 계산이 준 위치를 나눠도 각 조각에서 같은 글자를 가리킨다
+    const path = 'docs/편집기-안내.md';
+    const [hit] = rankFiles([path], 'do 안내', []).items;
+    const parts = splitHit(path, hit?.positions ?? []);
+    expect(parts.dirPositions.map((at) => parts.dir[at]).join('')).toBe('do');
+    expect(parts.namePositions.map((at) => parts.name[at]).join('')).toBe('안내');
   });
 
   it('1만·10만 경로에서 한 번 입력당 순위 계산이 화면을 멈추지 않을 만큼 빠르다', () => {

@@ -3,8 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fileListCache } from '../features/search/file-list';
 import { type SearchMode, useSearchPanel } from '../features/search/search-state';
+import { PREF_QUICK_OPEN } from '../features/search/use-dialog-width';
 import { WorkspaceSearch } from '../features/search/WorkspaceSearch';
-import { writePref } from '../store/prefs';
+import { readPref, removePref, writePref } from '../store/prefs';
 import { recentFilesKey, recordRecentFile } from '../store/recent-files';
 import { installDialogStub, removeDialogStub } from './dialog-stub';
 
@@ -88,6 +89,7 @@ beforeEach(() => {
   fixture.epoch = 0;
   fileListCache.clear();
   writePref(recentFilesKey('/workspace'), []);
+  removePref(PREF_QUICK_OPEN);
   useSearchPanel.setState({ mode: null, focusVersion: 0 });
 });
 afterEach(() => {
@@ -280,5 +282,130 @@ describe('검색 결과 키보드와 포커스', () => {
     act(() => useSearchPanel.getState().close());
     await waitFor(() => expect(document.activeElement).toBe(origin));
     expect(screen.queryByRole('listbox')).toBeNull();
+  });
+});
+
+describe('결과 줄과 창 너비', () => {
+  const dialog = () => document.querySelector('dialog') as HTMLDialogElement;
+  const edge = (side: 'w' | 'e') => dialog().querySelector(`[data-edge="${side}"]`) as HTMLElement;
+  /** 저장한 너비 (없으면 undefined) */
+  const savedWidth = () => readPref<{ width?: number }>(PREF_QUICK_OPEN, {}).width;
+  /** 조각 안의 강조 글자 */
+  const marks = (el: Element | undefined) =>
+    [...(el?.querySelectorAll('mark') ?? [])].map((m) => m.textContent);
+
+  it('폴더와 파일 이름을 따로 그리고 맞은 글자는 그 조각 안에서 강조하며, 줄의 글자는 경로와 저장소 이름이다', async () => {
+    const path = 'src/feature/Editor.tsx';
+    fixture.files.mockResolvedValue(fileList([path, 'README.md']));
+    show();
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(2));
+    fireEvent.change(input(), { target: { value: 'src edit' } });
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1));
+    const row = screen.getAllByRole('option')[0];
+    // 줄은 경로 칸과 저장소 이름이고, 경로 칸 안에 폴더와 파일 이름이 있다 (줄어드는 것은 폴더뿐이다)
+    const [pathBox, repo] = [...(row?.children ?? [])];
+    expect(row?.children).toHaveLength(2);
+    const [dir, name] = [...(pathBox?.children ?? [])];
+    expect(pathBox?.children).toHaveLength(2);
+    // 폴더는 끝의 / 까지이고 <bdi> 로 감싸 rtl 줄임에서도 글자 순서를 지킨다
+    expect(dir?.firstElementChild?.tagName).toBe('BDI');
+    expect(dir?.textContent).toBe('src/feature/');
+    expect(marks(dir)).toEqual(['src']);
+    expect(name?.textContent).toBe('Editor.tsx');
+    expect(marks(name)).toEqual(['Edit']);
+    // 저장소 이름은 잘릴 수 있으므로 전체를 title 로 준다 (루트 저장소는 폴더 이름)
+    expect(repo?.tagName).toBe('SMALL');
+    expect(repo?.getAttribute('title')).toBe('workspace');
+    expect(row?.textContent).toBe(`${path}workspace`);
+    expect(row?.getAttribute('title')).toBe(`${path}:1:1`);
+    // 루트의 파일은 폴더 조각을 그리지 않는다
+    fireEvent.change(input(), { target: { value: 'readme' } });
+    await waitFor(() =>
+      expect(screen.getAllByRole('option')[0]?.getAttribute('title')).toBe('README.md:1:1'),
+    );
+    const root = screen.getAllByRole('option')[0];
+    expect(root?.children[0]?.children).toHaveLength(1);
+    expect(root?.textContent).toBe('README.mdworkspace');
+    expect(marks(root?.children[0]?.children[0])).toEqual(['README']);
+  });
+
+  it('가장자리를 끌면 너비가 끈 거리의 두 배로 바뀌고 놓을 때만 저장하며, 다시 열어도 그 너비이고 더블클릭하면 기본으로 돌아간다', async () => {
+    show();
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(3));
+    expect(
+      screen
+        .getAllByRole('separator', { name: S.workspaceSearch.resizeWidth })
+        .map((el) => el.getAttribute('data-edge')),
+    ).toEqual(['w', 'e']);
+    expect(dialog().style.width).toBe('');
+    // jsdom 은 배치하지 않으므로 기본 너비를 잰 값을 정해 둔다
+    dialog().getBoundingClientRect = () => ({ width: 800 }) as DOMRect;
+    // 손잡이를 눌러도 입력칸의 포커스는 그대로다 (기본 동작을 막는다)
+    expect(fireEvent.pointerDown(edge('e'), { button: 0, pointerId: 1, clientX: 900 })).toBe(false);
+    expect(document.activeElement).toBe(input());
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 850 });
+    expect(dialog().style.width).toBe('700px');
+    expect(savedWidth()).toBeUndefined();
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(savedWidth()).toBe(700);
+    // 왼쪽 손잡이를 안쪽(오른쪽)으로 끌면 좁아지고, 취소하면 되돌리며 저장하지 않는다
+    fireEvent.pointerDown(edge('w'), { button: 0, pointerId: 2, clientX: 100 });
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 150 });
+    expect(dialog().style.width).toBe('600px');
+    fireEvent.pointerCancel(window, { pointerId: 2 });
+    expect(dialog().style.width).toBe('700px');
+    expect(savedWidth()).toBe(700);
+    // 오른쪽 단추로는 끌지 않는다
+    fireEvent.pointerDown(edge('e'), { button: 2, pointerId: 3, clientX: 900 });
+    fireEvent.pointerMove(window, { pointerId: 3, clientX: 1000 });
+    expect(dialog().style.width).toBe('700px');
+    fireEvent.pointerUp(window, { pointerId: 3 });
+    // 최소 480px, 최대 화면 너비(jsdom 1024px)의 90%
+    fireEvent.pointerDown(edge('w'), { button: 0, pointerId: 4, clientX: 100 });
+    fireEvent.pointerMove(window, { pointerId: 4, clientX: 400 });
+    expect(dialog().style.width).toBe('480px');
+    fireEvent.pointerMove(window, { pointerId: 4, clientX: -400 });
+    expect(dialog().style.width).toBe(`${Math.floor(window.innerWidth * 0.9)}px`);
+    fireEvent.pointerCancel(window, { pointerId: 4 });
+    // 닫았다 다시 열어도, 새로 그려도 저장한 너비다
+    act(() => useSearchPanel.getState().close());
+    act(() => useSearchPanel.getState().open('files'));
+    expect(dialog().style.width).toBe('700px');
+    cleanup();
+    show();
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(3));
+    expect(dialog().style.width).toBe('700px');
+    // 더블클릭하면 저장한 너비를 지우고 기본 너비(CSS)로 돌아간다
+    fireEvent.doubleClick(edge('e'));
+    expect(dialog().style.width).toBe('');
+    expect(savedWidth()).toBeUndefined();
+  });
+
+  it('저장한 너비가 화면보다 크면 화면에 맞춰 그리고, 화면 크기가 바뀌면 다시 맞춘다. 모양이 다른 값은 기본 너비다', async () => {
+    const old = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    const setViewport = (width: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      fireEvent(window, new Event('resize'));
+    };
+    try {
+      writePref(PREF_QUICK_OPEN, { width: 5000 });
+      show();
+      await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(3));
+      expect(dialog().style.width).toBe(`${Math.floor(window.innerWidth * 0.9)}px`);
+      act(() => setViewport(800));
+      expect(dialog().style.width).toBe('720px');
+      act(() => setViewport(2000));
+      expect(dialog().style.width).toBe('1800px');
+      // 저장한 값은 그대로다 (화면이 다시 커지면 원래 너비로)
+      expect(savedWidth()).toBe(5000);
+      cleanup();
+      writePref(PREF_QUICK_OPEN, { width: 'wide' });
+      show();
+      await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(3));
+      expect(dialog().style.width).toBe('');
+    } finally {
+      if (old) Object.defineProperty(window, 'innerWidth', old);
+      else Reflect.deleteProperty(window, 'innerWidth');
+    }
   });
 });

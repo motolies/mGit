@@ -5,7 +5,7 @@ import type {
   FsOperationPlan,
   IpcClient,
 } from '@mgit/ipc';
-import { Button, formatBytes, formatDateTime, isImeKey, useNativeDialog } from '@mgit/ui';
+import { Button, formatBytes, formatDateTime, isButton, isImeKey, useNativeDialog } from '@mgit/ui';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { baseName, isWithin } from '../../store/fs-path';
 import styles from './FileConflictDialog.module.css';
@@ -234,7 +234,7 @@ export function FileConflictDialog({
             event.key === 'Enter' &&
             (composing.current ||
               isImeKey(event) ||
-              (overwriteCount > 0 && !(event.target instanceof HTMLButtonElement)))
+              (overwriteCount > 0 && !isButton(event.target)))
           )
             event.preventDefault();
         }}

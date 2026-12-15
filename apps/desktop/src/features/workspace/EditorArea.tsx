@@ -1,4 +1,4 @@
-import { formatShortcut, isImeKey, S } from '@mgit/ui';
+import { formatShortcut, isHTMLElement, isImeKey, S } from '@mgit/ui';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { isHtmlElement } from '../../app-windows';
 import { registerCommand } from '../../command-registry';
 import { ContextMenuArea, type MenuItem, menuGroups } from '../../components/ContextMenu';
 import { hasModifier } from '../../components/roving';
@@ -150,7 +149,7 @@ export function EditorArea<D extends EditorTabDoc>({
     const focused = document.activeElement;
     if (
       added.length > 0 &&
-      isHtmlElement(focused) &&
+      isHTMLElement(focused) &&
       focused !== document.body &&
       !areaRef.current?.contains(focused)
     ) {
@@ -240,7 +239,7 @@ export function EditorArea<D extends EditorTabDoc>({
   // Delete 가 그 탭을 닫지 않게
   useLayoutEffect(() => {
     const origin = pressed.current;
-    if (!dragging || !isHtmlElement(origin) || !origin.isConnected) return;
+    if (!dragging || !isHTMLElement(origin) || !origin.isConnected) return;
     const focused = document.activeElement;
     if (focused === origin || !tabsRef.current?.contains(focused)) return;
     if (origin === document.body) (focused as HTMLElement).blur();

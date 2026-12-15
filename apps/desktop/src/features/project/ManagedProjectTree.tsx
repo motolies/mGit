@@ -5,7 +5,17 @@ import type {
   FsSource,
   SessionId,
 } from '@mgit/ipc';
-import { Button, ConfirmDialog, Icon, isImeKey, isPlainEscape, S } from '@mgit/ui';
+import {
+  Button,
+  ConfirmDialog,
+  Icon,
+  isElement,
+  isHTMLElement,
+  isImeKey,
+  isNode,
+  isPlainEscape,
+  S,
+} from '@mgit/ui';
 import { type KeyboardEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { registerCommand } from '../../command-registry';
 import type { MenuItem } from '../../components/ContextMenu';
@@ -17,6 +27,7 @@ import { getFolderStore, useAppStore } from '../../store';
 import { FocusTier, onFocusRefresh } from '../../store/focus-refresh';
 import { baseName, childPath, isWithin, parentDir } from '../../store/fs-path';
 import { dirSpace, type RootSpace } from '../../store/root-space';
+import { useWorkWindow } from '../../work-context';
 import { openFind, registerFindOrigin } from '../find/find-origin';
 import type { FindStart } from '../find/find-store';
 import { menuTargets } from '../workspace/folder-tree-menu';
@@ -31,7 +42,7 @@ import type { ProjectFilterView } from './use-project-filter';
 
 /** 이벤트 대상이 트리(행 목록) 안인지 */
 function inTree(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('[data-project-tree]') !== null;
+  return isElement(target) && target.closest('[data-project-tree]') !== null;
 }
 
 const NO_BOUNDARIES: readonly string[] = [];
@@ -133,6 +144,8 @@ export function ManagedProjectTree({
   const newFileTitle = useCommandTitle('project.newFile', t.newFile);
   const newFolderTitle = useCommandTitle('project.newFolder', t.newFolder);
   const host = useRef<HTMLDivElement>(null);
+  // 트리를 그리는 창 (분리한 창이면 그 창). 바깥 누르기·포커스 이동은 이 창에서 듣는다
+  const work = useWorkWindow().window;
   const input = useRef<HTMLInputElement>(null);
   const [edit, setEdit] = useState<InlineEdit | null>(null);
   const [busy, setBusy] = useState(false);
@@ -156,28 +169,27 @@ export function ManagedProjectTree({
     alive.current = true;
     const leave = (event: Event) => {
       const target = event.target;
-      if (target instanceof Element && target.closest('dialog, [role="dialog"], [role="menu"]'))
-        return;
-      if (event.type === 'blur' || (target instanceof Node && !host.current?.contains(target)))
+      if (isElement(target) && target.closest('dialog, [role="dialog"], [role="menu"]')) return;
+      if (event.type === 'blur' || (isNode(target) && !host.current?.contains(target)))
         trashFocus.current = false;
       // 트리에서 새 행을 선택한 경우에도 오래된 복귀 요청은 버린다.
       if (
         event.type === 'pointerdown' &&
-        target instanceof Element &&
+        isElement(target) &&
         target.closest('[data-project-tree]')
       )
         trashFocus.current = false;
     };
-    document.addEventListener('focusin', leave);
-    document.addEventListener('pointerdown', leave);
-    window.addEventListener('blur', leave);
+    work.document.addEventListener('focusin', leave);
+    work.document.addEventListener('pointerdown', leave);
+    work.addEventListener('blur', leave);
     return () => {
       alive.current = false;
-      document.removeEventListener('focusin', leave);
-      document.removeEventListener('pointerdown', leave);
-      window.removeEventListener('blur', leave);
+      work.document.removeEventListener('focusin', leave);
+      work.document.removeEventListener('pointerdown', leave);
+      work.removeEventListener('blur', leave);
     };
-  }, []);
+  }, [work]);
   /** 삭제 확인을 연 경로에서만 트리 포커스 복귀를 예약한다. */
   const beginTrash = (paths: string[]) => {
     trashFocus.current = true;
@@ -346,15 +358,15 @@ export function ManagedProjectTree({
     const outside = (event: globalThis.PointerEvent) => {
       const target = event.target;
       if (
-        target instanceof Element &&
+        isElement(target) &&
         (target === input.current || target.closest('[role="menu"], [role="menuitem"]'))
       )
         return;
       setEdit(null);
     };
-    document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
-  }, [edit, busy]);
+    work.document.addEventListener('pointerdown', outside, true);
+    return () => work.document.removeEventListener('pointerdown', outside, true);
+  }, [edit, busy, work]);
 
   // Finder에서 클립보드를 바꿨다가 돌아오면 오래된 잘라내기 표시를 해제한다. 처음 그릴 때 한 번 읽고, 창 포커스 복귀 때는
   // 포커스 갱신 조율기(G4, 나머지 단계)를 거쳐 잘라내기 표시가 있을 때만 읽는다 — 표시가 없으면 해제할 것이 없고, 잘라내기는
@@ -691,7 +703,7 @@ export function ManagedProjectTree({
    */
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
-      event.target instanceof HTMLElement &&
+      isHTMLElement(event.target) &&
       event.target.closest('input,textarea,select,[contenteditable]')
     )
       return;
@@ -828,11 +840,7 @@ export function ManagedProjectTree({
               onDoubleClick={(e) => e.stopPropagation()}
               onBlur={(event) => {
                 const next = event.relatedTarget;
-                if (
-                  !busy &&
-                  next instanceof Element &&
-                  !next.closest('[role="menu"], [role="menuitem"]')
-                )
+                if (!busy && isElement(next) && !next.closest('[role="menu"], [role="menuitem"]'))
                   setEdit(null);
               }}
               onChange={(e) => setEdit({ ...edit, name: e.target.value })}

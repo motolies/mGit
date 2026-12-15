@@ -1,5 +1,5 @@
 import type { ChangedFile } from '@mgit/ipc';
-import { Icon, repositoryColor, S } from '@mgit/ui';
+import { Icon, isElement, repositoryColor, S } from '@mgit/ui';
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -192,9 +192,9 @@ export function ChangedFilesTree({
     if (previewOnSelection && row.file) onPreview(row.file);
   };
 
-  /** 이벤트가 난 행 (행 안의 어느 요소든) */
+  /** 이벤트가 난 행 (행 안의 어느 요소든). 분리한 창의 요소도 그 창의 생성자로 가린다 */
   const rowOf = (target: EventTarget | null): ChangedTreeRow | undefined => {
-    const el = target instanceof Element ? target.closest('[data-row-index]') : null;
+    const el = isElement(target) ? target.closest('[data-row-index]') : null;
     return el ? rows[Number(el.getAttribute('data-row-index'))] : undefined;
   };
 

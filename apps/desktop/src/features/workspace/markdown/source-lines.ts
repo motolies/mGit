@@ -1,3 +1,5 @@
+import { isElement } from '@mgit/ui';
+
 /** 원문 줄 범위를 나타내는 속성 (미리보기 동기화가 읽는다) */
 export interface LineAttributes {
   'data-line'?: number;
@@ -65,7 +67,7 @@ export function sourceLineAt(element: HTMLElement, caret: CaretPlace | null): nu
   const last = Math.max(start, Number(element.dataset.endLine) || start);
   if (!caret || last === start || !element.contains(caret.node)) return start;
   const code = element.tagName === 'PRE';
-  const from = caret.node instanceof Element ? caret.node : caret.node.parentElement;
+  const from = isElement(caret.node) ? caret.node : caret.node.parentElement;
   if (!code && (element.matches(CONTAINERS) || from?.closest('[data-line]') !== element))
     return start;
   const range = element.ownerDocument.createRange();

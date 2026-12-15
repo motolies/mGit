@@ -1,5 +1,6 @@
 import { Annotation, Transaction } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { isPointerEvent } from '@mgit/ui';
 
 /** 패널 전환의 선택 해제는 편집·탐색과 구분해 스크롤을 이끌지 않는다. */
 export const clearPanelSelection = Annotation.define<boolean>();
@@ -18,7 +19,7 @@ export function linkSelections(views: readonly EditorView[]): () => void {
   const off = new AbortController();
   for (const view of views) {
     const activate = (event: Event) => {
-      if (event instanceof PointerEvent && event.button > 0) return;
+      if (isPointerEvent(event) && event.button > 0) return;
       for (const other of views) {
         if (other !== view) collapseSelection(other);
       }

@@ -5,6 +5,7 @@ import {
   formatShortcut,
   Icon,
   type IconName,
+  isElement,
   isImeKey,
   isMac,
   isPlainEscape,
@@ -291,11 +292,7 @@ function FindPane({
     if (pinned || modal) return;
     const onDown = (event: globalThis.PointerEvent) => {
       const target = event.target;
-      if (
-        !(target instanceof (document.defaultView?.Element ?? Element)) ||
-        windowRef.current?.contains(target)
-      )
-        return;
+      if (!isElement(target) || windowRef.current?.contains(target)) return;
       if (target.closest(OWN_LAYERS)) return;
       useFindWindow.getState().close(false);
     };

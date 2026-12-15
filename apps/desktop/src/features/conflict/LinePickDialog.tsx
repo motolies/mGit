@@ -4,6 +4,7 @@ import { settingsStorage } from '@mgit/storage';
 import {
   Button,
   formatShortcut,
+  isElement,
   isImeKey,
   isPlainEscape,
   matchShortcut,
@@ -212,7 +213,7 @@ function LinePickBody({
 
   /** 비교 본문의 키 (커서·고르기·블록 이동) */
   const handleBodyKey = (event: KeyboardEvent): boolean => {
-    if (!(event.target instanceof Element) || !event.target.closest('[role="grid"]')) return false;
+    if (!isElement(event.target) || !event.target.closest('[role="grid"]')) return false;
     const direction = BLOCK_KEYS[event.key];
     if (direction && !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey)) {
       moveBlock(direction);

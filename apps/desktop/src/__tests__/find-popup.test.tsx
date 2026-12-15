@@ -1,12 +1,11 @@
 // 파일에서 찾기의 OS 창: 여닫기와 순서, 문서 맞추기, 다른 문서에 그린 화면의 키·우클릭·닫힘, 앱 전역 키와 포커스.
 import type { WorkspaceSearchResult } from '@mgit/ipc';
-import { S } from '@mgit/ui';
+import { isHTMLElement, S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoreApi } from 'zustand';
 import {
   focusedDocument,
-  isHtmlElement,
   raiseMain,
   sendAppKey,
   setAppKeyHandler,
@@ -439,7 +438,7 @@ describe('app-windows', () => {
     field.focus();
     expect(focusedDocument()).toBe(other.document);
     expect(field instanceof HTMLElement).toBe(false);
-    expect(isHtmlElement(field)).toBe(true);
+    expect(isHTMLElement(field)).toBe(true);
     expect(commandTarget()).toBe(field);
     expect(timerWindow()).toBe(other);
     focus.mockReturnValue(false);
@@ -448,8 +447,8 @@ describe('app-windows', () => {
     expect(commandTarget()).toBe(mine);
     setSatellite(null);
     expect(timerWindow()).toBe(window);
-    expect(isHtmlElement(document)).toBe(false);
-    expect(isHtmlElement(null)).toBe(false);
+    expect(isHTMLElement(document)).toBe(false);
+    expect(isHTMLElement(null)).toBe(false);
   });
 
   it('다른 창의 키를 앱 전역 키 처리기에 넘긴다', () => {

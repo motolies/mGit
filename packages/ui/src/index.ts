@@ -2,6 +2,16 @@ export { Button, type ButtonProps } from './Button';
 export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export { contrastRatio, luminance, mixSrgb, type Rgb } from './contrast';
 export { cycleDialogTab, installDialogTabCycle } from './dialog-tab-cycle';
+export {
+  isButton,
+  isElement,
+  isHTMLElement,
+  isInput,
+  isKeyboardEvent,
+  isNode,
+  isPointerEvent,
+  isTextArea,
+} from './dom-kind';
 export { captureFocusReturn } from './focus-return';
 export {
   type CommitDateWords,

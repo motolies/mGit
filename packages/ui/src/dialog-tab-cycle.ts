@@ -1,3 +1,4 @@
+import { isInput } from './dom-kind';
 import { isImeKey } from './keys';
 
 /** Tab 이 멈출 수 있는 요소의 후보 */
@@ -6,13 +7,12 @@ const CANDIDATES =
 
 /** 라디오 묶음에서 Tab 이 멈추지 않는 칸인지 (같은 묶음의 다른 칸이 골라져 있다) */
 function skippedRadio(el: HTMLElement, all: readonly HTMLElement[]): boolean {
-  const Input = el.ownerDocument.defaultView?.HTMLInputElement ?? HTMLInputElement;
-  if (!(el instanceof Input) || el.type !== 'radio' || el.checked || !el.name) {
+  if (!isInput(el) || el.type !== 'radio' || el.checked || !el.name) {
     return false;
   }
   return all.some(
     (other) =>
-      other instanceof Input &&
+      isInput(other) &&
       other.type === 'radio' &&
       other.name === el.name &&
       other.form === el.form &&

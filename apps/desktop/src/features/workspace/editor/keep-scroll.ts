@@ -1,5 +1,6 @@
 import type { EditorState, Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
+import { isInput } from '@mgit/ui';
 
 // 편집기 화면을 다시 만들어도 보던 자리를 지킨다. 새로 만든 화면(생성·setState)은 줄 높이를 어림값(14px)으로 시작하고, CodeMirror 는
 // 첫 측정이 끝날 때 그 차이만큼 스크롤을 옮긴다. 그래서 측정 전에 스크롤을 정하면 실제 줄 높이 비율(20/14)만큼 밀린다. 여기서는
@@ -71,10 +72,9 @@ export function mapPosition(before: Text, after: Text, pos: number): number {
 
 /** 지금 쓰고 있는 찾기·줄 이동 패널의 입력칸 */
 function panelField(view: EditorView): HTMLInputElement | null {
-  const active = document.activeElement;
-  return active instanceof HTMLInputElement && view.dom.contains(active) && active.name
-    ? active
-    : null;
+  // 편집기가 그려진 창의 포커스를 본다 (분리한 창)
+  const active = view.dom.ownerDocument.activeElement;
+  return isInput(active) && view.dom.contains(active) && active.name ? active : null;
 }
 
 /** 패널은 DOM 이 새로 만들어진다. 쓰던 입력칸의 포커스와 선택을 같은 이름의 새 칸으로 옮긴다 */

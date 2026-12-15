@@ -3,7 +3,7 @@
 // 간격을 재 "무엇을 바꿔야 한 프레임이 길어지는가"를 가른다. 원인을 고치지 않는다 — 끝나면 넣은 요소·속성·스크롤 위치·창
 // 크기를 되돌린다.
 import { flushSettings, settingsStorage } from '@mgit/storage';
-import { S } from '@mgit/ui';
+import { isHTMLElement, S } from '@mgit/ui';
 import { viewportOf } from './browser';
 import { SELFTEST_KEY } from './mode';
 import { type PerfRecorder, round } from './recorder';
@@ -354,7 +354,7 @@ function flowSpot(panel: HTMLElement): { element: HTMLElement; depth: number } {
     let best: HTMLElement | null = null;
     let area = 0;
     for (const child of at.children) {
-      if (!(child instanceof HTMLElement)) continue;
+      if (!isHTMLElement(child)) continue;
       const childStyle = getComputedStyle(child);
       if (
         childStyle.position === 'absolute' ||

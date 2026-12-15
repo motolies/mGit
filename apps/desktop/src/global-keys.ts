@@ -1,6 +1,6 @@
-import { isImeKey, matchShortcut } from '@mgit/ui';
+import { isHTMLElement, isImeKey, matchShortcut } from '@mgit/ui';
 import type { Action } from './actions';
-import { isHtmlElement, raiseMain } from './app-windows';
+import { raiseMain } from './app-windows';
 import {
   defaultShortcut,
   FIND_WINDOW_COMMANDS,
@@ -193,7 +193,7 @@ export function matchingAction(e: KeyboardEvent, actions: readonly Action[]): Ac
         matchShortcut(e, a.shortcut) &&
         (!a.scope ||
           a.scope === 'global' ||
-          resolveCommand(a.id, isHtmlElement(e.target) ? e.target : undefined)),
+          resolveCommand(a.id, isHTMLElement(e.target) ? e.target : undefined)),
     )
     .sort(
       (a, b) =>

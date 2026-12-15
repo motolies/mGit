@@ -1,3 +1,4 @@
+import { isElement, isNode } from '@mgit/ui';
 import { type RefObject, useLayoutEffect, useRef } from 'react';
 import type { TextPosition } from './selection';
 
@@ -12,7 +13,7 @@ interface Endpoint {
 
 /** 구문 강조 조각 안의 DOM 위치를 원문 행·UTF-16 위치로 바꾼다. */
 function position(root: HTMLElement, node: Node | null, offset: number): Position | null {
-  const element = node instanceof Element ? node : node?.parentElement;
+  const element = isElement(node) ? node : node?.parentElement;
   const code = element?.closest<HTMLElement>('[data-side]');
   const text = code?.firstElementChild;
   const row = code?.closest<HTMLElement>('[data-index]');
@@ -57,7 +58,7 @@ function boundary(
 ): Position | null {
   const codes = [...root.querySelectorAll<HTMLElement>(`[data-side="${side}"] > span`)];
   if (!codes.length) return null;
-  const element = node instanceof Element ? node : node?.parentElement;
+  const element = isElement(node) ? node : node?.parentElement;
   const row = Number(element?.closest<HTMLElement>('[data-index]')?.dataset.index);
   const text = pointer
     ? codes.reduce((nearest, code) => {
@@ -122,8 +123,7 @@ export function useTextSelection(rootRef: RefObject<HTMLDivElement | null>, key:
   /** 기본 드래그를 유지하며 다른 패널의 이전 선택·Shift 기준점만 지운다. */
   const begin = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button > 0) return;
-    const code =
-      event.target instanceof Element ? event.target.closest<HTMLElement>('[data-side]') : null;
+    const code = isElement(event.target) ? event.target.closest<HTMLElement>('[data-side]') : null;
     if (!code) {
       reset();
       return;
@@ -223,11 +223,7 @@ export function useTextSelection(rootRef: RefObject<HTMLDivElement | null>, key:
     const change = () => handlers.current.read();
     /** 다른 본문에서 새 선택을 시작하면 이전 패널의 원문 범위도 버린다. */
     const outsideStart = (event: PointerEvent) => {
-      if (
-        event.button === 0 &&
-        event.target instanceof Node &&
-        !rootRef.current?.contains(event.target)
-      )
+      if (event.button === 0 && isNode(event.target) && !rootRef.current?.contains(event.target))
         handlers.current.reset();
     };
     document.addEventListener('selectionchange', change);

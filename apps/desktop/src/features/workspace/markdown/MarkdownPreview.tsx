@@ -1,6 +1,6 @@
 import { languagePath, parserFor, type Span, tokenize } from '@mgit/diff-view';
 import type { FsImage, IpcClient, SessionId } from '@mgit/ipc';
-import { S } from '@mgit/ui';
+import { isHTMLElement, S } from '@mgit/ui';
 import {
   Children,
   type ComponentProps,
@@ -345,9 +345,12 @@ function scrollMetrics(section: HTMLElement | null, body: HTMLElement | null) {
   return { section, base, before, height: section.scrollHeight - before - after };
 }
 
-/** 화면 좌표의 글자 위치. 표준 조회가 없으면 WebKit 의 옛 조회를 쓰고, 둘 다 없으면 null */
-function caretAt(x: number, y: number): CaretPlace | null {
-  const lookup = document as {
+/**
+ * 화면 좌표의 글자 위치. 표준 조회가 없으면 WebKit 의 옛 조회를 쓰고, 둘 다 없으면 null. 좌표는 `doc` 의 창 기준이라 누른
+ * 요소의 문서를 받는다 (분리한 창)
+ */
+function caretAt(doc: Document, x: number, y: number): CaretPlace | null {
+  const lookup = doc as {
     caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
     caretRangeFromPoint?: (x: number, y: number) => Range | null;
   };
@@ -606,7 +609,7 @@ export function MarkdownPreview({
   };
   /** 우클릭한 자리의 메뉴 재료. 단추·원문 펼치기 위와 줄 정보가 없는 곳(큰 문서 안내)에는 이동 항목이 없다 */
   const menuTarget = (event: MouseEvent): PreviewMenuTarget | null => {
-    const target = event.target instanceof HTMLElement ? event.target : null;
+    const target = isHTMLElement(event.target) ? event.target : null;
     const body = content.current;
     if (!target || !body?.contains(target)) return null;
     const marked =
@@ -617,7 +620,7 @@ export function MarkdownPreview({
       copy: selectionCopyItems(target),
       line:
         marked && body.contains(marked)
-          ? sourceLineAt(marked, caretAt(event.clientX, event.clientY))
+          ? sourceLineAt(marked, caretAt(target.ownerDocument, event.clientX, event.clientY))
           : null,
     };
   };

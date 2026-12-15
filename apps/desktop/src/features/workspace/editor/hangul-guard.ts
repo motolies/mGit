@@ -9,6 +9,7 @@ import {
 } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { settingsStorage } from '@mgit/storage';
+import { isKeyboardEvent } from '@mgit/ui';
 
 // 한글 음절 지킴이.
 //
@@ -149,7 +150,7 @@ function remember(view: EditorView, event: Event): void {
     ev: event.type,
     sel: [main.from - line.from, main.to - line.from],
   };
-  if (event instanceof KeyboardEvent) {
+  if (isKeyboardEvent(event)) {
     entry.key = event.key;
     entry.code = event.keyCode;
     entry.composing = event.isComposing;

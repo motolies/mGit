@@ -1,4 +1,5 @@
-import { focusedDocument, isHtmlElement } from './app-windows';
+import { isHTMLElement } from '@mgit/ui';
+import { focusedDocument } from './app-windows';
 
 /** 화면이 소유하는 명령 핸들러. 실행 직전에 상태를 다시 확인한다. */
 export interface CommandHandler {
@@ -15,13 +16,13 @@ let paletteTarget: HTMLElement | null = null;
 /** 팔레트를 열기 직전의 영역을 보존한다. 메뉴는 우클릭 대상으로 만든 핸들러를 직접 실행한다. */
 export function captureCommandTarget(): void {
   const active = focusedDocument().activeElement;
-  paletteTarget = isHtmlElement(active) ? active : null;
+  paletteTarget = isHTMLElement(active) ? active : null;
 }
 
 /** 팔레트 내부에서는 열기 전의 요소를 실행 대상으로 사용한다. */
 export function commandTarget(): HTMLElement | null {
   const active = typeof document === 'undefined' ? null : focusedDocument().activeElement;
-  if (!isHtmlElement(active)) return null;
+  if (!isHTMLElement(active)) return null;
   if (active.closest('[cmdk-dialog], [data-command-palette]')) {
     return paletteTarget?.isConnected ? paletteTarget : null;
   }

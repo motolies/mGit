@@ -1,6 +1,5 @@
-import { captureFocusReturn } from '@mgit/ui';
+import { captureFocusReturn, isHTMLElement } from '@mgit/ui';
 import { useEffect, useRef } from 'react';
-import { isHtmlElement } from '../app-windows';
 
 export { captureFocusReturn } from '@mgit/ui';
 
@@ -30,7 +29,7 @@ export function useModal(open: boolean, options?: { restoreFocus?: () => boolean
     // 뒤늦게 새 화면을 닫는 일을 막고, 최초 출발 요소를 그대로 유지한다.
     if (!el.open) {
       const active = doc.activeElement;
-      returnFocus.current = captureFocusReturn(isHtmlElement(active) ? active : null);
+      returnFocus.current = captureFocusReturn(isHTMLElement(active) ? active : null);
       if (typeof el.showModal === 'function') el.showModal();
       else el.setAttribute('open', '');
     }

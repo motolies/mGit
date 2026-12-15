@@ -1,6 +1,13 @@
 import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { EditorView } from '@codemirror/view';
-import { queryTextContext, S, type TextContextAdapter } from '@mgit/ui';
+import {
+  isHTMLElement,
+  isInput,
+  isTextArea,
+  queryTextContext,
+  S,
+  type TextContextAdapter,
+} from '@mgit/ui';
 import { type ReactNode, useEffect } from 'react';
 import { editorContextItems } from '../features/workspace/editor/editor-context';
 import { useAppStore } from '../store';
@@ -149,23 +156,18 @@ export function TextContextMenu({ children }: { children: ReactNode }) {
     <ContextMenuArea<TextContextAdapter>
       className={styles.boundary}
       resolveTarget={(event) => {
-        const { HTMLElement, HTMLInputElement, HTMLTextAreaElement } =
-          event.currentTarget.ownerDocument.defaultView ?? window;
-        const target = event.target instanceof HTMLElement ? event.target : null;
+        const target = isHTMLElement(event.target) ? event.target : null;
         if (!target || target.closest('[data-context-area]') !== event.currentTarget) return null;
         if (target.matches('input:disabled, textarea:disabled')) return null;
-        const textInput =
-          target instanceof HTMLTextAreaElement ||
-          (target instanceof HTMLInputElement && target.selectionStart !== null);
+        const textInput = isTextArea(target) || (isInput(target) && target.selectionStart !== null);
         if (!textInput && target.closest(NON_TEXT_CONTROLS)) return null;
         const custom = queryTextContext(target);
         if (custom) return custom;
         const cm = target.closest<HTMLElement>('.cm-editor');
         const view = cm ? EditorView.findFromDOM(cm) : null;
         if (view) return codeActions(view);
-        if (target instanceof HTMLTextAreaElement) return inputActions(target);
-        if (target instanceof HTMLInputElement && target.selectionStart !== null)
-          return inputActions(target);
+        if (isTextArea(target)) return inputActions(target);
+        if (isInput(target) && target.selectionStart !== null) return inputActions(target);
         const selected = selectedTextAt(target);
         return selected ? { copy: () => navigator.clipboard.writeText(selected) } : null;
       }}

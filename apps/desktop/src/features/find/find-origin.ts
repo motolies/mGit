@@ -3,6 +3,7 @@
 
 import { EditorView } from '@codemirror/view';
 import type { SessionId } from '@mgit/ipc';
+import { isInput, isTextArea } from '@mgit/ui';
 import { commandTarget } from '../../command-registry';
 import { type FindStart, useFindWindow } from './find-store';
 
@@ -19,9 +20,9 @@ export function registerFindOrigin(element: Element, origin: () => FindStart): (
 /** 대상에서 고른 한 줄 글자. 여러 줄·빈 선택이면 undefined (지금 검색어를 지킨다) */
 function selectedText(target: HTMLElement | null): string | undefined {
   let text = '';
-  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+  if (isInput(target) || isTextArea(target)) {
     // 비밀번호 칸의 글자는 가져오지 않는다
-    if (target instanceof HTMLInputElement && target.type === 'password') return undefined;
+    if (isInput(target) && target.type === 'password') return undefined;
     text = target.value.slice(target.selectionStart ?? 0, target.selectionEnd ?? 0);
   } else {
     const dom = target?.closest<HTMLElement>('.cm-editor');
@@ -30,7 +31,8 @@ function selectedText(target: HTMLElement | null): string | undefined {
       const { from, to } = view.state.selection.main;
       text = view.state.sliceDoc(from, to);
     } else {
-      const selection = window.getSelection();
+      // 선택은 대상이 그려진 창의 것을 본다 (분리한 창)
+      const selection = target?.ownerDocument.getSelection();
       if (selection && target && selection.anchorNode && target.contains(selection.anchorNode))
         text = selection.toString();
     }

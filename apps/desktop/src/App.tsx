@@ -1,4 +1,10 @@
-import { RepositoryPaletteProvider, repositoryRosterKey, repositorySlotCount, S } from '@mgit/ui';
+import {
+  isHTMLElement,
+  RepositoryPaletteProvider,
+  repositoryRosterKey,
+  repositorySlotCount,
+  S,
+} from '@mgit/ui';
 import {
   type MutableRefObject,
   memo,
@@ -25,7 +31,7 @@ import {
   type TagsDocRequestInput,
   toolSlotOf,
 } from './actions';
-import { isHtmlElement, setAppKeyHandler } from './app-windows';
+import { setAppKeyHandler } from './app-windows';
 import { captureCommandTarget } from './command-registry';
 import { ActionErrorBar } from './components/ActionErrorBar';
 import { CommandContext, type CommandSource } from './components/command-context';
@@ -445,7 +451,7 @@ function useLastToolSlot(focused: boolean): void {
   useEffect(() => {
     if (!focused) return;
     const record = (target: EventTarget | null) => {
-      const slot = toolSlotOf(isHtmlElement(target) ? target : null);
+      const slot = toolSlotOf(isHTMLElement(target) ? target : null);
       if (slot !== null) {
         setLastToolSlot(slot);
       }

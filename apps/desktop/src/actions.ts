@@ -1,4 +1,4 @@
-import { S } from '@mgit/ui';
+import { isInput, S } from '@mgit/ui';
 import {
   COMMAND_SCOPES,
   type CommandScope,
@@ -474,7 +474,7 @@ export function focusLogFilter(part: LogFilterPart): void {
     return;
   }
   el.focus();
-  if (el instanceof (el.ownerDocument.defaultView?.HTMLInputElement ?? HTMLInputElement)) {
+  if (isInput(el)) {
     el.select();
   }
 }

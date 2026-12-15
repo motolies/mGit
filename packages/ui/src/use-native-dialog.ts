@@ -1,4 +1,5 @@
 import { type SyntheticEvent, useCallback, useEffect, useRef } from 'react';
+import { isHTMLElement } from './dom-kind';
 import { captureFocusReturn } from './focus-return';
 
 /**
@@ -19,9 +20,7 @@ export function useNativeDialog(open: boolean, onCancel: () => void) {
     const document = el.ownerDocument;
     if (open && !el.open) {
       const origin = document.activeElement;
-      returnFocus.current = captureFocusReturn(
-        origin instanceof (document.defaultView?.HTMLElement ?? HTMLElement) ? origin : null,
-      );
+      returnFocus.current = captureFocusReturn(isHTMLElement(origin) ? origin : null);
       // jsdom 에는 showModal 이 없다
       if (typeof el.showModal === 'function') {
         el.showModal();

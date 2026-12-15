@@ -1,6 +1,6 @@
 import type { ConflictDoc, ConflictPayload, SessionId } from '@mgit/ipc';
 import { MergeEditor, type MergeEditorHandle } from '@mgit/merge-editor';
-import { Button, ConfirmDialog, formatDateTime, S, shortHash } from '@mgit/ui';
+import { Button, ConfirmDialog, formatDateTime, isElement, S, shortHash } from '@mgit/ui';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { registerCommand } from '../../command-registry';
 import { EditorZoomControls, useEditorZoom } from '../../components/EditorZoom';
@@ -205,8 +205,8 @@ function ConflictPaneBody({
     // 읽기 전용 옆 칸은 포커스를 받지 못하는데 CodeMirror 가 누르기의 기본 동작도 막아 포커스가 body 로 빠진다. 화면 자신이
     // 대신 받아 명령이 끊기지 않게 한다. 편집기 본문에 주면 입력 칸으로 보여 Esc 가 탭을 닫지 못한다
     const keepFocus = (event: MouseEvent) => {
-      const inEditor = event.target instanceof Element && event.target.closest('.cm-editor');
-      if (inEditor && !el.contains(document.activeElement)) {
+      const inEditor = isElement(event.target) && event.target.closest('.cm-editor');
+      if (inEditor && !el.contains(el.ownerDocument.activeElement)) {
         el.focus({ preventScroll: true });
       }
     };

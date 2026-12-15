@@ -2,6 +2,7 @@ import type { DiffDocument, FileDiff, LineSelection } from '@mgit/ipc';
 import { settingsStorage } from '@mgit/storage';
 import {
   Button,
+  isElement,
   isImeKey,
   isPlainEscape,
   isPrimaryModifier,
@@ -668,10 +669,9 @@ export function DiffView({
       if (!event.shiftKey && gesture.axis === 'y') return;
       const delta = event.deltaX || (event.shiftKey ? event.deltaY : 0);
       if (!delta) return;
-      const panel =
-        event.target instanceof Element
-          ? event.target.closest('[data-side], [data-scroll-side]')
-          : null;
+      const panel = isElement(event.target)
+        ? event.target.closest('[data-side], [data-scroll-side]')
+        : null;
       const side = panel?.getAttribute('data-side') ?? panel?.getAttribute('data-scroll-side');
       const bar = side === 'left' ? leftScroll.current : rightScroll.current;
       if (bar) {
@@ -692,16 +692,18 @@ export function DiffView({
     };
     const shift = (event: KeyboardEvent) => setCancelling(event.shiftKey);
     const blur = () => setCancelling(false);
+    // Shift 는 본문이 그려진 창에서 듣는다 (분리한 창의 키는 메인 창에 오지 않는다)
+    const ownWindow = element.ownerDocument.defaultView ?? window;
     element.addEventListener('wheel', wheel, { passive: true });
-    window.addEventListener('keydown', shift, true);
-    window.addEventListener('keyup', shift, true);
-    window.addEventListener('blur', blur);
+    ownWindow.addEventListener('keydown', shift, true);
+    ownWindow.addEventListener('keyup', shift, true);
+    ownWindow.addEventListener('blur', blur);
     return () => {
       setCancelling(false);
       element.removeEventListener('wheel', wheel);
-      window.removeEventListener('keydown', shift, true);
-      window.removeEventListener('keyup', shift, true);
-      window.removeEventListener('blur', blur);
+      ownWindow.removeEventListener('keydown', shift, true);
+      ownWindow.removeEventListener('keyup', shift, true);
+      ownWindow.removeEventListener('blur', blur);
     };
   }, [horizontalEnabled]);
 
@@ -1195,7 +1197,7 @@ export function DiffView({
 
   /** 컨트롤 자체의 텍스트 명령은 비교 본문의 전체 선택과 분리한다. */
   const isControl = (target: EventTarget | null) =>
-    target instanceof Element &&
+    isElement(target) &&
     !!target.closest('input, textarea, select, button, [contenteditable="true"]');
 
   /** 전체 선택을 해제하고 기존 브라우저 드래그·커서 탐색으로 돌아간다. */
@@ -1288,8 +1290,9 @@ export function DiffView({
   // 메뉴를 열 때 원문을 캡처하므로 메뉴로 포커스가 옮겨져도 복사할 내용은 유지된다.
   const textContext = useRef<(event: Event) => void>(() => {});
   textContext.current = (event) => {
-    const target =
-      event.target instanceof Element ? event.target.closest<HTMLElement>('[data-side]') : null;
+    const target = isElement(event.target)
+      ? event.target.closest<HTMLElement>('[data-side]')
+      : null;
     if (!target || !scrollRef.current?.contains(target)) return;
     const side = target.dataset.side as 'left' | 'right';
     const text = side === textSide.current ? selectionText() : null;

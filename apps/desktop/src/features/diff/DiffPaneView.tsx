@@ -15,6 +15,7 @@ import {
   formatShortcut,
   Icon,
   isImeKey,
+  isNode,
   isPlainEscape,
   isPrimaryModifier,
   Popover,
@@ -151,28 +152,30 @@ export function DiffPaneView({
   /** 파일 로딩으로 본문이 사라져도 탐색 영역의 포커스 소유권을 유지한다. 사용자 이동은 즉시 존중한다. */
   useEffect(() => {
     const track = (event: Event) => {
-      ownedFocus.current =
-        event.target instanceof Node && !!paneRef.current?.contains(event.target);
+      ownedFocus.current = isNode(event.target) && !!paneRef.current?.contains(event.target);
     };
-    ownedFocus.current = !!paneRef.current?.contains(window.document.activeElement);
-    window.document.addEventListener('focusin', track);
-    window.document.addEventListener('pointerdown', track, true);
+    // 포커스는 본문이 그려진 창의 문서에서 본다 (분리한 창)
+    const doc = paneRef.current?.ownerDocument ?? window.document;
+    ownedFocus.current = !!paneRef.current?.contains(doc.activeElement);
+    doc.addEventListener('focusin', track);
+    doc.addEventListener('pointerdown', track, true);
     return () => {
-      window.document.removeEventListener('focusin', track);
-      window.document.removeEventListener('pointerdown', track, true);
+      doc.removeEventListener('focusin', track);
+      doc.removeEventListener('pointerdown', track, true);
     };
   }, []);
   // 파일 전환으로 본문이 교체되면 소유했던 포커스만 컨테이너와 새 본문에 이어 준다.
   useLayoutEffect(() => {
     const pane = paneRef.current;
     if (!pane || !ownedFocus.current) return;
-    if (window.document.activeElement === window.document.body) pane.focus({ preventScroll: true });
+    const doc = pane.ownerDocument;
+    if (doc.activeElement === doc.body) pane.focus({ preventScroll: true });
     if (
       !loading &&
       !error &&
       diff &&
       (diff.newPath ?? diff.oldPath) === path &&
-      window.document.activeElement === pane
+      doc.activeElement === pane
     ) {
       pane
         .querySelector<HTMLElement>('[data-primary-focus="content"]')

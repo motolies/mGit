@@ -1,3 +1,4 @@
+import { isElement } from '@mgit/ui';
 import { useCallback, useEffect, useState } from 'react';
 
 /** diff 찾기 줄의 상태 */
@@ -26,11 +27,12 @@ export function useDiffFind(key: object | undefined) {
 
 /** diff 본문에서 검색어로 쓸 선택: 한 코드 칸 안에서 고른 한 줄, 100자까지. 아니면 null */
 export function selectedQuery(pane: HTMLElement): { text: string; row: number } | null {
-  const selection = window.getSelection();
+  // 선택은 본문이 그려진 창의 것을 본다 (분리한 창)
+  const selection = pane.ownerDocument.getSelection();
   const text = selection?.toString() ?? '';
   if (!selection || text.trim() === '' || text.length > 100 || text.includes('\n')) return null;
   const codeOf = (node: Node | null) =>
-    (node instanceof Element ? node : node?.parentElement)?.closest('[data-side]');
+    (isElement(node) ? node : node?.parentElement)?.closest('[data-side]');
   const code = codeOf(selection.anchorNode);
   // 본문 전체 선택(⌘A)은 보이는 코드 한 칸만 고른 것처럼 보이므로 뺀다
   if (!code || code !== codeOf(selection.focusNode) || code.closest('[data-text-selected]'))

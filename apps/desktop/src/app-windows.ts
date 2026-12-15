@@ -49,9 +49,3 @@ export function setAppKeyHandler(handler: (event: KeyboardEvent) => void): () =>
 export function sendAppKey(event: KeyboardEvent): void {
   keyHandler?.(event);
 }
-
-/** HTML 요소인지. 창마다 문서가 달라 다른 창의 요소에는 `instanceof HTMLElement` 가 맞지 않는다 */
-export function isHtmlElement(value: unknown): value is HTMLElement {
-  const node = value as Partial<Element> | null | undefined;
-  return node?.nodeType === 1 && node.namespaceURI === 'http://www.w3.org/1999/xhtml';
-}

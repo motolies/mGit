@@ -7,7 +7,12 @@ import {
 } from '@mgit/ui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Action } from '../actions';
-import { defaultShortcut, shortcutsConflict } from '../command-keymap';
+import {
+  COMMAND_SCOPES,
+  DEFAULT_KEYMAP,
+  defaultShortcut,
+  shortcutsConflict,
+} from '../command-keymap';
 import {
   captureCommandTarget,
   executeCommand,
@@ -15,6 +20,7 @@ import {
   resolveCommand,
 } from '../command-registry';
 import { handleGlobalKey, terminalPassKey } from '../global-keys';
+import { mainWorkWindow, setFocusedWorkWindow } from '../work-context';
 
 /** 실제 포커스와 이벤트 대상을 함께 구성한다. */
 function event(key: string, init: KeyboardEventInit = {}, target = document.body) {
@@ -342,4 +348,50 @@ describe('떠 있는 찾기 창 안의 키', () => {
     dispatch(event('w', { ctrlKey: true }, outside), [close]);
     expect(close.run).toHaveBeenCalledTimes(1);
   });
+});
+
+it('macOS 기본 단축키 전체가 분리 창으로 옮겨진 요소에서도 해당 창의 명령만 한 번 실행한다', () => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const other = frame.contentDocument?.defaultView;
+  if (!other) throw Error('분리 창 없음');
+  const target = document.createElement('button');
+  other.document.body.append(target);
+  setFocusedWorkWindow({ id: 'work-test', window: other });
+  try {
+    for (const id of Object.keys(DEFAULT_KEYMAP)) {
+      const shortcut = defaultShortcut(id);
+      if (!shortcut) continue;
+      const parts = normalizeShortcut(shortcut)?.split('+') ?? [];
+      const key = parts.pop();
+      const scope = COMMAND_SCOPES[id] ?? 'global';
+      const run = vi.fn();
+      const wrong = vi.fn();
+      const offMain = registerCommand(id, document.body, { enabled: () => true, run: wrong });
+      const offOther = registerCommand(id, other.document.body, { enabled: () => true, run });
+      try {
+        const a = action(id, shortcut, { scope, run: scope === 'global' ? run : wrong });
+        target.addEventListener('keydown', (e) => dispatch(e, [a]), { once: true });
+        target.dispatchEvent(
+          new other.KeyboardEvent('keydown', {
+            key,
+            ctrlKey: parts.includes('ctrl'),
+            metaKey: parts.includes('command'),
+            altKey: parts.includes('alt'),
+            shiftKey: parts.includes('shift'),
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        expect(run, id).toHaveBeenCalledTimes(1);
+        expect(wrong, id).not.toHaveBeenCalled();
+      } finally {
+        offMain();
+        offOther();
+      }
+    }
+  } finally {
+    setFocusedWorkWindow(mainWorkWindow);
+  }
 });

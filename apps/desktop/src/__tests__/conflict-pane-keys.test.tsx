@@ -1,17 +1,21 @@
 // 충돌 편집기의 F7 / ⇧F7: 실제 명령 레지스트리·전역 키 처리로 포커스 자리(결과 칸·옆 칸·도구 모음)마다 블록 이동을 본다.
 // ⌘⇧K 는 결과 칸에서도 Push 다
+
 import { EditorView } from '@codemirror/view';
 import type { ConflictPayload } from '@mgit/ipc';
 import { blocksOf } from '@mgit/merge-editor';
 import { S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createPortal } from 'react-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Action, focusTargetIn } from '../actions';
 import { defaultShortcut } from '../command-keymap';
 import { resolveCommand } from '../command-registry';
 import { ConflictPane } from '../features/conflict/ConflictPane';
+import { mirrorDocument } from '../features/find/popup/mirror-document';
 import { handleGlobalKey } from '../global-keys';
 import { useAppStore } from '../store';
+import { mainWorkWindow, setFocusedWorkWindow, WorkContext } from '../work-context';
 
 const h = vi.hoisted(() => ({ session: {} as Record<string, unknown> }));
 
@@ -266,4 +270,58 @@ it('편집기 자리로 포커스를 옮기면(⌘2) 읽기 전용 옆 칸이 �
   openSession(DOC);
   render(<ConflictPane />, { container: panel.firstElementChild as HTMLElement });
   expect(focusTargetIn(panel)).toBe(panes().at(-1)?.contentDOM);
+});
+
+it('분리 창의 네 칸은 자체 테마를 쓰고 F7과 ⇧F7은 그 창의 충돌만 이동한다', async () => {
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const doc = frame.contentDocument;
+  const win = doc?.defaultView;
+  if (!doc || !win) throw Error('분리 창 없음');
+  win.Range.prototype.getClientRects = Range.prototype.getClientRects;
+  win.Range.prototype.getBoundingClientRect = Range.prototype.getBoundingClientRect;
+  const main = new EditorView({ parent: document.body });
+  const mirror = mirrorDocument(document, doc);
+  const work = { id: 'work-test', window: win };
+  setFocusedWorkWindow(work);
+  win.addEventListener('keydown', onKey);
+  try {
+    openSession(DOC);
+    render(
+      createPortal(
+        <WorkContext.Provider value={work}>
+          <ConflictPane />
+        </WorkContext.Provider>,
+        doc.body,
+      ),
+    );
+    await act(async () => {
+      await mirror.ready;
+    });
+    const panes = Array.from(doc.querySelectorAll<HTMLElement>('.cm-content'));
+    expect(panes).toHaveLength(4);
+    expect(
+      [...doc.head.querySelectorAll('style')].filter((s) =>
+        s.textContent?.includes('.cm-announced'),
+      ),
+    ).toHaveLength(1);
+    const result = EditorView.findFromDOM(panes[3] as HTMLElement);
+    if (!result) throw Error('결과 편집기 없음');
+    const block = () =>
+      blocksOf(result.state).find((b) => b.from === result.state.selection.main.head)?.index;
+    for (const [i, pane] of panes.entries()) {
+      act(() => pane.focus());
+      expect(doc.activeElement).toBe(pane);
+      const shiftKey = i === 3;
+      expect(fireEvent.keyDown(pane, { key: 'F7', code: 'F7', shiftKey })).toBe(false);
+      expect(block()).toBe(i % 2);
+    }
+    expect(main.state.selection.main.head).toBe(0);
+  } finally {
+    win.removeEventListener('keydown', onKey);
+    cleanup();
+    mirror.stop();
+    main.destroy();
+    setFocusedWorkWindow(mainWorkWindow);
+  }
 });

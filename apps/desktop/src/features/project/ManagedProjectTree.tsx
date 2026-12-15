@@ -229,14 +229,14 @@ export function ManagedProjectTree({
       for (const node of host.current?.querySelectorAll<HTMLElement>('[data-drop-target]') ?? [])
         delete node.dataset.dropTarget;
     };
-    window.addEventListener('blur', clearDrag);
+    work.addEventListener('blur', clearDrag);
     return () => {
       clearDrag();
-      window.removeEventListener('blur', clearDrag);
+      work.removeEventListener('blur', clearDrag);
       pendingConflict.current?.resolve(null);
       if (operation.current) void client.fsCancelOperation(operation.current);
     };
-  }, [client]);
+  }, [client, work]);
   const editingPath = edit ? (edit.kind === 'rename' ? edit.path : edit.parent) : null;
   const boundaries = useMemo(() => {
     const paths = new Set(compactBoundaries);
@@ -737,7 +737,7 @@ export function ManagedProjectTree({
 
   /** 포인터 아래 행을 실제 DOM 위치로 찾는다. */
   const dropTarget = (x: number, y: number) => {
-    const element = document.elementFromPoint(x, y);
+    const element = work.document.elementFromPoint(x, y);
     if (!element || !host.current?.contains(element)) return null;
     const row = element.closest<HTMLElement>('[data-project-path]');
     return row?.dataset.projectDirectory === 'true'

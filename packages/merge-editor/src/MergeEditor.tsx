@@ -359,7 +359,7 @@ export function MergeEditor({
     const base = views.current.base;
     if (!hideBase || !base) return;
     collapseSelection(base);
-    const selection = window.getSelection();
+    const selection = base.dom.ownerDocument.getSelection();
     if (selection?.anchorNode && base.dom.contains(selection.anchorNode))
       selection.removeAllRanges();
     if (base.hasFocus) base.contentDOM.blur();

@@ -1,6 +1,7 @@
 // 빠른 열기 창의 너비: 좌우 가장자리 손잡이를 끌어 바꾸고 놓을 때 저장한다. 손잡이를 더블클릭하면 기본 너비로 돌아간다.
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { readPref, removePref, writePref } from '../../store/prefs';
+import { useWorkWindow } from '../../work-context';
 
 /** 저장 키. 값은 `{ width: number }` */
 export const PREF_QUICK_OPEN = 'mgit.quickOpen';
@@ -38,6 +39,7 @@ function clampWidth(width: number, viewport: number): number {
  * 손잡이는 창의 바로 아래 자식이어야 한다 (기본 너비에서 끌기 시작할 때 부모의 너비를 잰다)
  */
 export function useDialogWidth(): DialogWidth {
+  const { window } = useWorkWindow();
   const [saved, setSaved] = useState(loadWidth);
   const [drag, setDrag] = useState<number | null>(null);
   const [viewport, setViewport] = useState(() => window.innerWidth);
@@ -49,7 +51,7 @@ export function useDialogWidth(): DialogWidth {
       window.removeEventListener('resize', onResize);
       stop.current?.();
     };
-  }, []);
+  }, [window]);
   const current = drag ?? saved;
   const width = current === null ? null : clampWidth(current, viewport);
 
@@ -88,7 +90,7 @@ export function useDialogWidth(): DialogWidth {
         setDrag(null);
       };
     },
-    [width],
+    [width, window],
   );
 
   /** 저장한 너비를 지우고 CSS 기본 너비로 돌아간다 */

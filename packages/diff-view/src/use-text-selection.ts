@@ -18,7 +18,7 @@ function position(root: HTMLElement, node: Node | null, offset: number): Positio
   const text = code?.firstElementChild;
   const row = code?.closest<HTMLElement>('[data-index]');
   if (!node || !text || !row || !root.contains(text) || !text.contains(node)) return null;
-  const range = document.createRange();
+  const range = root.ownerDocument.createRange();
   range.setStart(text, 0);
   range.setEnd(node, offset);
   return {
@@ -38,7 +38,7 @@ function endpoint(root: HTMLElement, at: Position): Endpoint | null {
   if (!text) return null;
   const row = Number(text.closest<HTMLElement>('[data-index]')?.dataset.index);
   let offset = row > at.row ? 0 : row < at.row ? (text.textContent?.length ?? 0) : at.offset;
-  const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT);
+  const walker = root.ownerDocument.createTreeWalker(text, NodeFilter.SHOW_TEXT);
   let node = walker.nextNode();
   while (node) {
     const length = node.textContent?.length ?? 0;
@@ -76,7 +76,7 @@ function boundary(
   const cell = text.parentElement?.getBoundingClientRect();
   if (pointer && cell && pointer.y >= rect.top && pointer.y <= rect.bottom) {
     // 줄바꿈·가로 스크롤 중에도 보이는 코드 가장자리의 실제 문자 위치를 쓴다.
-    const caret = document.caretRangeFromPoint?.(
+    const caret = root.ownerDocument.caretRangeFromPoint?.(
       Math.max(cell.left + 1, Math.min(pointer.x, cell.right - 1)),
       pointer.y,
     );
@@ -109,9 +109,10 @@ export function useTextSelection(rootRef: RefObject<HTMLDivElement | null>, key:
 
   /** 이 비교창 소유의 선택만 정리한다. 다른 입력 칸의 선택은 건드리지 않는다. */
   const reset = () => {
-    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    if (frame.current !== null)
+      rootRef.current?.ownerDocument.defaultView?.cancelAnimationFrame(frame.current);
     frame.current = null;
-    const selection = window.getSelection();
+    const selection = rootRef.current?.ownerDocument.getSelection();
     if (selection?.anchorNode && rootRef.current?.contains(selection.anchorNode))
       selection.removeAllRanges();
     saved.current = null;
@@ -129,9 +130,10 @@ export function useTextSelection(rootRef: RefObject<HTMLDivElement | null>, key:
       return;
     }
     const next = code.dataset.side as Side;
-    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    if (frame.current !== null)
+      rootRef.current?.ownerDocument.defaultView?.cancelAnimationFrame(frame.current);
     frame.current = null;
-    if (next !== side.current) window.getSelection()?.removeAllRanges();
+    if (next !== side.current) rootRef.current?.ownerDocument.getSelection()?.removeAllRanges();
     saved.current = null;
     lock(next);
     dragging.current = true;
@@ -141,7 +143,7 @@ export function useTextSelection(rootRef: RefObject<HTMLDivElement | null>, key:
   /** 범위를 원문에서 읽고, 반대 패널이나 부속 텍스트로 나간 끝점은 코드로 돌려놓는다. */
   const read = () => {
     const root = rootRef.current;
-    const selection = window.getSelection();
+    const selection = rootRef.current?.ownerDocument.getSelection();
     if (!root || !selection) return null;
     if (!dragging.current && saved.current) {
       const a = endpoint(root, saved.current.anchor);
@@ -170,7 +172,7 @@ export function useTextSelection(rootRef: RefObject<HTMLDivElement | null>, key:
     const focus = position(root, selection.focusNode, selection.focusOffset);
     const point = dragging.current ? pointer.current : null;
     const over = point
-      ? document.elementFromPoint?.(point.x, point.y)?.closest<HTMLElement>('[data-side]')
+      ? root.ownerDocument.elementFromPoint?.(point.x, point.y)?.closest<HTMLElement>('[data-side]')
       : null;
     const outside = point !== null && over?.dataset.side !== anchor.side;
     const clamped =
@@ -196,13 +198,16 @@ export function useTextSelection(rootRef: RefObject<HTMLDivElement | null>, key:
 
   useLayoutEffect(() => {
     void key;
+    const document = rootRef.current?.ownerDocument;
+    const window = document?.defaultView;
+    if (!document || !window) return;
     handlers.current.reset();
     /** 패널을 벗어난 포인터 위치는 브라우저 선택 변경 시 경계 계산에 쓴다. */
     const move = (event: PointerEvent) => {
       if (!dragging.current) return;
       pointer.current = { x: event.clientX, y: event.clientY };
       if (frame.current === null)
-        frame.current = requestAnimationFrame(() => {
+        frame.current = window.requestAnimationFrame(() => {
           frame.current = null;
           handlers.current.read();
         });
@@ -211,9 +216,9 @@ export function useTextSelection(rootRef: RefObject<HTMLDivElement | null>, key:
     const end = () => {
       if (!dragging.current) return;
       handlers.current.read();
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      if (frame.current !== null) window.cancelAnimationFrame(frame.current);
       // WebKit의 mouseup 기본 선택 갱신 뒤에도 마지막 패널 경계를 유지한다.
-      frame.current = requestAnimationFrame(() => {
+      frame.current = window.requestAnimationFrame(() => {
         frame.current = null;
         handlers.current.read();
         dragging.current = false;
@@ -239,6 +244,8 @@ export function useTextSelection(rootRef: RefObject<HTMLDivElement | null>, key:
       document.removeEventListener('pointerup', end);
       document.removeEventListener('pointercancel', end);
       window.removeEventListener('blur', end);
+      if (frame.current !== null) window.cancelAnimationFrame(frame.current);
+      frame.current = null;
       handlers.current.reset();
     };
   }, [key, rootRef]);

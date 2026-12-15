@@ -329,10 +329,11 @@ export function ProjectTree({
     const index = rows.findIndex((row) => row.id === inline.id);
     if (index < 0) return;
     virtualizer.scrollToIndex(index, { align: 'auto' });
-    const frame = requestAnimationFrame(() =>
+    const win = treeRef.current?.ownerDocument.defaultView ?? window;
+    const frame = win.requestAnimationFrame(() =>
       treeRef.current?.querySelector<HTMLInputElement>('input')?.focus(),
     );
-    return () => cancelAnimationFrame(frame);
+    return () => win.cancelAnimationFrame(frame);
   }, [inline?.id, rows, virtualizer]);
 
   // "트리에서 찾기" 가 고른 행으로 스크롤한다. 마운트 때의 값은 지난 일이라 건너뛴다

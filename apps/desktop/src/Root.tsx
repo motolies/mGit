@@ -4,6 +4,7 @@ import { App } from './App';
 import { TextContextMenu } from './components/TextContextMenu';
 import { FileEditorCloseDialog } from './features/workspace/FileEditorCloseDialog';
 import { useAppStore } from './store';
+import { attachFocusRefresh } from './store/focus-refresh';
 import { WorkContext, type WorkWindow } from './work-context';
 import { focusShell, useShells } from './work-windows';
 
@@ -16,9 +17,11 @@ function Shell({ work }: { work: WorkWindow }) {
   useEffect(() => {
     const focus = () => focusShell(work.id);
     const w = work.window;
+    const detach = w === window ? undefined : attachFocusRefresh(w);
     w.addEventListener('focus', focus);
     w.addEventListener('pointerdown', focus, true);
     return () => {
+      detach?.();
       w.removeEventListener('focus', focus);
       w.removeEventListener('pointerdown', focus, true);
     };

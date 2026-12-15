@@ -538,7 +538,7 @@ export function FileEditor({
   /** 편집기의 찾기·바꾸기 창을 연다. 편집기가 숨은 미리보기 전용 보기에서만 편집 보기로 바꾼다 */
   const findInEditor = () => {
     if (previewVisible && mode === 'preview') switchMode('edit');
-    requestAnimationFrame(() => {
+    host.current?.ownerDocument.defaultView?.requestAnimationFrame(() => {
       const view = viewRef.current;
       if (view) {
         openSearchPanel(view);
@@ -569,7 +569,7 @@ export function FileEditor({
       userEvent: 'select',
     });
     // 메뉴가 열린 동안에는 포커스가 메뉴에 갇히고, 닫히면 열기 전 자리(미리보기)로 돌아간다. 그 뒤에 옮긴다
-    requestAnimationFrame(() => viewRef.current?.focus());
+    host.current?.ownerDocument.defaultView?.requestAnimationFrame(() => viewRef.current?.focus());
   };
   useEffect(() => {
     setMode(viewState.mode);
@@ -591,7 +591,9 @@ export function FileEditor({
       restorePendingRef.current();
     };
     resize();
-    const observer = new ResizeObserver(resize);
+    const observer = new (element.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver)(
+      resize,
+    );
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -686,9 +688,11 @@ export function FileEditor({
       return true;
     };
     if (refresh()) return;
-    const observer = new ResizeObserver(() => {
-      if (refresh()) observer.disconnect();
-    });
+    const observer = new (element.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver)(
+      () => {
+        if (refresh()) observer.disconnect();
+      },
+    );
     observer.observe(element);
     return () => observer.disconnect();
   }, [doc, zoom.fontKey, doc.composing, doc.mutationLocked]);

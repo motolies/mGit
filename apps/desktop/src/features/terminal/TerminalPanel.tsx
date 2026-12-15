@@ -117,7 +117,9 @@ export function TerminalTabs() {
         }))}
         select={(id) => {
           activate(Number(id));
-          requestAnimationFrame(() => document.getElementById(`terminal-tab-${id}`)?.focus());
+          document.defaultView?.requestAnimationFrame(() =>
+            document.getElementById(`terminal-tab-${id}`)?.focus(),
+          );
         }}
       />
       <button

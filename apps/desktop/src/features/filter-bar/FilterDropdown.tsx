@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useWorkWindow } from '../../work-context';
 import styles from './FilterBar.module.css';
 import {
   type ButtonSummary,
@@ -368,6 +369,7 @@ function Checklist({
   status,
   note,
 }: ChecklistProps) {
+  const { document } = useWorkWindow().window;
   const [search, setSearch] = useState('');
   const [active, setActive] = useState(0);
   const listId = useId();

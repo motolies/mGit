@@ -4,6 +4,7 @@ import { type CSSProperties, type ReactNode, useId } from 'react';
 import { focusPanel } from '../../actions';
 import { useRovingGrid } from '../../components/roving';
 import { useDialogs } from '../../components/use-dialogs';
+import { focusedWorkWindow } from '../../work-context';
 import styles from './OpBand.module.css';
 import {
   type AbortConfirm,
@@ -284,7 +285,7 @@ export function IsolatedRowView({
  * 때), 로그가 없으면 에디터 공간 (⌘2 와 같은 대상). 포커스가 body 로 빠지지 않게 한다
  */
 function focusAfterBand(): void {
-  const log = document.querySelector('[data-panel="git-log"]');
+  const log = focusedWorkWindow().document.querySelector('[data-panel="git-log"]');
   focusPanel(log && !log.closest('[inert]') ? 'git-log' : 'editor');
 }
 

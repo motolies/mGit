@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useWorkWindow } from '../../work-context';
 import styles from './RefPicker.module.css';
 import {
   filterRefSections,
@@ -139,6 +140,7 @@ export function RefPickPanel({
   verify,
   onPick,
 }: RefPickPanelProps) {
+  const { document } = useWorkWindow().window;
   const t = S.comparison.refPicker;
   const baseId = useId();
   const listId = `${baseId}-list`;

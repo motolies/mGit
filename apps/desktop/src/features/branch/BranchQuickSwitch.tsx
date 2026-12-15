@@ -4,10 +4,12 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { rankMatches } from '../../components/fuzzy-match';
 import { useModal } from '../../components/use-modal';
 import { useSession } from '../../store';
+import { useWorkWindow } from '../../work-context';
 import styles from './BranchQuickSwitch.module.css';
 
 /** 빠른 브랜치 전환 (BR-07, ⌘B): 입력으로 거르고 Enter 로 checkout */
 export function BranchQuickSwitch({ onClose }: { onClose: () => void }) {
+  const { document } = useWorkWindow().window;
   const s = useSession((st) => ({
     labels: st.refs.labels,
     checkout: st.checkout,
@@ -30,7 +32,7 @@ export function BranchQuickSwitch({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!candidates[cursor]) return;
     document.getElementById(`${listId}-${cursor}`)?.scrollIntoView?.({ block: 'nearest' });
-  }, [cursor, listId, candidates]);
+  }, [cursor, listId, candidates, document]);
 
   /** 고른 항목으로 checkout */
   const pick = (index: number) => {

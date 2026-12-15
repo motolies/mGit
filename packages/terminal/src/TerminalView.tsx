@@ -193,7 +193,7 @@ export function TerminalView({
         io.write(ptyId, data).catch(report);
       }
     });
-    const ro = new ResizeObserver(() => {
+    const ro = new (el.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver)(() => {
       // 숨겨진 탭·패널은 크기가 0 이다. 그대로 맞추면 PTY 가 아주 작은 크기로 바뀐다
       if (el.clientWidth === 0 || el.clientHeight === 0) {
         return;
@@ -269,7 +269,7 @@ export function TerminalView({
         io.resize(id, term.cols, term.rows).catch(() => {});
       }
       // 탭 막대에서 방향키로 고를 때는 포커스를 막대에 유지한다.
-      if (!document.activeElement?.closest('[role="tablist"]')) term.focus();
+      if (!host.current?.ownerDocument.activeElement?.closest('[role="tablist"]')) term.focus();
     }, 0);
     return () => clearTimeout(t);
   }, [active, io]);

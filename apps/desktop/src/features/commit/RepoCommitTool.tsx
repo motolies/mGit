@@ -6,6 +6,7 @@ import { ToolButton } from '../../layout/ToolButton';
 import { ToolWindowFrame } from '../../layout/ToolWindowFrame';
 import { useAppStore, useSession } from '../../store';
 import { COMMIT_TABS, type CommitTab } from '../../store/app-store';
+import { useWorkWindow } from '../../work-context';
 import styles from './RepoCommitTool.module.css';
 import { StashTab } from './StashTab';
 import { type StashDeps, saveStash, stashEntries, stashWriteBlocked } from './stash-actions';
@@ -31,6 +32,7 @@ function CommitTabs({
   stashCount: number;
   onSelect: (tab: CommitTab) => void;
 }) {
+  const { document } = useWorkWindow().window;
   /** ←→·Home·End: 옆 탭을 고르고 그 탭에 포커스를 준다 */
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (hasModifier(e)) {
@@ -89,6 +91,7 @@ export interface RepoCommitToolProps {
  * - 충돌로 들어오는 길(띠·자동 활성화·WIP 행·상세 칸의 "Commit 도구 창 열기")은 `revealCommitChanges` 로 변경 탭을 고른다
  */
 export function RepoCommitTool({ changes }: RepoCommitToolProps) {
+  const { document } = useWorkWindow().window;
   const tab = useAppStore((st) => st.commitTab);
   const setTab = useAppStore((st) => st.setCommitTab);
   const s = useSession((st) => ({

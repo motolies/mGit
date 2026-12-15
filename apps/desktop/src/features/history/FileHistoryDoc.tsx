@@ -1110,7 +1110,7 @@ export function FileHistoryDoc({ doc }: { doc: FileHistoryTarget }) {
     if (!next) return;
     event.preventDefault();
     chooseView(next);
-    document.getElementById(`${baseId}-tab-${next}`)?.focus();
+    event.currentTarget.ownerDocument.getElementById(`${baseId}-tab-${next}`)?.focus();
   };
 
   const loadedLimit = history?.limit ?? limit;

@@ -1,3 +1,4 @@
+import { focusedWorkWindow } from '../work-context';
 // 창 포커스 복귀 갱신 조율기 (반응성 G4, R9). 다른 앱에서 돌아올 때 듣는 쪽(열린 파일 재검사·폴더 요약·파일 트리·비교 화면·
 // 미리보기·클립보드)이 저마다 `window` 의 focus 에 붙어 한꺼번에 갱신하면, 코어의 git 읽기 동시 실행 한도가 차 돌아온 직후
 // 누른 동작이 뒤로 밀린다. 듣는 쪽은 여기에 등록하고, 조율기가 한 차례(round)로 묶어 돌린다.
@@ -102,7 +103,8 @@ export function runFocusRefresh(): Promise<void> {
 }
 
 /** 창 이벤트를 붙인다 (첫 등록 때). 해제 함수를 준다 */
-function attach(): () => void {
+export function attachFocusRefresh(window: Window): () => void {
+  const { document } = window;
   const onFocus = () => void runFocusRefresh();
   const onVisibility = () => {
     if (document.visibilityState === 'visible') void runFocusRefresh();
@@ -121,7 +123,7 @@ function attach(): () => void {
 export function onFocusRefresh(refresher: FocusRefresher): () => void {
   const entry: Entry = { ...refresher, ranAt: null };
   entries.add(entry);
-  detach ??= attach();
+  detach ??= attachFocusRefresh(window);
   return () => {
     entries.delete(entry);
     if (entries.size === 0 && detach) {
@@ -138,5 +140,5 @@ export function focusRefreshers(): string[] {
 
 /** 창이 지금 보이는지 (주기 재조회가 보이지 않는 동안 미룰 때 쓴다) */
 export function windowVisible(): boolean {
-  return document.visibilityState !== 'hidden';
+  return focusedWorkWindow().document.visibilityState !== 'hidden';
 }

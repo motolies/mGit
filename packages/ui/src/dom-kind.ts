@@ -49,7 +49,10 @@ function realmOf(value: unknown): Realm | null {
 function madeBy(value: object, realm: Realm | null, kind: NodeKind | EventKind): boolean {
   const own = realm?.[kind];
   const ctor = typeof own === 'function' ? own : (globalThis as Partial<Realm>)[kind];
-  return typeof ctor === 'function' && value instanceof ctor;
+  if (typeof ctor === 'function' && value instanceof ctor) return true;
+  // CodeMirror 등은 메인에서 만든 노드를 다른 문서에 붙인다. 소유 문서가 바뀌어도 원래 생성자는 유지된다.
+  const original = (globalThis as Partial<Realm>)[kind];
+  return original !== ctor && typeof original === 'function' && value instanceof original;
 }
 
 /** 노드가 그 창의 `kind` 인지 */

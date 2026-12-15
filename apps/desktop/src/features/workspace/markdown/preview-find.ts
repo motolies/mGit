@@ -104,20 +104,24 @@ const HIGHLIGHT_CURRENT = 'mgit-find-current';
 
 /** 미리보기 하나가 칠해 둔 범위 */
 interface Painted {
+  registry: HighlightRegistry;
   all: readonly AbstractRange[];
   current: AbstractRange | null;
 }
 const painted = new WeakMap<object, Painted>();
 
 /** 칠할 곳. CSS Custom Highlight API 가 없으면(테스트 환경 등) null 이고 칠하기만 건너뛴다 */
-function highlights(): HighlightRegistry | null {
-  return typeof CSS !== 'undefined' && typeof Highlight !== 'undefined' && CSS.highlights
-    ? CSS.highlights
-    : null;
+function highlights(win: Window & typeof globalThis): HighlightRegistry | null {
+  return win.CSS && win.Highlight && win.CSS.highlights ? win.CSS.highlights : null;
 }
 
 /** 이름의 공유 `Highlight`. 미리보기가 여럿이어도(편집기 그룹 둘) 이름마다 하나를 함께 쓴다 */
-function shared(registry: HighlightRegistry, name: string, priority: number): Highlight {
+function shared(
+  Highlight: typeof globalThis.Highlight,
+  registry: HighlightRegistry,
+  name: string,
+  priority: number,
+): Highlight {
   let highlight = registry.get(name);
   if (!highlight) {
     highlight = new Highlight();
@@ -144,22 +148,23 @@ export function paintMatches(
   all: readonly AbstractRange[],
   current: AbstractRange | null,
 ): void {
-  const registry = highlights();
-  if (!registry) return;
   const before = painted.get(owner);
+  const win = all[0]?.startContainer?.ownerDocument?.defaultView ?? window;
+  const registry = all.length ? highlights(win) : before?.registry;
+  if (!registry) return;
   if (before?.all !== all) {
-    if (before) remove(registry, HIGHLIGHT_ALL, before.all);
+    if (before) remove(before.registry, HIGHLIGHT_ALL, before.all);
     if (all.length > 0) {
-      const highlight = shared(registry, HIGHLIGHT_ALL, 0);
+      const highlight = shared(win.Highlight, registry, HIGHLIGHT_ALL, 0);
       for (const range of all) highlight.add(range);
     }
   }
   if (before?.current !== current) {
-    if (before?.current) remove(registry, HIGHLIGHT_CURRENT, [before.current]);
-    if (current) shared(registry, HIGHLIGHT_CURRENT, 1).add(current);
+    if (before?.current) remove(before.registry, HIGHLIGHT_CURRENT, [before.current]);
+    if (current) shared(win.Highlight, registry, HIGHLIGHT_CURRENT, 1).add(current);
   }
   if (all.length === 0 && current === null) painted.delete(owner);
-  else painted.set(owner, { all, current });
+  else painted.set(owner, { registry, all, current });
 }
 
 /** 미리보기의 강조를 모두 지운다 (찾기 줄을 닫거나 미리보기가 사라질 때) */

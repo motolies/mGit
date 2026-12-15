@@ -48,7 +48,7 @@ export interface PreviewScroll {
 
 /** 본문에서 한 줄로 고른 글자 (검색어로 삼는다). 없거나 길거나 본문 밖에 걸치면 null */
 function pickedQuery(body: HTMLElement | null): string | null {
-  const selection = window.getSelection();
+  const selection = body?.ownerDocument.getSelection();
   const text = selection?.toString() ?? '';
   if (!body || !selection || text.trim() === '' || text.length > MAX_PICKED || text.includes('\n'))
     return null;
@@ -58,7 +58,7 @@ function pickedQuery(body: HTMLElement | null): string | null {
 /** 일치의 화면 위치. 잴 수 없는 환경이면 null (그러면 스크롤만 건너뛴다) */
 function rectOf(index: PreviewTextIndex, match: PreviewMatch): DOMRect | null {
   const bounds = matchBounds(index, match);
-  const range = document.createRange();
+  const range = (bounds.startContainer.ownerDocument ?? document).createRange();
   range.setStart(bounds.startContainer, bounds.startOffset);
   range.setEnd(bounds.endContainer, bounds.endOffset);
   return typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : null;
@@ -121,6 +121,7 @@ export function usePreviewFind({
     index.current ??= previewTextIndex(body);
     const text = index.current;
     const { list, truncated } = findPreviewMatches(text, query.current);
+    const StaticRange = body.ownerDocument.defaultView?.StaticRange ?? globalThis.StaticRange;
     const ranges = list.map((match) => new StaticRange(matchBounds(text, match)));
     const at =
       currentFrom.current === null
@@ -191,11 +192,12 @@ export function usePreviewFind({
     const body = content.current;
     if (!active || !body) return;
     index.current = null;
+    const win = body.ownerDocument.defaultView ?? window;
     let frameId = 0;
     const observer = new MutationObserver(() => {
       index.current = null;
       if (frameId !== 0) return;
-      frameId = requestAnimationFrame(() => {
+      frameId = win.requestAnimationFrame(() => {
         frameId = 0;
         refresh();
       });
@@ -210,7 +212,7 @@ export function usePreviewFind({
     });
     return () => {
       observer.disconnect();
-      if (frameId !== 0) cancelAnimationFrame(frameId);
+      if (frameId !== 0) win.cancelAnimationFrame(frameId);
     };
   }, [active, content, refresh]);
 
@@ -253,7 +255,7 @@ export function usePreviewFind({
   };
   /** 찾기 줄을 닫는다. 포커스가 이 칸 안(찾기 줄)에 있었으면 본문으로 돌린다 */
   const closeFind = () => {
-    const inside = frame.current?.contains(document.activeElement) ?? false;
+    const inside = frame.current?.contains(frame.current.ownerDocument.activeElement) ?? false;
     update({ open: false });
     if (inside) host.current?.focus({ preventScroll: true });
   };

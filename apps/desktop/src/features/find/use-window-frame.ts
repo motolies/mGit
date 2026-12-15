@@ -1,5 +1,6 @@
 // 찾기 창의 자리: 머리줄을 끌어 옮기고 가장자리를 끌어 크기를 바꾼다. 놓을 때 저장하고, 화면이 작아지면 안으로 맞춘다.
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { useWorkWindow } from '../../work-context';
 import {
   clampFrame,
   defaultFrame,
@@ -9,7 +10,7 @@ import {
 } from './find-query';
 
 /** 지금 화면 크기 */
-const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
+const viewport = (window: Window) => ({ width: window.innerWidth, height: window.innerHeight });
 
 /** 끌기를 시작하지 않는 것 (머리줄 안의 조작 요소) */
 const CONTROLS = 'button, input, select, label, a, [role="listbox"]';
@@ -27,17 +28,18 @@ export function useWindowFrame(
   saved: FindFrame | null,
   onChange: (frame: FindFrame) => void,
 ): WindowFrame {
-  const [size, setSize] = useState(viewport);
+  const { window } = useWorkWindow();
+  const [size, setSize] = useState(() => viewport(window));
   const [drag, setDrag] = useState<FindFrame | null>(null);
   const stop = useRef<(() => void) | null>(null);
   useEffect(() => {
-    const onResize = () => setSize(viewport());
+    const onResize = () => setSize(viewport(window));
     window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('resize', onResize);
       stop.current?.();
     };
-  }, []);
+  }, [window]);
   const frame = clampFrame(drag ?? saved ?? defaultFrame(size), size);
 
   /** 포인터를 따라 `next` 가 주는 자리를 보인다 */
@@ -54,7 +56,7 @@ export function useWindowFrame(
       let last = from;
       const move = (e: globalThis.PointerEvent) => {
         if (e.pointerId !== pointerId) return;
-        last = clampFrame(next(e.clientX - clientX, e.clientY - clientY), viewport());
+        last = clampFrame(next(e.clientX - clientX, e.clientY - clientY), viewport(window));
         setDrag(last);
       };
       const end = (e: globalThis.PointerEvent) => {
@@ -74,7 +76,7 @@ export function useWindowFrame(
         setDrag(null);
       };
     },
-    [onChange],
+    [onChange, window],
   );
 
   return {

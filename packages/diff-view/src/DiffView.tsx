@@ -410,7 +410,7 @@ export function DiffView({
   useEffect(() => {
     if (!allText || allText.key === textSelectionKey) return;
     setAllText(null);
-    const selection = window.getSelection();
+    const selection = scrollRef.current?.ownerDocument.getSelection();
     if (selection?.anchorNode && scrollRef.current?.contains(selection.anchorNode))
       selection.removeAllRanges();
   }, [textSelectionKey, allText]);
@@ -861,9 +861,14 @@ export function DiffView({
           last = next;
           virtualizer.scrollToIndex(next.index, { align: next.align });
         }
-        if (frames > 0) requestAnimationFrame(() => correct(frames - 1));
+        if (frames > 0)
+          scrollRef.current?.ownerDocument.defaultView?.requestAnimationFrame(() =>
+            correct(frames - 1),
+          );
       };
-      requestAnimationFrame(() => correct(SETTLE_FRAMES));
+      scrollRef.current?.ownerDocument.defaultView?.requestAnimationFrame(() =>
+        correct(SETTLE_FRAMES),
+      );
     },
     [rows, virtualizer, land, lineHeight, wrap],
   );
@@ -981,9 +986,14 @@ export function DiffView({
           }
           last = rect.top;
         }
-        if (frames > 0) requestAnimationFrame(() => settle(frames - 1));
+        if (frames > 0)
+          scrollRef.current?.ownerDocument.defaultView?.requestAnimationFrame(() =>
+            settle(frames - 1),
+          );
       };
-      requestAnimationFrame(() => settle(SETTLE_FRAMES));
+      scrollRef.current?.ownerDocument.defaultView?.requestAnimationFrame(() =>
+        settle(SETTLE_FRAMES),
+      );
     },
     [land, virtualizer, wrap, lineHeight, revealAcross],
   );
@@ -1165,7 +1175,7 @@ export function DiffView({
     setAllText({ key: textSelectionKey, side });
     const element = scrollRef.current;
     element?.focus({ preventScroll: true });
-    const selection = window.getSelection();
+    const selection = scrollRef.current?.ownerDocument.getSelection();
     selection?.removeAllRanges();
     // 네이티브 복사 명령도 발생하도록 보이는 코드 안에만 선택 범위를 둔다.
     const first = [
@@ -1174,7 +1184,7 @@ export function DiffView({
       ) ?? []),
     ].find((code) => (code.textContent?.length ?? 0) > 0);
     if (first) {
-      const range = window.document.createRange();
+      const range = first.ownerDocument.createRange();
       range.selectNodeContents(first);
       selection?.addRange(range);
     }
@@ -1204,7 +1214,7 @@ export function DiffView({
   const clearAllText = () => {
     if (!selectedTextSide) return;
     setAllText(null);
-    window.getSelection()?.removeAllRanges();
+    scrollRef.current?.ownerDocument.getSelection()?.removeAllRanges();
   };
 
   /**

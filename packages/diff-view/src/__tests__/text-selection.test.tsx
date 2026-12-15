@@ -1,8 +1,9 @@
 import type { FileDiff } from '@mgit/ipc';
 import { queryTextContext } from '@mgit/ui';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DiffView } from '../DiffView';
+import { useTextSelection } from '../use-text-selection';
 import { big, flush, installLayoutStub, scroller } from './diff-layout-stub';
 
 installLayoutStub();
@@ -241,4 +242,29 @@ describe('패널별 텍스트 선택', () => {
     expect(expected).toContain('\nold 1\nline 200\n');
     expect(copy()).toBe(expected);
   });
+});
+
+it('분리 창의 선택은 메인 창 클릭으로 지워지지 않고 같은 창의 외부 클릭으로 지워진다', () => {
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const doc = frame.contentDocument;
+  if (!doc) throw Error('분리 창 없음');
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  root.innerHTML = '<div data-index="4"><div data-side="left"><span>abc</span></div></div>';
+  const node = root.querySelector('span')?.firstChild;
+  if (!node) throw Error('텍스트 없음');
+  const { result, unmount } = renderHook(() => useTextSelection({ current: root }, 'file'));
+  try {
+    doc.getSelection()?.setBaseAndExtent(node, 0, node, 2);
+    fireEvent(doc, new Event('selectionchange'));
+    expect(result.current.read()?.focus).toEqual({ side: 'left', row: 4, offset: 2 });
+    fireEvent.pointerDown(document.body, { button: 0 });
+    expect(doc.getSelection()?.toString()).toBe('ab');
+    fireEvent.pointerDown(doc.body, { button: 0 });
+    expect(doc.getSelection()?.isCollapsed).toBe(true);
+  } finally {
+    unmount();
+    frame.remove();
+  }
 });

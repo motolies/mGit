@@ -62,7 +62,18 @@ export function mirrorDocument(source: Document, target: Document): DocumentMirr
 
   /** 더해지고 빠지고 바뀐 스타일을 메인의 순서로 맞춘다 */
   const syncStyles = () => {
-    const nodes = [...source.head.querySelectorAll(STYLES)];
+    // CodeMirror는 문서마다 기본 규칙과 해당 편집기의 테마를 한 스타일에 등록한다.
+    // 다른 문서의 기본 규칙을 뒤에 복제하면 이 창의 테마를 덮는다.
+    const nodes = [...source.head.querySelectorAll(STYLES)].filter((node) => {
+      if (node.localName !== 'style') return true;
+      const css = node.textContent ?? '';
+      return !(
+        css.includes('.cm-scroller') &&
+        css.includes('.cm-content') &&
+        css.includes('.cm-gutters') &&
+        css.includes('.cm-announced')
+      );
+    });
     for (const [node, copy] of copies) {
       if (nodes.includes(node)) continue;
       copy.remove();

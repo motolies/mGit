@@ -423,7 +423,9 @@ export function MarkdownPreview({
       host.current.scrollTop = restoreTarget.current;
     };
     restore();
-    const observer = new ResizeObserver(restore);
+    const observer = new (
+      content.current?.ownerDocument.defaultView?.ResizeObserver ?? ResizeObserver
+    )(restore);
     if (content.current) observer.observe(content.current);
     return () => observer.disconnect();
   }, [viewState]);

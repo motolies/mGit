@@ -729,7 +729,9 @@ export function BlameView({
     }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      const anchor = document.getElementById(`${baseId}-gutter-${cursor}`) ?? event.currentTarget;
+      const anchor =
+        event.currentTarget.ownerDocument.getElementById(`${baseId}-gutter-${cursor}`) ??
+        event.currentTarget;
       toggleCard(cursor, anchor);
     }
   };

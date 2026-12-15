@@ -185,8 +185,8 @@ export function GraphView({
   // 마운트할 때의 스크롤 기준. 이후에 바뀌는 prop 은 보지 않는다. 맨 위를 따라가는 중이면 기준 없이 맨 위에서 시작한다
   const [startAnchor] = useState(() => (followTop ? null : (initialAnchor ?? null)));
   const startAnchorChecked = useRef(false);
-  const dpr = useDevicePixelRatio();
-  const colors = usePalette();
+  const dpr = useDevicePixelRatio(canvasRef);
+  const colors = usePalette(canvasRef);
   const repositoryColors = useRepositoryPalette();
   const now = useNow(NOW_TICK_MS);
   const markActivity = useFrameStats(import.meta.env.DEV, 'graph-view');

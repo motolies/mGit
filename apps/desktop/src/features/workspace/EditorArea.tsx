@@ -542,7 +542,7 @@ export function EditorArea<D extends EditorTabDoc>({
           }))}
           select={(id) => {
             onActivate(id);
-            requestAnimationFrame(() =>
+            document.defaultView?.requestAnimationFrame(() =>
               tabsRef.current
                 ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
                 ?.focus(),

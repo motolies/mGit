@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { commandTarget, registerCommand } from '../../command-registry';
 import { useAppStore } from '../../store';
 import type { EditorDoc } from '../../store/workspace-store';
+import { useWorkWindow } from '../../work-context';
 import { type RollbackGroup, rollbackGroups } from '../project/file-actions-menu';
 import type { FileMenuSource } from '../workspace/folder-tree-menu';
 
@@ -60,6 +61,7 @@ function selectedGroups(
  * 되돌리는 화면을 무심코 확인하지 않게
  */
 export function RollbackCommand(props: RollbackCommandProps) {
+  const { document } = useWorkWindow().window;
   const latest = useRef(props);
   useLayoutEffect(() => {
     latest.current = props;
@@ -98,7 +100,7 @@ export function RollbackCommand(props: RollbackCommandProps) {
           });
         },
       }),
-    [],
+    [document],
   );
   return null;
 }

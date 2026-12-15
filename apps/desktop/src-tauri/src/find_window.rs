@@ -1,13 +1,13 @@
-//! 파일에서 찾기의 OS 창. 메인 웹뷰의 `window.open('about:blank')` 요청을 받아 **같은 웹뷰 설정을 나눠 쓰는** 창을 연다 —
+//! 파일에서 찾기와 작업용 OS 창. 메인 웹뷰의 `window.open('about:blank')` 요청을 받아 **같은 웹뷰 설정을 나눠 쓰는** 창을 연다 —
 //! 화면은 메인의 JS 가 그 창의 문서에 그리므로(React 포털) 편집 문서와 초안이 하나다. 새 창을 여는 길은 이것뿐이라
-//! `about:blank` 하나만 받고, 열린 창 안에서 다른 주소로 가는 것도 막는다. 메인과 따로 움직이되 메인 위에 둔다(`stack`).
+//! `about:blank` 하나만 받고, 열린 창 안에서 다른 주소로 가는 것도 막는다. 찾기 창만 활성 작업 창 위에 둔다(`stack`).
 
 #[cfg(target_os = "macos")]
 mod stack;
 
 use std::time::Duration;
 
-use tauri::utils::config::WindowConfig;
+use tauri::utils::config::{BackgroundThrottlingPolicy, WindowConfig};
 use tauri::webview::{NewWindowFeatures, NewWindowResponse};
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -29,7 +29,9 @@ const MIN_SIZE: (f64, f64) = (640.0, 420.0);
 pub fn create_main(app: &AppHandle) -> tauri::Result<()> {
     let config = main_config(&app.config().app.windows).ok_or(tauri::Error::WindowNotFound)?;
     let handle = app.clone();
+    // 메인을 숨겨도 다른 작업 창을 그리는 JS의 실행을 유지한다.
     WebviewWindowBuilder::from_config(app, config)?
+        .background_throttling(BackgroundThrottlingPolicy::Disabled)
         .on_new_window(move |url, features| open(&handle, &url, features))
         .build()?;
     Ok(())
@@ -45,43 +47,58 @@ fn allowed(url: &Url) -> bool {
     url.as_str() == "about:blank"
 }
 
-/// 새 창 요청을 받아 찾기 창을 메인 창 위에 연다. 빈 문서가 아니거나 이미 열려 있으면 거부한다
+/// 예약한 작업 창이나 찾기 창을 연다. 주소와 라벨 중복을 먼저 확인한다.
 fn open(app: &AppHandle, url: &Url, features: NewWindowFeatures) -> NewWindowResponse<tauri::Wry> {
-    if !allowed(url) || app.get_webview_window(FIND).is_some() {
+    let id = crate::work_window::take(app).unwrap_or_else(|| FIND.to_owned());
+    if !allowed(url) || app.get_webview_window(&id).is_some() {
         return NewWindowResponse::Deny;
     }
-    match build(app, features) {
+    match build(app, features, &id) {
         Ok(window) => NewWindowResponse::Create { window },
         Err(error) => {
-            tracing::warn!(%error, "찾기 창을 열지 못했습니다");
+            tracing::warn!(%error, %id, "새 창을 열지 못했습니다");
             NewWindowResponse::Deny
         }
     }
 }
 
-/// 찾기 창을 메인 창 가운데에 숨겨 만든다 (그린 뒤 `find_window_show` 로 보인다 — 빈 창이 번쩍이지 않게). 쓰던 자리와 크기가
-/// 있으면 창 상태 플러그인이 라벨로 되살린다. 제목은 문서의 제목을 따른다
-fn build(app: &AppHandle, features: NewWindowFeatures) -> tauri::Result<WebviewWindow> {
-    let main = app
-        .get_webview_window(MAIN)
-        .ok_or(tauri::Error::WindowNotFound)?;
+/// 창을 숨겨 만든 뒤 준비되면 보인다. 쓰던 자리와 크기가 있으면 창 상태 플러그인이 라벨로 되살린다.
+fn build(app: &AppHandle, features: NewWindowFeatures, id: &str) -> tauri::Result<WebviewWindow> {
+    let main = crate::work_window::active(app).ok_or(tauri::Error::WindowNotFound)?;
     let blank = Url::parse("about:blank").map_err(|_| tauri::Error::WindowNotFound)?;
     let handle = app.clone();
-    let mut builder = WebviewWindowBuilder::new(app, FIND, WebviewUrl::External(blank))
+    let config = main_config(&app.config().app.windows).ok_or(tauri::Error::WindowNotFound)?;
+    let (size, min_size) = if id == FIND {
+        (SIZE, MIN_SIZE)
+    } else {
+        (
+            (config.width, config.height),
+            (
+                config.min_width.unwrap_or(960.0),
+                config.min_height.unwrap_or(600.0),
+            ),
+        )
+    };
+    let mut builder = WebviewWindowBuilder::new(app, id, WebviewUrl::External(blank))
         .window_features(features)
         .title("")
-        .inner_size(SIZE.0, SIZE.1)
-        .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
+        .inner_size(size.0, size.1)
+        .min_inner_size(min_size.0, min_size.1)
         .visible(false)
         .on_navigation(allowed)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_document_title_changed(|window, title| {
             let _ = window.set_title(&title);
         });
-    if let Ok((x, y)) = centered(&main) {
+    if id == FIND
+        && let Ok((x, y)) = centered(&main)
+    {
         builder = builder.position(x, y);
     }
     let window = builder.build()?;
+    if id != FIND {
+        return Ok(window);
+    }
     #[cfg(target_os = "macos")]
     stack::prepare(&window);
     window.on_window_event(move |event| match event {
@@ -163,7 +180,7 @@ pub fn find_window_restack(app: AppHandle) {
 #[tauri::command]
 #[specta::specta]
 pub fn main_window_focus(app: AppHandle) {
-    if let Some(window) = app.get_webview_window(MAIN) {
+    if let Some(window) = crate::work_window::active(&app) {
         let _ = window.unminimize();
         let _ = window.set_focus();
     }

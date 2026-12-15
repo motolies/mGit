@@ -19,6 +19,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useCommandShortcut, useCommandTitle } from '../../../components/use-command-shortcut';
 import { useModal } from '../../../components/use-modal';
+import { useWorkWindow } from '../../../work-context';
 import styles from './MermaidViewer.module.css';
 import {
   clampScale,
@@ -66,6 +67,7 @@ function keyTitle(label: string, key: string, shortcut: string | undefined): str
  * 을 물려받지 않도록 body 에 그린다. 배율과 위치는 열려 있는 동안만 남고, 이미지가 바뀌어도(테마·원문) 그대로 둔다
  */
 export function MermaidViewer({ url, onClose }: { url: string; onClose: () => void }) {
+  const { document } = useWorkWindow().window;
   const dialog = useModal(true);
   const viewport = useRef<HTMLElement>(null);
   const image = useRef<HTMLImageElement>(null);

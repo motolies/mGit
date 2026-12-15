@@ -1,5 +1,6 @@
 import * as Radix from '@radix-ui/react-dropdown-menu';
 import type { ReactNode } from 'react';
+import { useWorkWindow } from '../work-context';
 import styles from './ContextMenu.module.css';
 
 /** 드롭다운 항목. 라디오 그룹은 한 값만, 체크는 켜고 끔 */
@@ -104,10 +105,11 @@ function renderItem(item: DropdownItem, i: number): ReactNode {
  * 있다). 항목이 창 높이를 넘으면 메뉴 안에서 스크롤한다 (W25 — 넘치지 않으면 모양·크기가 그대로다)
  */
 export function DropdownMenu({ trigger, items, align = 'end', container }: DropdownMenuProps) {
+  const { document } = useWorkWindow().window;
   return (
     <Radix.Root>
       <Radix.Trigger asChild>{trigger}</Radix.Trigger>
-      <Radix.Portal container={container}>
+      <Radix.Portal container={container ?? document.body}>
         <Radix.Content
           className={`${styles.content} ${styles.dropdown}`}
           align={align}

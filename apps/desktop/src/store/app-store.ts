@@ -138,6 +138,7 @@ import {
   saveThemePreference,
   type ThemePreference,
 } from './theme';
+import { localOrder, owner, switchWindow, type WindowState } from './window-state';
 import {
   conflictDocId,
   createWorkspaceStore,
@@ -398,7 +399,10 @@ export interface AppStoreDeps {
   pickFiles?: (title: string) => Promise<string[]>;
 }
 
-export interface AppStore {
+export interface AppStore extends WindowState {
+  flushTabs(): Promise<void>;
+  persistTabs(): void;
+  lastTabIn(root: number): number;
   sessions: Record<SessionId, SessionMeta>;
   sessionOrder: SessionId[];
   /**
@@ -554,7 +558,7 @@ export interface AppStore {
   initCodeFont(language: Promise<void>): Promise<void>;
 
   /** 시작 시 git 버전을 읽고 테마를 적용하고, 탭을 복원하고, 시작 인자·앱 이벤트를 처리한다 */
-  bootstrap(): Promise<void>;
+  bootstrap(restoreWindows?: () => Promise<void>): Promise<void>;
   /** 폴더 선택 대화상자를 띄워 저장소를 연다 */
   openRepository(): Promise<void>;
   /** 주어진 경로를 연다: 저장소면 저장소 탭, 멀티 저장소 폴더면 폴더 탭 (REPO-01) */
@@ -1011,6 +1015,34 @@ export function createAppStore(deps: AppStoreDeps) {
       }
     };
 
+    let saving: Promise<void> | undefined;
+    let queued: string[] | undefined;
+    /** 마지막 저장 요청까지 순서대로 처리한다. 실패한 마지막 요청은 종료 시 다시 시도한다 */
+    const flushTabs = async (): Promise<void> => {
+      if (saving) {
+        await saving;
+        if (queued) await flushTabs();
+        return;
+      }
+      if (!queued) return;
+      saving = (async () => {
+        while (queued) {
+          const paths = queued;
+          queued = undefined;
+          try {
+            await deps.client.openTabsSet(paths);
+          } catch (cause) {
+            if (!queued) {
+              queued = paths;
+              throw cause;
+            }
+          }
+        }
+      })().finally(() => {
+        saving = undefined;
+      });
+      return saving;
+    };
     /**
      * 열린 탭 경로를 저장한다 (부모 폴더가 먼저 오도록 순서 유지). 하위 탭의 부모 경로 맵은 설정에 따로 둔다 — 코어의
      * 탭 목록 형식(`string[]`)은 그대로이고, 지금 열린 탭만으로 매번 새로 써서 지난 항목이 남지 않는다
@@ -1021,7 +1053,10 @@ export function createAppStore(deps: AppStoreDeps) {
         const m = sessions[id];
         return m && m.kind !== 'files' ? [m.path] : [];
       });
-      deps.client.openTabsSet(paths).catch(() => {});
+      queued = paths;
+      void flushTabs().catch((cause) =>
+        window.dispatchEvent(new CustomEvent('mgit-settings-error', { detail: cause })),
+      );
       writePref(PREF_TAB_PARENTS, tabParentPaths(sessionOrder, sessions));
       writePref(PREF_TAB_PINNED, pinnedTabPaths(sessionOrder, sessions, get().tabPinned));
     };
@@ -1112,7 +1147,10 @@ export function createAppStore(deps: AppStoreDeps) {
       const tabPinned = restoringPinned.has(meta.path)
         ? new Set([...get().tabPinned, meta.id])
         : get().tabPinned;
+      const key = meta.parent != null ? owner(get(), meta.parent) : get().focusedWindow;
       set({
+        ...(activate ? switchWindow(get(), key) : {}),
+        rootWindows: { ...get().rootWindows, [meta.id]: key },
         sessions,
         tabPinned,
         sessionOrder: groupTabOrder(
@@ -1144,7 +1182,12 @@ export function createAppStore(deps: AppStoreDeps) {
         const id = opened.session;
         if (get().sessions[id]) {
           if (activate())
-            set({ activeSessionId: id, homeVisible: false, homeReturnSessionId: null });
+            set({
+              ...switchWindow(get(), owner(get(), id)),
+              activeSessionId: id,
+              homeVisible: false,
+              homeReturnSessionId: null,
+            });
           flush();
           return;
         }
@@ -1741,7 +1784,7 @@ export function createAppStore(deps: AppStoreDeps) {
       // 확인하는 사이 고정한 탭은 여러 탭 닫기에서 빠진다 ('이 탭 닫기'는 고정해도 닫는다)
       const unpinned = new Set(
         sessionCloseTargets(
-          state.sessionOrder,
+          localOrder(state, owner(state, base.target)),
           state.sessions,
           base.target,
           base.mode,
@@ -1950,8 +1993,36 @@ export function createAppStore(deps: AppStoreDeps) {
       }
     };
 
+    /** 터미널 출력 이벤트는 포커스가 이동해도 원래 창에 반영한다 */
+    const updateTerminal = (id: number, patch: Partial<TerminalTab>) => {
+      const state = get();
+      const update = (terms: TerminalTab[]) =>
+        terms.map((t) => (t.id === id ? { ...t, ...patch } : t));
+      const changes = (t: TerminalTab) =>
+        t.id === id && (patch.initialInput !== null || t.initialInput !== null);
+      if (state.terminals.some(changes)) {
+        set({ terminals: update(state.terminals) });
+        return;
+      }
+      for (const [key, view] of Object.entries(state.backgroundWindows)) {
+        if (!view.terminals.some(changes)) continue;
+        set({
+          backgroundWindows: {
+            ...state.backgroundWindows,
+            [key]: { ...view, terminals: update(view.terminals) },
+          },
+        });
+        return;
+      }
+    };
     return {
       sessions: {},
+      focusedWindow: 'main',
+      backgroundWindows: {},
+      rootWindows: {},
+      persistTabs,
+      lastTabIn,
+      flushTabs,
       sessionOrder: [],
       tabPinned: NO_PINNED,
       activeSessionId: null,
@@ -2289,7 +2360,7 @@ export function createAppStore(deps: AppStoreDeps) {
         await ready;
       },
 
-      async bootstrap() {
+      async bootstrap(restoreWindows) {
         notifyHub.setHandler((n) => get().notice(n));
         applyTheme(resolveTheme(get().theme, readSystemDark()));
         try {
@@ -2333,6 +2404,9 @@ export function createAppStore(deps: AppStoreDeps) {
         retainSavedEditorTabs(reopened.map((meta) => meta.path));
         for (const meta of reopened)
           void restoreTabsOf(meta.id, meta.path, savedTabs.get(meta.path) ?? null);
+        await restoreWindows?.().catch((cause) =>
+          get().notice({ kind: 'error', title: 'mGit', message: describeError(cause) }),
+        );
         try {
           const startup = await deps.client.takeStartupPaths();
           await get().openPaths(startup);
@@ -2377,7 +2451,7 @@ export function createAppStore(deps: AppStoreDeps) {
       returnToWorkspace() {
         const state = get();
         const id = state.homeReturnSessionId;
-        const target = id !== null && state.sessions[id] ? id : state.sessionOrder.at(-1);
+        const target = id !== null && state.sessions[id] ? id : localOrder(state).at(-1);
         if (target !== undefined) get().setActiveSession(target);
       },
 
@@ -2415,7 +2489,12 @@ export function createAppStore(deps: AppStoreDeps) {
               : undefined;
           if (opened.alreadyOpen && get().sessions[id]) {
             if (activate()) {
-              set({ activeSessionId: id, homeVisible: false, homeReturnSessionId: null });
+              set({
+                ...switchWindow(get(), owner(get(), id)),
+                activeSessionId: id,
+                homeVisible: false,
+                homeReturnSessionId: null,
+              });
             }
             flush();
             return id;
@@ -2527,7 +2606,11 @@ export function createAppStore(deps: AppStoreDeps) {
                 path: found.path,
               });
             }
-            set({ activeSessionId: found.id, homeVisible: false });
+            set({
+              ...switchWindow(get(), owner(get(), found.id)),
+              activeSessionId: found.id,
+              homeVisible: false,
+            });
             if (found.existing) {
               found.ws.getState().pinDoc(found.existing.id);
               found.ws.getState().revealDoc(found.existing.id);
@@ -2588,7 +2671,11 @@ export function createAppStore(deps: AppStoreDeps) {
                 path: registered.key,
               });
             }
-            set({ activeSessionId: id, homeVisible: false });
+            set({
+              ...switchWindow(get(), owner(get(), id)),
+              activeSessionId: id,
+              homeVisible: false,
+            });
             ws.getState().openDoc(
               fileViewDoc({
                 path: registered.key,
@@ -2858,16 +2945,20 @@ export function createAppStore(deps: AppStoreDeps) {
         // 가리키던 폴더 장부 항목을 지운다 — 탭이 닫으면 세션이 닫히므로, 다음에 필요하면 새로 연다
         const { [id]: ledger, ...otherLedgers } = current.repoSessions;
         const held = Object.values(ledger ?? {}).map((e) => e.session);
+        const rootWindows = { ...current.rootWindows };
+        delete rootWindows[id];
         set({
+          rootWindows,
           sessions: rest,
           tabPinned,
           sessionOrder: order,
           activeSessionId:
             activeSessionId === id || current.activeSessionId === id
               ? meta.kind === 'files'
-                ? ([...order].sort((a, b) => (lastUsed.get(b) ?? 0) - (lastUsed.get(a) ?? 0))[0] ??
-                  null)
-                : tabAfterClose(current.sessionOrder, current.sessions, id, lastTabIn)
+                ? (order
+                    .filter((other) => owner(current, other) === current.focusedWindow)
+                    .sort((a, b) => (lastUsed.get(b) ?? 0) - (lastUsed.get(a) ?? 0))[0] ?? null)
+                : tabAfterClose(localOrder(current), current.sessions, id, lastTabIn)
               : current.activeSessionId,
           repoSessions:
             meta.kind === 'folder' ? otherLedgers : withoutSession(current.repoSessions, id),
@@ -2932,7 +3023,13 @@ export function createAppStore(deps: AppStoreDeps) {
 
       moveTabBy(id, delta) {
         const { sessions, sessionOrder, tabPinned } = get();
-        return reorderTabs(stepTab(sessionOrder, sessions, tabPinned, id, delta));
+        const local = localOrder(get(), owner(get(), id));
+        const moved = stepTab(local, sessions, tabPinned, id, delta);
+        if (moved === local) return false;
+        let index = 0;
+        return reorderTabs(
+          sessionOrder.map((other) => (local.includes(other) ? (moved[index++] ?? other) : other)),
+        );
       },
 
       activateTabSet(root) {
@@ -2943,7 +3040,7 @@ export function createAppStore(deps: AppStoreDeps) {
         const state = get();
         if (state.closeTabsRunning) return;
         const requested = sessionCloseTargets(
-          state.sessionOrder,
+          localOrder(state, owner(state, id)),
           state.sessions,
           id,
           mode,
@@ -2995,7 +3092,12 @@ export function createAppStore(deps: AppStoreDeps) {
       setActiveSession(id) {
         if (get().sessions[id]) {
           navigationVersion++;
-          set({ activeSessionId: id, homeVisible: false, homeReturnSessionId: null });
+          set({
+            ...switchWindow(get(), owner(get(), id)),
+            activeSessionId: id,
+            homeVisible: false,
+            homeReturnSessionId: null,
+          });
         }
       },
 
@@ -3119,18 +3221,11 @@ export function createAppStore(deps: AppStoreDeps) {
       },
 
       markTerminalExited(id, code) {
-        set({
-          terminals: get().terminals.map((t) => (t.id === id ? { ...t, exitCode: code } : t)),
-        });
+        updateTerminal(id, { exitCode: code });
       },
 
       clearTerminalInput(id) {
-        if (!get().terminals.some((t) => t.id === id && t.initialInput !== null)) {
-          return;
-        }
-        set({
-          terminals: get().terminals.map((t) => (t.id === id ? { ...t, initialInput: null } : t)),
-        });
+        updateTerminal(id, { initialInput: null });
       },
 
       async refreshActive() {

@@ -9,6 +9,7 @@ import {
 } from './command-keymap';
 import { captureCommandTarget, resolveCommand } from './command-registry';
 import { notifyHub } from './store/notify';
+import { focusedWorkWindow } from './work-context';
 
 /**
  * Esc 가 보는 활성 문서의 종류 (결정 8번): `diff`·`conflict` 는 세션 diff·충돌 문서(작업 트리·커밋·범위 파일 diff 탭, 충돌
@@ -66,7 +67,7 @@ function acceptsWriting(field: Element): boolean {
 }
 
 /** 키 입력을 먼저 받아야 할 대화상자·메뉴가 떠 있는지 */
-export function isModalOpen(root: ParentNode = document): boolean {
+export function isModalOpen(root: ParentNode = focusedWorkWindow().document): boolean {
   return (
     root.querySelector(
       `dialog[open], [role="dialog"]:not(${FIND_WINDOW}), [role="menu"], ${OTHER_MODAL}`,
@@ -97,7 +98,7 @@ function isBoundEscape(e: KeyboardEvent, actions: readonly Action[]): boolean {
 export function handleGlobalKey(e: KeyboardEvent, ctx: GlobalKeyContext): void {
   const target = e.target as HTMLElement | null;
   // 찾기 창(OS 창)의 키면 그 문서의 대화상자·메뉴도 본다
-  const other = target?.ownerDocument && target.ownerDocument !== document;
+  const other = target?.ownerDocument && target.ownerDocument !== focusedWorkWindow().document;
   if (isImeKey(e) || e.defaultPrevented || isModalOpen()) return;
   if (other && isModalOpen(target.ownerDocument)) return;
   // 입력란 안에서는 글자 단축키를 가로채지 않는다 (수정키 조합만)

@@ -110,6 +110,8 @@ export function useRovingToolbar<T extends HTMLElement>(
     );
   /** Tab 정지를 지금 단추 하나로 맞춘다 */
   const sync = () => {
+    const document = ref.current?.ownerDocument;
+    if (!document) return;
     if (ref.current && !ref.current.hasAttribute('tabindex')) ref.current.tabIndex = -1;
     const list = items();
     const at = Math.max(0, Math.min(current.current, list.length - 1));
@@ -138,6 +140,8 @@ export function useRovingToolbar<T extends HTMLElement>(
     const track = (event: globalThis.FocusEvent) => {
       inside.current = ref.current?.contains(event.target as Node) ?? false;
     };
+    const document = ref.current?.ownerDocument;
+    if (!document) return;
     document.addEventListener('focusin', track);
     return () => document.removeEventListener('focusin', track);
   }, []);
@@ -294,6 +298,7 @@ export function useRovingGrid<T extends HTMLElement>(options: RovingGridOptions)
     if (!inside.current) {
       return;
     }
+    const document = box.ownerDocument;
     const active = document.activeElement;
     const prev = last.current;
     if (active === box) {
@@ -319,7 +324,7 @@ export function useRovingGrid<T extends HTMLElement>(options: RovingGridOptions)
   useLayoutEffect(() => {
     const box = ref.current;
     return () => {
-      if (box?.contains(document.activeElement)) {
+      if (box?.contains(box.ownerDocument.activeElement)) {
         lostRef.current?.();
       }
     };

@@ -243,10 +243,13 @@ export function useRepositoryPalette(): readonly string[] | null {
 export function RepositoryPaletteProvider({
   count,
   roster,
+  scope,
   children,
 }: {
   count: number;
   roster: string;
+  /** 문서 루트의 테마를 공유하는 별도 창에서는 이 요소에만 저장소 색을 둔다 */
+  scope?: HTMLElement;
   children: ReactNode;
 }) {
   const palette = useMemo(() => repositoryPalette(count, roster), [count, roster]);
@@ -261,7 +264,7 @@ export function RepositoryPaletteProvider({
   }, []);
   const colors = dark ? palette.dark : palette.light;
   useLayoutEffect(() => {
-    const style = document.documentElement.style;
+    const style = (scope ?? document.documentElement).style;
     const previous = colors.map((_, i) => style.getPropertyValue(`--repo-color-${i}`));
     colors.forEach((color, i) => {
       style.setProperty(`--repo-color-${i}`, color);
@@ -272,6 +275,6 @@ export function RepositoryPaletteProvider({
         if (old) style.setProperty(`--repo-color-${i}`, old);
         else style.removeProperty(`--repo-color-${i}`);
       });
-  }, [colors]);
+  }, [colors, scope]);
   return <Context.Provider value={colors}>{children}</Context.Provider>;
 }

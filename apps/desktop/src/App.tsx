@@ -25,7 +25,7 @@ import {
   type TagsDocRequestInput,
   toolSlotOf,
 } from './actions';
-import { setAppKeyHandler } from './app-windows';
+import { isHtmlElement, setAppKeyHandler } from './app-windows';
 import { captureCommandTarget } from './command-registry';
 import { ActionErrorBar } from './components/ActionErrorBar';
 import { CommandContext, type CommandSource } from './components/command-context';
@@ -95,6 +95,8 @@ import {
 import { type AppStore, shownDock } from './store/app-store';
 import { useHasScopeSession, useRepoTabSessionId } from './store/use-root-state';
 import { focusedEditorDoc } from './store/workspace-store';
+import { useWorkWindow } from './work-context';
+import { mergeWindows, useShells } from './work-windows';
 
 /** 열기 명령은 기존 탭을 보존하는 시작 화면으로 이동한다. */
 async function showHomeAction(): Promise<void> {
@@ -170,6 +172,12 @@ function useActions(setQuickSwitch: (open: boolean) => void): {
   actions: Action[];
   dialogElement: ReactNode;
 } {
+  const {
+    id: windowId,
+    window: { document },
+  } = useWorkWindow();
+  const multipleWindows = useShells((shells) => shells.length > 1);
+  const closing = useAppStore((s) => s.closeTabsRunning);
   const app = useAppStore(useShallow(pickApp));
   // 저장소 탭의 세션만 본다 (폴더 탭은 동작이 세션에 대고 돌지 않는다 — 범위 세션이 바뀌어도 루트가 다시 그려지지 않게).
   // 활성 여부·제목에 쓰는 값만 원시값으로 구독한다 (`actionSessionOf`, G2)
@@ -288,6 +296,8 @@ function useActions(setQuickSwitch: (open: boolean) => void): {
         session: isRepoTab ? session : null,
         tabKind,
         openQuickSwitch,
+        mergeAllWindows:
+          multipleWindows && !closing ? () => void mergeWindows(windowId) : undefined,
         openPalette: () => {
           captureCommandTarget();
           useAppStore.getState().setPaletteOpen(true);
@@ -311,6 +321,10 @@ function useActions(setQuickSwitch: (open: boolean) => void): {
       }),
     [
       app,
+      windowId,
+      multipleWindows,
+      closing,
+      document,
       session,
       isRepoTab,
       tabKind,
@@ -360,7 +374,8 @@ function useCommandSource(actions: readonly Action[]): CommandSource {
  * 문서다 — 폴더 탭·저장소 탭이 같다 (W21). 세션 문서를 닫으면 워크스페이스가 그 세션 슬롯을 비운다(`closeSessionDoc` —
  * 충돌 초안이 있으면 확인). 폴더 탭은 숨은 세션이 범위 세션이어도 그 세션의 검색을 건드리지 않는다
  */
-function useGlobalShortcuts(actions: Action[]): void {
+function useGlobalShortcuts(actions: Action[], focused: boolean): void {
+  const { window } = useWorkWindow();
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
   const isRepoTab = useIsRepoTab();
   // 찾기 줄은 저장소 탭의 세션 것만 본다 (폴더 탭의 범위 세션이 바뀌어도 루트가 다시 그려지지 않게)
@@ -401,12 +416,22 @@ function useGlobalShortcuts(actions: Action[]): void {
         },
       });
     window.addEventListener('keydown', onKeyDown);
-    const offOther = setAppKeyHandler(onKeyDown);
+    const offOther = focused ? setAppKeyHandler(onKeyDown) : undefined;
     return () => {
       window.removeEventListener('keydown', onKeyDown);
-      offOther();
+      offOther?.();
     };
-  }, [actions, setPaletteOpen, setSearchOpen, searchOpen, activeDoc, docId, closeFocusedDoc]);
+  }, [
+    window,
+    focused,
+    actions,
+    setPaletteOpen,
+    setSearchOpen,
+    searchOpen,
+    activeDoc,
+    docId,
+    closeFocusedDoc,
+  ]);
 }
 
 /**
@@ -414,11 +439,13 @@ function useGlobalShortcuts(actions: Action[]): void {
  * 도구 창 밖(편집기·팔레트 등)으로 나가도 지우지 않는다. 듣기 전에 이미 도구 창 안에 포커스가 있었으면(첫 화면이 먼저
  * 포커스를 준 경우) 그 자리부터 기록한다
  */
-function useLastToolSlot(): void {
+function useLastToolSlot(focused: boolean): void {
+  const { document } = useWorkWindow().window;
   const setLastToolSlot = useAppStore((s) => s.setLastToolSlot);
   useEffect(() => {
+    if (!focused) return;
     const record = (target: EventTarget | null) => {
-      const slot = toolSlotOf(target instanceof Element ? target : null);
+      const slot = toolSlotOf(isHtmlElement(target) ? target : null);
       if (slot !== null) {
         setLastToolSlot(slot);
       }
@@ -427,7 +454,7 @@ function useLastToolSlot(): void {
     record(document.activeElement);
     document.addEventListener('focusin', onFocusIn);
     return () => document.removeEventListener('focusin', onFocusIn);
-  }, [setLastToolSlot]);
+  }, [document, focused, setLastToolSlot]);
 }
 
 /**
@@ -597,6 +624,7 @@ const AppDialogs = memo(function AppDialogs({
 
 /** 전체 저장소 집합으로 색을 정하므로 로그 필터·정렬·스크롤은 색을 바꾸지 않는다. */
 function ActiveRepositoryPalette({ children }: { children: ReactNode }) {
+  const work = useWorkWindow();
   const folder = useFolder((state) => ({
     repos: state.repos,
     summaries: state.summaries,
@@ -612,7 +640,11 @@ function ActiveRepositoryPalette({ children }: { children: ReactNode }) {
     folder?.info?.repos ?? [],
   );
   return (
-    <RepositoryPaletteProvider count={count} roster={roster}>
+    <RepositoryPaletteProvider
+      count={count}
+      roster={roster}
+      scope={work.window === window ? document.documentElement : work.window.document.body}
+    >
       {children}
     </RepositoryPaletteProvider>
   );
@@ -628,8 +660,10 @@ function ActiveRepositoryPalette({ children }: { children: ReactNode }) {
 export function App() {
   const [quickSwitch, setQuickSwitch] = useState(false);
   const { actions, dialogElement } = useActions(setQuickSwitch);
-  useGlobalShortcuts(actions);
-  useLastToolSlot();
+  const { id } = useWorkWindow();
+  const focused = useAppStore((s) => (s.focusedWindow ?? 'main') === id);
+  useGlobalShortcuts(actions, focused);
+  useLastToolSlot(focused);
   const commands = useCommandSource(actions);
   const paletteOpen = useAppStore((s) => s.paletteOpen);
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
@@ -654,16 +688,24 @@ export function App() {
         <AppChrome isFolderTab={isFolderTab} isRepoTab={isRepoTab} />
         <AppBody commands={commands} />
         <AppStatusBar />
-        <AppDialogs hasSession={hasSession} isRepoTab={isRepoTab} isFolderTab={isFolderTab} />
-        {quickSwitch && isRepoTab ? (
-          <BranchQuickSwitch onClose={() => setQuickSwitch(false)} />
-        ) : null}
-        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} actions={paletteActions} />
-        <CredentialDialog />
-        <CloseSessionDialog />
-        <FolderCloseDialog />
-        <ConflictLeaveDialog />
-        <SettingsDialog actions={actions} />
+        {focused && (
+          <>
+            <AppDialogs hasSession={hasSession} isRepoTab={isRepoTab} isFolderTab={isFolderTab} />
+            {quickSwitch && isRepoTab ? (
+              <BranchQuickSwitch onClose={() => setQuickSwitch(false)} />
+            ) : null}
+            <CommandPalette
+              open={paletteOpen}
+              onOpenChange={setPaletteOpen}
+              actions={paletteActions}
+            />
+            <CredentialDialog />
+            <CloseSessionDialog />
+            <FolderCloseDialog />
+            <ConflictLeaveDialog />
+            <SettingsDialog actions={actions} />
+          </>
+        )}
         {dialogElement}
       </div>
     </ActiveRepositoryPalette>

@@ -105,12 +105,8 @@ impl Core {
             .map(|(key, _)| key.clone())
             .unwrap_or_else(|| {
                 format!(
-                    "{}/{}",
-                    format!(
-                        "{:x}",
-                        Sha256::digest(canonical.as_os_str().as_encoded_bytes())
-                    ),
-                    name
+                    "{:x}/{name}",
+                    Sha256::digest(canonical.as_os_str().as_encoded_bytes())
                 )
             });
         files.insert(key.clone(), canonical.clone());

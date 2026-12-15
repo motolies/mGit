@@ -2,30 +2,44 @@
 //! wry 가 웹뷰로 바꿔 끼워 창에 없으므로 창 자신이 첫 응답자가 된다. 그대로면 화면을 클릭하기 전까지 키가 웹뷰에 오지 않고, 다시
 //! 전체 화면에 들어가 Esc 를 누르면 창으로 돌아간다(`fullscreen-escape.ts` 의 막이는 웹뷰에 온 키만 막는다).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 use std::time::Duration;
 
-use tauri::{Manager, Webview, Window};
-
-use crate::find_window::MAIN;
+use tauri::{Manager, Webview, Window, WindowEvent};
 
 /// tao 가 창의 모양을 되돌리는 것을 기다리는 시간 (메인 큐에 먼저 걸려 있으므로 잠깐이면 된다)
 const SETTLE: Duration = Duration::from_millis(100);
 
-/// 메인 창이 마지막으로 본 때 전체 화면이었는지
-static FULLSCREEN: AtomicBool = AtomicBool::new(false);
+/// 전체 화면 상태는 작업 창마다 따로 기억한다.
+static FULLSCREEN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-/// 메인 창의 크기가 바뀌었다: 전체 화면에서 나온 것이면 잠시 뒤 웹뷰에 포커스를 준다 (창을 앞으로 가져오지는 않는다)
-pub fn resized(window: &Window) {
-    let now = window.is_fullscreen().unwrap_or(false);
-    if !left(FULLSCREEN.swap(now, Ordering::Relaxed), now) {
+/// 전체 화면에서 나온 창만 잠시 뒤 웹뷰에 포커스를 준다. 닫힌 창은 기록에서 지운다.
+pub fn event(window: &Window, event: &WindowEvent) {
+    if !matches!(event, WindowEvent::Resized(_) | WindowEvent::Destroyed) {
         return;
     }
+    let id = window.label();
+    let now = matches!(event, WindowEvent::Resized(_)) && window.is_fullscreen().unwrap_or(false);
+    let before = {
+        let Ok(mut windows) = FULLSCREEN.lock() else {
+            return;
+        };
+        if now {
+            !windows.insert(id.to_owned())
+        } else {
+            windows.remove(id)
+        }
+    };
+    if !left(before, now) || matches!(event, WindowEvent::Destroyed) {
+        return;
+    }
+    let id = id.to_owned();
     let app = window.app_handle().clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(SETTLE).await;
-        if let Some(main) = app.get_webview_window(MAIN) {
-            let webview: &Webview = main.as_ref();
+        if let Some(target) = app.get_webview_window(&id) {
+            let webview: &Webview = target.as_ref();
             if let Err(error) = webview.set_focus() {
                 tracing::warn!(%error, "전체 화면에서 나온 뒤 포커스를 되돌리지 못했습니다");
             }

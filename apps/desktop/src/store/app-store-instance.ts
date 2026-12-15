@@ -8,7 +8,10 @@ import {
 } from '@mgit/ipc';
 import { settingsStorage } from '@mgit/storage';
 import { runtimeProfile } from '../runtime';
+import { useWorkWindow } from '../work-context';
+import type { AppStore } from './app-store';
 import { createAppStore } from './app-store';
+import { windowView } from './window-state';
 
 /** 명시된 목 행 수를 사용하고 TEST 환경의 기본값은 100, 그 외는 0이다. */
 export function mockRowCount(): number {
@@ -67,7 +70,7 @@ function mockScene(): MockSceneName | null {
 const mockRows = mockRowCount();
 
 /** 앱 전역 스토어. 목 모드면 코어 대신 합성 그래프(와 장면 데이터)를 쓴다 */
-export const useAppStore = createAppStore(
+const appStore = createAppStore(
   mockRows > 0
     ? {
         // 목 메서드도 실제 명령처럼 성능 기록기(메모리 모드)가 호출·이벤트를 셀 수 있게 감싼다 (기록기가 없으면 그대로 부른다)
@@ -82,3 +85,9 @@ export const useAppStore = createAppStore(
         pickDirectory,
       },
 );
+
+/** 전역 명령은 포커스 창에서 실행하고 각 셸은 자기 창의 탭과 도구를 구독한다 */
+export const useAppStore = Object.assign(function useScopedAppStore<T>(select: (s: AppStore) => T) {
+  const { id } = useWorkWindow();
+  return appStore((s) => select(windowView(s, id)));
+}, appStore);

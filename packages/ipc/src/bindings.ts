@@ -658,6 +658,16 @@ export const commands = {
 	findWindowRestack: () => __TAURI_INVOKE<void>("find_window_restack"),
 	/**  메인 창을 앞으로 가져온다 (찾기 창에서 연 파일·명령을 메인에서 이어 쓰게) */
 	mainWindowFocus: () => __TAURI_INVOKE<void>("main_window_focus"),
+	/**  다음 빈 문서를 작업 창으로 예약한다. 빈 문자열은 취소다. */
+	workWindowPrepare: (id: string) => __TAURI_INVOKE<null>("work_window_prepare", { id }),
+	/**  처음 창을 연 직후 사용할 바깥 영역. */
+	workWindowBounds: (id: string) => __TAURI_INVOKE<WorkWindowBounds>("work_window_bounds", { id }),
+	/**  복원 시에는 창 상태 플러그인이 정한 자리를 유지하고 드롭 시에만 좌표를 지정한다. */
+	workWindowShow: (id: string, x: number | null, y: number | null) => __TAURI_INVOKE<null>("work_window_show", { id, x, y }),
+	/**  작업 창을 앞으로 가져온다. */
+	workWindowFocus: (id: string) => __TAURI_INVOKE<null>("work_window_focus", { id }),
+	/**  승인된 작업 창 닫기. 메인은 JS 호스트이므로 앱이 종료될 때까지 남겨 둔다. */
+	workWindowClose: (id: string) => __TAURI_INVOKE<null>("work_window_close", { id }),
 	/**  코어 검색 종료 후 토큰을 정리한다. */
 	workspaceSearch: (session: number, request: string, query: WorkspaceSearchQuery) => __TAURI_INVOKE<WorkspaceSearchResult_Serialize>("workspace_search", { session, request, query }),
 	/**  요청 식별자로 진행 중 검색·파일 목록 읽기를 취소한다. */
@@ -4613,6 +4623,15 @@ export type WorkTreeStatus_Serialize = {
 	stashCount: number,
 	entries: StatusEntry_Serialize[],
 	summary: StatusSummary_Serialize,
+};
+
+/**  WKWebView의 화면 좌표와 바깥 크기는 비어 있을 수 있어 네이티브 창에서 구한다. */
+export type WorkWindowBounds = {
+	id: string,
+	x: number | null,
+	y: number | null,
+	width: number | null,
+	height: number | null,
 };
 
 /**  빠른 열기(⌘P)가 프런트에서 거르고 순위를 매길 파일 목록. 후보는 내용 검색과 같은 순회로 고른다 */

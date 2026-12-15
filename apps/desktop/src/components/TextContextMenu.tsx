@@ -4,6 +4,7 @@ import { queryTextContext, S, type TextContextAdapter } from '@mgit/ui';
 import { type ReactNode, useEffect } from 'react';
 import { editorContextItems } from '../features/workspace/editor/editor-context';
 import { useAppStore } from '../store';
+import { useWorkWindow } from '../work-context';
 import { ContextMenuArea, type MenuItem } from './ContextMenu';
 import styles from './TextContextMenu.module.css';
 
@@ -63,7 +64,7 @@ function inputActions(input: HTMLInputElement | HTMLTextAreaElement): TextContex
   const replace = (value: string) => {
     input.focus();
     input.setSelectionRange(start, end);
-    document.execCommand('insertText', false, value);
+    input.ownerDocument.execCommand('insertText', false, value);
   };
   return {
     copy: text && input.type !== 'password' ? () => navigator.clipboard.writeText(text) : undefined,
@@ -90,7 +91,7 @@ const NON_TEXT_CONTROLS =
 
 /** 다른 영역에 남은 선택을 제외하고 우클릭한 본문의 선택만 복사한다. */
 function selectedTextAt(target: HTMLElement): string | null {
-  const selection = window.getSelection();
+  const selection = target.ownerDocument.defaultView?.getSelection();
   if (!selection || selection.isCollapsed || !selection.toString()) return null;
   for (let i = 0; i < selection.rangeCount; i++) {
     const range = selection.getRangeAt(i);
@@ -134,12 +135,13 @@ export function selectionCopyItems(target: HTMLElement): MenuItem[] {
 
 /** 가장 바깥 영역은 기본 Reload를 막고 텍스트 영역에는 편집 메뉴를 제공한다. */
 export function TextContextMenu({ children }: { children: ReactNode }) {
+  const { document } = useWorkWindow().window;
   useEffect(() => {
     // 포털과 비어 있는 셸 영역도 브라우저의 Reload 메뉴로 빠지지 않는다.
     const suppressDefault = (event: MouseEvent) => event.preventDefault();
     document.addEventListener('contextmenu', suppressDefault);
     return () => document.removeEventListener('contextmenu', suppressDefault);
-  }, []);
+  }, [document]);
   useAppStore((state) => state.uiLocale);
   const { undo, redo, cut, copy, paste, selectAll } = S.textContext;
   const labels = { undo, redo, cut, copy, paste, selectAll };
@@ -147,6 +149,8 @@ export function TextContextMenu({ children }: { children: ReactNode }) {
     <ContextMenuArea<TextContextAdapter>
       className={styles.boundary}
       resolveTarget={(event) => {
+        const { HTMLElement, HTMLInputElement, HTMLTextAreaElement } =
+          event.currentTarget.ownerDocument.defaultView ?? window;
         const target = event.target instanceof HTMLElement ? event.target : null;
         if (!target || target.closest('[data-context-area]') !== event.currentTarget) return null;
         if (target.matches('input:disabled, textarea:disabled')) return null;

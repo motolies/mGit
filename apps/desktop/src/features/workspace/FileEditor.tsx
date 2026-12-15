@@ -613,6 +613,7 @@ export function FileEditor({
     if (!host.current) return;
     const view = new EditorView({
       parent: host.current,
+      root: host.current.ownerDocument,
       state: doc.state,
       dispatchTransactions: (transactions, current) => {
         // 구조 변경 중에는 늦은 입력이 이동 전 경로의 초안을 되살리지 못하게 한다.
@@ -666,7 +667,8 @@ export function FileEditor({
       }
       if (focus) {
         view.focus();
-        if (view.contentDOM.contains(document.activeElement)) delete doc.revealFocus;
+        if (view.contentDOM.contains(view.contentDOM.ownerDocument.activeElement))
+          delete doc.revealFocus;
       }
     }
   });

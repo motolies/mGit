@@ -21,6 +21,7 @@ import { describeError } from './store/errors';
 import { baseName } from './store/fs-path';
 import type { SessionState } from './store/session-store';
 import { type TagsDocRequest, tagsDoc, type WorkspaceState } from './store/workspace-store';
+import { focusedWorkWindow } from './work-context';
 
 /** 팔레트·단축키·메뉴가 공유하는 동작 하나 (UX-02·03) */
 export interface Action {
@@ -172,6 +173,7 @@ export interface ActionContext {
   /** 빠른 branch 전환 열기 (App 의 로컬 상태) */
   openQuickSwitch: () => void;
   openPalette?: () => void;
+  mergeAllWindows?: () => void;
   prepareCommit?: () => void;
   /** 홈 화면의 clone/init 흐름 */
   startClone: () => void;
@@ -293,7 +295,7 @@ export function focusPanel(name: PanelName): void {
   if (typeof document === 'undefined') {
     return;
   }
-  const panel = document.querySelector<HTMLElement>(`[data-panel="${name}"]`);
+  const panel = focusedWorkWindow().document.querySelector<HTMLElement>(`[data-panel="${name}"]`);
   if (!panel) {
     return;
   }
@@ -343,10 +345,10 @@ function focusPanelSoon(name: PanelName): void {
  */
 function focusEditorSoon(): void {
   setTimeout(() => {
-    if (document.querySelector('[data-panel="editor"]')) {
+    if (focusedWorkWindow().document.querySelector('[data-panel="editor"]')) {
       focusPanel('editor');
     } else {
-      document.querySelector<HTMLElement>('[data-home-search]')?.focus();
+      focusedWorkWindow().document.querySelector<HTMLElement>('[data-home-search]')?.focus();
     }
   }, 0);
 }
@@ -462,7 +464,9 @@ export function focusLogFilter(part: LogFilterPart): void {
   if (typeof document === 'undefined') {
     return;
   }
-  const bar = document.querySelector('[data-panel="git-log"] [data-filter-bar]');
+  const bar = focusedWorkWindow().document.querySelector(
+    '[data-panel="git-log"] [data-filter-bar]',
+  );
   const el = bar?.querySelector<HTMLElement>(
     part === 'text' ? '[data-filter-text]' : '[data-filter-first]',
   );
@@ -470,7 +474,7 @@ export function focusLogFilter(part: LogFilterPart): void {
     return;
   }
   el.focus();
-  if (el instanceof HTMLInputElement) {
+  if (el instanceof (el.ownerDocument.defaultView?.HTMLInputElement ?? HTMLInputElement)) {
     el.select();
   }
 }
@@ -483,7 +487,7 @@ export function focusProjectFilter(): void {
   if (typeof document === 'undefined') {
     return;
   }
-  const input = document.querySelector<HTMLInputElement>(
+  const input = focusedWorkWindow().document.querySelector<HTMLInputElement>(
     '[data-panel="project"] [data-project-filter]',
   );
   input?.focus();
@@ -663,6 +667,7 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
           // 닫힌 탭과 함께 포커스가 사라지므로 화면이 바뀐 뒤 에디터 공간(다음 활성 문서)에 다시 준다
           if (ctx.closeEditorDoc()) {
             setTimeout(() => {
+              const { document } = focusedWorkWindow();
               if (document.activeElement === document.body || focusIsIn('editor'))
                 focusPanel('editor');
             }, 0);
@@ -753,8 +758,10 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
             if (app.dock.tool !== 'terminal') app.toggleDock('terminal');
             setTimeout(() => {
               const target =
-                document.querySelector<HTMLElement>('[data-terminal] .xterm-helper-textarea') ??
-                document.querySelector<HTMLElement>('[data-terminal] button');
+                focusedWorkWindow().document.querySelector<HTMLElement>(
+                  '[data-terminal] .xterm-helper-textarea',
+                ) ??
+                focusedWorkWindow().document.querySelector<HTMLElement>('[data-terminal] button');
               target?.focus();
             }, 0);
           },
@@ -1192,6 +1199,13 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       run: () => {
         if (activeId !== null) app.moveTabBy(activeId, 1);
       },
+    },
+    {
+      id: 'app.mergeAllWindows',
+      title: S.toolbar.mergeAllWindows,
+      group: 'app',
+      enabled: !!ctx.mergeAllWindows,
+      run: () => ctx.mergeAllWindows?.(),
     },
     {
       id: 'file.open',

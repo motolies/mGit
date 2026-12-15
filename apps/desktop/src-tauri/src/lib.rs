@@ -52,6 +52,7 @@ mod pty;
 mod runtime_profile;
 mod state;
 mod tooltip_delay;
+mod work_window;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -328,6 +329,11 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             find_window::find_window_close,
             find_window::find_window_restack,
             find_window::main_window_focus,
+            work_window::work_window_prepare,
+            work_window::work_window_bounds,
+            work_window::work_window_show,
+            work_window::work_window_focus,
+            work_window::work_window_close,
             commands_search::workspace_search,
             commands_search::workspace_search_cancel,
             commands_search::workspace_files,
@@ -423,6 +429,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(profile)
+        .manage(work_window::WorkWindows::default())
         // 열기 요청은 `setup` 보다 먼저 올 수 있다 (앱을 새로 켠 macOS 열기 이벤트, 시작 중의 두 번째 실행). 허브를
         // 빌더에 두어 그 요청도 받아 둔다
         .manage(Arc::new(AppEvents::default()))
@@ -477,6 +484,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            work_window::event(window, event);
             if matches!(event, tauri::WindowEvent::Focused(_)) {
                 find_window::restack(window.app_handle());
             }
@@ -485,16 +493,6 @@ pub fn run() {
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 find_window::close(window.app_handle());
-            }
-            #[cfg(target_os = "macos")]
-            if matches!(event, tauri::WindowEvent::Resized(_)) {
-                fullscreen_focus::resized(window);
-            }
-            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
-                && let Some(files) =
-                    window.try_state::<commands_fs_operations::FileOperationsState>()
-            {
-                files.register_drop(paths);
             }
         })
         .invoke_handler(builder.invoke_handler())
@@ -525,7 +523,8 @@ const CLOSE_WINDOW: &str = "mgit-close-window";
 /// 네이티브 기본 메뉴의 종료 경로를 앱 규칙에 맞춘다. 앱 종료는 ⌘Q(와 창의 닫기 단추)로만 한다.
 /// - Quit: macOS 의 terminate: 는 곧바로 종료하므로 같은 제목의 일반 메뉴로 바꿔 프런트 저장 확인을 거치게 한다.
 /// - Close Window: macOS 기본 항목의 ⌘W(performClose:)는 웹뷰가 막지 않은 ⌘W(터미널·대화상자·한글 조합 중)까지 받아
-///   하나뿐인 메인 창을 닫아 앱을 끝내므로, 같은 제목의 단축키 없는 일반 메뉴로 바꾼다. 고르면 포커스된 창만 닫는다.
+///   작업 창을 닫지 않게 같은 제목의 단축키 없는 일반 메뉴로 바꾼다. 고르면 포커스된 창에 닫기를 요청한다.
+///
 /// 같은 자리에 넣어 바꾸므로 메뉴 모양은 그대로이고, OS 편집 메뉴도 그대로 둔다.
 fn install_menu_guards(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};

@@ -1,5 +1,6 @@
 // 찾기 창을 Tauri 의 OS 창으로 연다. 창은 `window.open` 요청을 받은 Rust(`find_window.rs`)가 메인 창 위에 만든다.
 import type { IpcClient } from '@mgit/ipc';
+import { isPreparingWorkWindow } from '../../../work-context';
 import type { PopupPlatform } from './popup-window';
 
 /** 창이 사라졌다는 알림을 기다리는 시간 */
@@ -42,7 +43,7 @@ export async function nativePopup(client: Client): Promise<PopupPlatform> {
   });
   return {
     // 이름을 붙이지 않는다: 막 닫은 같은 이름의 창을 웹뷰가 되돌려 주면 사라진 창에 그리게 된다
-    open: () => window.open('about:blank', '_blank', 'popup'),
+    open: () => (isPreparingWorkWindow() ? null : window.open('about:blank', '_blank', 'popup')),
     show: () => void client.findWindowShow().catch(report),
     close,
     raiseMain: () => void client.mainWindowFocus().catch(report),

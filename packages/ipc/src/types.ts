@@ -256,6 +256,7 @@ export type {
   WorktreeRemoveCheck,
   WorktreeSourceDto as WorktreeSource,
   WorktreeWip,
+  WorkWindowBounds,
 } from './bindings';
 
 /** 세션 식별자. Rust 쪽 `SessionId(u32)` */

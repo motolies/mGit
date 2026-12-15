@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { ContextMenuArea, type MenuItem, menuGroups } from '../components/ContextMenu';
 import { hasModifier } from '../components/roving';
 import { TabListMenu, tabNavigationIndex, useRevealActiveTab } from '../components/tab-navigation';
@@ -17,10 +18,14 @@ import type { SessionMeta } from '../store/app-store';
 import { GROUP_GLYPH, isGroupKey } from '../store/root-space';
 import { type SessionCloseMode, sessionCloseTargets } from '../store/session-close';
 import { moveTab, stepTab, tabPeers, tabRoot, tabSubtree } from '../store/tab-order';
+import { localOrder } from '../store/window-state';
+import { useWorkWindow } from '../work-context';
+import { canDetach, listWorkWindows, mergeWindows, moveToWindow } from '../work-windows';
 import styles from './SessionTabs.module.css';
 import { ToolButton } from './ToolButton';
 import { tabPathHints } from './tab-labels';
 import { useTabDrag } from './use-tab-drag';
+import { contentTop, type WindowDrop, windowTabDrop } from './window-tab-drop';
 
 /** 탭 줄: 상단(폴더·저장소·그룹)과 하위(지금 보는 세트의 탭) */
 type TabRow = 'top' | 'child';
@@ -90,6 +95,27 @@ function Row({
   const sessions = useAppStore((s) => s.sessions);
   const order = useAppStore((s) => s.sessionOrder);
   const pinned = useAppStore((s) => s.tabPinned);
+  const work = useWorkWindow();
+  const closing = useAppStore((s) => s.closeTabsRunning);
+  const detachable = row === 'top' && !closing;
+  const [preview, setPreview] = useState<WindowDrop | null>(null);
+  const enabled = (id: SessionId) => canDetach() && sessions[id]?.kind !== 'files';
+  /** 현재 탭 줄 안에서만 같은 창 순서를 바꾼다. */
+  const inRow = (x: number, y: number) => {
+    if (!canDetach()) return true;
+    const box = list.current?.getBoundingClientRect();
+    return !!box && x >= box.left && x < box.right && y >= box.top && y < box.bottom;
+  };
+  /** macOS 웹뷰는 화면 좌표를 숨기므로 포인터를 원래 창의 콘텐츠 기준으로 환산한다 */
+  const locate = (id: SessionId, e: React.PointerEvent<HTMLElement>) => {
+    const b = work.bounds;
+    return windowTabDrop(
+      listWorkWindows(),
+      b?.x != null ? b.x + e.clientX : e.screenX,
+      b ? contentTop(work) + e.clientY : e.screenY,
+      pinned.has(id),
+    );
+  };
   useRevealActiveTab(list, active);
   const drag = useTabDrag<SessionId>({
     row: list,
@@ -105,9 +131,48 @@ function Row({
       const peers = tabPeers(next, sessions, id);
       return peers[peers.indexOf(id) + 1] ?? null;
     },
-    onDrop,
-    onCancel,
+    ...(detachable
+      ? {
+          accepts: inRow,
+          outside: {
+            enabled,
+            preview: (id, e) => {
+              if (!enabled(id)) return;
+              setPreview(
+                inRow(e.clientX, e.clientY)
+                  ? { destination: work, before: null, x: e.clientX, y: e.clientY }
+                  : locate(id, e),
+              );
+            },
+            drop: (id, e) => {
+              setPreview(null);
+              const drop = locate(id, e);
+              if (
+                !drop ||
+                drop.destination?.id === work.id ||
+                preview?.destination?.window.closed
+              ) {
+                onCancel();
+                return;
+              }
+              if (drop.destination) void moveToWindow(id, drop.destination.id, drop.before);
+              else void moveToWindow(id, null, null, { x: drop.x, y: drop.y });
+            },
+          },
+        }
+      : {}),
+    onDrop: (id, before) => {
+      setPreview(null);
+      onDrop(id, before);
+    },
+    onCancel: () => {
+      setPreview(null);
+      onCancel();
+    },
   });
+  const meta = drag.state && sessions[drag.state.id];
+  const host = preview?.destination?.window ?? work.window;
+  const external = preview?.destination === null;
   return (
     <div className={styles.row} data-tab-row={row}>
       <div
@@ -128,6 +193,38 @@ function Row({
           />
         ) : null}
       </div>
+      {meta && preview && !host.closed
+        ? createPortal(
+            <>
+              {preview.line ? (
+                <span aria-hidden="true" className={styles.windowLine} style={preview.line} />
+              ) : null}
+              <span
+                aria-hidden="true"
+                className={styles.dragPreview}
+                style={{
+                  left: Math.min(
+                    host.innerWidth - 260,
+                    Math.max(4, preview.x + 12 - (external ? (work.bounds?.x ?? host.screenX) : 0)),
+                  ),
+                  top: Math.min(
+                    host.innerHeight - 40,
+                    Math.max(4, preview.y + 16 - (external ? contentTop(work) : 0)),
+                  ),
+                }}
+              >
+                {meta.kind === 'repo' && !meta.worktree ? (
+                  <Icon name="repo" />
+                ) : (
+                  <KindIcon meta={meta} />
+                )}
+                <span className={styles.name}>{meta.name}</span>
+                {external ? <span>{S.toolbar.moveNewWindow}</span> : null}
+              </span>
+            </>,
+            host.document.body,
+          )
+        : null}
       <TabListMenu
         label={label}
         active={active === null ? null : String(active)}
@@ -144,6 +241,8 @@ function Row({
  * 옮기고, 고정하면 앞으로 모여 여러 탭 닫기와 단축키 닫기에서 남는다
  */
 export function SessionTabs() {
+  const work = useWorkWindow();
+  const doc = work.window.document;
   const order = useAppStore((s) => s.sessionOrder);
   const sessions = useAppStore((s) => s.sessions);
   const pinned = useAppStore((s) => s.tabPinned);
@@ -182,7 +281,7 @@ export function SessionTabs() {
   /** 탭 요소의 DOM id. 한 세션이 두 줄에 보일 수 있어 줄마다 다르다 */
   const domId = (row: TabRow, id: SessionId) => `${prefix}-${row}-${id}`;
   /** 그 탭으로 포커스를 옮긴다 */
-  const focusTab = (row: TabRow, id: SessionId) => document.getElementById(domId(row, id))?.focus();
+  const focusTab = (row: TabRow, id: SessionId) => doc.getElementById(domId(row, id))?.focus();
 
   /** 지금 보는 탭(하위 줄이 보이면 하위 탭)으로 포커스를 옮긴다. 탭이 없으면 시작 화면의 찾기 칸 */
   const focusViewed = () => {
@@ -191,7 +290,7 @@ export function SessionTabs() {
     } else if (roots[0] !== undefined) {
       focusTab('top', roots[0]);
     } else {
-      document.querySelector<HTMLElement>('[data-home-search]')?.focus();
+      doc.querySelector<HTMLElement>('[data-home-search]')?.focus();
     }
   };
 
@@ -204,7 +303,7 @@ export function SessionTabs() {
     const closed =
       (before.activeId !== null && !order.includes(before.activeId)) || order.length < before.count;
     const returned = before.homeVisible && !homeVisible;
-    if ((closed || returned) && document.activeElement === document.body) focusViewed();
+    if ((closed || returned) && doc.activeElement === doc.body) focusViewed();
   }, [order, activeId, homeVisible]);
 
   // 옮기거나 고정한 탭은 DOM 이 움직이며 포커스를 잃을 수 있어, 순서를 다시 그린 뒤 그 탭에 다시 포커스한다
@@ -219,13 +318,13 @@ export function SessionTabs() {
   /** 옮긴 결과를 알리고 포커스를 되돌린다 */
   const afterMove = (row: TabRow, id: SessionId, moved: boolean) => {
     const now = useAppStore.getState();
-    const peers = tabPeers(now.sessionOrder, now.sessions, id);
+    const peers = tabPeers(localOrder(now, work.id), now.sessions, id);
     announce(
       moved
         ? S.toolbar.tabMoved(now.sessions[id]?.name ?? '', peers.indexOf(id) + 1, peers.length)
         : S.toolbar.tabMoveEdge,
     );
-    if (moved) requestAnimationFrame(() => focusTab(row, id));
+    if (moved) work.window.requestAnimationFrame(() => focusTab(row, id));
   };
 
   /** 한 칸 옮긴다 (키보드·메뉴) */
@@ -243,16 +342,16 @@ export function SessionTabs() {
     setPinned(id, next);
     const name = sessions[id]?.name ?? '';
     announce(next ? S.toolbar.tabPinned(name) : S.toolbar.tabUnpinned(name));
-    requestAnimationFrame(() => focusTab(row, id));
+    work.window.requestAnimationFrame(() => focusTab(row, id));
   };
 
   /** 탭을 닫고, 포커스가 있던 요소가 사라졌으면 지금 보는 탭으로 돌아간다. 닫은 뒤의 화면 기준이라 최신 상태로 찾는다 */
   const focusViewedLatest = useRef(focusViewed);
   focusViewedLatest.current = focusViewed;
   const close = async (run: () => Promise<void>) => {
-    const origin = document.activeElement;
+    const origin = doc.activeElement;
     await run();
-    if (origin instanceof HTMLElement && origin.isConnected && origin !== document.body) return;
+    if (origin?.isConnected && origin !== doc.body) return;
     focusViewedLatest.current();
   };
 
@@ -417,6 +516,34 @@ export function SessionTabs() {
     const child = row === 'child';
     const canStep = (delta: -1 | 1) => stepTab(order, sessions, pinned, id, delta) !== order;
     const hasChildren = tabSubtree(order, sessions, id).length > 1;
+    const others = listWorkWindows().filter((w) => w.id !== work.id && !w.window.closed);
+    const windowItems: MenuItem[] = [];
+    if (!child && canDetach()) {
+      if (sessions[id]?.kind !== 'files') {
+        windowItems.push({
+          label: S.toolbar.moveNewWindow,
+          disabled: closing,
+          onSelect: () => void moveToWindow(id, null, null),
+        });
+        if (others.length)
+          windowItems.push({
+            label: S.toolbar.moveOtherWindow,
+            disabled: closing,
+            children: others.map((target, index) => {
+              return {
+                label: `${index + 1}. ${target.window.document.title || 'mGit'}`,
+                onSelect: () => void moveToWindow(id, target.id, null),
+              };
+            }),
+          });
+      }
+      if (others.length)
+        windowItems.push({
+          label: S.toolbar.mergeAllWindows,
+          disabled: closing,
+          onSelect: () => void mergeWindows(work.id),
+        });
+    }
     return menuGroups([
       [
         {
@@ -434,6 +561,7 @@ export function SessionTabs() {
           onSelect: () => step(row, id, 1),
         },
       ],
+      windowItems,
       [
         item('this', S.toolbar.closeThisTab),
         ...(hasChildren ? [item('children', S.toolbar.closeChildTabs)] : []),
@@ -482,7 +610,7 @@ export function SessionTabs() {
           onCancel={() => announce(S.toolbar.tabMoveCanceled)}
           onSelect={(id) => {
             activateSet(id);
-            requestAnimationFrame(() => focusTab('top', id));
+            work.window.requestAnimationFrame(() => focusTab('top', id));
           }}
           listTitle={(id) => {
             const meta = sessions[id];
@@ -503,7 +631,7 @@ export function SessionTabs() {
             onCancel={() => announce(S.toolbar.tabMoveCanceled)}
             onSelect={(id) => {
               setActive(id);
-              requestAnimationFrame(() => focusTab('child', id));
+              work.window.requestAnimationFrame(() => focusTab('child', id));
             }}
             listTitle={(id) => {
               const meta = sessions[id];

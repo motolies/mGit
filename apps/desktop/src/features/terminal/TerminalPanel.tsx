@@ -12,6 +12,7 @@ import { terminalPassKey } from '../../global-keys';
 import { useAppStore } from '../../store';
 import { useCodeFont } from '../../store/code-font';
 import { useTerminalFontSize } from '../../store/terminal-preferences';
+import { useWorkWindow } from '../../work-context';
 import styles from './TerminalPanel.module.css';
 
 /** 경로의 마지막 조각 */
@@ -22,6 +23,7 @@ function baseName(path: string): string {
 
 /** 터미널 도구 창의 머리에 놓이는 탭 줄 (UX-08): 탭 고르기·닫기와 새 터미널 */
 export function TerminalTabs() {
+  const { document } = useWorkWindow().window;
   const terminals = useAppStore((st) => st.terminals);
   const active = useAppStore((st) => st.activeTerminal);
   const open = useAppStore((st) => st.openTerminal);

@@ -285,6 +285,9 @@ export const ko = {
     pinTab: '탭 고정',
     unpinTab: '탭 고정 해제',
     pinnedState: '고정됨',
+    moveNewWindow: '새 창으로 이동',
+    moveOtherWindow: '다른 창으로 이동',
+    mergeAllWindows: '모든 창 합치기',
     moveTabLeft: '왼쪽으로 옮기기',
     moveTabRight: '오른쪽으로 옮기기',
     // 하위 탭 줄의 다른 탭을 모두 닫고 이 탭은 남긴다

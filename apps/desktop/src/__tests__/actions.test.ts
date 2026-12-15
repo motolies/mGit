@@ -116,6 +116,17 @@ function folderActions(): NonNullable<ActionContext['folder']> {
 }
 
 describe('actions', () => {
+  it('모든 창 합치기는 다른 작업 창이 있을 때만 팔레트에서 실행한다', () => {
+    const mergeAllWindows = vi.fn();
+    const action = (context: ActionContext) =>
+      buildActions(context).find((a) => a.id === 'app.mergeAllWindows');
+    expect(action(ctx())?.enabled).toBe(false);
+    const merge = action({ ...ctx(), mergeAllWindows });
+    expect(merge).toMatchObject({ title: S.toolbar.mergeAllWindows, enabled: true });
+    merge?.run();
+    expect(mergeAllWindows).toHaveBeenCalledOnce();
+  });
+
   it('저장소가 없으면 저장소 동작은 꺼지고 앱 동작은 켜진다', () => {
     const list = buildActions(ctx());
     const byId = Object.fromEntries(list.map((a) => [a.id, a]));

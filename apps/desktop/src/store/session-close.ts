@@ -8,7 +8,7 @@ type Sessions = Readonly<Record<SessionId, SessionMeta>>;
  * 탭 닫기 범위: 이 탭과 하위 탭 · 하위 탭만 · 하위 탭 줄의 다른 탭 · 이 세트 말고 모두 · 모두. `this` 말고는 여러 탭을
  * 한꺼번에 닫는 것이라 고정한 탭을 남긴다
  */
-export type SessionCloseMode = 'this' | 'children' | 'siblings' | 'others' | 'all';
+export type SessionCloseMode = 'this' | 'children' | 'siblings' | 'others' | 'all' | 'window';
 
 export interface SessionClosePlan {
   target: SessionId;
@@ -75,12 +75,15 @@ export function sessionCloseTargets(
         );
       case 'others':
         return tabRoot(id, sessions) !== root;
+      case 'window':
       case 'all':
         return true;
     }
   };
   const scope = mode === 'children' ? target : mode === 'siblings' ? root : null;
   return open.filter(
-    (id) => inRange(id) && (mode === 'this' || !keptByPin(id, open, sessions, pinned, scope)),
+    (id) =>
+      inRange(id) &&
+      (mode === 'window' || mode === 'this' || !keptByPin(id, open, sessions, pinned, scope)),
   );
 }

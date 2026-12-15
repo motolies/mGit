@@ -11,6 +11,7 @@ import { isNativeRuntime } from './runtime';
 import { mockRowCount, useAppStore } from './store';
 import { fileEditors } from './store/file-editor-store';
 import { applyTheme, resolveTheme, watchSystemTheme } from './store/theme';
+import { closeShell, focusShell, installWorkWindows } from './work-windows';
 
 /**
  * 앱 진입점. 첫 렌더 전에 화면 언어를 정해 Rust 에 알리고(코어가 만드는 문구가 처음부터 그 언어로 오게), 테마를
@@ -53,8 +54,17 @@ export async function bootstrap(): Promise<void> {
   perf?.watchStore('fileEditors', fileEditors.subscribe);
   perf?.watchStore('fileEditors.marks', fileEditors.subscribeMarks);
   perf?.watchStore('fileEditors.image', fileEditors.subscribeImages);
-  void useAppStore.getState().bootstrap();
-  await installFileEditorLifecycle(isNativeRuntime());
+  const restore = isNativeRuntime()
+    ? await installWorkWindows(createTauriClient(), () =>
+        window.dispatchEvent(new Event('mgit-quit')),
+      )
+    : undefined;
+  void useAppStore.getState().bootstrap(restore);
+  await installFileEditorLifecycle(
+    isNativeRuntime(),
+    restore ? () => void closeShell('main') : undefined,
+    useAppStore.getState().flushTabs,
+  );
   // 파일에서 찾기를 OS 창으로 연다. macOS 에서만 확인했으므로 다른 환경은 앱 안의 창으로 보인다
   if (isNativeRuntime() && isMac())
     void nativePopup(createTauriClient()).then(
@@ -93,6 +103,7 @@ export async function bootstrap(): Promise<void> {
             }
             highlightProjectDrop(null);
             showDropHint(null, false);
+            focusShell('main');
             if (!target) {
               await useAppStore.getState().openPaths(payload.paths);
               return;

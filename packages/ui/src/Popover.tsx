@@ -59,7 +59,7 @@ function leavesPopover(popover: HTMLElement | null, backward: boolean): boolean 
     return false;
   }
   const items = [...popover.querySelectorAll<HTMLElement>(TABBABLE)];
-  const active = document.activeElement;
+  const active = popover.ownerDocument.activeElement;
   if (items.length === 0 || active === popover) {
     return true;
   }
@@ -107,6 +107,8 @@ export function Popover({
       setPlace(null);
       return;
     }
+    const window = anchor.ownerDocument.defaultView;
+    if (!window) return;
     const measure = () => {
       const el = ref.current;
       if (!el) {
@@ -145,8 +147,9 @@ export function Popover({
       }
       closeRef.current('outside');
     };
-    document.addEventListener('mousedown', onDown, true);
-    return () => document.removeEventListener('mousedown', onDown, true);
+    const owner = anchor?.ownerDocument ?? document;
+    owner.addEventListener('mousedown', onDown, true);
+    return () => owner.removeEventListener('mousedown', onDown, true);
   }, [open, anchor]);
 
   if (!open) {
@@ -199,6 +202,6 @@ export function Popover({
     >
       {children}
     </div>,
-    document.body,
+    (anchor?.ownerDocument ?? document).body,
   );
 }

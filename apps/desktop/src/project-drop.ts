@@ -10,8 +10,9 @@ export interface ProjectDropTarget {
 export function projectDropTarget(
   position: { x: number; y: number },
   scale: number,
+  doc: Document = document,
 ): ProjectDropTarget | null {
-  const element = document.elementFromPoint(position.x / scale, position.y / scale);
+  const element = doc.elementFromPoint(position.x / scale, position.y / scale);
   const host = element?.closest<HTMLElement>('[data-project-session]');
   if (!host || host.closest('[hidden], [inert]')) return null;
   const session = Number(host.dataset.projectSession);
@@ -28,11 +29,10 @@ export function projectDropTarget(
 }
 
 /** 모달 안에서 드롭으로 배경 파일 작업을 시작하지 않는다. */
-export function dropBlocked(): boolean {
+export function dropBlocked(doc: Document = document): boolean {
   return (
-    document.querySelector(
-      '[role="dialog"][aria-modal="true"], dialog[open], [role="alertdialog"]',
-    ) !== null
+    doc.querySelector('[role="dialog"][aria-modal="true"], dialog[open], [role="alertdialog"]') !==
+    null
   );
 }
 

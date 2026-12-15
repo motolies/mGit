@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { isHtmlElement } from '../../app-windows';
 import { registerCommand } from '../../command-registry';
 import { ContextMenuArea, type MenuItem, menuGroups } from '../../components/ContextMenu';
 import { hasModifier } from '../../components/roving';
@@ -24,6 +25,7 @@ import { ToolButton } from '../../layout/ToolButton';
 import { useTabDrag } from '../../layout/use-tab-drag';
 import { useEditorPreferences } from '../../store/editor-preferences';
 import { docAfter, reorderDocs, stepDocs } from '../../store/editor-tab-order';
+import { useWorkWindow } from '../../work-context';
 import styles from './EditorArea.module.css';
 
 /** 탭 막대가 문서에 대해 알아야 하는 것 */
@@ -73,8 +75,9 @@ export interface EditorAreaProps<D extends EditorTabDoc> {
 
 /** 포인터가 나눈 편집기의 다른 그룹 위에 있는지. 탭은 자기 그룹 안에서만 옮긴다 */
 function overOtherGroup(area: HTMLElement | null, x: number, y: number): boolean {
-  return [...document.querySelectorAll('[data-editor-group]')].some((group) => {
-    if (area === null || group.contains(area)) return false;
+  if (!area) return false;
+  return [...area.ownerDocument.querySelectorAll('[data-editor-group]')].some((group) => {
+    if (group.contains(area)) return false;
     const box = group.getBoundingClientRect();
     return x >= box.left && x < box.right && y >= box.top && y < box.bottom;
   });
@@ -110,6 +113,7 @@ export function EditorArea<D extends EditorTabDoc>({
   dirtyOf,
   empty,
 }: EditorAreaProps<D>) {
+  const { document } = useWorkWindow().window;
   const baseId = useId();
   const { multiRowTabs } = useEditorPreferences();
   const areaRef = useRef<HTMLDivElement>(null);
@@ -146,11 +150,11 @@ export function EditorArea<D extends EditorTabDoc>({
     const focused = document.activeElement;
     if (
       added.length > 0 &&
-      focused instanceof HTMLElement &&
+      isHtmlElement(focused) &&
       focused !== document.body &&
       !areaRef.current?.contains(focused)
     ) {
-      for (const doc of added) origins.current.set(doc.id, captureFocusReturn());
+      for (const doc of added) origins.current.set(doc.id, captureFocusReturn(focused));
     }
     if (
       before.active &&
@@ -236,12 +240,12 @@ export function EditorArea<D extends EditorTabDoc>({
   // Delete 가 그 탭을 닫지 않게
   useLayoutEffect(() => {
     const origin = pressed.current;
-    if (!dragging || !(origin instanceof HTMLElement) || !origin.isConnected) return;
+    if (!dragging || !isHtmlElement(origin) || !origin.isConnected) return;
     const focused = document.activeElement;
     if (focused === origin || !tabsRef.current?.contains(focused)) return;
     if (origin === document.body) (focused as HTMLElement).blur();
     else origin.focus({ preventScroll: true });
-  }, [dragging]);
+  }, [document, dragging]);
 
   // 명령은 실행할 때의 탭을 본다 (함수가 바뀔 때마다 다시 등록하지 않게)
   const latest = useRef({ toggleSticky, stickable, movable, canStep, step });

@@ -104,6 +104,7 @@ export const DEFAULT_KEYMAP: Readonly<Record<string, KeymapEntry>> = {
   // 앱
   'app.palette': ij('mod+shift+a'),
   'app.settings': ij(os('mod+,', 'ctrl+alt+s')),
+  'app.mergeAllWindows': NONE,
   'app.installCli': NONE,
   'app.accounts': NONE,
   'app.profiles': NONE,

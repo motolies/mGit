@@ -2,6 +2,7 @@ import { formatShortcut, isImeKey, S } from '@mgit/ui';
 import { Command } from 'cmdk';
 import { useMemo } from 'react';
 import type { Action } from '../../actions';
+import { useWorkWindow } from '../../work-context';
 import styles from './CommandPalette.module.css';
 
 /** 커맨드 팔레트 (UX-02, ⌘⇧A): cmdk 가 퍼지 검색·키보드 이동을 맡는다 */
@@ -14,6 +15,7 @@ export function CommandPalette({
   onOpenChange: (open: boolean) => void;
   actions: Action[];
 }) {
+  const { document } = useWorkWindow().window;
   const groups = useMemo(() => {
     const map = new Map<string, Action[]>();
     for (const a of actions) {
@@ -27,6 +29,7 @@ export function CommandPalette({
   return (
     <Command.Dialog
       data-command-palette=""
+      container={document.body}
       open={open}
       onOpenChange={onOpenChange}
       label={S.actions.palette}

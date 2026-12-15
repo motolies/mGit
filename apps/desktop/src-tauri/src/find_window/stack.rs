@@ -12,7 +12,7 @@ use objc2_app_kit::{
 };
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use super::{FIND, MAIN};
+use super::FIND;
 
 /// 보통 창의 높이 (`NSNormalWindowLevel`)
 const NORMAL: NSWindowLevel = 0;
@@ -78,7 +78,10 @@ pub(super) fn schedule(app: &AppHandle) {
 
 /// 지금 상태에 맞게 둔다 (메인 스레드)
 fn restack(app: &AppHandle) {
-    let windows = (app.get_webview_window(MAIN), app.get_webview_window(FIND));
+    let windows = (
+        crate::work_window::active(app),
+        app.get_webview_window(FIND),
+    );
     let (Some(main), Some(find)) = windows else {
         return;
     };

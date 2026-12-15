@@ -33,6 +33,7 @@ import { useAppStore, useFolder, useSessionOf } from '../../store';
 import { useFileCloseStore } from '../../store/file-editor-close';
 import { baseName } from '../../store/fs-path';
 import { tabSpace } from '../../store/session-space';
+import { useWorkWindow } from '../../work-context';
 import { fileListCache, filesStamp } from '../search/file-list';
 import { openHit } from '../search/open-hit';
 import { ReplacePreviewDialog, type ReplaceRequest } from '../search/ReplacePreview';
@@ -271,6 +272,8 @@ function FindPane({
   }, [host, tabName]);
   // 핀이 없으면 바깥(OS 창이면 메인 창)을 눌렀을 때 닫는다 (포커스는 누른 곳에 둔다). 바꾸기를 보는 동안은 그대로 둔다
   const modal = replacing !== null;
+  const { window } = useWorkWindow();
+  const { document } = window;
   // OS 창이면 포커스를 잃는 순간 닫는다 (메인·바탕화면·다른 앱 모두). 클릭으로는 알 수 없다: 메인의 첫 클릭은 창만 앞으로
   // 가져오고 화면에는 오지 않으며, 다른 앱의 클릭은 보이지 않는다
   useEffect(() => {
@@ -283,18 +286,22 @@ function FindPane({
     const back = () => findPopup.show();
     window.addEventListener('focus', back);
     return () => window.removeEventListener('focus', back);
-  }, [host, modal]);
+  }, [host, modal, window]);
   useEffect(() => {
     if (pinned || modal) return;
     const onDown = (event: globalThis.PointerEvent) => {
       const target = event.target;
-      if (!(target instanceof Element) || windowRef.current?.contains(target)) return;
+      if (
+        !(target instanceof (document.defaultView?.Element ?? Element)) ||
+        windowRef.current?.contains(target)
+      )
+        return;
       if (target.closest(OWN_LAYERS)) return;
       useFindWindow.getState().close(false);
     };
     document.addEventListener('pointerdown', onDown, true);
     return () => document.removeEventListener('pointerdown', onDown, true);
-  }, [pinned, modal]);
+  }, [pinned, modal, document]);
   // 저장소·모듈이 없어지면 프로젝트 전체로 돌아간다
   useEffect(() => {
     if (conditions.area === 'part' && !parts.some((part) => part.path === conditions.part))

@@ -6,12 +6,13 @@ const CANDIDATES =
 
 /** 라디오 묶음에서 Tab 이 멈추지 않는 칸인지 (같은 묶음의 다른 칸이 골라져 있다) */
 function skippedRadio(el: HTMLElement, all: readonly HTMLElement[]): boolean {
-  if (!(el instanceof HTMLInputElement) || el.type !== 'radio' || el.checked || !el.name) {
+  const Input = el.ownerDocument.defaultView?.HTMLInputElement ?? HTMLInputElement;
+  if (!(el instanceof Input) || el.type !== 'radio' || el.checked || !el.name) {
     return false;
   }
   return all.some(
     (other) =>
-      other instanceof HTMLInputElement &&
+      other instanceof Input &&
       other.type === 'radio' &&
       other.name === el.name &&
       other.form === el.form &&

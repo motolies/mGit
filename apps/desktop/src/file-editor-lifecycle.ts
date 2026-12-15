@@ -3,9 +3,14 @@ import { flushEditorTabSaves } from './store/editor-tabs-persist';
 import { guardFileEditorClose } from './store/file-editor-close';
 import { fileEditors } from './store/file-editor-store';
 import { FocusTier, onFocusRefresh } from './store/focus-refresh';
+import { focusedWorkWindow } from './work-context';
 
 /** 네이티브 창 닫기와 앱 종료 모두 저장 확인을 거친 뒤 창을 파괴한다. */
-export async function installFileEditorLifecycle(native: boolean): Promise<void> {
+export async function installFileEditorLifecycle(
+  native: boolean,
+  closeMain?: () => void,
+  flushTabs?: () => Promise<void>,
+): Promise<void> {
   // 창으로 돌아오면(포커스 갱신 조율기, G4) 보이는 문서는 원문을 다시 읽고 — 표지 정밀도가 낮은 파일 시스템의 안전망이라 간격
   // 없이 매번 — 뒤 탭 문서는 표지로 검사한 뒤 보일 때 원문을 읽는다. 2초 주기는 파일 표지가 바뀐 것만 읽는다 (N6)
   onFocusRefresh({
@@ -21,7 +26,7 @@ export async function installFileEditorLifecycle(native: boolean): Promise<void>
     run: () => fileEditors.refreshHidden(),
   });
   window.setInterval(() => {
-    if (document.visibilityState === 'visible') void fileEditors.refreshAll();
+    if (focusedWorkWindow().document.visibilityState === 'visible') void fileEditors.refreshAll();
   }, 2000);
   window.addEventListener('beforeunload', (event) => {
     // 기다리던 편집기 탭 저장을 설정에 먼저 넣는다 (아래 확인이 설정 저장 대기를 함께 본다)
@@ -44,6 +49,7 @@ export async function installFileEditorLifecycle(native: boolean): Promise<void>
     try {
       if (await guardFileEditorClose()) {
         flushEditorTabSaves();
+        await flushTabs?.();
         await flushSettings();
         await current.destroy();
       }
@@ -55,7 +61,9 @@ export async function installFileEditorLifecycle(native: boolean): Promise<void>
   };
   await current.onCloseRequested((event) => {
     event.preventDefault();
-    void requestClose();
+    if (closeMain) closeMain();
+    else void requestClose();
   });
+  window.addEventListener('mgit-quit', () => void requestClose());
   await listen('mgit-close-requested', () => void requestClose());
 }

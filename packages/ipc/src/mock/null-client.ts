@@ -43,6 +43,11 @@ export function createNullClient(): IpcClient {
     findWindowClose: async () => false,
     findWindowRestack: async () => {},
     mainWindowFocus: async () => {},
+    workWindowPrepare: async () => {},
+    workWindowBounds: async (id) => ({ id, x: 0, y: 0, width: 0, height: 0 }),
+    workWindowShow: async () => {},
+    workWindowFocus: async () => {},
+    workWindowClose: async () => {},
     workspaceSearchCancel: async () => {},
     workspaceFiles: async () => ({
       files: [],

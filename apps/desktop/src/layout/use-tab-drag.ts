@@ -44,6 +44,12 @@ export interface TabDragOptions<K> {
   landing: (id: K, before: K | null) => K | null | undefined;
   /** 포인터의 자리(화면 좌표)에 놓을 수 있는지. 없으면 어디서나 놓는다 */
   accepts?: (x: number, y: number) => boolean;
+  /** 윗줄의 창 간 이동만 사용한다. 탭이 하나여도 창 밖으로 끌 수 있다 */
+  outside?: {
+    enabled: (id: K) => boolean;
+    preview: (id: K, e: PointerEvent<HTMLElement>) => void;
+    drop: (id: K, e: PointerEvent<HTMLElement>) => void;
+  };
   onDrop: (id: K, before: K | null) => void;
   onCancel: () => void;
 }
@@ -197,13 +203,15 @@ export function useTabDrag<K extends string | number>(options: TabDragOptions<K>
       e.stopImmediatePropagation();
       cancel();
     };
-    window.addEventListener('keydown', onKey, true);
-    window.addEventListener('blur', cancel);
-    const timer = setInterval(() => {
+    const owner = latest.current.row.current?.ownerDocument.defaultView ?? window;
+    owner.addEventListener('keydown', onKey, true);
+    owner.addEventListener('blur', cancel);
+    const timer = owner.setInterval(() => {
       const row = latest.current.row.current;
       if (!row) return;
       const box = row.getBoundingClientRect();
       const { x, y } = pointer.current;
+      if (latest.current.outside && !latest.current.accepts?.(x, y)) return;
       const before = { left: row.scrollLeft, top: row.scrollTop };
       if (x < box.left + EDGE) row.scrollLeft -= EDGE_STEP;
       else if (x > box.right - EDGE) row.scrollLeft += EDGE_STEP;
@@ -215,9 +223,9 @@ export function useTabDrag<K extends string | number>(options: TabDragOptions<K>
       if (row.scrollLeft !== before.left || row.scrollTop !== before.top) update();
     }, EDGE_INTERVAL);
     return () => {
-      window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('blur', cancel);
-      clearInterval(timer);
+      owner.removeEventListener('keydown', onKey, true);
+      owner.removeEventListener('blur', cancel);
+      owner.clearInterval(timer);
     };
   }, [dragging, cancel, update]);
 
@@ -236,7 +244,11 @@ export function useTabDrag<K extends string | number>(options: TabDragOptions<K>
       if (target.closest('[data-tab-action]')) return;
       const tab = target.closest<HTMLElement>(TAB);
       const id = tab ? latest.current.keyOf(tab) : null;
-      if (id === null || latest.current.peersOf(id).length < 2) return;
+      if (id === null) return;
+      const count = latest.current.peersOf(id).length;
+      if (!count || (count === 1 && !latest.current.outside?.enabled(id))) return;
+      // 첫 이동 이벤트부터 줄 바깥이어도 놓치지 않게 누른 요소에서 받는다. 클릭 대상은 그대로 둔다.
+      if (latest.current.outside?.enabled(id)) target.setPointerCapture?.(e.pointerId);
       drag.current = {
         id,
         x: e.clientX,
@@ -261,6 +273,7 @@ export function useTabDrag<K extends string | number>(options: TabDragOptions<K>
         suppressClick.current = true;
         latest.current.row.current?.setPointerCapture?.(e.pointerId);
       }
+      latest.current.outside?.preview(at.id, e);
       update();
     },
     onPointerUp(e: PointerEvent<HTMLElement>) {
@@ -268,7 +281,12 @@ export function useTabDrag<K extends string | number>(options: TabDragOptions<K>
       if (!at || e.pointerId !== at.pointerId) return;
       const { active, id, before } = at;
       finish();
-      if (active && before !== undefined) latest.current.onDrop(id, before);
+      if (!active) return;
+      const { outside, accepts } = latest.current;
+      if (outside && !accepts?.(e.clientX, e.clientY)) {
+        if (outside.enabled(id)) outside.drop(id, e);
+        else latest.current.onCancel();
+      } else if (before !== undefined) latest.current.onDrop(id, before);
     },
     onPointerCancel: cancel,
     onClickCapture(e: MouseEvent<HTMLElement>) {

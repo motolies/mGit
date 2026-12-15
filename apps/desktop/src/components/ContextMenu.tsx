@@ -1,6 +1,7 @@
 import { formatShortcut } from '@mgit/ui';
 import * as RadixMenu from '@radix-ui/react-context-menu';
 import { type MouseEvent, type ReactNode, useState } from 'react';
+import { useWorkWindow } from '../work-context';
 import styles from './ContextMenu.module.css';
 import { useCommandShortcut } from './use-command-shortcut';
 
@@ -59,7 +60,7 @@ export function menuGroups(groups: readonly (readonly MenuItem[])[]): MenuItem[]
 }
 
 /** 항목 목록을 Radix 요소로 */
-function renderItems(items: MenuItem[]) {
+function renderItems(items: MenuItem[], document: Document) {
   return items.map((item, i) => {
     const key = `${i}:${item.label}`;
     const separator = item.separator ? (
@@ -77,9 +78,9 @@ function renderItems(items: MenuItem[]) {
             {item.label}
             <span className={styles.chevron}>▸</span>
           </RadixMenu.SubTrigger>
-          <RadixMenu.Portal>
+          <RadixMenu.Portal container={document.body}>
             <RadixMenu.SubContent className={`${styles.content} ${styles.context}`} sideOffset={2}>
-              {renderItems(item.children)}
+              {renderItems(item.children, document)}
             </RadixMenu.SubContent>
           </RadixMenu.Portal>
         </RadixMenu.Sub>,
@@ -111,6 +112,7 @@ export function ContextMenuArea<T>({
   className,
   children,
 }: ContextMenuAreaProps<T>) {
+  const { document } = useWorkWindow().window;
   const [target, setTarget] = useState<T | null>(null);
   return (
     <RadixMenu.Root
@@ -147,7 +149,7 @@ export function ContextMenuArea<T>({
           {children}
         </div>
       </RadixMenu.Trigger>
-      <RadixMenu.Portal>
+      <RadixMenu.Portal container={document.body}>
         <RadixMenu.Content
           className={`${styles.content} ${styles.context}`}
           onCloseAutoFocus={(e) => {
@@ -159,7 +161,7 @@ export function ContextMenuArea<T>({
             }
           }}
         >
-          {target !== null ? renderItems(normalizeMenuItems(items(target))) : null}
+          {target !== null ? renderItems(normalizeMenuItems(items(target)), document) : null}
         </RadixMenu.Content>
       </RadixMenu.Portal>
     </RadixMenu.Root>

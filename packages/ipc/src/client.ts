@@ -155,6 +155,7 @@ import type {
   WorktreeRemoveCheck,
   WorktreeSource,
   WorktreeWip,
+  WorkWindowBounds,
 } from './types';
 
 /** 커맨드 호출 인터페이스. Tauri 구현과 목 구현이 같은 모양을 가진다 */
@@ -836,6 +837,16 @@ export interface IpcClient {
   findWindowRestack(): Promise<void>;
   /** 메인 창을 앞으로 가져온다 */
   mainWindowFocus(): Promise<void>;
+  /** 다음 빈 문서 팝업을 작업 창으로 예약한다. 빈 문자열은 취소다. */
+  workWindowPrepare(id: string): Promise<void>;
+  /** 화면 논리 좌표로 바깥 창 영역을 얻는다. */
+  workWindowBounds(id: string): Promise<WorkWindowBounds>;
+  /** 준비한 작업 창을 화면 논리 좌표에 보인다. null이면 복원한 자리를 유지한다. */
+  workWindowShow(id: string, x: number | null, y: number | null): Promise<void>;
+  /** 작업 창을 앞으로 가져온다. */
+  workWindowFocus(id: string): Promise<void>;
+  /** 작업 창을 닫는다. 메인은 다른 창의 실행 환경을 위해 숨긴다. */
+  workWindowClose(id: string): Promise<void>;
   /**
    * 파일에서 찾기 (내용 검색). 잘못된 검색어·마스크와 없는 범위는 오류가 아니라 결과의 `problem` 이다. 요청 식별자로 진행 중
    * 검색을 취소할 수 있다 (`workspaceSearchCancel`)
@@ -1533,6 +1544,11 @@ export function createTauriClient(): IpcClient {
     findWindowClose: () => commands.findWindowClose(),
     findWindowRestack: () => commands.findWindowRestack(),
     mainWindowFocus: () => commands.mainWindowFocus(),
+    workWindowPrepare: (id) => voidCall(() => commands.workWindowPrepare(id)),
+    workWindowBounds: (id) => call(() => commands.workWindowBounds(id)),
+    workWindowShow: (id, x, y) => voidCall(() => commands.workWindowShow(id, x, y)),
+    workWindowFocus: (id) => voidCall(() => commands.workWindowFocus(id)),
+    workWindowClose: (id) => voidCall(() => commands.workWindowClose(id)),
     workspaceSearchCancel: (session, request) => commands.workspaceSearchCancel(session, request),
     workspaceFiles: (session, request) => call(() => commands.workspaceFiles(session, request)),
     workspaceReplacePreview: (session, request, query) =>

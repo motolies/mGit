@@ -197,3 +197,33 @@
     border-inline-start-color: Highlight;
   }
 }
+
+.dragPreview,
+.windowLine {
+  position: fixed;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+.windowLine {
+  border-inline-start: 2px solid var(--accent-text);
+}
+
+.dragPreview {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  max-width: 230px;
+  padding: var(--space-4);
+  border: 1px solid var(--accent-text);
+  border-radius: 5px;
+  background: var(--bg-panel);
+  color: var(--fg);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+  box-shadow: 0 3px 12px #0003;
+}
+
+.dragPreview > span:last-child:not(.name) {
+  color: var(--accent-text);
+}

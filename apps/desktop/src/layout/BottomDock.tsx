@@ -26,6 +26,7 @@ import {
   gitDockTabsFor,
   shownDock,
 } from '../store/app-store';
+import { useWorkWindow } from '../work-context';
 import styles from './BottomDock.module.css';
 import { ToolButton } from './ToolButton';
 
@@ -106,6 +107,7 @@ function ConsoleFailureBadge({ unseen }: { unseen: number }) {
  * 대신 그리는 탭(`shownDock`)이 골라진 것으로 보인다
  */
 function GitTabs() {
+  const { document } = useWorkWindow().window;
   const active = useAppStore((s) => shownDock(s).gitTab);
   const select = useAppStore((s) => s.setGitDockTab);
   const kind = useAppStore(activeTabKind);

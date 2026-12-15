@@ -16,8 +16,12 @@ export function useNativeDialog(open: boolean, onCancel: () => void) {
     if (!el) {
       return;
     }
+    const document = el.ownerDocument;
     if (open && !el.open) {
-      returnFocus.current = captureFocusReturn();
+      const origin = document.activeElement;
+      returnFocus.current = captureFocusReturn(
+        origin instanceof (document.defaultView?.HTMLElement ?? HTMLElement) ? origin : null,
+      );
       // jsdom 에는 showModal 이 없다
       if (typeof el.showModal === 'function') {
         el.showModal();
@@ -46,6 +50,8 @@ export function useNativeDialog(open: boolean, onCancel: () => void) {
       closing.current -= 1;
       return;
     }
+    const document = ref.current?.ownerDocument;
+    if (!document) return;
     const active = document.activeElement;
     if (active === document.body || active === null || ref.current?.contains(active))
       returnFocus.current?.();

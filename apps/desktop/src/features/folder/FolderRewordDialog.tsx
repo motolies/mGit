@@ -1,4 +1,4 @@
-import { Button, S, shortHash, useNativeDialog } from '@mgit/ui';
+import { Button, S, shortHash, textInputProps, useNativeDialog } from '@mgit/ui';
 import { useId } from 'react';
 import { repoNameOf, useSessionOf } from '../../store';
 import {
@@ -36,6 +36,7 @@ function Editor({ request }: { request: RewordRequest }) {
           <>
             <label htmlFor={input}>{S.rebase.message}</label>
             <textarea
+              {...textInputProps}
               id={input}
               autoFocus
               rows={12}

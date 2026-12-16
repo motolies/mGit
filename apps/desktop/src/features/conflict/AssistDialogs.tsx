@@ -1,5 +1,5 @@
 import type { ConflictRule, RuleAction } from '@mgit/ipc';
-import { Button, S } from '@mgit/ui';
+import { Button, S, textInputProps } from '@mgit/ui';
 import { useEffect, useRef, useState } from 'react';
 import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { useModal } from '../../components/use-modal';
@@ -132,6 +132,7 @@ export function ConflictRulesDialog() {
               <tr key={r.id}>
                 <td>
                   <input
+                    {...textInputProps}
                     value={r.glob}
                     placeholder="*.lock"
                     onChange={(e) => update(i, { ...r, glob: e.target.value })}
@@ -152,6 +153,7 @@ export function ConflictRulesDialog() {
                 <td>
                   {r.action.kind === 'command' ? (
                     <input
+                      {...textInputProps}
                       value={r.action.cmd}
                       placeholder="pnpm install --lockfile-only"
                       onChange={(e) =>

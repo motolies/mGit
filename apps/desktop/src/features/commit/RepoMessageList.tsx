@@ -1,4 +1,4 @@
-import { Button, S } from '@mgit/ui';
+import { Button, S, textInputProps } from '@mgit/ui';
 import type { Ref } from 'react';
 import styles from './RepoMessageList.module.css';
 
@@ -84,6 +84,7 @@ export function RepoMessageList({
               </span>
             ) : null}
             <textarea
+              {...textInputProps}
               ref={index === 0 ? firstRef : undefined}
               className={styles.message}
               aria-label={t.repoMessage(row.name)}

@@ -1,6 +1,7 @@
 import type { CliTool } from '@mgit/ipc';
 import { Button, S } from '@mgit/ui';
 import { useEffect, useId, useState } from 'react';
+import { useCopyText } from '../../clipboard';
 import { describeError, useAppStore } from '../../store';
 import styles from './CliToolField.module.css';
 import dialogStyles from './ShortcutsDialog.module.css';
@@ -24,6 +25,7 @@ function statusText(tool: CliTool): string {
  * 설치할 수 없는 실행(개발 실행 등)에서는 줄이 없다
  */
 export function CliToolField() {
+  const copyText = useCopyText();
   const tool = useAppStore((s) => s.cliTool);
   const load = useAppStore((s) => s.loadCliTool);
   const install = useAppStore((s) => s.installCliTool);
@@ -66,9 +68,7 @@ export function CliToolField() {
         ) : null}
         <div className={styles.buttons}>
           {command !== null ? (
-            <Button onClick={() => void navigator.clipboard.writeText(command).catch(() => {})}>
-              {S.cliTool.copyCommand}
-            </Button>
+            <Button onClick={() => copyText(command)}>{S.cliTool.copyCommand}</Button>
           ) : null}
           {tool.state !== 'installed' ? (
             <Button disabled={running} onClick={() => void run()}>

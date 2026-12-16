@@ -1,4 +1,4 @@
-import { Icon, type IconName, isImeKey, S } from '@mgit/ui';
+import { Icon, type IconName, isImeKey, S, textInputProps } from '@mgit/ui';
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -332,6 +332,7 @@ export const BranchTree = memo(function BranchTree({
       <div className={styles.search}>
         <Icon name="search" />
         <input
+          {...textInputProps}
           type="search"
           className={styles.searchInput}
           value={search}

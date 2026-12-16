@@ -1,5 +1,5 @@
 import type { DeviceCodes, HostingUrls, HostKind, OauthConfig } from '@mgit/ipc';
-import { Button, S } from '@mgit/ui';
+import { Button, S, textInputProps } from '@mgit/ui';
 import { useEffect, useState } from 'react';
 import { useModal } from '../../components/use-modal';
 import { useAppStore } from '../../store';
@@ -140,6 +140,7 @@ export function AccountsDialog() {
             <label className={styles.field}>
               {t.host}
               <input
+                {...textInputProps}
                 className={styles.input}
                 value={host}
                 disabled={busy}
@@ -151,11 +152,11 @@ export function AccountsDialog() {
             <label className={styles.field}>
               {t.token}
               <input
+                {...textInputProps}
                 className={styles.input}
                 type="password"
                 value={token}
                 disabled={busy}
-                autoComplete="off"
                 onChange={(e) => setToken(e.target.value)}
               />
             </label>
@@ -206,6 +207,7 @@ export function AccountsDialog() {
             <label className={styles.field}>
               {t.githubClientId}
               <input
+                {...textInputProps}
                 className={styles.input}
                 value={oauth.githubClientId ?? ''}
                 onChange={(e) => setOauth({ ...oauth, githubClientId: e.target.value })}
@@ -214,6 +216,7 @@ export function AccountsDialog() {
             <label className={styles.field}>
               {t.gitlabClientId}
               <input
+                {...textInputProps}
                 className={styles.input}
                 value={oauth.gitlabClientId ?? ''}
                 onChange={(e) => setOauth({ ...oauth, gitlabClientId: e.target.value })}
@@ -230,6 +233,7 @@ export function AccountsDialog() {
             <label className={styles.field}>
               {t.credentialTarget}
               <input
+                {...textInputProps}
                 className={styles.input}
                 list="mgit-credential-targets"
                 value={forgetTarget}

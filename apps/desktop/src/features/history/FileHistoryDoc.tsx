@@ -8,7 +8,16 @@ import {
   toIpcError,
 } from '@mgit/ipc';
 import { settingsStorage } from '@mgit/storage';
-import { Button, formatCommitDate, formatNumber, Icon, S, shortHash, ToolButton } from '@mgit/ui';
+import {
+  Button,
+  formatCommitDate,
+  formatNumber,
+  Icon,
+  S,
+  shortHash,
+  ToolButton,
+  textInputProps,
+} from '@mgit/ui';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   type KeyboardEvent,
@@ -24,6 +33,7 @@ import {
   useState,
 } from 'react';
 import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
+import { useCopyText } from '../../clipboard';
 import { registerCommand } from '../../command-registry';
 import { DropdownMenu } from '../../components/DropdownMenu';
 import { useCommandTitle } from '../../components/use-command-shortcut';
@@ -227,6 +237,7 @@ function lineArrival(line: number | undefined): DiffArrival | undefined {
  * 다른 파일을 본 뒤 고정 항목이나 `0` 키로 돌아온다. 커밋마다 새로 마운트되므로(`key`) 커밋을 바꾸면 다시 고정 파일부터다
  */
 function ChangesView(props: ChangesViewProps) {
+  const copyText = useCopyText();
   const { doc, client, session, memory, oid, path: pinnedPath, backToPinned, pane } = props;
   const view = useDiffView();
   const edit = useCurrentFile();
@@ -348,10 +359,7 @@ function ChangesView(props: ChangesViewProps) {
           >
             {S.fileHistory.showInLog}
           </Button>
-          <Button
-            size="compact"
-            onClick={() => void navigator.clipboard.writeText(oid).catch(() => {})}
-          >
+          <Button size="compact" onClick={() => copyText(oid)}>
             {S.fileHistory.copyHash}
           </Button>
         </div>
@@ -1308,6 +1316,7 @@ export function FileHistoryDoc({ doc }: { doc: FileHistoryTarget }) {
             />
           </div>
           <input
+            {...textInputProps}
             type="search"
             className={styles.filter}
             aria-label={S.fileHistory.filter}

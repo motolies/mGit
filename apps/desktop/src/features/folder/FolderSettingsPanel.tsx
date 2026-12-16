@@ -1,5 +1,5 @@
 import type { BatchPullMode, FolderSettings } from '@mgit/ipc';
-import { Button, S } from '@mgit/ui';
+import { Button, S, textInputProps } from '@mgit/ui';
 import { useEffect, useState } from 'react';
 import { useAppStore, useFolder } from '../../store';
 import styles from './FolderExtra.module.css';
@@ -66,6 +66,7 @@ export function FolderSettingsPanel() {
         <label className={styles.field}>
           {t.exclude}
           <input
+            {...textInputProps}
             className={styles.input}
             value={excludeText}
             onChange={(e) => setExcludeText(e.target.value)}
@@ -119,6 +120,7 @@ export function FolderSettingsPanel() {
           {t.worktreeRoot}
           <span className={styles.batchRow}>
             <input
+              {...textInputProps}
               className={styles.input}
               value={draft.worktreeRoot ?? ''}
               onChange={(e) => setDraft({ ...draft, worktreeRoot: e.target.value || null })}

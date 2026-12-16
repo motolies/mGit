@@ -4,11 +4,14 @@ import {
   invertedEffects,
   isolateHistory,
   selectAll,
+  toggleBlockComment,
+  toggleComment,
 } from '@codemirror/commands';
 import { syntaxHighlighting } from '@codemirror/language';
 import {
   EditorState,
   type Extension,
+  Prec,
   type Range,
   RangeSetBuilder,
   StateEffect,
@@ -26,6 +29,7 @@ import {
 import { classHighlighter } from '@lezer/highlight';
 import { loadLanguage } from '@mgit/diff-view';
 import type { ConflictDoc } from '@mgit/ipc';
+import { isDotenvPath } from './file-kind';
 import { editorKeymap } from './keymap';
 import {
   type BlockRange,
@@ -387,9 +391,51 @@ export function gotoConflict(view: EditorView, delta: 1 | -1): boolean {
   return true;
 }
 
+/** XML 주석 안에 -- 가 들어가거나 기존 주석 안에 주석이 생기는 경우 변경을 막는다. */
+function xmlToggle(command: typeof toggleComment) {
+  return (view: EditorView) =>
+    command({
+      state: view.state,
+      dispatch(tr) {
+        let start = -1;
+        let invalid = false;
+        tr.changes.iterChanges((from, _to, _newFrom, _newTo, inserted) => {
+          if (inserted.toString().startsWith('<!--')) {
+            start = from;
+            const before = tr.startState.sliceDoc(0, from);
+            if (before.lastIndexOf('<!--') > before.lastIndexOf('-->')) invalid = true;
+          }
+          if (
+            start >= 0 &&
+            inserted.toString().endsWith('-->') &&
+            tr.startState.sliceDoc(start, from).includes('--')
+          )
+            invalid = true;
+        }, true);
+        if (!invalid) view.dispatch(tr);
+      },
+    });
+}
+
+const hashComments = EditorState.languageData.of(() => [{ commentTokens: { line: '#' } }]);
+
 /** 파일명으로 언어 확장을 찾는다 (없으면 null). 파일 편집기와 같은 언어 지원을 써서 Markdown 입력 동작이 같다 */
 export async function languageFor(path: string): Promise<Extension | null> {
-  return (await loadLanguage(path))?.extension ?? null;
+  if (isDotenvPath(path)) return hashComments;
+  const extension = (await loadLanguage(path))?.extension;
+  if (/\.properties$/i.test(path)) return [extension ?? [], hashComments];
+  if (extension && /\.xml$/i.test(path)) {
+    return [
+      extension,
+      Prec.high(
+        keymap.of([
+          { key: 'Mod-/', run: xmlToggle(toggleComment) },
+          { key: 'Alt-A', mac: 'Ctrl-A', run: xmlToggle(toggleBlockComment) },
+        ]),
+      ),
+    ];
+  }
+  return extension ?? null;
 }
 
 /** tokens.css 변수를 쓰는 테마 */

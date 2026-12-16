@@ -1,4 +1,4 @@
-import { Icon, isImeKey, isPlainEscape } from '@mgit/ui';
+import { Icon, isImeKey, isPlainEscape, textInputProps } from '@mgit/ui';
 import { useId, useRef, useState } from 'react';
 import { rovingIndex } from '../../components/roving';
 import styles from './FindWindow.module.css';
@@ -51,6 +51,7 @@ export function SuggestInput({
   return (
     <div className={[styles.suggest, className ?? ''].filter(Boolean).join(' ')}>
       <input
+        {...textInputProps}
         ref={input}
         role="combobox"
         aria-label={label}

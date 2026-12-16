@@ -1,3 +1,4 @@
+import { useCopyText } from '../../clipboard';
 import { useRovingToolbar } from '../../components/roving';
 // 저장소 탭 에디터 공간의 태그 문서 (C3a·C3b·C4, TG-10~14). 원격 하나와 견준 tag 목록을 찾고·거르고·정렬하고, 여러 줄을
 // 골라 한 번에 push·가져오기·삭제하고, 결과 칸에 실패만 남긴다. 데이터는 세션의 ref 라벨·로컬 tag 목록과 원격 tag
@@ -14,6 +15,7 @@ import {
   isPrimaryModifier,
   S,
   shortHash,
+  textInputProps,
 } from '@mgit/ui';
 import {
   type CSSProperties,
@@ -64,11 +66,6 @@ import {
 import { batchResultView, deleteResultView, type TagResultView } from './tag-results';
 import { isChecked, tagStateText } from './tag-sync';
 
-/** 글자를 클립보드에 넣는다 (실패는 조용히) */
-function copyText(text: string): void {
-  void navigator.clipboard.writeText(text).catch(() => {});
-}
-
 /** 원격 확인 상태 한 줄 (머리): 확인 중 / 실패 종류(+ 이전 확인 시각) / 확인 시각(+ 오래됨) / 확인 전 */
 function checkStatus(
   report: TagSyncReport | undefined,
@@ -117,6 +114,7 @@ function pickTags(st: SessionState) {
  * 상태 정렬), 가상 listbox(다중 선택 — ↑↓ Space ⇧↑↓ ⌘A Esc, Enter 로그에서 보기, ⇧F10 행 메뉴), 빈 상태
  */
 export function TagsDoc() {
+  const copyText = useCopyText();
   const filterTools = useRovingToolbar<HTMLSpanElement>('horizontal');
   const batchTools = useRovingToolbar<HTMLDivElement>('horizontal');
   const s = useSession(pickTags);
@@ -519,6 +517,7 @@ export function TagsDoc() {
       </div>
       <div className={styles.tools}>
         <input
+          {...textInputProps}
           type="search"
           className={styles.search}
           placeholder={S.tag.doc.search}

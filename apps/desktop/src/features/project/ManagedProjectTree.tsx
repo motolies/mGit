@@ -15,6 +15,7 @@ import {
   isNode,
   isPlainEscape,
   S,
+  textInputProps,
 } from '@mgit/ui';
 import { type KeyboardEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { registerCommand } from '../../command-registry';
@@ -831,6 +832,7 @@ export function ManagedProjectTree({
         input: (
           <TextContextMenu>
             <input
+              {...textInputProps}
               ref={input}
               className={styles.input}
               aria-label={t.name}
@@ -939,6 +941,7 @@ export function ManagedProjectTree({
                 <div className={styles.filter}>
                   <Icon name="search" />
                   <input
+                    {...textInputProps}
                     ref={filterInput}
                     type="search"
                     className={styles.filterInput}

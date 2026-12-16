@@ -11,6 +11,7 @@ import type { GraphViewProps } from '@mgit/graph-view';
 import { createMockClient, GraphRangeCache, type SessionId } from '@mgit/ipc';
 import { formatShortcut, S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { createPortal } from 'react-dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { revealLabel } from '../features/project/file-actions-menu';
@@ -25,6 +26,7 @@ import {
   registerWorkspace,
 } from '../store/session-registry';
 import { createSessionStore } from '../store/session-store';
+import { WorkContext } from '../work-context';
 import { checkTreeRules } from './a11y-helpers';
 import { installDialogStub, removeDialogStub, tick } from './dialog-stub';
 
@@ -51,7 +53,7 @@ const originalOpen = useAppStore.getState().openRepositoryAt;
 let mounted: SessionId[] = [];
 
 /** 저장소 탭 하나를 `openRepositoryAt` 처럼 등록하고 앱 전체를 그린다. 왼쪽은 Project 도구 창 */
-async function mountRepo() {
+async function mountRepo(host?: Window) {
   const mock = createMockClient({ rows: 60, scene: 'repo', progressIntervalMs: 0 });
   const opened = await mock.openRepo(REPO, () => {});
   const id = opened.session;
@@ -79,7 +81,18 @@ async function mountRepo() {
       openRepositoryAt,
     }),
   );
-  render(<App />);
+  render(
+    host ? (
+      createPortal(
+        <WorkContext.Provider value={{ id: 'main', window: host }}>
+          <App />
+        </WorkContext.Provider>,
+        host.document.body,
+      )
+    ) : (
+      <App />
+    ),
+  );
   await tick();
   // 생성 때 읽기(모듈·서브모듈)가 끝나기를 기다린다
   await act(async () => {
@@ -200,6 +213,44 @@ afterEach(() => {
   }
   mounted = [];
   clearSessionRegistry();
+});
+
+it('다른 문서에 그린 Project 메뉴는 그 창에만 경로를 복사하고 거부 시 알린다', async () => {
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const host = frame.contentDocument?.defaultView;
+  if (!host) throw new Error('missing window');
+  const main = vi.fn();
+  const other = vi.fn(async () => {});
+  const saved = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: main } });
+  host.ResizeObserver = ResizeObserver;
+  Object.defineProperty(host.navigator, 'clipboard', { value: { writeText: other } });
+  Object.defineProperty(host.HTMLElement.prototype, 'clientHeight', { get: () => 600 });
+  Object.defineProperty(host.HTMLElement.prototype, 'clientWidth', { get: () => 1200 });
+  try {
+    await mountRepo(host);
+    const doc = host.document;
+    const row = doc.querySelector<HTMLElement>('[data-project-path="tools"]');
+    if (!row) throw new Error('missing tools');
+    for (const name of [S.project.menu.copyPath, S.project.menu.copyRelative]) {
+      await contextMenu(row);
+      fireEvent.click(within(doc.body).getByRole('menuitem', { name }));
+      await tick();
+    }
+    expect(other.mock.calls).toEqual([[`${REPO}/tools`], ['tools']]);
+    other.mockRejectedValueOnce(new Error('denied'));
+    await contextMenu(row);
+    fireEvent.click(within(doc.body).getByRole('menuitem', { name: S.project.menu.copyPath }));
+    await tick();
+    expect(useAppStore.getState().toasts.at(-1)?.title).toBe(S.textContext.copyFailed);
+    expect(main).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    frame.remove();
+    if (saved) Object.defineProperty(navigator, 'clipboard', saved);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
 });
 
 describe('머리 메뉴 (⋮) — 펼치지 않아도 닿게', () => {

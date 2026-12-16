@@ -155,12 +155,12 @@ describe('ConfirmDialog 의 세 번째 선택지', () => {
 });
 
 describe('PromptDialog 글자 칸은 적은 글자를 바꾸지 않는다', () => {
-  it('글자 칸이 OS 의 자동 대문자·자동 교정·맞춤법 검사를 끈다', async () => {
+  it.each(['text', 'textarea'] as const)('%s 칸에서 OS 교정과 추천을 끈다', async (type) => {
     render(
       <PromptDialog
         open
         title="t"
-        fields={[{ key: 'name', label: '이름' }]}
+        fields={[{ key: 'name', label: '이름', type }]}
         onConfirm={() => {}}
         onCancel={() => {}}
       />,
@@ -169,6 +169,8 @@ describe('PromptDialog 글자 칸은 적은 글자를 바꾸지 않는다', () =
     const input = screen.getByLabelText('이름');
     expect(input.getAttribute('autocapitalize')).toBe('off');
     expect(input.getAttribute('autocorrect')).toBe('off');
+    expect(input.getAttribute('writingsuggestions')).toBe('false');
+    expect(input.getAttribute('autocomplete')).toBe('off');
     expect(input.getAttribute('spellcheck')).toBe('false');
   });
 

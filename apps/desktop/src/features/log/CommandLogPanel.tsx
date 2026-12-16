@@ -1,6 +1,7 @@
 import type { CommandLogRecord } from '@mgit/ipc';
-import { formatTime, isPrimaryModifier, repositoryColor, S } from '@mgit/ui';
+import { formatTime, isPrimaryModifier, repositoryColor, S, writeClipboardText } from '@mgit/ui';
 import { type CSSProperties, type KeyboardEvent, memo, useEffect, useMemo, useState } from 'react';
+import { notifyCopyFailure } from '../../clipboard';
 import { hasModifier, rovingIndex } from '../../components/roving';
 import {
   commandFailed,
@@ -13,6 +14,7 @@ import {
   useSession,
 } from '../../store';
 import { activeTabKind } from '../../store/app-store';
+import { useWorkWindow } from '../../work-context';
 import styles from './CommandLogPanel.module.css';
 
 /** `git <args>` 형태의 복사용 문자열 (셸 인용은 공백이 있는 인자만) */
@@ -72,14 +74,15 @@ const LogRow = memo(function LogRow({
   const failed = commandFailed(record);
   const hasStderr = Boolean(record.stderrTail);
 
+  const host = useWorkWindow().window;
   /** 명령줄을 클립보드에 복사한다 */
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(commandLine(record));
+      await writeClipboardText(host.document, commandLine(record));
       setCopied(true);
       setTimeout(() => setCopied(false), 1200);
     } catch {
-      // 클립보드 권한이 없으면 조용히 무시
+      notifyCopyFailure();
     }
   };
 

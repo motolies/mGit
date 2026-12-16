@@ -18,6 +18,7 @@ import {
   useState,
 } from 'react';
 import { focusPanel } from '../../actions';
+import { useCopyText } from '../../clipboard';
 import { registerCommand } from '../../command-registry';
 import { ContextMenuArea, type MenuItem } from '../../components/ContextMenu';
 import { GitLogSplit, isLogEnter, useGitLogSide } from '../../layout/GitLogSplit';
@@ -201,6 +202,7 @@ function usePickedRow(folderId: SessionId | null, revs: GraphRevs | undefined) {
  * (HEAD 행은 HEAD 범위)와 최신 커밋으로 옮기기, checkout 은 우클릭 메뉴
  */
 export function FolderTimeline() {
+  const copyText = useCopyText();
   const f = useFolder((st) => ({
     id: st.id,
     path: st.path,
@@ -294,14 +296,14 @@ export function FolderTimeline() {
       registerCommand('log.copyHash', element, {
         enabled: () => selectedRow !== null,
         run: () => {
-          if (selectedRow) void navigator.clipboard.writeText(selectedRow.oid).catch(() => {});
+          if (selectedRow) copyText(selectedRow.oid);
         },
       }),
     ];
     return () => {
       for (const remove of unregister) remove();
     };
-  }, [selectedRow, folderId]);
+  }, [selectedRow, folderId, copyText]);
 
   /** 그 저장소를 하위 탭으로 열고 커밋으로 이동한다 (행 우클릭 "저장소 탭으로 열기", LG-09) */
   const openInRepo = useCallback(
@@ -646,7 +648,7 @@ export function FolderTimeline() {
         },
         {
           label: S.menu.copyName,
-          onSelect: () => void navigator.clipboard.writeText(branch.name).catch(() => {}),
+          onSelect: () => copyText(branch.name),
         },
       ];
     },
@@ -662,6 +664,7 @@ export function FolderTimeline() {
       deletion.execute,
       folderId,
       withRepoSession,
+      copyText,
     ],
   );
 
@@ -895,11 +898,11 @@ export function FolderTimeline() {
                   {
                     label: S.menu.copyHash,
                     commandId: 'log.copyHash',
-                    onSelect: () => void navigator.clipboard.writeText(row.oid).catch(() => {}),
+                    onSelect: () => copyText(row.oid),
                   },
                   {
                     label: S.menu.copySubject,
-                    onSelect: () => void navigator.clipboard.writeText(row.subject).catch(() => {}),
+                    onSelect: () => copyText(row.subject),
                   },
                   {
                     label: S.menu.reword,

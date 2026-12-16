@@ -1,7 +1,7 @@
 // ref 고르기의 안쪽: 검색칸(combobox)과 목록(listbox), 직접 입력 확인. 비교 화면의 기준·대상 칸(`RefPicker` 의 팝오버)과
 // 브랜치 비교 선택 창(`CompareBranchDialog`)이 함께 쓴다. 무엇을 보일지(`sections`)와 고른 뒤의 일(`onPick`)은 부르는 쪽이
 // 정한다. 그려지는 동안이 곧 열려 있는 동안이다 — 사라지면 진행 중인 확인의 결과를 버린다.
-import { Icon, type IconName, isImeKey, S } from '@mgit/ui';
+import { Icon, type IconName, isImeKey, S, textInputProps } from '@mgit/ui';
 import {
   Fragment,
   type KeyboardEvent,
@@ -351,6 +351,7 @@ export function RefPickPanel({
       <div className={styles.searchRow}>
         <Icon name="search" />
         <input
+          {...textInputProps}
           ref={inputRef}
           className={styles.searchInput}
           role="combobox"

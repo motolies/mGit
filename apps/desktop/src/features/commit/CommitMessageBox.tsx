@@ -1,4 +1,4 @@
-import { Button, formatShortcut, Icon, Popover, S } from '@mgit/ui';
+import { Button, formatShortcut, Icon, Popover, S, textInputProps } from '@mgit/ui';
 import { useEffect, useRef, useState } from 'react';
 import { registerCommand } from '../../command-registry';
 import { useCommandShortcut } from '../../components/use-command-shortcut';
@@ -91,6 +91,7 @@ export function CommitMessageBox({
   return (
     <div ref={ref} className={styles.box} data-command-scope="commit-input">
       <textarea
+        {...textInputProps}
         data-commit-message
         className={styles.message}
         aria-label={t.message}

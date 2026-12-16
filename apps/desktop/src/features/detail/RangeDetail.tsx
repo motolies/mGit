@@ -1,5 +1,6 @@
 import type { ChangedFile } from '@mgit/ipc';
 import { S, shortHash } from '@mgit/ui';
+import { useCopyText } from '../../clipboard';
 import { useSession, useWorkspace } from '../../store';
 import { diffArrival, orderedDiffFiles } from '../../store/diff-origin';
 import { EMPTY_TREE } from '../../store/squash-range';
@@ -13,6 +14,7 @@ import own from './RangeDetail.module.css';
 
 /** 선택한 커밋 범위도 변경 파일 트리와 범위 정보를 공통 분할에 표시한다. */
 export function RangeDetail() {
+  const copyText = useCopyText();
   const editCurrent = useCurrentFile();
   const openDoc = useWorkspace((state) => state.openDoc);
   const s = useSession((st) => ({
@@ -65,6 +67,7 @@ export function RangeDetail() {
             onOpen={(file) => open(file, 'pinned')}
             menu={(file) =>
               changedFileMenu(file, s.repoPath, {
+                copyText,
                 showDiff: () => open(file, 'pinned'),
                 editCurrent: () => editCurrent(s.repoPath, file.path, s.repoName),
                 difftool:

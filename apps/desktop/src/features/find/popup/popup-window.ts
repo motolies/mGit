@@ -1,7 +1,7 @@
 // 찾기 창의 OS 창을 열고 닫는 관리자. 메인과 같은 JS 가 이 창의 문서에 화면을 그린다(React 포털) — 편집 문서와 초안이 하나다.
 // 창의 수명은 React 밖에 둔다: 다시 마운트(언어 변경 등)가 창을 여닫지 않는다. 창을 열 수 없는 환경이면 앱 안에 보인다(`inline`).
 
-import { installDialogTabCycle } from '@mgit/ui';
+import { installDialogTabCycle, installTextInputDefaults } from '@mgit/ui';
 import { sendAppKey, setSatellite } from '../../../app-windows';
 import { type DocumentMirror, mirrorDocument } from './mirror-document';
 
@@ -166,12 +166,14 @@ export class FindPopup {
       if (!(event.target as Element | null)?.closest?.(EDITABLE)) event.preventDefault();
     };
     const uninstallTab = installDialogTabCycle(doc);
+    const uninstallText = installTextInputDefaults(doc);
     // 화면이 이벤트를 위로 보내지 않으므로 내려오는 길에서 막는다
     doc.addEventListener('contextmenu', onContextMenu, true);
     window.addEventListener('keydown', sendAppKey);
     setSatellite({ window, raiseMain: platform.raiseMain });
     this.detach = () => {
       uninstallTab();
+      uninstallText();
       doc.removeEventListener('contextmenu', onContextMenu, true);
       window.removeEventListener('keydown', sendAppKey);
       setSatellite(null);

@@ -1,6 +1,7 @@
 import type { RepoChanges, RepoKind } from '@mgit/ipc';
 import { useCallback, useEffect, useMemo } from 'react';
 import { LEFT_TOOL_PANEL } from '../../actions';
+import { useCopyText } from '../../clipboard';
 import type { CommandSource } from '../../components/command-context';
 import { WorkspaceShell } from '../../layout/WorkspaceShell';
 import {
@@ -119,6 +120,7 @@ export interface RepoWorkspaceProps {
  *   디렉터리처럼 펼침이고, 저장소 탭으로 열기는 행 메뉴에 있다 (폴더 탭 W11 과 같은 규칙)
  */
 export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
+  const copyText = useCopyText();
   const editorFileMenu = useEditorFileMenu();
   const tabId = useActiveTab()?.id ?? null;
   // 탭의 ● 표시가 바뀔 때만 다시 그린다 (편집기 저장소의 다른 변화·바뀐 것 없는 검사에는 깨지 않는다, F1)
@@ -344,7 +346,7 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
             view: 'blame',
             rev: null,
           }),
-        copy: (text) => void navigator.clipboard.writeText(text).catch(() => {}),
+        copy: copyText,
         files: fileActions.actions,
         ...structure.menu,
       },

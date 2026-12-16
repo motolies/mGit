@@ -6,6 +6,7 @@ import {
   normalizeShortcut,
   S,
   shortcutFromEvent,
+  textInputProps,
 } from '@mgit/ui';
 import { useEffect, useState } from 'react';
 import type { Action } from '../../actions';
@@ -117,6 +118,7 @@ export function ShortcutSettings({
       <p className={styles.hint}>{t.hint}</p>
       <div className={styles.header}>
         <input
+          {...textInputProps}
           type="search"
           className={styles.search}
           value={query}

@@ -1,5 +1,13 @@
 import { type AuthorList, type GraphQuery, hashPrefixOf, isListModeQuery } from '@mgit/ipc';
-import { Icon, type IconName, isImeKey, isPlainEscape, S, useElementWidth } from '@mgit/ui';
+import {
+  Icon,
+  type IconName,
+  isImeKey,
+  isPlainEscape,
+  S,
+  textInputProps,
+  useElementWidth,
+} from '@mgit/ui';
 import { type ReactNode, useId, useRef, useState } from 'react';
 import { type DropdownItem, DropdownMenu } from '../../components/DropdownMenu';
 import styles from './FilterBar.module.css';
@@ -430,6 +438,7 @@ export function FilterBar({
         >
           <Icon name="search" />
           <input
+            {...textInputProps}
             ref={inputRef}
             className={styles.input}
             data-filter-text=""
@@ -438,7 +447,6 @@ export function FilterBar({
             aria-describedby={textError !== null ? errorId : undefined}
             placeholder={S.filterBar.textPlaceholder}
             value={draft.pattern}
-            spellCheck={false}
             onChange={(e) => {
               setDraft({ ...draft, pattern: e.target.value });
               edited();

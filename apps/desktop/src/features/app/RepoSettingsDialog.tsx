@@ -1,4 +1,4 @@
-import { Button, S } from '@mgit/ui';
+import { Button, S, textInputProps } from '@mgit/ui';
 import { useEffect, useState } from 'react';
 import { DialogErrorBar, DialogLastErrorBar } from '../../components/ActionErrorBar';
 import { useModal } from '../../components/use-modal';
@@ -95,6 +95,7 @@ export function RepoSettingsDialog() {
             <label className={styles.field}>
               {t.userName}
               <input
+                {...textInputProps}
                 className={styles.input}
                 value={name}
                 placeholder={r.userName ?? ''}
@@ -104,6 +105,7 @@ export function RepoSettingsDialog() {
             <label className={styles.field}>
               {t.userEmail}
               <input
+                {...textInputProps}
                 className={styles.input}
                 value={email}
                 placeholder={r.userEmail ?? ''}
@@ -177,9 +179,9 @@ export function RepoSettingsDialog() {
         <section className={styles.section}>
           <h3 className={styles.heading}>.gitignore</h3>
           <textarea
+            {...textInputProps}
             className={styles.textarea}
             value={ignore}
-            spellCheck={false}
             onChange={(e) => setIgnore(e.target.value)}
           />
           <div className={styles.row}>
@@ -213,6 +215,7 @@ export function RepoSettingsDialog() {
             <label className={styles.field}>
               {t.verifyCommand}
               <input
+                {...textInputProps}
                 className={styles.input}
                 value={verifyCmd}
                 placeholder="pnpm test"
@@ -231,6 +234,7 @@ export function RepoSettingsDialog() {
             <label className={styles.field}>
               {t.initCommand}
               <input
+                {...textInputProps}
                 className={styles.input}
                 value={initCmd}
                 placeholder="pnpm install"
@@ -267,6 +271,7 @@ export function RepoSettingsDialog() {
                 <label className={styles.field}>
                   {t.lfsPattern}
                   <input
+                    {...textInputProps}
                     className={styles.input}
                     value={lfsPattern}
                     placeholder="*.psd"
@@ -324,6 +329,7 @@ export function RepoSettingsDialog() {
                 <label className={styles.field}>
                   {t.lfsLockPath}
                   <input
+                    {...textInputProps}
                     className={styles.input}
                     value={lfsLockPath}
                     onChange={(e) => setLfsLockPath(e.target.value)}

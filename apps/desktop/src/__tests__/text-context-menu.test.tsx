@@ -38,6 +38,25 @@ describe('텍스트 컨텍스트 메뉴', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('hello'));
   });
 
+  it('잘라내기 쓰기가 거부되면 선택한 원문을 지우지 않는다', async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    render(
+      <TextContextMenu>
+        <input defaultValue="keep me" />
+      </TextContextMenu>,
+    );
+    const input = screen.getByRole('textbox') as HTMLInputElement;
+    input.setSelectionRange(0, 4);
+    fireEvent.contextMenu(input);
+    fireEvent.click(screen.getByRole('menuitem', { name: S.textContext.cut }));
+    expect(writeText).toHaveBeenCalledWith('keep');
+    await waitFor(() =>
+      expect(useAppStore.getState().toasts.at(-1)?.title).toBe(S.textContext.error),
+    );
+    expect(input.value).toBe('keep me');
+  });
+
   it('안쪽 도메인 메뉴를 가로채지 않는다', () => {
     render(
       <TextContextMenu>

@@ -1,3 +1,4 @@
+import { useCopyText } from '../../clipboard';
 // 저장소 탭 브랜치 트리의 컨테이너 (BT-11, W22): 세션 상태를 트리 노드로 바꾸고, 클릭·더블클릭·메뉴·머리 단추·세로
 // 툴바가 무엇을 뜻하는지 정해 공용 뷰(`BranchTree`·`BranchToolbar`)의 props 로 넘긴다. 펼침·고른 행·검색어는 탭의
 // 워크스페이스에 두어 로그 탭이 내려갔다 와도 남는다.
@@ -48,11 +49,6 @@ export interface RepoBranchTreeParts {
   dialogs: ReactNode;
 }
 
-/** 이름을 클립보드에 넣는다 (옛 사이드바 "이름 복사"와 같다 — 실패는 조용히 넘긴다) */
-function copyText(text: string): void {
-  void navigator.clipboard.writeText(text).catch(() => {});
-}
-
 /**
  * 저장소 탭 브랜치 트리의 상태와 동작 (BT-11). 클릭·Space = 행 고르기 — branch·워크트리는 그것뿐이고(로그는 그대로),
  * HEAD·태그·백업은 그 커밋으로도 이동한다(로그 탭이 열리고 그 행으로, 결정 16번). 더블클릭·Enter = branch 는 그 branch 만
@@ -60,6 +56,7 @@ function copyText(text: string): void {
  * `repoBranchMenu`), Worktrees 그룹 끝 단추 = 정리·만들기. 세로 툴바(BT-05): 접기, 새 branch(팔레트의 "브랜치 만들기…" 와 같은 흐름), Fetch(툴바 Fetch 와 같다), 즐겨찾기, 모두 펼치기·접기
  */
 export function useRepoBranchTree(side: GitLogSide): RepoBranchTreeParts {
+  const copyText = useCopyText();
   const s = useSession((st) => ({
     id: st.id,
     path: st.path,
@@ -203,6 +200,7 @@ export function useRepoBranchTree(side: GitLogSide): RepoBranchTreeParts {
       setTagsView,
       deletion.running,
       deletion.execute,
+      copyText,
     ],
   );
 

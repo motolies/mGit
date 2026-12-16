@@ -1,9 +1,14 @@
+import { isDotenvPath } from '@mgit/merge-editor/file-kind';
 /** 파일명으로 내장 포맷터의 파서를 고른다. */
 export function formatterParser(path: string): string | null {
+  if (isDotenvPath(path)) return 'dotenv';
   const ext = path.toLowerCase().split('.').at(-1) ?? '';
   return (
     (
       {
+        properties: 'properties',
+        xml: 'xml',
+        sql: 'sql',
         js: 'babel',
         jsx: 'babel',
         mjs: 'babel',

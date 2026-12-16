@@ -5,7 +5,15 @@ import type {
   FsOperationPlan,
   IpcClient,
 } from '@mgit/ipc';
-import { Button, formatBytes, formatDateTime, isButton, isImeKey, useNativeDialog } from '@mgit/ui';
+import {
+  Button,
+  formatBytes,
+  formatDateTime,
+  isButton,
+  isImeKey,
+  textInputProps,
+  useNativeDialog,
+} from '@mgit/ui';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { baseName, isWithin } from '../../store/fs-path';
 import styles from './FileConflictDialog.module.css';
@@ -314,11 +322,10 @@ export function FileConflictDialog({
                     <div className={styles.field}>
                       <label htmlFor={`${id}-name`}>{t.newName}</label>
                       <input
+                        {...textInputProps}
                         id={`${id}-name`}
                         className={styles.input}
                         ref={item.id === firstInput ? firstInputRef : undefined}
-                        autoComplete="off"
-                        spellCheck={false}
                         value={value.name ?? ''}
                         aria-invalid={!!error}
                         aria-describedby={error ? `${id}-error` : undefined}

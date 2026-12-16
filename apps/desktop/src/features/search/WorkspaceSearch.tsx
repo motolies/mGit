@@ -1,5 +1,5 @@
 import type { WorkspaceFileList } from '@mgit/ipc';
-import { Button, isImeKey, S } from '@mgit/ui';
+import { Button, isImeKey, S, textInputProps } from '@mgit/ui';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import {
   useDeferredValue,
@@ -180,15 +180,11 @@ export function WorkspaceSearch() {
           </Button>
         </header>
         <input
+          {...textInputProps}
           aria-label={S.workspaceSearch.query}
           ref={input}
           role="combobox"
           aria-autocomplete="list"
-          // macOS 의 자동 교정·입력 제안 풍선이 뜨면 ↑↓ 가 결과 목록이 아니라 풍선으로 간다
-          autoComplete="off"
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
           aria-expanded={items.length > 0}
           aria-controls={listId}
           aria-activedescendant={items[selection] ? `${listId}-${selection}` : undefined}

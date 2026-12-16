@@ -248,6 +248,7 @@ export const ko = {
     paste: '붙여넣기',
     selectAll: '모두 선택',
     error: '텍스트 작업 실패',
+    copyFailed: '클립보드에 복사하지 못했습니다.',
     importError: '파일 가져오기 실패',
     recovery: '파일 작업 복구 확인',
   },

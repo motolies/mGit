@@ -1,11 +1,13 @@
 import type { ChangedFile, CommitDetail } from '@mgit/ipc';
-import { Button, S } from '@mgit/ui';
+import { Button, S, writeClipboardText } from '@mgit/ui';
 import { useEffect } from 'react';
+import { useCopyText } from '../../clipboard';
 import type { MenuItem } from '../../components/ContextMenu';
 import { repoNameOf, useFolder, useWorkspace } from '../../store';
 import { diffArrival, orderedDiffFiles } from '../../store/diff-origin';
 import { sameSelection, type TimelineSelection } from '../../store/folder-store';
 import { commitDiffDoc, type OpenMode } from '../../store/workspace-store';
+import { useWorkWindow } from '../../work-context';
 import { useFavoritePredicate } from '../branches/branch-favorites';
 import { ChangedFilesTree } from '../detail/ChangedFilesTree';
 import { CommitDetailPane, DetailFilesMessage } from '../detail/CommitDetailPane';
@@ -30,6 +32,8 @@ export interface FolderCommitPaneProps {
  * 저장소 세션을 만들지 않는다 (CD-05) — 상세·diff 모두 폴더 API 로 읽는다
  */
 export function FolderCommitPane({ onNavigate }: FolderCommitPaneProps) {
+  const copyText = useCopyText();
+  const host = useWorkWindow().window;
   const f = useFolder((st) => ({
     path: st.path,
     selected: st.timeline.selected,
@@ -117,6 +121,7 @@ export function FolderCommitPane({ onNavigate }: FolderCommitPaneProps) {
       const repoPath = selected?.repoPath;
       if (!repoPath) return [];
       return changedFileMenu(file, repoPath, {
+        copyText,
         showDiff: () => open(d, file, 'pinned'),
         editCurrent: () => editCurrent(repoPath, file.path, repoName),
         ...(repoActions
@@ -187,7 +192,7 @@ export function FolderCommitPane({ onNavigate }: FolderCommitPaneProps) {
           <CommitDetailView
             detail={detail}
             isHead={isHead(detail)}
-            onCopyHash={() => navigator.clipboard.writeText(detail.oid)}
+            onCopyHash={() => writeClipboardText(host.document, detail.oid)}
             onNavigate={
               (detail.row ?? null) === null
                 ? undefined

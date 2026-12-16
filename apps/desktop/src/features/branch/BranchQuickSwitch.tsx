@@ -1,5 +1,5 @@
 import { remoteBranchName } from '@mgit/ipc';
-import { isImeKey, S } from '@mgit/ui';
+import { isImeKey, S, textInputProps } from '@mgit/ui';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { rankMatches } from '../../components/fuzzy-match';
 import { useModal } from '../../components/use-modal';
@@ -57,6 +57,7 @@ export function BranchQuickSwitch({ onClose }: { onClose: () => void }) {
       <div className={styles.box}>
         <div className={styles.title}>{S.quickSwitch.title}</div>
         <input
+          {...textInputProps}
           ref={inputRef}
           role="combobox"
           aria-label={S.quickSwitch.title}

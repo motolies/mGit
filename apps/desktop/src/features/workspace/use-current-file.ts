@@ -2,6 +2,7 @@ import type { DiffEditTarget } from '@mgit/diff-view';
 import type { IpcClient, SessionId } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { useShallow } from 'zustand/shallow';
+import { useCopyText } from '../../clipboard';
 import { type MenuItem, menuGroups } from '../../components/ContextMenu';
 import { useAppStore, useFileTree, useWorkspace } from '../../store';
 import { fileEditors, linePosition } from '../../store/file-editor-store';
@@ -109,6 +110,7 @@ export function currentFileTabMenu(
 
 /** 일반 파일 탭은 Finder·터미널을 공유하며 Files에서는 두 동작만, diff에서는 기존 경로 메뉴를 제공한다. */
 export function useEditorFileMenu(): (doc: EditorDoc) => MenuItem[] {
+  const copyText = useCopyText();
   const editCurrent = useCurrentFile();
   const active = useActiveKey();
   const setLeftTool = useAppStore((s) => s.setLeftTool);
@@ -152,7 +154,7 @@ export function useEditorFileMenu(): (doc: EditorDoc) => MenuItem[] {
           ? [
               {
                 label: S.project.menu.copyPath,
-                onSelect: () => void navigator.clipboard.writeText(absolute).catch(() => {}),
+                onSelect: () => copyText(absolute),
               },
             ]
           : []),
@@ -160,7 +162,7 @@ export function useEditorFileMenu(): (doc: EditorDoc) => MenuItem[] {
           ? [
               {
                 label: S.project.menu.copyRelative,
-                onSelect: () => void navigator.clipboard.writeText(relative).catch(() => {}),
+                onSelect: () => copyText(relative),
               },
             ]
           : []),

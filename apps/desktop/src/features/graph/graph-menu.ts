@@ -44,6 +44,7 @@ export type GraphMenuActions = Pick<
   | 'busy'
   | 'op'
 > & {
+  copyText(text: string): void;
   headBranch: string | null;
   /** 등록된 원격 이름 (tag 하위 메뉴의 push 대상·지울 곳 칸) */
   remoteNames: readonly string[];
@@ -354,7 +355,7 @@ export function graphMenuItems(row: GraphRow, a: GraphMenuActions, d: Dialogs): 
     label: S.menu.copyHash,
     commandId: 'log.copyHash',
     separator: true,
-    onSelect: () => void navigator.clipboard.writeText(oid).catch(() => {}),
+    onSelect: () => a.copyText(oid),
   });
   return items;
 }

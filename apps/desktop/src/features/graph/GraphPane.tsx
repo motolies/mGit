@@ -11,6 +11,7 @@ import {
   useState,
 } from 'react';
 import { focusPanel, showCommitChanges } from '../../actions';
+import { useCopyText } from '../../clipboard';
 import { registerCommand } from '../../command-registry';
 import { ContextMenuArea } from '../../components/ContextMenu';
 import { hasModifier } from '../../components/roving';
@@ -95,6 +96,7 @@ function WhenBusy({ children }: { children: (busy: boolean) => ReactNode }) {
  * 포커스를 옮긴다 (폴더 탭과 같은 키 — `isLogEnter`)
  */
 export function GraphPane() {
+  const copyText = useCopyText();
   const activeSessionId = useAppStore((s) => s.activeSessionId);
   const revealCommitChanges = useAppStore((s) => s.revealCommitChanges);
   const setDockMaximized = useAppStore((s) => s.setDockMaximized);
@@ -319,8 +321,7 @@ export function GraphPane() {
       registerCommand('log.copyHash', element, {
         enabled: single,
         run: () => {
-          if (s.selectedCommit)
-            void navigator.clipboard.writeText(s.selectedCommit).catch(() => {});
+          if (s.selectedCommit) copyText(s.selectedCommit);
         },
       }),
       registerCommand('log.searchNext', element, {
@@ -335,7 +336,7 @@ export function GraphPane() {
     return () => {
       for (const remove of unregister) remove();
     };
-  }, [s, editSelectedMessage, busyNow]);
+  }, [s, editSelectedMessage, busyNow, copyText]);
   const wantAvatars = s.graphColumns.avatar ?? false;
   const onRowsRendered = useCallback(
     (rows: readonly (GraphRow | undefined)[]) => {
@@ -507,7 +508,9 @@ export function GraphPane() {
             const oid = el?.getAttribute('data-oid');
             return oid ? (rowsByOid.current.get(oid) ?? null) : null;
           }}
-          items={(row) => graphMenuItems(row, { ...s, remoteNames, busy: busyNow() }, dialogs)}
+          items={(row) =>
+            graphMenuItems(row, { ...s, remoteNames, busy: busyNow(), copyText }, dialogs)
+          }
         >
           <GraphView
             key={`${s.id}:${mountEpoch}`}

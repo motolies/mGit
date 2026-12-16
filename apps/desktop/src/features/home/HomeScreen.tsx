@@ -1,5 +1,5 @@
 import type { GroupListItem, RecentEntry } from '@mgit/ipc';
-import { Button, formatDateTime, Icon, S } from '@mgit/ui';
+import { Button, formatDateTime, Icon, S, textInputProps } from '@mgit/ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDialogs } from '../../components/use-dialogs';
 import { useAppStore } from '../../store';
@@ -170,6 +170,7 @@ export function HomeScreen() {
           <option value="group">{S.group.kind}</option>
         </select>
         <input
+          {...textInputProps}
           ref={searchRef}
           data-home-search
           aria-label={S.home.search}

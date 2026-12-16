@@ -1,4 +1,4 @@
-import { formatDateTime, isImeKey, S, shortHash } from '@mgit/ui';
+import { formatDateTime, isImeKey, S, shortHash, textInputProps } from '@mgit/ui';
 import { useEffect, useRef, useState } from 'react';
 import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { str, useDialogs } from '../../components/use-dialogs';
@@ -66,6 +66,7 @@ export function ReflogDialog() {
         <div className={styles.header}>
           <span className={styles.title}>{S.safety.reflogTitle(s.reference || 'HEAD')}</span>
           <input
+            {...textInputProps}
             className={styles.input}
             placeholder={S.safety.reflogRef}
             value={text}

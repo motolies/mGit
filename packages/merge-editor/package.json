@@ -1,10 +1,11 @@
 {
   "name": "@mgit/merge-editor",
   "private": true,
-  "version": "0.1.42",
+  "version": "0.1.43",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./file-kind": "./src/file-kind.ts"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

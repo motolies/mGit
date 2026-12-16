@@ -1,5 +1,5 @@
 import type { Profile } from '@mgit/ipc';
-import { Button, S } from '@mgit/ui';
+import { Button, S, textInputProps } from '@mgit/ui';
 import { useEffect, useState } from 'react';
 import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { useModal } from '../../components/use-modal';
@@ -98,21 +98,25 @@ export function ProfilesDialog() {
             {list.map((p, i) => (
               <div key={p.id || `new-${i}`} className={styles.profileRow}>
                 <input
+                  {...textInputProps}
                   className={styles.input}
                   value={p.name}
                   onChange={(e) => patch(i, { name: e.target.value })}
                 />
                 <input
+                  {...textInputProps}
                   className={styles.input}
                   value={p.userName}
                   onChange={(e) => patch(i, { userName: e.target.value })}
                 />
                 <input
+                  {...textInputProps}
                   className={styles.input}
                   value={p.userEmail}
                   onChange={(e) => patch(i, { userEmail: e.target.value })}
                 />
                 <input
+                  {...textInputProps}
                   className={styles.input}
                   value={p.signingKey ?? ''}
                   onChange={(e) => patch(i, { signingKey: e.target.value || null })}

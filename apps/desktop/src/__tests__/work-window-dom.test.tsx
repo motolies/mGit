@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { focusedDocument } from '../app-windows';
 import { ChangedFilesTree } from '../features/detail/ChangedFilesTree';
 import { isModalOpen } from '../global-keys';
+import { useAppStore } from '../store';
 import { mainWorkWindow, setFocusedWorkWindow } from '../work-context';
 
 /** 별도 문서가 있는 작업 창을 흉내 낸다 */
@@ -87,4 +88,23 @@ it('분리한 창에 그린 변경 파일 트리도 클릭은 미리보기, 더�
   expect(onPreview).toHaveBeenCalledWith(files[1]);
   fireEvent.doubleClick(row);
   expect(onOpen).toHaveBeenCalledWith(files[1]);
+});
+
+it('분리 창을 보고 있으면 OS 알림을 중복해서 보내지 않는다', () => {
+  const other = otherWindow();
+  const notify = vi.spyOn(useAppStore.getState().client, 'notify').mockResolvedValue(undefined);
+  const focus = vi.spyOn(other.document, 'hasFocus').mockReturnValue(true);
+  Object.defineProperty(other.document, 'hidden', { value: false });
+  const notice = { os: true, kind: 'info' as const, title: 'test' };
+  try {
+    useAppStore.getState().notice(notice);
+    expect(notify).not.toHaveBeenCalled();
+    focus.mockReturnValue(false);
+    useAppStore.getState().notice(notice);
+    expect(notify).toHaveBeenCalledOnce();
+  } finally {
+    notify.mockRestore();
+    focus.mockRestore();
+    useAppStore.setState({ toasts: [] });
+  }
 });

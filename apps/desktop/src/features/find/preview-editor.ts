@@ -23,9 +23,9 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view';
-import { codeHighlighter, loadLanguage } from '@mgit/diff-view';
+import { codeHighlighter } from '@mgit/diff-view';
 import type { WorkspaceSearchHit } from '@mgit/ipc';
-import { editorKeymap, textChange } from '@mgit/merge-editor';
+import { editorKeymap, languageFor, textChange } from '@mgit/merge-editor';
 import { S } from '@mgit/ui';
 import { getEditorPreferences } from '../../store/editor-preferences';
 import { type EditorFile, fileEditors } from '../../store/file-editor-store';
@@ -136,10 +136,9 @@ export class PreviewEditor {
     this.unwatch = watchOtherWindow(this.view);
     this.unsubscribe = fileEditors.subscribeDoc(doc, () => this.sync());
     if (canHighlight(doc.state.doc.lines, doc.state.doc.length))
-      void loadLanguage(path).then(
+      void languageFor(path).then(
         (support) => {
-          if (this.live)
-            this.view.dispatch({ effects: this.language.reconfigure(support?.extension ?? []) });
+          if (this.live) this.view.dispatch({ effects: this.language.reconfigure(support ?? []) });
         },
         () => {},
       );

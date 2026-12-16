@@ -1,4 +1,4 @@
-import { formatShortcut, isImeKey, S, ToolButton } from '@mgit/ui';
+import { formatShortcut, isImeKey, S, ToolButton, textInputProps } from '@mgit/ui';
 import { type Ref, useEffect, useState } from 'react';
 import styles from './DiffFindBar.module.css';
 import type { DiffFindState } from './use-diff-find';
@@ -47,12 +47,12 @@ export function DiffFindBar({
   return (
     <search className={styles.bar} aria-label={label}>
       <input
+        {...textInputProps}
         ref={inputRef}
         type="text"
         className={styles.input}
         aria-label={S.diff.findQuery}
         placeholder={S.diff.findQuery}
-        spellCheck={false}
         value={state.text}
         onChange={(e) => onChange({ text: e.target.value })}
         onKeyDown={(e) => {

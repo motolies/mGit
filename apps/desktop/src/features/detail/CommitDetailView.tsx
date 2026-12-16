@@ -2,6 +2,7 @@ import { RefLabels, refLabelItems } from '@mgit/graph-view';
 import type { CommitDetail, SignatureStatus } from '@mgit/ipc';
 import { formatCommitDate, S, shortHash } from '@mgit/ui';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { notifyCopyFailure } from '../../clipboard';
 import styles from './CommitDetailView.module.css';
 import { ContainingBranches, type ContainingLine } from './ContainingBranches';
 
@@ -101,7 +102,7 @@ export function CommitDetailView({
   const committedDiffers = d.committerName !== d.authorName || d.committerTime !== d.authorTime;
   const labels = refLabelItems(d.refs, isHead);
 
-  /** 해시를 복사하고 잠깐 표시한다. 실패는 조용히 넘긴다 (클립보드 권한 없음 등) */
+  /** 해시를 복사하고 잠깐 표시한다. 실패는 알림으로 표시한다 */
   const copy = async () => {
     try {
       await onCopyHash?.();
@@ -111,7 +112,7 @@ export function CommitDetailView({
       }
       timer.current = setTimeout(() => setCopied(false), COPIED_MS);
     } catch {
-      // 무시
+      notifyCopyFailure();
     }
   };
 

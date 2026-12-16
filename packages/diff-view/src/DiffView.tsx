@@ -9,6 +9,7 @@ import {
   S,
   TEXT_CONTEXT_EVENT,
   type TextContextAdapter,
+  writeClipboardText,
 } from '@mgit/ui';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
@@ -1308,7 +1309,7 @@ export function DiffView({
     const text = side === textSide.current ? selectionText() : null;
     const detail = (event as CustomEvent<{ adapter: TextContextAdapter | null }>).detail;
     detail.adapter = {
-      copy: text ? () => navigator.clipboard.writeText(text) : undefined,
+      copy: text ? () => writeClipboardText(target.ownerDocument, text) : undefined,
       selectAll: () => {
         textSelection.lock(side);
         selectAllText();

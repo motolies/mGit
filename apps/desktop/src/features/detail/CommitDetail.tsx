@@ -1,9 +1,11 @@
 import type { ChangedFile } from '@mgit/ipc';
-import { S } from '@mgit/ui';
+import { S, writeClipboardText } from '@mgit/ui';
 import { useEffect } from 'react';
+import { useCopyText } from '../../clipboard';
 import { useSession, useWorkspace } from '../../store';
 import { diffArrival, orderedDiffFiles } from '../../store/diff-origin';
 import { commitDiffDoc, type OpenMode } from '../../store/workspace-store';
+import { useWorkWindow } from '../../work-context';
 import { useFavoritePredicate } from '../branches/branch-favorites';
 import { openFileHistoryTab } from '../history/file-history';
 import { useCurrentFile } from '../workspace/use-current-file';
@@ -14,6 +16,8 @@ import { changedFileMenu } from './changed-file-menu';
 
 /** 저장소 상세도 멀티 저장소와 같은 변경 파일 트리/커밋 정보 분할을 사용한다. */
 export function CommitDetail() {
+  const copyText = useCopyText();
+  const host = useWorkWindow().window;
   const editCurrent = useCurrentFile();
   const openDoc = useWorkspace((state) => state.openDoc);
   const s = useSession((st) => ({
@@ -85,6 +89,7 @@ export function CommitDetail() {
             onOpen={(file) => open(file, 'pinned')}
             menu={(file) =>
               changedFileMenu(file, s.repoPath, {
+                copyText,
                 showDiff: () => open(file, 'pinned'),
                 editCurrent: () => editCurrent(s.repoPath, file.path, s.repoName),
                 blame: () =>
@@ -115,7 +120,7 @@ export function CommitDetail() {
           <CommitDetailView
             detail={d}
             isHead={s.headOid === d.oid}
-            onCopyHash={() => navigator.clipboard.writeText(oid)}
+            onCopyHash={() => writeClipboardText(host.document, oid)}
             onNavigate={(target) => void s.jumpToCommit(target)}
             signature={s.signature}
             containing={{

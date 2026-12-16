@@ -1,5 +1,5 @@
 import type { HostedRepo } from '@mgit/ipc';
-import { Button, isImeKey, S } from '@mgit/ui';
+import { Button, isImeKey, S, textInputProps } from '@mgit/ui';
 import { useEffect, useState } from 'react';
 import { useDialogs } from '../../components/use-dialogs';
 import { useModal } from '../../components/use-modal';
@@ -117,6 +117,7 @@ export function RemoteReposDialog() {
             ))}
           </select>
           <input
+            {...textInputProps}
             className={styles.input}
             value={search}
             placeholder={t.search}

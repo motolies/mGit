@@ -1,4 +1,4 @@
-import { Button, formatShortcut, S, shortHash } from '@mgit/ui';
+import { Button, formatShortcut, S, shortHash, textInputProps } from '@mgit/ui';
 import { useEffect, useRef } from 'react';
 import { registerCommand } from '../../command-registry';
 import { useCommandShortcut } from '../../components/use-command-shortcut';
@@ -92,6 +92,7 @@ export function CommitForm() {
         </select>
       ) : null}
       <input
+        {...textInputProps}
         data-commit-message
         className={styles.summary}
         value={summary}
@@ -104,6 +105,7 @@ export function CommitForm() {
         {longBodyLine ? ` · ${S.commit.bodyLineTooLong}` : ''}
       </div>
       <textarea
+        {...textInputProps}
         className={styles.body}
         value={body}
         placeholder={S.commit.body}

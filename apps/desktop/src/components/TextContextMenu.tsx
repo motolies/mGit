@@ -5,8 +5,10 @@ import {
   isInput,
   isTextArea,
   queryTextContext,
+  readClipboardText,
   S,
   type TextContextAdapter,
+  writeClipboardText,
 } from '@mgit/ui';
 import { type ReactNode, useEffect } from 'react';
 import { editorContextItems } from '../features/workspace/editor/editor-context';
@@ -30,16 +32,16 @@ function codeActions(view: EditorView): TextContextAdapter & { editorMenu: MenuI
   };
   return {
     editorMenu: editorContextItems.get(view)?.() ?? [],
-    copy: text ? () => navigator.clipboard.writeText(text) : undefined,
+    copy: text ? () => writeClipboardText(view.dom.ownerDocument, text) : undefined,
     cut:
       text && !view.state.readOnly
         ? async () => {
-            await navigator.clipboard.writeText(text);
+            await writeClipboardText(view.dom.ownerDocument, text);
             replace('');
           }
         : undefined,
     paste: !view.state.readOnly
-      ? async () => replace(await navigator.clipboard.readText())
+      ? async () => replace(await readClipboardText(view.dom.ownerDocument))
       : undefined,
     selectAll: () => {
       view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
@@ -74,15 +76,18 @@ function inputActions(input: HTMLInputElement | HTMLTextAreaElement): TextContex
     input.ownerDocument.execCommand('insertText', false, value);
   };
   return {
-    copy: text && input.type !== 'password' ? () => navigator.clipboard.writeText(text) : undefined,
+    copy:
+      text && input.type !== 'password'
+        ? () => writeClipboardText(input.ownerDocument, text)
+        : undefined,
     cut:
       text && writable && input.type !== 'password'
         ? async () => {
-            await navigator.clipboard.writeText(text);
+            await writeClipboardText(input.ownerDocument, text);
             replace('');
           }
         : undefined,
-    paste: writable ? async () => replace(await navigator.clipboard.readText()) : undefined,
+    paste: writable ? async () => replace(await readClipboardText(input.ownerDocument)) : undefined,
     selectAll: () => {
       input.focus();
       input.select();
@@ -116,15 +121,13 @@ function actionItem(label: string, action: () => void | Promise<void>): MenuItem
   return {
     label,
     onSelect: () => {
-      void Promise.resolve()
-        .then(action)
-        .catch((error: unknown) => {
-          useAppStore.getState().notice({
-            kind: 'error',
-            title: S.textContext.error,
-            message: error instanceof Error ? error.message : String(error),
-          });
+      void (async () => action())().catch((error: unknown) => {
+        useAppStore.getState().notice({
+          kind: 'error',
+          title: S.textContext.error,
+          message: error instanceof Error ? error.message : String(error),
         });
+      });
     },
   };
 }
@@ -136,7 +139,7 @@ function actionItem(label: string, action: () => void | Promise<void>): MenuItem
 export function selectionCopyItems(target: HTMLElement): MenuItem[] {
   const selected = selectedTextAt(target);
   return selected
-    ? [actionItem(S.textContext.copy, () => navigator.clipboard.writeText(selected))]
+    ? [actionItem(S.textContext.copy, () => writeClipboardText(target.ownerDocument, selected))]
     : [];
 }
 
@@ -169,7 +172,7 @@ export function TextContextMenu({ children }: { children: ReactNode }) {
         if (isTextArea(target)) return inputActions(target);
         if (isInput(target) && target.selectionStart !== null) return inputActions(target);
         const selected = selectedTextAt(target);
-        return selected ? { copy: () => navigator.clipboard.writeText(selected) } : null;
+        return selected ? { copy: () => writeClipboardText(target.ownerDocument, selected) } : null;
       }}
       items={(adapter) => [
         ...(Object.keys(labels) as (keyof TextContextAdapter)[]).flatMap((key): MenuItem[] => {

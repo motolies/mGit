@@ -136,6 +136,82 @@ describe('편집기 기본 키 묶음', () => {
   /** ⌘⇧K. jsdom 은 macOS 가 아니므로 CodeMirror 의 Mod 는 Ctrl 이다 */
   const pushKey = { key: 'K', code: 'KeyK', keyCode: 75, ctrlKey: true, shiftKey: true };
 
+  it.each([
+    ['local.env', '# '],
+    ['config/app.local.ENV', '# '],
+    ['.env', '# '],
+    ['dir/.env.local', '# '],
+    ['.env.production', '# '],
+    ['.env.js', '# '],
+    ['file.properties', '# '],
+    ['test.sql', '-- '],
+    ['test.js', '// '],
+    ['Main.java', '// '],
+    ['test.xml', '<!-- '],
+  ])('%s 에서 현재 줄과 여러 줄의 주석을 토글한다', async (path, prefix) => {
+    const extension = await languageFor(path);
+    const key = { key: '/', code: 'Slash', keyCode: 191, ctrlKey: true };
+    for (const doc of ['<a/>', '<a/>\n<b/>']) {
+      const state = EditorState.create({
+        doc,
+        selection: { anchor: 0, head: doc.includes('\n') ? doc.length : 0 },
+        extensions: [extension ?? [], keymap.of(editorKeymap)],
+      });
+      const view = new EditorView({ state });
+      try {
+        expect(press(view, key)).toBe(true);
+        expect(view.state.doc.toString()).toBe(
+          path.endsWith('.xml')
+            ? `<!-- ${doc} -->`
+            : doc
+                .split('\n')
+                .map((line) => prefix + line)
+                .join('\n'),
+        );
+        expect(press(view, key)).toBe(true);
+        expect(view.state.doc.toString()).toBe(doc);
+      } finally {
+        view.destroy();
+      }
+    }
+  });
+
+  it.each(['<a/>\n<!-- old -->', '<a>bad--text</a>'])('XML 중첩·금지 주석 방지 %s', async (doc) => {
+    const state = EditorState.create({
+      doc,
+      selection: { anchor: 0, head: doc.length },
+      extensions: [(await languageFor('a.xml')) ?? [], keymap.of(editorKeymap)],
+    });
+    const view = new EditorView({ state });
+    try {
+      expect(press(view, { key: '/', code: 'Slash', keyCode: 191, ctrlKey: true })).toBe(true);
+      expect(view.state.doc.toString()).toBe(doc);
+    } finally {
+      view.destroy();
+    }
+  });
+
+  it.each([
+    ['a.xml', '<!-- text -->'],
+    ['a.sql', '/* text */'],
+  ])('%s 선택 영역의 블록 주석을 토글한다', async (path, expected) => {
+    const state = EditorState.create({
+      doc: 'text',
+      selection: { anchor: 0, head: 4 },
+      extensions: [(await languageFor(path)) ?? [], keymap.of(editorKeymap)],
+    });
+    const view = new EditorView({ state });
+    const key = { key: 'A', code: 'KeyA', keyCode: 65, altKey: true, shiftKey: true };
+    try {
+      expect(press(view, key)).toBe(true);
+      expect(view.state.doc.toString()).toBe(expected);
+      expect(press(view, key)).toBe(true);
+      expect(view.state.doc.toString()).toBe('text');
+    } finally {
+      view.destroy();
+    }
+  });
+
   it('Markdown 은 항목 사이가 떨어진 목록에서도 Enter 로 바로 아랫줄에 잇는다', async () => {
     const language = await languageFor('a.md');
     const view = new EditorView({

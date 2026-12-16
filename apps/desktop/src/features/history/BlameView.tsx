@@ -10,6 +10,7 @@ import {
   S,
   shortHash,
   ToolButton,
+  writeClipboardText,
 } from '@mgit/ui';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
@@ -30,6 +31,7 @@ import { useEditorZoom } from '../../components/EditorZoom';
 import { useCommandTitle } from '../../components/use-command-shortcut';
 import { describeError } from '../../store';
 import type { FileHistoryTarget, FileHistoryViewKind } from '../../store/workspace-store';
+import { useWorkWindow } from '../../work-context';
 import { DiffFindBar } from '../diff/DiffFindBar';
 import { useDiffFind } from '../diff/use-diff-find';
 import { canHighlight, maxColumns, useKeepTopLine, useLineHighlight } from '../workspace/FileView';
@@ -184,6 +186,7 @@ function CommitCard({
     local ? null : (memory.details.get(line.oid) ?? null),
   );
   const [detailError, setDetailError] = useState<string | null>(null);
+  const host = useWorkWindow().window;
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
     if (local || memory.details.has(line.oid)) return;
@@ -267,9 +270,9 @@ function CommitCard({
           size="compact"
           disabled={local}
           onClick={() =>
-            void navigator.clipboard.writeText(line.oid).then(
+            void writeClipboardText(host.document, line.oid).then(
               () => setNotice(S.fileHistory.blame.copied),
-              () => {},
+              () => setNotice(S.textContext.copyFailed),
             )
           }
         >

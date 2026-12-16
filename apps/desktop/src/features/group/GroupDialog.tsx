@@ -1,5 +1,5 @@
 import type { GroupListItem, GroupMemberState, GroupPathCheck, RepoKind } from '@mgit/ipc';
-import { Button, S } from '@mgit/ui';
+import { Button, S, textInputProps } from '@mgit/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useDialogs } from '../../components/use-dialogs';
 import { useModal } from '../../components/use-modal';
@@ -255,6 +255,7 @@ function GroupDialogBody({ request, close }: { request: GroupDialogRequest; clos
       <label className={styles.field}>
         <span>{S.group.name}</span>
         <input
+          {...textInputProps}
           aria-label={S.group.name}
           value={name}
           maxLength={80}
@@ -275,6 +276,7 @@ function GroupDialogBody({ request, close }: { request: GroupDialogRequest; clos
           <li key={m.path} className={styles.member}>
             {request.mode === 'edit' ? (
               <input
+                {...textInputProps}
                 className={styles.aliasInput}
                 aria-label={`${S.group.alias}: ${m.path}`}
                 title={`${S.group.alias}: ${m.alias}`}

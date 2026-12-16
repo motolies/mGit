@@ -1,4 +1,12 @@
-import { Button, formatShortcut, isImeKey, isPlainEscape, S, ToolButton } from '@mgit/ui';
+import {
+  Button,
+  formatShortcut,
+  isImeKey,
+  isPlainEscape,
+  S,
+  ToolButton,
+  textInputProps,
+} from '@mgit/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useCommandTitle } from '../../components/use-command-shortcut';
 import { useSession } from '../../store';
@@ -96,6 +104,7 @@ export function GraphSearch() {
     <>
       <div className={styles.bar}>
         <input
+          {...textInputProps}
           ref={inputRef}
           className={styles.input}
           value={text}
@@ -152,6 +161,7 @@ export function GraphSearch() {
           <label className={styles.field}>
             {S.search.author}
             <input
+              {...textInputProps}
               className={styles.small}
               value={author}
               onChange={(e) => setAuthor(e.target.value)}
@@ -161,6 +171,7 @@ export function GraphSearch() {
           <label className={styles.field}>
             {S.search.path}
             <input
+              {...textInputProps}
               className={styles.small}
               value={path}
               onChange={(e) => setPath(e.target.value)}
@@ -170,6 +181,7 @@ export function GraphSearch() {
           <label className={styles.field}>
             {S.search.pickaxe}
             <input
+              {...textInputProps}
               className={styles.small}
               value={pickaxe}
               onChange={(e) => setPickaxe(e.target.value)}
@@ -183,6 +195,7 @@ export function GraphSearch() {
           <label className={styles.field}>
             {S.search.since}
             <input
+              {...textInputProps}
               className={styles.small}
               value={since}
               placeholder="2025-01-01"
@@ -193,6 +206,7 @@ export function GraphSearch() {
           <label className={styles.field}>
             {S.search.until}
             <input
+              {...textInputProps}
               className={styles.small}
               value={until}
               placeholder="1 week ago"

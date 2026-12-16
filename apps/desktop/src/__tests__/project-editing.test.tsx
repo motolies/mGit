@@ -83,7 +83,7 @@ function mount(
       {
         status: 'committed',
         source: null,
-        destination: '/w/new.txt',
+        destination: '/w/myFile.ts',
         directory: false,
         error: null,
       },
@@ -112,8 +112,11 @@ describe('Project 파일 관리', () => {
     fireEvent.click(screen.getByRole('button', { name: t.newFile }));
     await tick();
     const input = screen.getByRole('textbox', { name: t.name });
+    expect(input.getAttribute('autocapitalize')).toBe('off');
+    expect(input.getAttribute('autocorrect')).toBe('off');
+    expect(input.getAttribute('writingsuggestions')).toBe('false');
     expect(input.closest('[aria-disabled="true"]')).toBeNull();
-    fireEvent.change(input, { target: { value: 'new.txt' } });
+    fireEvent.change(input, { target: { value: 'myFile.ts' } });
     await act(async () => {
       fireEvent.keyDown(input, { key: 'Enter' });
       await tick();
@@ -121,9 +124,9 @@ describe('Project 파일 관리', () => {
     expect(prepare).toHaveBeenCalledWith(expect.anything(), {
       kind: 'createFile',
       sources: [],
-      destination: { session: 1, path: 'new.txt' },
+      destination: { session: 1, path: 'myFile.ts' },
     });
-    expect(props.onOpenFile).toHaveBeenCalledWith('new.txt', 'pinned');
+    expect(props.onOpenFile).toHaveBeenCalledWith('myFile.ts', 'pinned');
     // 파일 작업 뒤의 다시 읽기는 머리의 새로고침(저장소를 다시 찾음)과 다른 콜백이다
     expect(props.onFilesChanged).toHaveBeenCalledTimes(1);
     expect(props.onRefresh).not.toHaveBeenCalled();
@@ -131,6 +134,22 @@ describe('Project 파일 관리', () => {
     expect(props.onRefresh).toHaveBeenCalledTimes(1);
     expect(props.onFilesChanged).toHaveBeenCalledTimes(1);
   });
+  it('새 폴더 이름의 대소문자를 보존한다', async () => {
+    mount();
+    const t = projectEditStrings();
+    fireEvent.click(screen.getByRole('button', { name: t.newFolder }));
+    await tick();
+    const input = screen.getByRole('textbox', { name: t.name });
+    fireEvent.change(input, { target: { value: 'myFolder' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await tick();
+    expect(prepare).toHaveBeenCalledWith(expect.anything(), {
+      kind: 'createDirectory',
+      sources: [],
+      destination: { session: 1, path: 'myFolder' },
+    });
+  });
+
   it('잘못된 이름은 입력을 보존하며 Esc는 파일 작업 없이 취소한다', async () => {
     mount();
     const t = projectEditStrings();
@@ -309,13 +328,13 @@ describe('압축 폴더의 파일 작업', () => {
     await tick();
     const input = screen.getByRole('textbox', { name: projectEditStrings().name });
     expect(input).toHaveProperty('value', 'java');
-    fireEvent.change(input, { target: { value: 'kotlin' } });
+    fireEvent.change(input, { target: { value: 'readMe.md' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await tick();
     expect(prepare).toHaveBeenCalledWith(expect.anything(), {
       kind: 'rename',
       sources: [{ kind: 'session', session: 1, path: 'src/main/java' }],
-      destination: { session: 1, path: 'src/main/kotlin' },
+      destination: { session: 1, path: 'src/main/readMe.md' },
     });
   });
 });

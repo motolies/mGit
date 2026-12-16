@@ -13,6 +13,7 @@ import {
   matchShortcut,
   S,
   ToolGroup,
+  textInputProps,
 } from '@mgit/ui';
 import {
   type KeyboardEvent,
@@ -482,6 +483,7 @@ function FindPane({
                 onReturn={() => input.current?.focus()}
               />
               <input
+                {...textInputProps}
                 ref={input}
                 role="combobox"
                 aria-label={S.find.query}
@@ -494,7 +496,6 @@ function FindPane({
                 aria-invalid={badPattern !== null || undefined}
                 aria-describedby={errorId}
                 placeholder={S.find.query}
-                spellCheck={false}
                 value={conditions.text}
                 onChange={(event) => set({ text: event.target.value })}
                 onKeyDown={onQueryKey}
@@ -537,9 +538,9 @@ function FindPane({
             <div id={replaceId} className={styles.row} data-indent>
               <div className={styles.field}>
                 <input
+                  {...textInputProps}
                   aria-label={S.workspaceSearch.replaceWith}
                   placeholder={S.workspaceSearch.replacePlaceholder}
-                  spellCheck={false}
                   value={panel.replacement}
                   onChange={(event) => store.setPanel(session, { replacement: event.target.value })}
                   onKeyDown={(event) => {
@@ -611,6 +612,7 @@ function FindPane({
           {conditions.filterOpen ? (
             <div className={styles.field}>
               <input
+                {...textInputProps}
                 aria-label={S.find.pathFilter}
                 placeholder={S.find.pathContains}
                 value={conditions.pathFilter}

@@ -4,6 +4,7 @@ import { type MenuItem, menuGroups } from '../../components/ContextMenu';
 import { joinRoot } from '../../store/fs-path';
 
 export interface ChangedFileActions {
+  copyText(text: string): void;
   showDiff(): void;
   editCurrent(): void;
   blame?: () => void;
@@ -38,12 +39,11 @@ export function changedFileMenu(
     [
       {
         label: S.project.menu.copyRelative,
-        onSelect: () => void navigator.clipboard.writeText(file.path).catch(() => {}),
+        onSelect: () => actions.copyText(file.path),
       },
       {
         label: S.project.menu.copyPath,
-        onSelect: () =>
-          void navigator.clipboard.writeText(joinRoot(repoPath, file.path)).catch(() => {}),
+        onSelect: () => actions.copyText(joinRoot(repoPath, file.path)),
       },
     ],
   ]);

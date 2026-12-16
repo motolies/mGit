@@ -1,5 +1,5 @@
 import type { PlanCommit, RebaseAction, RebaseStep } from '@mgit/ipc';
-import { Button, S, shortHash } from '@mgit/ui';
+import { Button, S, shortHash, textInputProps } from '@mgit/ui';
 import { useEffect, useRef, useState } from 'react';
 import { DialogErrorBar } from '../../components/ActionErrorBar';
 import { useSession } from '../../store';
@@ -215,6 +215,7 @@ export function RebasePlanDialog() {
                 </span>
                 {r.kind === 'reword' ? (
                   <textarea
+                    {...textInputProps}
                     className={styles.message}
                     rows={2}
                     value={r.loading ? '' : r.message}

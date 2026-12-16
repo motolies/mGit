@@ -1,5 +1,6 @@
 import { S } from '@mgit/ui';
 import { useCallback, useEffect, useMemo } from 'react';
+import { useCopyText } from '../../clipboard';
 import type { CommandSource } from '../../components/command-context';
 import { WorkspaceShell } from '../../layout/WorkspaceShell';
 import {
@@ -123,6 +124,7 @@ export interface FolderWorkspaceProps {
  * 갱신된다. 파일 상태 색을 위해 변경 목록을 한 번 읽어 두면 그 뒤로는 폴더 스토어의 갱신이 함께 다시 읽는다
  */
 export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
+  const copyText = useCopyText();
   const editorFileMenu = useEditorFileMenu();
   const f = useFolder((st) => ({
     id: st.id,
@@ -430,7 +432,7 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
         },
         fileHistory: (repoPath, path) => repoActions?.history(repoPath, path),
         blame: (repoPath, path) => repoActions?.blame(repoPath, path, null),
-        copy: (text) => void navigator.clipboard.writeText(text).catch(() => {}),
+        copy: copyText,
         files: fileActions.actions,
       },
     );

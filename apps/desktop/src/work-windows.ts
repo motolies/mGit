@@ -1,5 +1,5 @@
 import type { IpcClient, WorkWindowBounds } from '@mgit/ipc';
-import { installDialogTabCycle, isMac, S } from '@mgit/ui';
+import { installDialogTabCycle, installTextInputDefaults, isMac, S } from '@mgit/ui';
 import { create } from 'zustand';
 import { mirrorDocument } from './features/find/popup/mirror-document';
 import { installFullscreenEscapeGuard } from './fullscreen-escape';
@@ -90,10 +90,12 @@ async function prepare(id: string, point?: { x: number; y: number }): Promise<Sh
     doc.body.append(container);
     const mirror = mirrorDocument(document, doc);
     const off = installDialogTabCycle(doc);
+    const uninstallText = installTextInputDefaults(doc);
     const unguard = installFullscreenEscapeGuard(popup);
     const unwatch = window.__mgitPerf?.watchWindow(id, popup);
     dispose = () => {
       off();
+      uninstallText();
       unguard();
       unwatch?.();
       mirror.stop();

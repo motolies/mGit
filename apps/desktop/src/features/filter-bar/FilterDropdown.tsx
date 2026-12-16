@@ -7,6 +7,7 @@ import {
   type PopoverCloseReason,
   repositoryColor,
   S,
+  textInputProps,
 } from '@mgit/ui';
 import {
   type CSSProperties,
@@ -435,6 +436,7 @@ function Checklist({
       <div className={styles.searchRow}>
         <Icon name="search" />
         <input
+          {...textInputProps}
           ref={inputRef}
           className={styles.searchInput}
           role="combobox"
@@ -660,12 +662,12 @@ export function PathDropdown({ summary, paths, onApply, placeholder, locked }: P
         <div className={styles.paths}>
           <div className={styles.custom}>
             <input
+              {...textInputProps}
               ref={inputRef}
               className={styles.pathInput}
               aria-label={S.filterBar.path}
               placeholder={placeholder}
               value={text}
-              spellCheck={false}
               onChange={(e) => edit(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !isImeKey(e)) {

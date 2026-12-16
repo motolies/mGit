@@ -10,9 +10,9 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view';
-import { codeHighlighter, loadLanguage } from '@mgit/diff-view';
+import { codeHighlighter } from '@mgit/diff-view';
 import type { FsEncoding, HeadState, SessionId } from '@mgit/ipc';
-import { editorKeymap } from '@mgit/merge-editor';
+import { editorKeymap, languageFor } from '@mgit/merge-editor';
 import {
   Button,
   ConfirmDialog,
@@ -718,8 +718,8 @@ export function FileEditor({
     };
     if (!highlighting) apply([]);
     else {
-      void loadLanguage(source?.path ?? doc.path).then(
-        (support) => apply(support?.extension ?? []),
+      void languageFor(source?.path ?? doc.path).then(
+        (support) => apply(support ?? []),
         () => apply([]),
       );
     }

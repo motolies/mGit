@@ -1,5 +1,5 @@
 import type { ExternalApps } from '@mgit/ipc';
-import { Button, ConfirmDialog, PromptDialog, type PromptField, S } from '@mgit/ui';
+import { Button, ConfirmDialog, PromptDialog, type PromptField, S, textInputProps } from '@mgit/ui';
 import { useEffect, useId, useState } from 'react';
 import type { Action } from '../../actions';
 import { tabNavigationIndex } from '../../components/tab-navigation';
@@ -511,6 +511,7 @@ function SettingsForm({
                 </select>
               ) : (
                 <input
+                  {...(NUMBER_FIELDS[field.key] ? {} : textInputProps)}
                   id={`${generalId}-${field.key}`}
                   type={NUMBER_FIELDS[field.key] ? 'number' : 'text'}
                   min={NUMBER_FIELDS[field.key]?.min}

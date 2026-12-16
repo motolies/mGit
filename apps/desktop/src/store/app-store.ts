@@ -30,6 +30,7 @@ import {
 } from '@mgit/ipc';
 import { getLocale, type Locale, S } from '@mgit/ui';
 import { create, type StoreApi } from 'zustand';
+import { focusedDocument } from '../app-windows';
 import { isNativeRuntime } from '../runtime';
 import {
   applyCodeFont,
@@ -2122,8 +2123,9 @@ export function createAppStore(deps: AppStoreDeps) {
         };
         set({ toasts: [...get().toasts.slice(-4), toast] });
         setTimeout(() => get().dismissToast(id), TOAST_MS);
-        const hidden = typeof document !== 'undefined' && (document.hidden || !document.hasFocus());
-        if (notice.os && hidden) {
+        if (!notice.os || typeof document === 'undefined') return;
+        const owner = focusedDocument();
+        if (owner.hidden || !owner.hasFocus()) {
           void deps.client.notify(notice.title, notice.message ?? '').catch(() => {});
         }
       },

@@ -1,3 +1,4 @@
+import { useCopyText } from '../../clipboard';
 // 작업 기록의 일괄 명령(MR-14) 결과: 저장소마다 종료 코드·소요 시간과 표준 출력·표준 오류를 펼쳐 보고 복사한다. 출력은
 // 터미널이 아니라 글자로 보이므로 색 등 제어 순서는 지운다 (`stripAnsi`).
 
@@ -7,11 +8,6 @@ import { useState } from 'react';
 import { commandStateText, repoResultState } from './batch-report';
 import styles from './CommandOutput.module.css';
 import { stripAnsi } from './git-command';
-
-/** 출력을 클립보드에 넣는다 (실패는 조용히 넘긴다 — 다른 복사 동작과 같다) */
-function copyText(text: string): void {
-  void navigator.clipboard.writeText(text).catch(() => {});
-}
 
 /** 저장소 하나의 복사할 글자: 표준 출력, (있으면) 빈 줄 뒤 표준 오류. 제어 순서는 지운다 */
 export function commandOutputText(out: CommandOutput): string {
@@ -63,6 +59,7 @@ function Stream({ title, text, cut }: { title: string; text: string; cut: string
  * 오류. 출력이 있으면 처음부터 펼쳐 있다. 오래된 기록이라 출력을 지웠으면(`dropped`) 안내만 보인다
  */
 export function CommandRepoItem({ result, dropped }: { result: RepoResult; dropped: boolean }) {
+  const copyText = useCopyText();
   const c = S.folder.command;
   const out = result.command ?? null;
   const stdout = out ? stripAnsi(out.stdout) : '';
@@ -131,6 +128,7 @@ export function CommandResults({
   results: readonly RepoResult[];
   dropped: boolean;
 }) {
+  const copyText = useCopyText();
   const c = S.folder.command;
   return (
     <div id={id} className={styles.results}>

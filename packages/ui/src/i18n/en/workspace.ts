@@ -234,6 +234,7 @@ export const enWorkspace: Pick<
     paste: 'Paste',
     selectAll: 'Select All',
     error: 'Text operation failed',
+    copyFailed: 'Could not copy to the clipboard.',
     importError: 'File import failed',
     recovery: 'File operation recovery',
   },

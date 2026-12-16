@@ -1,12 +1,15 @@
 import type { HostKind, SshKeyInfo } from '@mgit/ipc';
-import { Button, S } from '@mgit/ui';
+import { Button, S, textInputProps, writeClipboardText } from '@mgit/ui';
 import { useEffect, useState } from 'react';
+import { notifyCopyFailure } from '../../clipboard';
 import { useModal } from '../../components/use-modal';
 import { useAppStore } from '../../store';
+import { useWorkWindow } from '../../work-context';
 import styles from './hosting.module.css';
 
 /** SSH 키 (AU-04): 목록·공개 키 복사·ed25519 생성·호스팅 등록 페이지 열기 */
 export function SshKeysDialog() {
+  const host = useWorkWindow().window;
   const open = useAppStore((s) => s.appDialog === 'sshKeys');
   const setDialog = useAppStore((s) => s.setAppDialog);
   const list = useAppStore((s) => s.sshKeys);
@@ -38,11 +41,11 @@ export function SshKeysDialog() {
   /** 공개 키를 클립보드로 */
   const copy = async (k: SshKeyInfo) => {
     try {
-      await navigator.clipboard.writeText(k.publicKey);
+      await writeClipboardText(host.document, k.publicKey);
       setCopied(k.path);
       setTimeout(() => setCopied(null), 1500);
     } catch {
-      // 무시
+      notifyCopyFailure();
     }
   };
 
@@ -105,6 +108,7 @@ export function SshKeysDialog() {
             <label className={styles.field}>
               {t.keyName}
               <input
+                {...textInputProps}
                 className={styles.input}
                 value={name}
                 disabled={busy}
@@ -114,6 +118,7 @@ export function SshKeysDialog() {
             <label className={styles.field}>
               {t.keyComment}
               <input
+                {...textInputProps}
                 className={styles.input}
                 value={comment}
                 placeholder="you@example.com"
@@ -124,6 +129,7 @@ export function SshKeysDialog() {
             <label className={styles.field}>
               {t.passphrase}
               <input
+                {...textInputProps}
                 className={styles.input}
                 type="password"
                 value={passphrase}

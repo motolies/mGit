@@ -1,3 +1,4 @@
+import { readClipboardText, writeClipboardText } from '@mgit/ui';
 import '@xterm/xterm/css/xterm.css';
 import { isMac, TEXT_CONTEXT_EVENT, type TextContextAdapter } from '@mgit/ui';
 import { FitAddon } from '@xterm/addon-fit';
@@ -137,10 +138,10 @@ export function TerminalView({
       const request = event as CustomEvent<{ adapter: TextContextAdapter | null }>;
       request.detail.adapter = {
         copy: term.hasSelection()
-          ? () => navigator.clipboard.writeText(term.getSelection())
+          ? () => writeClipboardText(el.ownerDocument, term.getSelection())
           : undefined,
         paste: async () => {
-          term.paste(await navigator.clipboard.readText());
+          term.paste(await readClipboardText(el.ownerDocument));
           term.focus();
         },
         selectAll: () => term.selectAll(),

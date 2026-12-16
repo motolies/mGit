@@ -855,6 +855,7 @@ describe('기준·대상 칸 (F4)', () => {
     'refs/heads/main': 'a'.repeat(40),
     'refs/heads/feature': 'b'.repeat(40),
     'refs/heads/topic': 'd'.repeat(40),
+    'refs/heads/feature...HEAD': 'd'.repeat(40),
     'HEAD~3': 'e'.repeat(40),
   };
   /** 비교 클라이언트: 이름을 OID 로 해석하고 파일 하나를 돌려준다 */
@@ -908,6 +909,27 @@ describe('기준·대상 칸 (F4)', () => {
     );
     expect(client.resolveRevision).toHaveBeenCalledWith(1, 'refs/heads/topic');
     expect(pickerB().getAttribute('aria-label')).toContain('topic');
+  });
+
+  it('분기점을 고르면 기준 브랜치의 공통 조상과 현재 로컬 초안을 비교한다', async () => {
+    const client = compareClient();
+    const base = 'd'.repeat(40);
+    client.compareLocalFiles = vi.fn(async () => ({ base, files: [] }));
+    render(<ComparisonDoc doc={{ ...doc(), a: 'feature', b: 'main', threeDot: true }} />);
+    await waitFor(() => expect(client.compareRefs).toHaveBeenCalledTimes(1));
+    await choose(pickerA(), S.comparison.refPicker.branchPoint);
+    await waitFor(() =>
+      expect(client.compareLocalFiles).toHaveBeenLastCalledWith(1, base, [['a.txt', 'draft']]),
+    );
+    expect(client.resolveRevision).toHaveBeenCalledWith(1, 'refs/heads/feature...HEAD');
+    expect(pickerA().textContent).toContain('feature');
+    expect(pickerB().textContent).toContain(S.comparison.localContent);
+    expect(
+      (screen.getByRole('checkbox', { name: S.history.threeDot }) as HTMLInputElement).checked,
+    ).toBe(false);
+    const count = vi.mocked(client.resolveRevision).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: S.comparison.refresh }));
+    await waitFor(() => expect(client.resolveRevision).toHaveBeenCalledTimes(count + 1));
   });
 
   it('방향 전환과 three-dot 은 누르는 즉시 적용한다', async () => {

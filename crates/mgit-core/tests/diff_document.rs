@@ -249,7 +249,48 @@ async fn root_rename_deleted_and_empty_documents() {
     assert!(deleted.new.path.is_none());
 }
 
-/// three-dot은 화면에 실제 merge base를 표시하고 그 원문을 읽는다.
+/// 기준 브랜치의 후속 변경을 제외하고 분기 이후 커밋과 로컬 편집을 함께 보여 준다.
+#[tokio::test]
+async fn comparison_branch_point_includes_all_topic_commits_and_local_edits() {
+    let core = core().await;
+    let mut repo = build(Scenario::Linear(1));
+    repo.write_file("base.txt", "C");
+    let base = repo.commit("C");
+    repo.branch("topic");
+    repo.branch("trunk");
+    repo.checkout("trunk");
+    repo.write_file("upstream.txt", "E");
+    repo.commit("E");
+    repo.checkout("topic");
+    for name in ["F", "G", "H"] {
+        repo.write_file(name, name);
+        repo.git_ok(["add", name]);
+        repo.commit_staged(name);
+    }
+    repo.write_file("local.txt", "local");
+    let (sink, mut rx) = collector();
+    let opened = core.open_repo(repo.path(), sink).await.unwrap();
+    wait_finished(&mut rx, opened.session).await;
+    let oid = core
+        .resolve_revision(opened.session, "refs/heads/trunk...HEAD")
+        .await
+        .unwrap();
+    assert_eq!(oid, base.to_hex());
+    let (_, files) = core
+        .compare_local_files(opened.session, &oid, &[("base.txt".into(), "draft".into())])
+        .await
+        .unwrap();
+    let mut paths: Vec<_> = files.iter().map(|file| file.path.as_str()).collect();
+    paths.sort();
+    assert_eq!(paths, ["F", "G", "H", "base.txt", "local.txt"]);
+    assert!(
+        core.resolve_revision(opened.session, "refs/heads/missing...HEAD")
+            .await
+            .is_err()
+    );
+}
+
+/// 공통 조상 비교와 병합 커밋의 첫 부모를 확인한다.
 #[tokio::test]
 async fn three_dot_uses_merge_base_and_merge_commit_first_parent() {
     let core = core().await;

@@ -1,6 +1,6 @@
 // 비교 화면 기준(A)·대상(B) 칸의 ref 선택 칸 (F4, 명세 `plan/perf-responsiveness-ref-picker-명세.md`). 브라우저 기본
 // `<datalist>` 를 대신한다: 닫힌 칸은 종류 아이콘 + 짧은 이름(가운데 말줄임, 전체 이름은 툴팁), 누르면 공용 `Popover` 안에
-// 검색칸(combobox)과 목록(listbox)이 열린다. 목록에서 고르면 바로 확정하고, 목록에 없는 커밋·식은 "입력한 값 사용" 줄을
+// 검색칸(combobox)과 목록(listbox)이 열린다. 일반 ref는 바로 확정하고, 분기점과 직접 입력한 커밋·식은 해당 줄을
 // 골라 `verify` 로 확인한 뒤 확정한다.
 //
 // 사용 예 (ComparisonDoc — 끼워 넣기는 화면 레인이 한다):
@@ -39,9 +39,9 @@ export interface RefPickerProps {
   disabled?: boolean;
   /** 적용한 값을 해석하지 못한 까닭. 있으면 칸 테두리·아이콘으로 알리고 설명으로 잇는다 */
   invalid?: string | null;
-  /** 직접 입력한 값을 확인한다 (`resolveRevision`). 실패하면 reject 한다 */
+  /** 분기점과 직접 입력한 값을 확인한다 (`resolveRevision`). 실패하면 reject 한다 */
   verify: (text: string) => Promise<void>;
-  /** 값을 확정한다. 목록 항목은 고르는 즉시, 직접 입력은 확인에 성공한 뒤 부른다. 지금 값과 같으면 부르지 않는다 */
+  /** 값을 확정한다. 일반 ref는 고르는 즉시, 분기점과 직접 입력은 확인에 성공한 뒤 부른다. 지금 값과 같으면 부르지 않는다 */
   onCommit: (value: string) => void;
 }
 
@@ -87,8 +87,9 @@ export const RefPicker = memo(function RefPicker({
         localValue === undefined
           ? undefined
           : { value: localValue, label: localLabel ?? '', detail: localDetail ?? '' },
+        value,
       ),
-    [refs, localValue, localLabel, localDetail],
+    [refs, localValue, localLabel, localDetail, value],
   );
   const description = useMemo(() => describeRef(value, refs, local), [value, refs, local]);
   // 지금 값에 해당하는 목록 항목 (짧은 이름이면 git 이 쓰는 ref)

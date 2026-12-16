@@ -972,6 +972,19 @@ impl Core {
         rev: &str,
     ) -> Result<String, CoreError> {
         let s = self.inner().get(session)?;
+        // 비교 탭의 분기점은 선택한 브랜치와 현재 HEAD의 공통 조상으로 고정한다.
+        if let Some(branch) = rev.strip_suffix("...HEAD")
+            && (branch.starts_with("refs/heads/") || branch.starts_with("refs/remotes/"))
+        {
+            crate::refname::check_ref_name(branch)?;
+            let oid = git(
+                self.inner().runner(),
+                &s.info.work_tree,
+                &["merge-base", branch, "HEAD"],
+            )
+            .await?;
+            return Ok(String::from_utf8_lossy(&oid).trim().into());
+        }
         resolve(self.inner().runner(), &s.info.work_tree, rev).await
     }
 

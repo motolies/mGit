@@ -382,6 +382,19 @@ describe('직접 입력', () => {
 });
 
 describe('목록 구성', () => {
+  it('공통 조상이 없으면 기존 값을 유지하고 선택창에서 안내한다', async () => {
+    const { onCommit } = mount({
+      verify: async () => {
+        throw new Error('root');
+      },
+    });
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByText(t.branchPoint));
+    expect((await screen.findByRole('alert')).textContent).toContain(t.branchPointNotFound);
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(combobox()).not.toBeNull();
+  });
+
   it('stash 는 목록에 없고, 현재 브랜치에는 "현재" 가 붙는다', () => {
     mount();
     fireEvent.click(trigger());
@@ -398,6 +411,7 @@ describe('목록 구성', () => {
     const names = optionNames();
     expect(names[0]).toBe(t.option(S.comparison.localContent, '', false, false));
     expect(names[1]).toBe(t.option('HEAD', '', false, false));
+    expect(screen.queryByText(t.branchPoint)).toBeNull();
     fireEvent.keyDown(combobox() as HTMLElement, { key: 'Home' });
     fireEvent.keyDown(combobox() as HTMLElement, { key: 'Enter' });
     expect(onCommit).toHaveBeenCalledWith(LOCAL);

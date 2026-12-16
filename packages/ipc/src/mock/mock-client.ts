@@ -2703,7 +2703,26 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
       const state = stateOf(entryOf(session));
       const label = state.refs.labels.find((r) => r.fullName === rev || r.shortName === rev);
       if (label) return label.target;
-      if (rev === 'HEAD' && state.refs.head.state !== 'unborn') return state.refs.head.oid;
+      const head = state.refs.head;
+      if (head.state !== 'unborn') {
+        if (rev === 'HEAD') return head.oid;
+        if (rev.endsWith('...HEAD')) {
+          const base = state.refs.labels.find(
+            (r) => r.fullName === rev.slice(0, -'...HEAD'.length),
+          );
+          if (base) {
+            // 부모가 자식보다 뒤에 오는 그래프에서 두 이력이 처음 만나는 행을 찾는다.
+            const left = new Set([base.target]);
+            const right = new Set([head.oid]);
+            for (const row of entryOf(session).source.graph.rows) {
+              if (left.has(row.oid) && right.has(row.oid)) return row.oid;
+              for (const side of [left, right]) {
+                if (side.has(row.oid)) for (const parent of row.parents) side.add(parent);
+              }
+            }
+          }
+        }
+      }
       if (/^[a-f0-9]{7,40}$/i.test(rev)) return rev;
       throw new Error(`Unknown revision: ${rev}`);
     },

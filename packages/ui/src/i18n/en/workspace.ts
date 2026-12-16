@@ -201,6 +201,8 @@ export const enWorkspace: Pick<
       noRefs: 'No refs. Enter a commit hash or an expression.',
       more: (n: number) => `${n} more — keep typing to narrow down`,
       ambiguous: (fullName: string) => `A branch and a tag share this name. Git uses ${fullName}.`,
+      branchPoint: 'Branch point',
+      branchPointNotFound: 'Could not find a common ancestor of this branch and HEAD.',
       headTitle: (detail: string) => `HEAD · ${detail}`,
       current: 'Current',
       trigger: (label: string, kind: string, name: string) =>

@@ -25,6 +25,7 @@ import { ComparisonCommits } from './ComparisonCommits';
 import { comparisonDrafts, comparisonStamp, LOCAL } from './comparison';
 import styles from './history.module.css';
 import { RefPicker } from './RefPicker';
+import { branchPointBase } from './ref-picker-model';
 import { canCopyToLocal, localFilePath, useCopyToLocal } from './use-copy-to-local';
 
 /**
@@ -356,7 +357,9 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
   const remote = repo.refs.labels.some(
     (r) =>
       r.kind.kind === 'remoteBranch' &&
-      [request.a, request.b].some((v) => v === r.fullName || v === r.shortName),
+      [request.a, request.b].some(
+        (v) => v === r.fullName || v === r.shortName || branchPointBase(v) === r.fullName,
+      ),
   );
   const localStatus = request.b === LOCAL ? repo.status : null;
   const localRefs = request.b === LOCAL ? repo.refs : null;
@@ -704,7 +707,12 @@ export function ComparisonDoc({ doc }: { doc: ComparisonTarget }) {
   );
   // 기준·대상 칸의 확정 (참조가 바뀌지 않게 — 칸은 memo 라 파일을 옮길 때 다시 그리지 않는다)
   const commitA = useCallback(
-    (value: string) => setRequest((r) => ({ ...r, a: value, attempt: r.attempt + 1 })),
+    (value: string) =>
+      setRequest((r) =>
+        branchPointBase(value)
+          ? { a: value, b: LOCAL, three: false, attempt: r.attempt + 1 }
+          : { ...r, a: value, attempt: r.attempt + 1 },
+      ),
     [],
   );
   const commitB = useCallback(

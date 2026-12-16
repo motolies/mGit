@@ -16,6 +16,7 @@ import {
 import { useWorkWindow } from '../../work-context';
 import styles from './RefPicker.module.css';
 import {
+  branchPointBase,
   filterRefSections,
   type RefDescription,
   type RefOption,
@@ -182,14 +183,14 @@ export function RefPickPanel({
     };
   }, []);
 
-  /** 줄 하나를 고른다: ref 는 바로, 직접 입력은 확인한 뒤 (실패면 열어 둔 채 오류를 보인다) */
+  /** 줄 하나를 고른다: 일반 ref 는 바로, 분기점과 직접 입력은 확인한 뒤 (실패면 열어 둔 채 오류를 보인다) */
   const pick = (row: Row | null) => {
     if (!row || checking) return;
-    if (row.kind === 'option') {
+    if (row.kind === 'option' && !branchPointBase(row.option.value)) {
       onPick(row.option.value);
       return;
     }
-    const text = row.text;
+    const text = row.kind === 'option' ? row.option.value : row.text;
     if (text === value) {
       onPick(text);
       return;
@@ -383,7 +384,7 @@ export function RefPickPanel({
       {failed !== null ? (
         <div id={errorId} className={styles.error} role="alert">
           <Icon name="error" />
-          {t.notFound(failed)}
+          {branchPointBase(failed) ? t.branchPointNotFound : t.notFound(failed)}
         </div>
       ) : null}
       <div id={listId} className={styles.list} role="listbox" aria-label={label}>

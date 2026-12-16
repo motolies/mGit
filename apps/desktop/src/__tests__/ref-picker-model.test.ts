@@ -127,6 +127,16 @@ describe('refSections', () => {
     expect(sections.flatMap((s) => s.options).some((o) => o.value === 'refs/stash')).toBe(false);
   });
 
+  it('선택한 기준 브랜치를 우선하고 HEAD에서는 master를 기준으로 분기점을 고른다', () => {
+    const repo = { ...refs, labels: [...refs.labels, label('refs/heads/master')] };
+    const values = (selected: string) =>
+      refSections(repo, undefined, selected)[0]?.options.map((o) => o.value);
+    expect(values('HEAD')).toEqual(['HEAD', 'refs/heads/master...HEAD']);
+    expect(values('refs/heads/zeta')).toEqual(['HEAD', 'refs/heads/zeta...HEAD']);
+    expect(values('refs/remotes/origin/main')).toEqual(['HEAD', 'refs/remotes/origin/main...HEAD']);
+    expect(describeRef('HEAD^1', repo).kind).toBe('expression');
+  });
+
   it('현재 로컬 내용은 줄 때만, HEAD 는 커밋이 있을 때만 둔다', () => {
     const unborn = { head: { state: 'unborn', branch: 'main' } as HeadState, labels: [] };
     expect(refSections(unborn)[0]?.options).toEqual([]);

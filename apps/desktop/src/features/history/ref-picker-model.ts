@@ -4,6 +4,38 @@ import type { HeadState, RefLabel } from '@mgit/ipc';
 import { S, shortHash } from '@mgit/ui';
 import { rankMatches } from '../../components/fuzzy-match';
 
+const HEAD_RANGE = '...HEAD';
+
+/** 비교 탭에서 분기점을 선택할 때 저장해 둔 기준 브랜치를 꺼낸다. */
+export function branchPointBase(value: string): string | null {
+  return value.endsWith(HEAD_RANGE) &&
+    (value.startsWith('refs/heads/') || value.startsWith('refs/remotes/'))
+    ? value.slice(0, -HEAD_RANGE.length)
+    : null;
+}
+
+/** 선택한 다른 브랜치를 우선하고, 현재 브랜치나 커밋이면 대표 브랜치를 찾는다. */
+function comparisonBranch(refs: RefPickerRefs, value: string): string | undefined {
+  const selected = branchPointBase(value) ?? value;
+  const branches = refs.labels.filter(
+    (r) => !r.isCurrent && (r.kind.kind === 'localBranch' || r.kind.kind === 'remoteBranch'),
+  );
+  const chosen = branches.find((r) => r.fullName === selected || r.shortName === selected);
+  if (chosen) return chosen.fullName;
+  for (const name of [
+    'refs/heads/master',
+    'refs/heads/main',
+    'refs/remotes/origin/HEAD',
+    'refs/remotes/origin/master',
+    'refs/remotes/origin/main',
+    'refs/heads/develop',
+    'refs/heads/development',
+  ]) {
+    if (branches.some((r) => r.fullName === name)) return name;
+  }
+  return undefined;
+}
+
 /** 칸이 보이는 값의 종류. 아이콘 모양·색과 접근성 이름의 종류 글자가 이것으로 정해진다 */
 export type RefPickKind =
   | 'local'
@@ -162,6 +194,18 @@ export function describeRef(
   if (exact) {
     return labelDescription(exact, labelKind(exact) ?? 'local');
   }
+  const base = branchPointBase(value);
+  if (base) {
+    const detail = shortRefName(base);
+    return {
+      kind: 'commit',
+      name: t.branchPoint,
+      detail,
+      title: `${t.branchPoint} · git merge-base ${base} HEAD`,
+      mono: false,
+      current: false,
+    };
+  }
   for (const [prefix, kind] of PREFIX_KIND) {
     if (value.startsWith(prefix) && value.length > prefix.length) {
       return { kind, name: value.slice(prefix.length), title: value, mono: false, current: false };
@@ -216,10 +260,14 @@ function labelOption(label: RefLabel): RefOption {
 }
 
 /**
- * 목록의 묶음과 순서: (특수 줄) 현재 로컬 내용(`local` 을 줄 때만) → HEAD(커밋이 있을 때만) / 로컬 브랜치(현재 먼저, 다음
+ * 목록의 묶음과 순서: (특수 줄) 현재 로컬 내용(`local` 을 줄 때만) → HEAD·분기점(커밋이 있을 때만) / 로컬 브랜치(현재 먼저, 다음
  * 이름순) / 원격 브랜치(짧은 이름순) / 태그(이름 역순). stash 는 넣지 않는다 (직접 입력으로는 쓸 수 있다)
  */
-export function refSections(refs: RefPickerRefs, local?: RefPickerLocal): RefSection[] {
+export function refSections(
+  refs: RefPickerRefs,
+  local?: RefPickerLocal,
+  selected?: string,
+): RefSection[] {
   const t = S.comparison.refPicker;
   const special: RefOption[] = [];
   if (local) {
@@ -231,6 +279,15 @@ export function refSections(refs: RefPickerRefs, local?: RefPickerLocal): RefSec
   }
   if (refs.head.state !== 'unborn') {
     special.push({ value: 'HEAD', description: describeRef('HEAD', refs), search: 'HEAD' });
+    const base = !local && selected !== undefined ? comparisonBranch(refs, selected) : undefined;
+    if (base) {
+      const value = base + HEAD_RANGE;
+      special.push({
+        value,
+        description: describeRef(value, refs),
+        search: `${t.branchPoint} merge-base`,
+      });
+    }
   }
   const localBranches = refs.labels
     .filter((label) => label.kind.kind === 'localBranch')
@@ -309,7 +366,7 @@ export function filterRefSections(
   const exact =
     q === '' ||
     sections.some((section) =>
-      section.options.some((o) => o.search === q || o.fullName === q || o.value === q),
+      section.options.some((o) => o.description.name === q || o.fullName === q || o.value === q),
     );
   return {
     sections: out,

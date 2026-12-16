@@ -104,6 +104,8 @@ export const ko = {
       more: (n: number) => `외 ${n}개 — 검색어를 더 입력하세요`,
       ambiguous: (fullName: string) =>
         `같은 이름의 브랜치와 태그가 있습니다. Git은 ${fullName}을(를) 사용합니다.`,
+      branchPoint: '분기점',
+      branchPointNotFound: '이 브랜치와 HEAD의 공통 조상을 찾을 수 없습니다.',
       headTitle: (detail: string) => `HEAD · ${detail}`,
       current: '현재',
       // 칸의 접근성 이름: "기준 (A): 로컬 브랜치 main" (종류가 없으면 이름만)

@@ -20,6 +20,35 @@ export interface ScrollPlace {
   line?: { from: number; offset: number };
 }
 
+/** 글자 크기 변경 직전에 보이는 커서 줄을 기준으로 삼고, 커서가 화면 밖이면 맨 위 줄을 지킨다. */
+export function resizeEditorFont(host: HTMLElement, view: EditorView | null, size: number): void {
+  const value = `${size}px`;
+  if (host.style.getPropertyValue('--editor-font-size') === value) return;
+  if (!view?.scrollDOM.clientHeight) {
+    host.style.setProperty('--editor-font-size', value);
+    view?.requestMeasure();
+    return;
+  }
+
+  const { scrollTop: top, scrollLeft: left, clientHeight } = view.scrollDOM;
+  const head = view.state.selection.main.head;
+  const cursor = view.coordsAtPos(head);
+  const box = view.scrollDOM.getBoundingClientRect();
+  const visible = cursor && cursor.bottom > box.top && cursor.top < box.top + clientHeight;
+  const block = visible
+    ? view.lineBlockAt(head)
+    : view.lineBlockAtHeight(top - view.documentPadding.top);
+  const line = { from: block.from, offset: top - block.top };
+
+  host.style.setProperty('--editor-font-size', value);
+  restoreScroll(view, { top, left, line });
+  // 자동 줄바꿈으로 같은 줄 안에서 커서가 이동한 만큼만 보정한다.
+  if (visible && view.lineWrapping) {
+    const next = view.coordsAtPos(head);
+    if (next) view.scrollDOM.scrollTop += next.top - cursor.top;
+  }
+}
+
 /** 보던 자리로 스크롤한다. 보이지 않는 편집기는 재지 못하므로 아무것도 하지 않고 false */
 export function restoreScroll(view: EditorView, place: ScrollPlace): boolean {
   const { scrollDOM } = view;

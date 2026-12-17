@@ -106,6 +106,43 @@ const change = (pref: 'system' | 'builtin') =>
     await applyCodeFont(pref, null);
   });
 
+describe('편집기 배율 복원', () => {
+  it.each([true, false])(
+    '커서가 보이는지에 따라 작업 줄 또는 맨 위 줄을 지킨다 (보임 %s)',
+    async (visible) => {
+      setEditorPreferences({ ...preferences, zoomPercent: 200 });
+      disk.text = 'abcd\n'.repeat(500);
+      const { views } = await openEditors();
+      const [view] = views as [EditorView];
+      const head = view.state.doc.line(426).from;
+      act(() => view.dispatch({ selection: { anchor: head - 8, head } }));
+      const state = view.state;
+      const host = view.dom.parentElement as HTMLElement;
+      // jsdom 에는 배치가 없어 배율 적용 전후의 줄 위치만 모의한다.
+      const height = () => (host.style.getPropertyValue('--editor-font-size') === '24px' ? 40 : 20);
+      const block = (index: number) =>
+        ({
+          from: state.doc.line(index + 1).from,
+          top: index * height(),
+          height: height(),
+        }) as ReturnType<EditorView['lineBlockAt']>;
+      vi.spyOn(view, 'coordsAtPos').mockReturnValue(visible ? new DOMRect(0, 244, 1, 30) : null);
+      vi.spyOn(view, 'lineBlockAtHeight').mockImplementation((y) =>
+        block(Math.max(0, Math.floor(y / height()))),
+      );
+      vi.spyOn(view, 'lineBlockAt').mockImplementation((pos) =>
+        block(state.doc.lineAt(pos).number - 1),
+      );
+      view.scrollDOM.scrollTop = 419 * 40 + 6;
+      view.scrollDOM.scrollLeft = 30;
+      fireEvent.click(screen.getByText('200%'));
+      expect(view.scrollDOM.scrollTop).toBe((visible ? 425 * 20 - 240 : 419 * 20) + 6);
+      expect(view.scrollDOM.scrollLeft).toBe(30);
+      expect(view.state).toBe(state);
+    },
+  );
+});
+
 describe('편집기 설정을 다시 구성할 때의 화면', () => {
   it('설정·잠금·줄바꿈이 바뀌어도 화면을 통째로 다시 만들지 않는다 (줄 높이가 어림값으로 돌아가 스크롤이 밀렸다)', async () => {
     const { doc, views } = await openEditors();

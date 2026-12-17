@@ -53,7 +53,12 @@ import { fileSearch } from './editor/file-search';
 import { refreshFontMetrics } from './editor/font-metrics';
 import { formatText } from './editor/formatter';
 import { formatterParser } from './editor/formatter-language';
-import { replaceState, restoreScroll, type ScrollPlace } from './editor/keep-scroll';
+import {
+  replaceState,
+  resizeEditorFont,
+  restoreScroll,
+  type ScrollPlace,
+} from './editor/keep-scroll';
 import { panelTheme } from './editor/panel-theme';
 import { searchPhrases } from './editor/phrases';
 import { editorTheme } from './editor/theme';
@@ -248,8 +253,7 @@ export function FileEditor({
   restorePendingRef.current = restorePending;
   const zoom = useEditorZoom(paneRef);
   useLayoutEffect(() => {
-    void zoom.fontSize;
-    viewRef.current?.requestMeasure();
+    if (host.current) resizeEditorFont(host.current, viewRef.current, zoom.fontSize);
   }, [zoom.fontSize]);
   const [confirm, setConfirm] = useState<'reload' | 'overwrite' | null>(null);
   const preferences = useEditorPreferences();
@@ -731,7 +735,6 @@ export function FileEditor({
   return (
     <section
       ref={paneRef}
-      style={{ '--editor-font-size': `${zoom.fontSize}px` } as React.CSSProperties}
       className={styles.pane}
       aria-label={S.fileEditor.title}
       onKeyDownCapture={(event) => {

@@ -1,0 +1,179 @@
+.dialog {
+  width: min(1200px, 100vw - 48px);
+  max-width: none;
+  max-height: calc(100vh - 48px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 12px var(--font-ui);
+}
+.dialog::backdrop {
+  background: rgb(0 0 0 / 35%);
+}
+.dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  max-height: calc(100vh - 52px);
+  box-sizing: border-box;
+}
+.dialog header,
+.dialog footer,
+.dialog label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dialog label {
+  position: relative;
+  cursor: inherit;
+  gap: 6px;
+}
+.dialog header span,
+.dialog footer label,
+.dialog footer span[role] {
+  margin-right: auto;
+  color: var(--fg-muted);
+}
+.dialog header button {
+  background: none;
+  color: var(--accent-text);
+  border: none;
+  font: inherit;
+  cursor: pointer;
+}
+.dialog h2 {
+  margin: 0;
+  font-size: var(--font-size-title);
+}
+.dialog footer {
+  justify-content: flex-end;
+}
+.info,
+.detail {
+  color: var(--fg-muted);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.info:empty {
+  display: none;
+}
+.detail {
+  max-height: 60px;
+  overflow: auto;
+}
+.dialog fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.scroll {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  overflow: auto;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.dialog table {
+  table-layout: fixed;
+  width: 100%;
+  border-spacing: 0;
+}
+.dialog th,
+.dialog td {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 8px;
+  height: 32px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+.dialog th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-group);
+  z-index: 1;
+}
+.dialog tr:last-child td {
+  border-bottom: none;
+}
+.dialog tr[data-checked="true"] {
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+}
+.dialog tr[data-disabled="false"]:hover {
+  background: var(--bg-hover);
+  cursor: pointer;
+}
+.dialog tr[data-disabled="true"] {
+  color: var(--fg-muted);
+}
+
+.repo {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dialog select {
+  background: var(--bg);
+  color: inherit;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  max-width: 60%;
+}
+.dialog .warn,
+.dialog footer label.warn {
+  color: light-dark(#994500, #ffad55);
+}
+.publish {
+  color: var(--accent-text);
+}
+.out {
+  color: var(--vcs-outgoing);
+  font-weight: 600;
+}
+.in {
+  color: var(--vcs-incoming);
+  margin-left: 10px;
+  font-weight: 600;
+}
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.dialog td:nth-child(3) {
+  padding: 0;
+  text-align: center;
+}
+.dialog td:not(:first-child) label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 31px;
+}
+.detail {
+  display: none;
+  position: absolute;
+  bottom: 58px;
+  left: 16px;
+  right: 16px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  padding: 8px;
+  white-space: normal;
+  pointer-events: none;
+  z-index: 2;
+}
+.dialog tr:has(:focus-visible) .detail {
+  display: block;
+}

@@ -953,12 +953,8 @@ describe('커밋 영역 (W14)', () => {
     await tick();
     const dialog = document.querySelector<HTMLDialogElement>('dialog[open]') as HTMLDialogElement;
     expect(dialog.querySelector('h2')?.textContent).toBe(S.folder.batch.pushTitle);
-    // 대상은 커밋된 저장소다 — 트리에서 고르지 않았으므로 `선택 N개` 가 아니라 `저장소 N개` (#7)
     const copy = S.folder.batch;
-    expect(dialog.querySelector('p')?.textContent).toContain(
-      copy.pushMessage(copy.targets(S.folder.repos(2), 'auth-service, web-console')),
-    );
-    expect(dialog.textContent).not.toContain(copy.selected(2));
+    expect(dialog.textContent).toContain(copy.pushCount(2, 2));
     expect(
       within(dialog)
         .getAllByRole('checkbox')

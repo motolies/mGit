@@ -141,6 +141,10 @@ pub struct RepoSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub push_target: Option<String>,
+    /// 기본 simple 푸시가 브랜치 이름 불일치로 거부될 때 같은 이름으로 게시할 원격
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub republish_remote: Option<String>,
     /// stash 항목 수 (0 이면 빠진다). 워크트리는 주 저장소와 같은 수다. TS 선택 필드인 것은 기존 프런트 코드·목이 이 필드
     /// 없이 `RepoSummary` 를 만들기 때문이다
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -169,6 +173,7 @@ impl From<mgit_core::RepoSummary> for RepoSummary {
             upstream: s.upstream,
             upstream_gone: s.upstream_gone.then_some(true),
             push_target: s.push_target,
+            republish_remote: s.republish_remote,
             stash_count: (s.stash_count > 0).then_some(s.stash_count),
         }
     }

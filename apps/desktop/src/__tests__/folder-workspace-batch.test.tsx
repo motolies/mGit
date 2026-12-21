@@ -444,6 +444,49 @@ describe('툴바의 Fetch·Pull·Push (WS-09)', () => {
     );
   });
 
+  it('다른 이름의 업스트림 변경은 선택이 바뀔 때마다 다시 확인하고 선택한 저장소만 보낸다', async () => {
+    const branch = 'feature/PD-2660-return-tracking';
+    const summaries = ['api', 'auth'].map((name) => ({
+      ...summary(name, 1),
+      branch,
+      pushTarget: null,
+      upstream: 'origin/master',
+      republishRemote: 'origin',
+    }));
+    const { folderBatch } = await mount({
+      folderSummaries: async () => [...summaries, summary('web', 0)],
+    });
+    act(() => fireEvent.click(toolbarButton(S.remote.push, S.folder.batch.allRepos(3))));
+    await tick();
+    const open = dialog() as HTMLDialogElement;
+    const form = open.querySelector('form') as HTMLFormElement;
+    const check = within(open).getByRole<HTMLInputElement>('checkbox', {
+      name: S.folder.batch.pushApprove(2),
+    });
+    expect(open.querySelector('tbody tr td:nth-child(4)')?.textContent).toBe(`origin/${branch}`);
+    act(() => fireEvent.submit(form));
+    expect(folderBatch).not.toHaveBeenCalled();
+    act(() => fireEvent.click(check));
+    act(() => fireEvent.click(within(open).getAllByRole('checkbox')[1] as HTMLInputElement));
+    expect(check.checked).toBe(false);
+    act(() => fireEvent.click(check));
+    act(() => fireEvent.submit(form));
+    await tick();
+    expect(folderBatch).toHaveBeenCalledWith(
+      FOLDER_ID,
+      {
+        kind: 'push',
+        newUpstream: {
+          remotes: [],
+          replacements: [
+            { path: pathOf('api'), remote: 'origin', branch, upstream: 'origin/master' },
+          ],
+        },
+      },
+      [pathOf('api')],
+    );
+  });
+
   it('Push 체크를 모두 풀면 확인 단추가 꺼지고, 그래도 제출되면 부르지 않는다 (빈 목록이 "전부" 로 가지 않는다)', async () => {
     const { folderBatch } = await mount();
     act(() => fireEvent.click(toolbarButton(S.remote.push, S.folder.batch.allRepos(3))));

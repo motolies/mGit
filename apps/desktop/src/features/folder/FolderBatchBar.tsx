@@ -31,6 +31,7 @@ import {
   saveBatchStash,
 } from './batch-stash';
 import styles from './FolderExtra.module.css';
+import { usePushDialog } from './FolderPushDialog';
 import { commandDangers, formatGitCommand, parseGitCommand } from './git-command';
 import { mergeForcedDeletion, notMergedTips } from './local-branch-delete';
 import { resolveRejectedPush } from './push-rejected-flow';
@@ -87,6 +88,7 @@ export function integrationRepoKey(path: string): string {
  */
 export type PushTarget =
   | { kind: 'push'; commits: number; target: string | null }
+  | { kind: 'replace'; branch: string; remote: string; upstream: string }
   | { kind: 'publish'; branch: string; remote: string }
   | { kind: 'choose'; branch: string; remotes: string[]; initial: string | null }
   | { kind: 'skip'; why: string }
@@ -111,6 +113,14 @@ export function pushTarget(
   if (summary.ahead === 0) {
     // 사라진 업스트림은 앞섬을 셀 수 없어 0 이다 (보낼 것이 없다는 뜻이 아니다)
     return { kind: 'skip', why: summary.upstreamGone ? t.upstreamGone : t.nothingToPush };
+  }
+  if (summary.republishRemote && summary.branch && summary.upstream) {
+    return {
+      kind: 'replace',
+      branch: summary.branch,
+      remote: summary.republishRemote,
+      upstream: summary.upstream,
+    };
   }
   return { kind: 'push', commits: summary.ahead, target: summary.pushTarget ?? null };
 }
@@ -192,6 +202,11 @@ export function pushRowText(
           : null;
       return { label, note: extra === null ? commits : `${commits} · ${extra}` };
     }
+    case 'replace':
+      return {
+        label: pushLabel(name, target.branch, `${target.remote}/${target.branch}`),
+        note: `${t.pushReplace} · ${target.upstream}`,
+      };
     case 'publish':
       return {
         label: pushLabel(name, target.branch, `${target.remote}/${target.branch}`),
@@ -243,6 +258,7 @@ export interface PushRow {
   disabled: boolean;
   /** 있으면 원격을 고르는 칸이 따라 붙는다 */
   remote?: PushRemoteChoice;
+  change?: Extract<PushTarget, { kind: 'replace' }>;
 }
 
 /** push 체크 목록 */
@@ -286,11 +302,12 @@ export function pushChecklist(
     }
     candidates.push({ path, label });
     const row: PushRow = { path, label, note, disabled: false };
+    if (target.kind === 'replace') row.change = target;
     if (target.kind === 'choose') {
       row.remote = { repo: name, options: target.remotes, initial: target.initial };
     }
     rows.push(row);
-    publishes ||= target.kind !== 'push';
+    publishes ||= target.kind === 'publish' || target.kind === 'choose';
     incoming ||= incomingCommits(summary, target) > 0;
   }
   return { rows, candidates, skipped, publishes, incoming };
@@ -326,7 +343,18 @@ export function pushRequest(
     const remote = str(values, pushRemoteKey(row.path));
     return row.remote.options.includes(remote) ? [{ path: row.path, remote }] : [];
   });
-  return { op: { kind: 'push', newUpstream: { remotes } }, paths };
+  const replacements = plan.rows.flatMap(({ path, change }) =>
+    change && paths.includes(path)
+      ? [{ path, branch: change.branch, remote: change.remote, upstream: change.upstream }]
+      : [],
+  );
+  return {
+    op: {
+      kind: 'push',
+      newUpstream: { remotes, ...(replacements.length ? { replacements } : {}) },
+    },
+    paths,
+  };
 }
 
 /**
@@ -423,6 +451,7 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
   const pickDirectory = useAppStore((s) => s.pickDirectory);
   const openFolderAt = useAppStore((s) => s.openFolderAt);
   const dialogs = useDialogs();
+  const pushDialog = usePushDialog();
   const t = S.folder.batch;
   const repos = f?.repos ?? [];
   const running = (f?.running ?? false) || preparing;
@@ -666,13 +695,8 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
   };
 
   /**
-   * push (WS-09, W14·W19): 항상 저장소 체크 목록을 거친다 (checkout 체크 목록과 같은 부품·같은 묶음 모양). 줄마다 저장소
-   * 옆에 현재 branch 와 보낼 곳이 보인다 (글자가 길고 저장소가 많아 이 창만 폭을 넓히고 목록을 창 높이까지 쓴다). 올라갈 commit 이 있는 저장소와 업스트림이 없어
-   * 새로 지정할 저장소는 체크된 채로, 건너뛸 저장소는 같은 목록에 꺼진 칸과 사유로 보인다. origin 이 없는 저장소는 체크 칸
-   * 아래에서 원격을 고른다. 체크한 저장소만 명시 목록으로 넘기고, 하나도 체크하지 않으면 확인 단추가 꺼진다 (빈 목록이
-   * "전부"로 가지 않게 — 확인이 와도 다시 거른다). 요약은 부른 순간의 스토어 값을 읽는다 (커밋 직후 Commit and Push 가
-   * 부를 때 오른 ahead·새 branch 를 보도록). 거부된 저장소가 있으면 결과를 알린 뒤 합칠 방식을 묻는다
-   * (`push-rejected-flow.ts`)
+   * 커밋 직후의 요약까지 반영해 푸시 표를 연다. 승인한 저장소만 명시적으로 보내며
+   * 빈 선택은 전체 실행으로 해석되지 않도록 막는다. 일반 푸시 거부만 통합 절차로 이어진다.
    */
   const push = async (
     paths: readonly string[] = selectedNow(),
@@ -690,54 +714,38 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
       (path) => byPath.get(path),
       excluded,
     );
-    const group = t.repoGroup(plan.rows.length);
-    /** 다시 열 때 그 저장소에서 골랐던 원격 (지금도 고를 수 있을 때만) */
-    const presetRemote = (path: string, options: readonly string[]) => {
-      const remote = preset.remotes?.find((choice) => choice.path === path)?.remote;
-      return remote !== undefined && options.includes(remote) ? remote : null;
-    };
-    const v = await dialogs.prompt({
-      title: t.pushTitle,
-      wide: true,
-      tallList: true,
-      message: [
-        plan.candidates.length > 0 ? t.pushMessage(describe(paths)) : t.pushNone,
-        ...(plan.publishes ? [t.pushPublishNote] : []),
-        ...(plan.incoming ? [t.pushIncomingNote] : []),
-      ].join('\n'),
-      fields: plan.rows.flatMap((r) => [
-        {
-          key: r.path,
-          label: r.label,
-          type: 'checkbox' as const,
-          initial: !r.disabled,
-          disabled: r.disabled,
-          note: r.note,
-          group,
-        },
-        ...(r.remote
-          ? [
-              {
-                key: pushRemoteKey(r.path),
-                label: t.pushRemote(r.remote.repo),
-                type: 'select' as const,
-                initial: presetRemote(r.path, r.remote.options) ?? r.remote.initial ?? '',
-                options: [
-                  { value: '', label: t.pushRemoteNone },
-                  ...r.remote.options.map((name) => ({ value: name, label: name })),
-                ],
-                note: t.pushRemoteNote,
-                group,
-              },
-            ]
-          : []),
-      ]),
-      validate: requireChecked(
-        plan.candidates.map((c) => c.path),
-        t.noneChecked,
-      ),
-      confirmLabel: S.remote.push,
-    });
+    const v = await pushDialog.open(
+      plan.rows.map((row) => {
+        const name = repoNameOf(row.path);
+        const summary = byPath.get(row.path);
+        const target = pushTarget(name, summary, excluded);
+        const branch = summary?.branch ?? '';
+        const destination =
+          target.kind === 'push'
+            ? target.target
+            : target.kind === 'replace' || target.kind === 'publish'
+              ? `${target.remote}/${branch}`
+              : summary?.upstream;
+        const presetRemote = preset.remotes?.find((c) => c.path === row.path)?.remote;
+        const initial =
+          presetRemote && row.remote?.options.includes(presetRemote)
+            ? presetRemote
+            : row.remote?.initial;
+        return {
+          ...row,
+          name,
+          branch,
+          destination,
+          target,
+          initial,
+          incoming: incomingCommits(summary, target),
+          upstream: summary?.upstream,
+          behind: summary?.behind,
+        };
+      }),
+      plan.publishes,
+      plan.incoming,
+    );
     const request = v ? pushRequest(plan, v) : null;
     if (request && request.paths.length > 0) {
       const result = await run(request.op, request.paths);
@@ -1226,7 +1234,15 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
   };
 
   return {
-    dialogs,
+    dialogs: {
+      ...dialogs,
+      element: (
+        <>
+          {dialogs.element}
+          {pushDialog.element}
+        </>
+      ),
+    },
     running,
     /** 확인 없이 바로 실행한다 (실패한 저장소만 다시 실행의 확인 없는 작업) */
     run,

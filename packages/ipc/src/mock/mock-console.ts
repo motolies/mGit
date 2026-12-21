@@ -488,6 +488,16 @@ function batchStep(
       };
     }
     case 'push': {
+      const change = op.newUpstream?.replacements?.find((c) => c.path === repo);
+      if (change) {
+        if (
+          change.branch !== branch ||
+          change.upstream !== summary.upstream ||
+          change.remote !== summary.republishRemote
+        )
+          return { skip: mockReason.noUpstream() };
+        return publishStep({ ...summary, remotes: [change.remote] }, change.remote, key, url);
+      }
       if (!upstream) {
         const plan = op.newUpstream ?? null;
         if (plan === null) {

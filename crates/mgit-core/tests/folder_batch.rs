@@ -1792,6 +1792,7 @@ async fn batch_push_publishes_branches_without_upstream() {
 
     // 새 업스트림 규칙: picked 만 fork 를 골랐다 (정규화하지 않은 경로로 넘겨도 맞춘다)
     let plan = NewUpstream {
+        replacements: vec![],
         remotes: vec![PushRemote {
             path: root.join("picked"),
             remote: "fork".into(),
@@ -1854,6 +1855,7 @@ async fn batch_push_publishes_branches_without_upstream() {
     // 다시 보내면: 게시한 branch 는 이제 업스트림이 있어 보낼 commit 이 없다. 분리 HEAD 는 고른 원격이 있어도 건너뛴다
     unpicked.git_ok(["checkout", "-q", "--detach"]);
     let plan = NewUpstream {
+        replacements: vec![],
         remotes: vec![PushRemote {
             path: path_of("unpicked"),
             remote: "team".into(),
@@ -2821,4 +2823,88 @@ async fn summary_reads_push_target_with_one_command_only_when_ahead() {
         "{counts:?}"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// simple 이름 불일치에서만 승인한 같은 이름으로 게시하고 원래 원격은 보존한다.
+#[tokio::test]
+async fn push_replaces_mismatched_upstream_only_after_review() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("admin");
+    let mut repo = init_at(&path);
+    repo.commit("base");
+    let remote = repo.add_bare_remote();
+    repo.git_ok(["push", "-u", "origin", "main"]);
+    topic_on_main(&mut repo);
+    repo.commit("change");
+    push_default(&mut repo, "simple");
+    let core = core().await;
+    let (sink, _rx) = collector();
+    let fid = core.open_folder(root.path(), sink).await.unwrap().session;
+    let summary = core.folder_summaries(fid, &[]).await.unwrap().remove(0);
+    assert_eq!(summary.republish_remote.as_deref(), Some("origin"));
+    let op = BatchOp::Push {
+        new_upstream: Some(NewUpstream {
+            replacements: vec![mgit_core::UpstreamChange {
+                path: path.display().to_string(),
+                branch: TOPIC.into(),
+                upstream: "origin/main".into(),
+                remote: "origin".into(),
+            }],
+            ..Default::default()
+        }),
+    };
+    let before = received(&mut repo);
+    push_default(&mut repo, "upstream");
+    let result = core
+        .folder_batch(fid, op.clone(), std::slice::from_ref(&path))
+        .await
+        .unwrap();
+    assert_eq!(result.skipped, 1);
+    assert_eq!(received(&mut repo), before);
+    push_default(&mut repo, "simple");
+    repo.git_ok(["config", "remote.origin.push", "HEAD:main"]);
+    assert!(
+        core.folder_summaries(fid, &[]).await.unwrap()[0]
+            .republish_remote
+            .is_none()
+    );
+    repo.git_ok(["config", "--unset", "remote.origin.push"]);
+    // 원격 쓰기가 거부되면 추적 설정을 바꾸지 않는다.
+    repo.git_ok(["config", "remote.origin.pushurl", "missing-repository.git"]);
+    let failed = core
+        .folder_batch(fid, op.clone(), std::slice::from_ref(&path))
+        .await
+        .unwrap();
+    assert_eq!(failed.failed, 1);
+    assert!(failed.results[0].upstream_set.is_none());
+    assert_eq!(upstream_ref(&mut repo, TOPIC), "refs/remotes/origin/main");
+    repo.git_ok(["config", "--unset", "remote.origin.pushurl"]);
+    let result = core
+        .folder_batch(fid, op.clone(), std::slice::from_ref(&path))
+        .await
+        .unwrap();
+    assert_eq!(result.succeeded, 1, "{result:?}");
+    assert_eq!(
+        upstream_ref(&mut repo, TOPIC),
+        format!("refs/remotes/origin/{TOPIC}")
+    );
+    repo.commit("again");
+    let result = core
+        .folder_batch(fid, BatchOp::Push { new_upstream: None }, &[path])
+        .await
+        .unwrap();
+    assert_eq!(result.succeeded, 1);
+    let after = received(&mut repo);
+    assert_eq!(after["origin/main"], before["origin/main"]);
+    assert_eq!(after[&format!("origin/{TOPIC}")], repo.head().to_hex());
+
+    // 이미 원격에 다른 커밋이 있으면 기존 추적 관계를 유지하고 main 과의 통합도 제안하지 않는다.
+    repo.git_ok(["branch", "--set-upstream-to=origin/main"]);
+    let other = push_from_clone(&remote, TOPIC, &[("other.txt", "other")]);
+    repo.commit("local");
+    let result = core.folder_batch(fid, op, &[summary.path]).await.unwrap();
+    assert_eq!(result.failed, 1, "{result:?}");
+    assert!(result.results[0].push_rejected.is_none());
+    assert_eq!(upstream_ref(&mut repo, TOPIC), "refs/remotes/origin/main");
+    assert_eq!(received(&mut repo)[&format!("origin/{TOPIC}")], other);
 }

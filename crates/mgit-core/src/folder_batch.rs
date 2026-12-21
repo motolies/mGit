@@ -393,6 +393,46 @@ pub struct NewUpstream {
     /// 사용자가 저장소별로 고른 원격 (`origin` 이 없는 저장소의 예외 선택). 고르지 않은 저장소는 `upstream_remote` 규칙을 따른다
     #[serde(default)]
     pub remotes: Vec<PushRemote>,
+    #[serde(default)]
+    pub replacements: Vec<UpstreamChange>,
+}
+
+/// 일괄 푸시 창에서 승인한 기존 업스트림 변경
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+pub struct UpstreamChange {
+    pub path: String,
+    pub branch: String,
+    pub upstream: String,
+    pub remote: String,
+}
+
+impl UpstreamChange {
+    /// 승인한 로컬 브랜치, 이전 추적 대상과 게시 원격을 저장소 쓰기 잠금 안에서 다시 확인한다.
+    async fn still_matches(
+        &self,
+        runner: &dyn GitRunner,
+        tree: &Path,
+        branch: &BranchHeader,
+    ) -> bool {
+        if branch.head.as_ref() != Some(&self.branch) || branch.ahead == 0 {
+            return false;
+        }
+        let Ok(Some(push)) = mgit_git::cmd::branch_push(runner, tree, &self.branch).await else {
+            return false;
+        };
+        if push
+            .upstream
+            .as_deref()
+            .and_then(|s| s.strip_prefix("refs/remotes/"))
+            != Some(self.upstream.as_str())
+        {
+            return false;
+        }
+        crate::folder::republish_remote(runner, tree, &self.branch, &push)
+            .await
+            .as_ref()
+            == Some(&self.remote)
+    }
 }
 
 /// 저장소 하나에 새 업스트림으로 쓸 원격
@@ -1165,7 +1205,27 @@ async fn run_batch_one(
             (strs(&["pull", mode]), true)
         }
         BatchOp::Push { new_upstream } => {
-            if status.branch.upstream.is_some() {
+            let change = new_upstream.as_ref().and_then(|plan| {
+                plan.replacements
+                    .iter()
+                    .find(|c| Path::new(&c.path) == found.path)
+            });
+            if let Some(change) = change {
+                // 승인한 브랜치와 설정이 그대로일 때만 게시한다. 일반 push 로 대체하지 않는다.
+                if !change
+                    .still_matches(runner, &d.work_tree, &status.branch)
+                    .await
+                {
+                    r.skip(pick(
+                        "브랜치 또는 푸시 설정이 바뀌었습니다. 다시 확인하세요.",
+                        "Branch or push settings changed. Review again.",
+                    ));
+                    return r;
+                }
+                let (args, upstream) = publish_to(&change.branch, change.remote.clone());
+                published = Some(upstream);
+                (args, true)
+            } else if status.branch.upstream.is_some() {
                 if status.branch.ahead == 0 {
                     r.skip(reason::nothing_to_push());
                     return r;
@@ -1409,6 +1469,11 @@ async fn publish_args(
         }
         UpstreamRemote::NoRemotes => return Err(NotRun::Skip(messages::no_remotes().into())),
     };
+    Ok(publish_to(name, remote))
+}
+
+/// 로컬과 같은 이름의 원격 브랜치에만 게시하고 추적을 설정한다.
+fn publish_to(name: &str, remote: String) -> (Vec<String>, String) {
     let upstream = format!("{remote}/{name}");
     let args = vec![
         "push".into(),
@@ -1417,7 +1482,7 @@ async fn publish_args(
         remote,
         format!("refs/heads/{name}:refs/heads/{name}"),
     ];
-    Ok((args, upstream))
+    (args, upstream)
 }
 
 /// 일괄 이름 바꾸기 한 저장소의 git 인자 (단일 저장소 `rename_branch` 와 같다). `from` 이 없거나 `to` 가 이미 있으면
@@ -1826,6 +1891,26 @@ impl Core {
             BatchOp::Push {
                 new_upstream: Some(mut plan),
             } => {
+                let selected = if plan.replacements.is_empty() {
+                    vec![]
+                } else {
+                    canonical_paths(repos)
+                };
+                let mut seen = std::collections::HashSet::new();
+                for change in &mut plan.replacements {
+                    check_ref_name(&change.remote)?;
+                    check_ref_name(&change.branch)?;
+                    let path = PathBuf::from(&change.path);
+                    let path = canonical_paths(&[path])
+                        .pop()
+                        .ok_or_else(|| CoreError::Invalid("Invalid push path".into()))?;
+                    if !selected.contains(&path) || !seen.insert(path.clone()) {
+                        return Err(CoreError::Invalid(
+                            "Invalid upstream replacement selection".into(),
+                        ));
+                    }
+                    change.path = path.display().to_string();
+                }
                 for choice in &mut plan.remotes {
                     if let Some(path) = canonical_paths(std::slice::from_ref(&choice.path)).pop() {
                         choice.path = path;

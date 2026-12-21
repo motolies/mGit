@@ -521,8 +521,8 @@ describe('push 줄의 글자: 저장소 옆의 현재 branch 와 보낼 곳', ()
       'one',
       summary('one', { ahead: null, remotes: ['upstream'] }),
       'one: main',
-      '업스트림 새로 지정 · 아래에서 원격 선택',
-      'Sets upstream · choose a remote below',
+      '업스트림 새로 지정 · 원격 선택',
+      'Sets upstream · choose a remote',
     ],
     [
       'carrier-sch',

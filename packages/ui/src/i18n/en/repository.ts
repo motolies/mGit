@@ -858,8 +858,17 @@ export const enRepository: Pick<
       worktreeCreate: 'Create with new branch',
       // 일괄 push 체크 목록 (WS-09, W14·W19): 올라갈 commit 이 있는 저장소만 체크할 수 있고, 체크한 저장소에만 push
       // 한다. 건너뛸 저장소는 같은 목록에 꺼진 칸과 사유로 보인다 (코어의 건너뛰기 규칙을 미리 보인다)
-      pushTitle: 'Push current branch to upstream in each repository',
-      pushMessage: (scope: string) => `${scope}. Pushes only to checked repositories`,
+      pushTitle: 'Push',
+      pushCount: (n: number, total: number) => `${n} of ${total} repositories selected`,
+      pushRepo: 'Repository',
+      pushLocal: 'Local branch',
+      pushDestination: 'Remote branch',
+      pushStatus: 'Status',
+      pushReplace: 'Change upstream',
+      pushPublish: 'Publish',
+      pushSynced: 'Up to date',
+      pushApprove: (n: number) =>
+        `Change the upstream to the remote branch shown for ${n} selected ${plural(n, 'repository', 'repositories')}.`,
       pushNone: 'No repositories have commits to push',
       // 줄의 글자는 저장소 옆의 현재 브랜치와 보낼 곳이다. 대상은 git 설정이 정한 실제 push 대상이고(꺼진 줄은 업스트림),
       // 정하지 못하면 화살표가 없다. 나머지(커밋 수·사유)는 옆의 흐린 보조 글자다
@@ -877,7 +886,7 @@ export const enRepository: Pick<
       // 업스트림이 없는 브랜치 (사용자 결정 "origin 자동 + 예외만 선택"): origin 이 있으면 그것을 새 업스트림으로 보이고,
       // origin 이 없으면 바로 아래 고르는 칸에서 원격을 고른다 (원격이 하나뿐이면 미리 골라 둔다)
       pushSetsUpstream: 'Sets upstream',
-      pushChooseBelow: 'choose a remote below',
+      pushChooseBelow: 'choose a remote',
       pushRemote: (name: string) => `${name}: remote to push to`,
       pushRemoteNone: 'None (skip)',
       pushRemoteNote:

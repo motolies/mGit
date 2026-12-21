@@ -28,6 +28,70 @@ use crate::fs_tree::{FsSpace, run_blocking};
 use crate::group::{self, GroupId, GroupMember, GroupMount, GroupView, MemberState};
 use crate::messages;
 
+/// 표준 원격 추적 관계에서 simple 푸시가 이름 때문에 거부되는 경우만 제안한다.
+/// 별도 푸시 설정이나 특수한 fetch 매핑은 기존 Git 동작을 유지한다.
+pub(crate) async fn republish_remote(
+    runner: &dyn mgit_model::GitRunner,
+    tree: &Path,
+    head: &str,
+    push: &mgit_git::cmd::BranchPush,
+) -> Option<String> {
+    let upstream = push.upstream_ref.as_deref()?.strip_prefix("refs/heads/")?;
+    if head == upstream || push.target.is_some() {
+        return None;
+    }
+    let remote = push
+        .upstream
+        .as_deref()?
+        .strip_prefix("refs/remotes/")?
+        .strip_suffix(&format!("/{upstream}"))?;
+    let pattern = r"^(push\.default|remote\.pushdefault|branch\..*\.(remote|merge|pushremote)|remote\..*\.(push|mirror|fetch))$";
+    let config =
+        crate::folder_batch::read_out(runner, tree, &["config", "-z", "--get-regexp", pattern])
+            .await?;
+    let branch_prefix = format!("branch.{head}.");
+    let remote_prefix = format!("remote.{remote}.");
+    let mut fetch = false;
+    let mut merge = false;
+    let mut source = false;
+    for item in config.split_terminator('\0') {
+        let (key, value) = item.split_once('\n').unwrap_or((item, ""));
+        if key == "remote.pushdefault"
+            || (key == "push.default" && !value.eq_ignore_ascii_case("simple"))
+        {
+            return None;
+        }
+        match key.strip_prefix(&remote_prefix) {
+            Some("push" | "mirror") => return None,
+            Some("fetch") => {
+                if value.trim_start_matches('+') != format!("refs/heads/*:refs/remotes/{remote}/*")
+                {
+                    return None;
+                }
+                fetch = true;
+            }
+            _ => {}
+        }
+        match key.strip_prefix(&branch_prefix) {
+            Some("pushremote") => return None,
+            Some("merge") => {
+                if merge || Some(value) != push.upstream_ref.as_deref() {
+                    return None;
+                }
+                merge = true;
+            }
+            Some("remote") => {
+                if value != remote {
+                    return None;
+                }
+                source = true;
+            }
+            _ => {}
+        }
+    }
+    (fetch && merge && source).then(|| remote.to_owned())
+}
+
 /// 동시에 상태를 읽는 저장소 수
 const SUMMARY_CONCURRENCY: usize = 8;
 /// 스캔 깊이 (루트 바로 아래 = 1)
@@ -539,6 +603,7 @@ async fn summarize(inner: &CoreInner, repo: FolderRepo) -> RepoSummary {
         upstream: None,
         upstream_gone: false,
         push_target: None,
+        republish_remote: None,
         stash_count: 0,
     };
     let runner = inner.runner();
@@ -574,6 +639,8 @@ async fn summarize(inner: &CoreInner, repo: FolderRepo) -> RepoSummary {
                         summary.upstream = Some(short_upstream(full));
                     }
                     summary.push_target = push.target.as_deref().map(short_upstream);
+                    summary.republish_remote =
+                        republish_remote(runner, &d.work_tree, head, &push).await;
                 }
             } else if b.head.is_some() && b.oid.is_some() {
                 // 일괄 push 가 새 업스트림을 둘 원격을 미리 보이게 한다. 업스트림이 있는 branch 는 읽지 않는다. 커밋이 없는

@@ -2879,12 +2879,14 @@ export type NewUpstreamDto = NewUpstreamDto_Serialize | NewUpstreamDto_Deseriali
 export type NewUpstreamDto_Deserialize = {
 	/**  저장소별로 고른 원격 (`origin` 이 없는 저장소의 예외 선택) */
 	remotes?: PushRemoteDto[],
+	replacements?: UpstreamChange[] | null,
 };
 
 /**  일괄 push 의 새 업스트림 게시 규칙. 고르지 않은 저장소는 `origin` 이 있으면 그것으로 보낸다 */
 export type NewUpstreamDto_Serialize = {
 	/**  저장소별로 고른 원격 (`origin` 이 없는 저장소의 예외 선택) */
 	remotes: PushRemoteDto[],
+	replacements?: UpstreamChange[] | null,
 };
 
 /**  OAuth App 설정 */
@@ -3799,6 +3801,8 @@ export type RepoSummary_Deserialize = {
 	 *  못하면 빠진다 (업스트림과 같다고 보지 않는다)
 	 */
 	pushTarget?: string | null,
+	/**  기본 simple 푸시가 브랜치 이름 불일치로 거부될 때 같은 이름으로 게시할 원격 */
+	republishRemote?: string | null,
 	/**
 	 *  stash 항목 수 (0 이면 빠진다). 워크트리는 주 저장소와 같은 수다. TS 선택 필드인 것은 기존 프런트 코드·목이 이 필드
 	 *  없이 `RepoSummary` 를 만들기 때문이다
@@ -3836,6 +3840,8 @@ export type RepoSummary_Serialize = {
 	 *  못하면 빠진다 (업스트림과 같다고 보지 않는다)
 	 */
 	pushTarget?: string,
+	/**  기본 simple 푸시가 브랜치 이름 불일치로 거부될 때 같은 이름으로 게시할 원격 */
+	republishRemote?: string,
 	/**
 	 *  stash 항목 수 (0 이면 빠진다). 워크트리는 주 저장소와 같은 수다. TS 선택 필드인 것은 기존 프런트 코드·목이 이 필드
 	 *  없이 `RepoSummary` 를 만들기 때문이다
@@ -4564,6 +4570,14 @@ export type UndoState = {
 
 /**  되돌리기 방식 */
 export type UnresolveModeDto = "remake" | "keepWorktree";
+
+/**  일괄 푸시 창에서 승인한 기존 업스트림 변경 */
+export type UpstreamChange = {
+	path: string,
+	branch: string,
+	upstream: string,
+	remote: string,
+};
 
 /**  인접 행 사이의 대각선 엣지 (top_row → top_row + 1) */
 export type WindowEdge = {

@@ -2112,8 +2112,17 @@ export const ko = {
       worktreeCreate: '새 브랜치로 만들기',
       // 일괄 push 체크 목록 (WS-09, W14·W19): 올라갈 commit 이 있는 저장소만 체크할 수 있고, 체크한 저장소에만 push
       // 한다. 건너뛸 저장소는 같은 목록에 꺼진 칸과 사유로 보인다 (코어의 건너뛰기 규칙을 미리 보인다)
-      pushTitle: '저장소마다 현재 브랜치를 업스트림으로 푸시',
-      pushMessage: (scope: string) => `${scope}. 체크한 저장소에만 푸시합니다.`,
+      pushTitle: '푸시',
+      pushCount: (n: number, total: number) => `저장소 ${total}개 중 ${n}개 선택`,
+      pushRepo: '저장소',
+      pushLocal: '로컬 브랜치',
+      pushDestination: '원격 브랜치',
+      pushStatus: '상태',
+      pushReplace: '업스트림 변경',
+      pushPublish: '신규 게시',
+      pushSynced: '최신 상태',
+      pushApprove: (n: number) =>
+        `선택한 저장소 ${n}개의 업스트림을 표시된 원격 브랜치로 변경합니다.`,
       pushNone: '보낼 커밋이 있는 저장소가 없습니다.',
       // 줄의 글자는 저장소 옆의 현재 브랜치와 보낼 곳이다. 대상은 git 설정이 정한 실제 push 대상이고(꺼진 줄은 업스트림),
       // 정하지 못하면 화살표가 없다. 나머지(커밋 수·사유)는 옆의 흐린 보조 글자다
@@ -2131,7 +2140,7 @@ export const ko = {
       // 업스트림이 없는 브랜치 (사용자 결정 "origin 자동 + 예외만 선택"): origin 이 있으면 그것을 새 업스트림으로 보이고,
       // origin 이 없으면 바로 아래 고르는 칸에서 원격을 고른다 (원격이 하나뿐이면 미리 골라 둔다)
       pushSetsUpstream: '업스트림 새로 지정',
-      pushChooseBelow: '아래에서 원격 선택',
+      pushChooseBelow: '원격 선택',
       pushRemote: (name: string) => `${name}: 보낼 원격`,
       pushRemoteNone: '고르지 않음 (건너뜀)',
       pushRemoteNote:

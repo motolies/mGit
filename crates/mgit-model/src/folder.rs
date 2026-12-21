@@ -56,6 +56,9 @@ pub struct RepoSummary {
     /// git 설정으로 하나로 정해지지 않거나 확인하지 못했으면 `None` — 업스트림과 같다고 보지 않는다
     #[serde(skip_serializing_if = "Option::is_none")]
     pub push_target: Option<String>,
+    /// 기본 simple 푸시가 브랜치 이름 불일치로 거부될 때 같은 이름으로 게시할 원격
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub republish_remote: Option<String>,
     /// stash 항목 수. 요약이 이미 돌리는 `git status --show-stash` 의 `# stash <N>` 머리를 그대로 쓴다 (명령을 더 돌리지
     /// 않는다). git 이 `refs/stash` 의 reflog 항목을 세는 값이라 `git stash list` 의 줄 수와 같고, 워크트리끼리는 함께
     /// 쓰는 목록이라 같은 수가 나온다. 상태를 못 읽었으면 0

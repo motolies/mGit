@@ -109,7 +109,7 @@ pub use folder_amend::{AmendBlock, AmendPreview, AmendTarget};
 pub use folder_auto_fetch::AutoFetchedRepo;
 pub use folder_batch::{
     BatchOp, BatchPullMode, BatchResult, BranchTip, FolderSettings, NewUpstream, PushRemote,
-    RefMove, RepoChanges, RepoCommitMessage, RepoResult,
+    RefMove, RepoChanges, RepoCommitMessage, RepoResult, UpstreamChange,
 };
 pub use folder_branches::{FolderBranch, FolderBranchIn, FolderBranchRepo, FolderBranches};
 pub use folder_index::{IndexTarget, IndexWriteResult, SkipReason, SkippedPath};

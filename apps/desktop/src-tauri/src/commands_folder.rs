@@ -177,6 +177,8 @@ pub struct NewUpstreamDto {
     /// 저장소별로 고른 원격 (`origin` 이 없는 저장소의 예외 선택)
     #[serde(default)]
     pub remotes: Vec<PushRemoteDto>,
+    #[specta(optional)]
+    pub replacements: Option<Vec<mgit_core::UpstreamChange>>,
 }
 
 /// 저장소 하나에 새 업스트림으로 쓸 원격
@@ -191,6 +193,7 @@ impl From<NewUpstreamDto> for mgit_core::NewUpstream {
     /// wire → 코어 (경로 문자열을 경로로)
     fn from(plan: NewUpstreamDto) -> Self {
         mgit_core::NewUpstream {
+            replacements: plan.replacements.unwrap_or_default(),
             remotes: plan
                 .remotes
                 .into_iter()

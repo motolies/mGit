@@ -62,6 +62,8 @@
   display: none;
 }
 .detail {
+  flex: none;
+  min-height: 1lh;
   max-height: 60px;
   overflow: auto;
 }
@@ -160,20 +162,4 @@
   overflow: hidden;
   text-overflow: ellipsis;
   line-height: 31px;
-}
-.detail {
-  display: none;
-  position: absolute;
-  bottom: 58px;
-  left: 16px;
-  right: 16px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  padding: 8px;
-  white-space: normal;
-  pointer-events: none;
-  z-index: 2;
-}
-.dialog tr:has(:focus-visible) .detail {
-  display: block;
 }

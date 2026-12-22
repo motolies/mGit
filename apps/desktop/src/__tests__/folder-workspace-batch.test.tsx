@@ -370,6 +370,25 @@ describe('툴바의 Fetch·Pull·Push (WS-09)', () => {
     );
   });
 
+  it('Push 목록의 전체 경로 설명은 행을 가리지 않게 표 밖 한 줄에 있고, 포커스한 행의 것을 보인다', async () => {
+    await mount();
+    act(() => fireEvent.click(toolbarButton(S.remote.push, S.folder.batch.allRepos(3))));
+    await tick();
+    const open = dialog() as HTMLDialogElement;
+    const b = S.folder.batch;
+    const line = open.querySelector('p[aria-hidden="true"]') as HTMLElement;
+    expect(line.closest('table')).toBeNull();
+    expect(open.querySelectorAll('table [aria-hidden="true"]').length).toBe(0);
+    const api = within(open).getAllByRole<HTMLInputElement>('checkbox')[0] as HTMLInputElement;
+    act(() => api.focus());
+    expect(line.textContent).toBe(
+      `${b.pushDirection('api', 'main', 'origin/main')} · ${b.pushCommits(3)}`,
+    );
+    // 표를 벗어나면 자리는 남기고 글만 비운다
+    act(() => within(open).getByRole('button', { name: S.confirm.cancel }).focus());
+    expect(line.textContent).toBe('');
+  });
+
   it('업스트림이 없는 저장소: origin 이면 새 업스트림으로 보이고, origin 이 없으면 원격 칸에서 고른 값을 넘긴다', async () => {
     // api: origin 없이 원격 둘 (고르지 않음), auth: origin 있음, web: 원격 하나 (미리 고름)
     const summaries = [

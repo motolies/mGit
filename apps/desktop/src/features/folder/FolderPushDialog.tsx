@@ -61,7 +61,14 @@ function status(row: Row) {
   );
 }
 
-/** 긴 이름은 행을 늘리지 않고 포커스 또는 마우스로 전체 경로를 확인한다. */
+/** 원격을 고른 행은 고른 대상으로, 아니면 기본 문구로 전체 경로를 만든다. */
+function fullLabel(row: Row, remote: string) {
+  return row.remote && remote
+    ? S.folder.batch.pushDirection(row.name, row.branch, `${remote}/${row.branch}`)
+    : row.label;
+}
+
+/** 긴 이름은 행을 늘리지 않고, 포커스한 행의 전체 경로를 표 아래 한 줄에서 확인한다. */
 function FolderPushDialog({ rows, publishes, incoming, resolve }: Spec) {
   const { ref, dialogProps } = useNativeDialog(true, () => resolve(null));
   const id = useId();
@@ -75,6 +82,8 @@ function FolderPushDialog({ rows, publishes, incoming, resolve }: Spec) {
     ),
   );
   const [approved, approve] = useState(false);
+  const [focused, focus] = useState<string | null>(null);
+  const detail = rows.find((r) => r.path === focused);
   const enabled = rows.filter((r) => !r.disabled);
   const selected = enabled.filter((r) => values[r.path]);
   const changes = selected.filter((r) => r.change);
@@ -141,7 +150,11 @@ function FolderPushDialog({ rows, publishes, incoming, resolve }: Spec) {
                   <th>{t.pushStatus}</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget)) focus(null);
+                }}
+              >
                 {rows.map((r, i) => {
                   const noteId = `${id}-note-${i}`;
                   const remoteKey = `remote:${r.path}`;
@@ -149,12 +162,14 @@ function FolderPushDialog({ rows, publishes, incoming, resolve }: Spec) {
                   const toggle = () => {
                     if (!r.disabled) update({ [r.path]: !values[r.path] });
                   };
-                  const full =
-                    r.remote && remote
-                      ? t.pushDirection(r.name, r.branch, `${remote}/${r.branch}`)
-                      : r.label;
+                  const full = fullLabel(r, remote);
                   return (
-                    <tr key={r.path} data-disabled={r.disabled} data-checked={!!values[r.path]}>
+                    <tr
+                      key={r.path}
+                      data-disabled={r.disabled}
+                      data-checked={!!values[r.path]}
+                      onFocus={() => focus(r.path)}
+                    >
                       <td title={r.name}>
                         <label>
                           <input
@@ -172,9 +187,6 @@ function FolderPushDialog({ rows, publishes, incoming, resolve }: Spec) {
                             <span id={noteId}>{r.note}</span>
                           </span>
                         </label>
-                        <span aria-hidden="true" className={styles.detail}>
-                          {full} · {r.note}
-                        </span>
                       </td>
                       <td title={r.branch}>
                         <label htmlFor={`${noteId}-box`}>{r.branch || '—'}</label>
@@ -214,6 +226,10 @@ function FolderPushDialog({ rows, publishes, incoming, resolve }: Spec) {
             </table>
           </fieldset>
         </div>
+        <p aria-hidden="true" className={styles.detail}>
+          {detail &&
+            `${fullLabel(detail, String(values[`remote:${detail.path}`] ?? ''))} · ${detail.note}`}
+        </p>
         {rows.some((r) => r.remote) && (
           <span id={`${id}-remote`} className={styles.info}>
             {t.pushRemoteNote}

@@ -265,6 +265,73 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+describe('일반 폴더의 루트 저장소 확인', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** 루트가 저장소인지 답하는 코어를 붙인 폴더. `names` 는 하위 저장소다 */
+  async function openRoot(names: string[], autoRefreshSecs = 60) {
+    const f = await openRoster(autoRefreshSecs);
+    const root = { repository: false };
+    const probe = vi.fn(async () => ({ ...root, gitignore: false }));
+    f.client.folderProbeRoot = probe;
+    f.disk.names = names;
+    await f.store.getState().syncRepos();
+    probe.mockClear();
+    return { ...f, root, probe, isRepo: () => f.store.getState().rootIsRepo };
+  }
+
+  it('저장소가 없으면 10초 확인마다 함께 묻고, 실패하면 상태를 그대로 둔다', async () => {
+    const f = await openRoot([]);
+    const stop = f.store.getState().startAutoRefresh();
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS);
+    expect(f.probe).toHaveBeenCalledTimes(1);
+    expect(f.isRepo()).toBe(false);
+    f.root.repository = true;
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS);
+    expect(f.isRepo()).toBe(true);
+    f.probe.mockRejectedValueOnce(new Error('dubious ownership'));
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS);
+    expect(f.probe).toHaveBeenCalledTimes(3);
+    expect(f.isRepo()).toBe(true);
+    expect(f.store.getState().error).toBeNull();
+    stop();
+  });
+
+  it('자동 갱신을 끄면 주기로는 묻지 않고 창 복귀와 새로고침(⌘R) 때 묻는다', async () => {
+    const f = await openRoot([], 0);
+    const stop = f.store.getState().startAutoRefresh();
+    f.root.repository = true;
+    await vi.advanceTimersByTimeAsync(REPO_CHECK_MS * 3);
+    expect(f.probe).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event('focus'));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(f.probe).toHaveBeenCalledTimes(1);
+    expect(f.isRepo()).toBe(true);
+    f.root.repository = false;
+    await f.store.getState().rescan();
+    expect(f.probe).toHaveBeenCalledTimes(2);
+    expect(f.isRepo()).toBe(false);
+    stop();
+  });
+
+  it('하위 저장소가 있거나 가상 그룹이면 묻지 않고, 하위 저장소가 생기면 상태를 되돌린다', async () => {
+    const f = await openRoot([]);
+    f.root.repository = true;
+    await f.store.getState().syncRepos();
+    expect(f.isRepo()).toBe(true);
+    f.probe.mockClear();
+    f.disk.names = ['a'];
+    await f.store.getState().syncRepos();
+    await f.store.getState().rescan();
+    expect(f.isRepo()).toBe(false);
+    f.store.setState({ repos: [], group: { id: 'g', name: 'g', members: [] } as never });
+    expect(await f.store.getState().probeRoot()).toBeNull();
+    expect(f.probe).not.toHaveBeenCalled();
+  });
+});
+
 describe('저장소 목록 확인 (MR-10)', () => {
   afterEach(() => {
     vi.useRealTimers();

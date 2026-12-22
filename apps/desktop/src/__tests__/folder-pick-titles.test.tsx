@@ -1,5 +1,5 @@
 // 폴더 선택 창 제목과 워크트리 폴더 열기 단추 (#1·#12·#11): 앱 인스턴스는 흐름이 넘긴 제목을 그대로 창에 쓰고(예전에는
-// 폴더 스캔 말고는 늘 "저장소 열기"), 저장소 열기·폴더 스캔도 제목 글자를 넘긴다. 폴더 일괄 워크트리는 기본 폴더 고르기
+// 폴더 스캔 말고는 늘 "저장소 열기"), 폴더 열기·폴더 스캔도 제목 글자를 넘긴다. 폴더 일괄 워크트리는 기본 폴더 고르기
 // 창에 그 용도를 적고, 다 만든 뒤 묻는 확인 단추는 "폴더 열기" 다.
 
 import { type BatchResult, createNullClient, type FolderSettings, type IpcClient } from '@mgit/ipc';
@@ -45,7 +45,7 @@ describe('폴더 선택 창 제목', () => {
     ]);
   });
 
-  it('저장소 열기·폴더 스캔·clone·새 저장소는 용도의 제목을 넘긴다', async () => {
+  it('폴더 열기·폴더 스캔·clone·새 저장소는 용도의 제목을 넘긴다', async () => {
     const pickDirectory = vi.fn(async (_title: string) => null);
     const app = createAppStore({ client: createNullClient(), pickDirectory });
     await app.getState().openRepository();
@@ -55,7 +55,7 @@ describe('폴더 선택 창 제목', () => {
     await initFlow(d as never, {
       pickDirectory,
       templates: [],
-      initRepository: vi.fn(async () => true),
+      initRepository: vi.fn(async () => 'opened' as const),
     });
     expect(pickDirectory.mock.calls.map(([title]) => title)).toEqual([
       S.toolbar.openRepo,

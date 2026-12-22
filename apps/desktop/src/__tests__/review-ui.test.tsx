@@ -1479,6 +1479,10 @@ const TERMINAL_DOCK: DockState = { tool: 'terminal', maximized: false, gitTab: '
 const HIDDEN_DOCK: DockState = { tool: null, maximized: false, gitTab: 'console' };
 
 describe('터미널 패널 숨기기', () => {
+  beforeEach(() => {
+    // 저장소가 있는 폴더 (없으면 Git 도구 창이 숨는다)
+    h.folder = { group: null, repos: [{ path: '/r', kind: 'standalone' }] };
+  });
   afterEach(() => {
     act(() => useAppStore.setState({ terminals: [], activeTerminal: null, dock: HIDDEN_DOCK }));
   });

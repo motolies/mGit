@@ -589,7 +589,7 @@ export const enRepository: Pick<
     favorites: 'Favorites',
     noFavorites: 'Use the star button to add favorites',
     back: 'Back to workspace',
-    chooseDirectory: 'Choose directory…',
+    chooseDirectory: 'Open folder…',
     kindFilter: 'Item type',
     all: 'All',
     repo: 'Git repository',
@@ -598,7 +598,7 @@ export const enRepository: Pick<
 
     browseRemote: 'Remote repositories…',
     title: 'Start',
-    open: 'Open repository…',
+    open: 'Open folder…',
     clone: 'Clone…',
     cloneMany: 'Clone multiple…',
     init: 'New repository…',
@@ -606,7 +606,7 @@ export const enRepository: Pick<
     scanTitle: 'Choose a folder to scan for repositories',
     recent: 'Recent',
     search: 'Search name or path',
-    empty: 'No recently opened repositories',
+    empty: 'No recently opened repositories or folders',
     pin: 'Add to favorites',
     unpin: 'Remove from favorites',
     remove: 'Remove from list',
@@ -775,6 +775,18 @@ export const enRepository: Pick<
     },
     never: 'Never',
     empty: 'No repositories in this folder',
+    // 저장소가 하나도 없는 일반 폴더 탭: 트리 안내 줄·빈 에디터 공간·저장소 만들기
+    plain: {
+      title: 'This folder is not a repository',
+      hint: 'Open a file from the tree on the left, or use Quick Open',
+      initHere: 'Create repository here…',
+      initTitle: 'Create repository here',
+      gitignoreKept: 'A .gitignore already exists, so a template cannot be chosen',
+      createdNotOpened: 'The repository was created but could not be opened',
+      // 루트가 저장소가 된 뒤 (git init 등)
+      became: 'This folder is now a repository',
+      reopen: 'Reopen as repository',
+    },
     openHint: 'Double-click to open',
     // 개요 표의 체크박스 (프로젝트 트리 선택과 한 상태, PT-07)
     selectAll: 'Select all visible repositories',

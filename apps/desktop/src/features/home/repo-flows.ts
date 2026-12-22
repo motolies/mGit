@@ -1,6 +1,7 @@
 import type { CloneRequest, GitignoreTemplate } from '@mgit/ipc';
 import { type PromptField, S } from '@mgit/ui';
 import { bool, str } from '../../components/use-dialogs';
+import type { RepoInitOutcome } from '../../store/app-store';
 import { branchNameField } from '../branch/branch-name';
 
 /** 대화상자 API (useDialogs 의 prompt) */
@@ -76,13 +77,41 @@ export async function cloneFlow(
   });
 }
 
+/** 새 저장소의 기본 branch 칸 */
+function initBranchField(): PromptField {
+  return branchNameField({
+    key: 'branch',
+    label: S.init.branch,
+    initial: 'main',
+    required: true,
+  });
+}
+
+/** 새 저장소의 `.gitignore` 템플릿 칸 */
+function templateField(templates: readonly GitignoreTemplate[]): PromptField {
+  return {
+    key: 'template',
+    label: S.init.template,
+    type: 'select',
+    initial: '',
+    options: [
+      { value: '', label: S.init.none },
+      ...templates.map((t) => ({ value: t.id, label: t.label })),
+    ],
+  };
+}
+
 /** init 흐름 (REPO-04): 상위 폴더 선택 → 이름·branch·템플릿 → 생성 */
 export async function initFlow(
   d: PromptApi,
   deps: {
     pickDirectory: (title: string) => Promise<string | null>;
     templates: GitignoreTemplate[];
-    initRepository: (path: string, branch: string, template: string | null) => Promise<boolean>;
+    initRepository: (
+      path: string,
+      branch: string,
+      template: string | null,
+    ) => Promise<RepoInitOutcome>;
   },
 ): Promise<void> {
   const parent = await deps.pickDirectory(S.init.pickParent);
@@ -94,17 +123,8 @@ export async function initFlow(
     message: parent,
     fields: [
       { key: 'name', label: S.init.name, required: true },
-      branchNameField({ key: 'branch', label: S.init.branch, initial: 'main', required: true }),
-      {
-        key: 'template',
-        label: S.init.template,
-        type: 'select',
-        initial: '',
-        options: [
-          { value: '', label: S.init.none },
-          ...deps.templates.map((t) => ({ value: t.id, label: t.label })),
-        ],
-      },
+      initBranchField(),
+      templateField(deps.templates),
     ],
     confirmLabel: S.init.button,
   });
@@ -116,6 +136,32 @@ export async function initFlow(
     str(v, 'branch'),
     str(v, 'template') || null,
   );
+}
+
+/**
+ * 지금 폴더를 저장소로 만드는 흐름: 경로는 고정하고 branch 와 템플릿만 받는다. `.gitignore` 가 이미 있으면 템플릿 칸 대신
+ * 이유를 보인다 (코어도 덮어쓰지 않고 거부한다)
+ */
+export async function initHereFlow(
+  d: PromptApi,
+  deps: {
+    path: string;
+    templates: readonly GitignoreTemplate[];
+    hasGitignore: boolean;
+    init: (branch: string, template: string | null) => Promise<unknown>;
+  },
+): Promise<void> {
+  const v = await d.prompt({
+    title: S.folder.plain.initTitle,
+    message: deps.hasGitignore ? `${deps.path}\n${S.folder.plain.gitignoreKept}` : deps.path,
+    fields: deps.hasGitignore
+      ? [initBranchField()]
+      : [initBranchField(), templateField(deps.templates)],
+    confirmLabel: S.init.button,
+  });
+  if (v) {
+    await deps.init(str(v, 'branch'), str(v, 'template') || null);
+  }
 }
 
 /**

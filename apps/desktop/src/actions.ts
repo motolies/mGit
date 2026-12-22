@@ -10,6 +10,7 @@ import { commandTarget, executeCommand, resolveCommand } from './command-registr
 import { openFind } from './features/find/find-origin';
 import { projectEditStrings } from './features/project/project-edit-strings';
 import { useSearchPanel } from './features/search/search-state';
+import { isPlainFolderTab, plainFolderDock } from './features/workspace/plain-folder';
 import {
   type AppStore,
   effectiveDock,
@@ -572,7 +573,11 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
   const openPath = folder ? folder.root : repoPath;
   // 저장소 탭 세션의 원격 프로젝트 종류 (Pull Requests 도구 창을 보일 수 있는가 — 폴더 탭은 세션이 null 이라 없음)
   const remoteKind = session?.remoteKind ?? null;
-  const shownDock = effectiveDock(app.dock, ctx.tabKind);
+  // 저장소가 없는 일반 폴더 탭: Commit·로그·콘솔로 가는 동작을 끈다 (동기화·branch 는 `folder.enabled` 가 이미 끈다)
+  const plainFolder = inFolder && isPlainFolderTab(activeId);
+  // 로그·Commit 도구 창이 있는 탭인지
+  const hasGitTools = hasRepo || (inFolder && !plainFolder);
+  const shownDock = plainFolderDock(effectiveDock(app.dock, ctx.tabKind), plainFolder);
   const dockVisible = shownDock.tool !== null;
   // 왼쪽 도구 창이 보이는지 (탭이 없으면 왼쪽 자리가 없다. 저장된 값이 PR 이어도 보일 수 없으면 Project 가 보인다)
   const leftVisible = ctx.tabKind !== null && app.leftTool !== null;
@@ -735,7 +740,7 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'view.search',
       title: S.actions.search,
       group: 'view',
-      enabled: hasRepo || inFolder,
+      enabled: hasGitTools,
       run: () => {
         if (inFolder) {
           focusFilter('text');
@@ -775,7 +780,7 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'view.graphFilter',
       title: S.actions.graphFilter,
       group: 'view',
-      enabled: hasRepo || inFolder,
+      enabled: hasGitTools,
       run: () => focusFilter(inFolder ? 'first' : 'text'),
     },
     {
@@ -807,7 +812,7 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       title: S.actions.focusGraph,
       group: 'view',
       quietWhenDisabled: true,
-      enabled: hasRepo || inFolder,
+      enabled: hasGitTools,
       run: () =>
         activateTool({
           isHere: () => focusIsIn('git-log'),
@@ -821,7 +826,7 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'view.focusDetail',
       title: S.actions.focusDetail,
       group: 'view',
-      enabled: hasRepo || inFolder,
+      enabled: hasGitTools,
       run: () => focusGitLogTab('git-detail'),
     },
     {
@@ -895,7 +900,7 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       title: S.actions.toggleLog,
       group: 'view',
       quietWhenDisabled: true,
-      enabled: true,
+      enabled: !plainFolder,
       run: () =>
         activateTool({
           isHere: () => focusIsIn('git-console'),
@@ -1026,7 +1031,7 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       title: S.actions.toolCommit,
       group: 'view',
       quietWhenDisabled: true,
-      enabled: hasRepo || inFolder,
+      enabled: hasGitTools,
       run: () => activateLeftTool('commit'),
     },
     // Pull Requests 도구 창 (W24, WS-17): 기본 키는 없다 (계획 5.7절에 없음 — 팔레트와 사용자 재지정으로 쓴다). 원격
@@ -1084,7 +1089,7 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       id: 'commit.prepare',
       title: S.actions.commitPrepare,
       group: 'repo',
-      enabled: hasRepo || inFolder,
+      enabled: hasGitTools,
       input: 'allow',
       run: () => ctx.prepareCommit?.(),
     },

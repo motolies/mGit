@@ -76,6 +76,7 @@ import {
 } from './features/workspace/FolderDialogs';
 import { FolderOpBand } from './features/workspace/FolderOpBand';
 import { FolderWorkspace } from './features/workspace/FolderWorkspace';
+import { usePlainFolder } from './features/workspace/plain-folder';
 import { RepoOpBand } from './features/workspace/RepoOpBand';
 import { RepoWorkspace } from './features/workspace/RepoWorkspace';
 import { editorKeyDoc, handleGlobalKey } from './global-keys';
@@ -467,14 +468,19 @@ function useLastToolSlot(focused: boolean): void {
  * 왼쪽 도구 창 띠 (WS-05): 위 = Project·Commit·Pull Requests(같은 자리에 번갈아), 아래 = Git·터미널. 폴더 탭·저장소 탭
  * 모두 같은 띠다 (W21). Pull Requests 단추는 원격 프로젝트(GitHub/GitLab)가 있는 저장소 탭에만 있고 이름은 호스팅 종류를
  * 따른다 (W24, WS-17). 강조는 저장된 값이 아니라 지금 보이는 도구 창이다 (`useShownLeftTool`). 탭이 없으면(홈) 그리지
- * 않는다
+ * 않는다. 저장소가 없는 일반 폴더 탭에는 Commit·Git 단추가 없고, 저장된 값이 Commit 이어도 Project 가 보이므로 그것을
+ * 강조하고 Project 단추 한 번에 접는다
  */
 function StripePane() {
   const tabKind = useActiveTab()?.kind ?? null;
   const shownLeft = useShownLeftTool();
   const prKind = useActivePrKind();
+  const plain = usePlainFolder();
+  // 저장된 값은 Commit 인데 일반 폴더라 Project 를 대신 보이는 중인지
+  const projectForCommit = plain && shownLeft === 'commit';
   const dockTool = useAppStore((s) => shownDock(s).tool);
   const toggleLeftTool = useAppStore((s) => s.toggleLeftTool);
+  const setLeftTool = useAppStore((s) => s.setLeftTool);
   const toggleDock = useAppStore((s) => s.toggleDock);
   if (tabKind === null || tabKind === 'files') {
     return null;
@@ -486,16 +492,20 @@ function StripePane() {
           id: 'project',
           icon: 'project',
           label: S.project.title,
-          active: shownLeft === 'project',
-          onToggle: () => toggleLeftTool('project'),
+          active: shownLeft === 'project' || projectForCommit,
+          onToggle: () => (projectForCommit ? setLeftTool(null) : toggleLeftTool('project')),
         },
-        {
-          id: 'commit',
-          icon: 'commit',
-          label: S.commitTool.title,
-          active: shownLeft === 'commit',
-          onToggle: () => toggleLeftTool('commit'),
-        },
+        ...(plain
+          ? []
+          : [
+              {
+                id: 'commit',
+                icon: 'commit' as const,
+                label: S.commitTool.title,
+                active: shownLeft === 'commit',
+                onToggle: () => toggleLeftTool('commit'),
+              },
+            ]),
         ...(prKind === null
           ? []
           : [
@@ -509,13 +519,17 @@ function StripePane() {
             ]),
       ]}
       bottom={[
-        {
-          id: 'git',
-          icon: 'git',
-          label: S.dock.git,
-          active: dockTool === 'git',
-          onToggle: () => toggleDock('git'),
-        },
+        ...(plain
+          ? []
+          : [
+              {
+                id: 'git',
+                icon: 'git' as const,
+                label: S.dock.git,
+                active: dockTool === 'git',
+                onToggle: () => toggleDock('git'),
+              },
+            ]),
         {
           id: 'terminal',
           icon: 'terminal',

@@ -67,7 +67,7 @@ export const enTools: Pick<
     focusOtherGroup: 'Editor: Go to Opposite Group',
     renameBranch: 'Rename branch',
     checkoutBranch: 'Checkout branch',
-    openRepo: 'Open repository…',
+    openRepo: 'Open folder…',
     clone: 'Clone repository…',
     init: 'New repository…',
     closeTab: 'Close tab',

@@ -37,6 +37,24 @@
   border-bottom: 1px solid var(--panel-seam);
 }
 
+/* 안내 줄 끝의 실행 단추. 좁으면 다음 줄로 넘어간다 */
+.noticeAction {
+  all: unset;
+  display: inline-block;
+  margin-inline-start: var(--space-3);
+  color: var(--accent-text);
+  cursor: pointer;
+}
+
+.noticeAction:hover {
+  text-decoration: underline;
+}
+
+.noticeAction:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .menuArea {
   min-width: 0;
   display: flex;

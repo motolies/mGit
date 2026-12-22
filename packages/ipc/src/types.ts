@@ -193,6 +193,7 @@ export type {
   RepoPageDto as RepoPage,
   RepoRefs,
   RepoResult,
+  RepoRootProbeDto as RepoRootProbe,
   RepoSessionRelease,
   RepoSettings,
   RepoState,

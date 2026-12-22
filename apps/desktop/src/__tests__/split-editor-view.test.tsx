@@ -78,7 +78,13 @@ function client(): IpcClient {
 /** 폴더 탭을 등록하고 앱 본문을 그린다 */
 async function mount() {
   const fake = client();
-  registerFolder(ID, createFolderStore({ session: ID, path: ROOT, repos: [] }, fake));
+  registerFolder(
+    ID,
+    createFolderStore(
+      { session: ID, path: ROOT, repos: [{ path: `${ROOT}/api`, kind: 'standalone' }] },
+      fake,
+    ),
+  );
   registerWorkspace(ID, createWorkspaceStore('folder'));
   const meta: SessionMeta = { id: ID, kind: 'folder', path: ROOT, name: 'f', parent: null };
   act(() => {
@@ -296,7 +302,13 @@ describe('분할을 켜고 풀어도 왼쪽 그룹이 다시 마운트되지 않
   it('분할한 두 폴더 탭을 오가면 탭마다 저장된 폭으로 나뉜다 (재시작 뒤 되살린 폭 R3b)', async () => {
     const ID2: SessionId = 82;
     await mount();
-    registerFolder(ID2, createFolderStore({ session: ID2, path: '/g', repos: [] }, client()));
+    registerFolder(
+      ID2,
+      createFolderStore(
+        { session: ID2, path: '/g', repos: [{ path: '/g/api', kind: 'standalone' }] },
+        client(),
+      ),
+    );
     registerWorkspace(ID2, createWorkspaceStore('folder'));
     const meta2: SessionMeta = { id: ID2, kind: 'folder', path: '/g', name: 'g', parent: null };
     const side = fileViewDoc({ path: 'b.txt', name: 'b.txt', repoPath: null, repoName: null });

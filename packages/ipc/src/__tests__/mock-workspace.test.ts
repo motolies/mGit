@@ -34,6 +34,21 @@ describe('parseMockScene', () => {
   });
 });
 
+describe('저장소 최상위 판별', () => {
+  it('폴더 장면의 폴더는 저장소가 아니고 하위 저장소는 저장소다', async () => {
+    const { client, path } = await start('folder');
+    const opened = await client.openFolder(path, ignore);
+    const child = opened.repos[0]?.path ?? '';
+    expect((await client.probeRepoRoot(path)).repository).toBe(false);
+    expect((await client.folderProbeRoot(opened.session)).repository).toBe(false);
+    expect((await client.probeRepoRoot(child)).repository).toBe(true);
+    expect(await client.probeRepoRoot('/없는/경로')).toEqual({
+      repository: false,
+      gitignore: false,
+    });
+  });
+});
+
 describe('장면이 없는 목 클라이언트', () => {
   it('시작 경로가 없고 저장소는 변경 없는 main 으로 열린다', async () => {
     for (const client of [

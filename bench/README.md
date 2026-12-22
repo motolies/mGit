@@ -763,7 +763,7 @@ pnpm -F @mgit/desktop preview --port 1420 --strictPort
 
    ```js
    const M = window.__mgitMeasure;
-   const open = M.buttonNamed('저장소 열기');
+   const open = M.buttonNamed('폴더 열기');
    await M.time(
      () => M.click(open),
      () => M.q('nav[aria-label="repositories"] button[title="/mock/repo-100000"]') && M.scenarios.repoTabReady('git-log')(),
@@ -856,7 +856,7 @@ RSS 는 마지막 실행 뒤(괄호는 run 1), 창 조회는 중앙값:
 ### 화면 — 저장소 탭 (PF-07, 옛 틀 대비)
 
 새 영역 이름(`repoGraph`·`repoTabReady`·`openRepoTab` 의 기본값 = `git-log`·`git-detail`)과 보강한 끝 조건(아래 "측정 도구")으로
-"W29 가 다시 잴 것 — 저장소 탭" 의 절차를 돌렸다. 저장소 장면은 `openRepo()`(툴바 "저장소 열기")로 두 번째 저장소를 연다.
+"W29 가 다시 잴 것 — 저장소 탭" 의 절차를 돌렸다. 저장소 장면은 `openRepo()`(툴바 "폴더 열기")로 두 번째 저장소를 연다.
 
 | 측정                                     | 저장소 장면: 옛 틀 → 새 셸                                          | 폴더 장면: 옛 틀 → 새 셸                                            | 기준 (명세 4.1) | 판정 |
 | ---------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------- | --------------- | ---- |
@@ -985,7 +985,7 @@ RSS 는 마지막 실행 뒤(괄호는 run 1), 창 조회는 중앙값:
   `tabSwitch({ …, strict: false })` 로 낸다 — 옛 틀(`MainLayout`)은 W28 에서 지워져 지금 빌드에서는 다시 낼 수 없다.
 - 끝 조건: `tabSwitch`·`openRepoTab`·`openRepo` 는 `switchedTo(path, ready)` = 동작 전에 로그 칸의 첫 그래프 행을 잡아 두고
   (`leaving()`), 그 행이 DOM 에서 빠졌고 + 툴바의 그 탭이 활성(`tabActive(path)`)이고 + `ready()`. `strict: false` 면 W18 조건.
-- 새 시나리오: `openRepo({ path })`(저장소 장면 "저장소 열기"), `repoLeftTools({ n })`(PR 첫 열기, Commit·Stash·변경·Project·PR),
+- 새 시나리오: `openRepo({ path })`(저장소 장면 "폴더 열기"), `repoLeftTools({ n })`(PR 첫 열기, Commit·Stash·변경·Project·PR),
   `logTextFilter({ text, panel, n, settle })`(적용·지우기 시간과 `GraphView` 마운트 수·시각), 도우미 `regionSizes()`·`stripeButton()`.
 - 렌더 계수: `localStorage['mgit.measure.renders'] = 'boot'` 이면 문서 시작부터 기록하고 `renders.until(t)` 로 시각까지의 합을
   읽는다(첫 표시 나누기). `M.split = ['[data-filter-bar]', '[data-testid="graph-scroller"]']` 처럼 주면 영역 안을 `<영역> <선택자>`

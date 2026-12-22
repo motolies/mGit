@@ -157,6 +157,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands_repo::open_folder,
             commands_repo::folder_summaries,
             commands_repo::folder_rescan,
+            commands_repo::probe_repo_root,
+            commands_repo::folder_probe_root,
             commands_repo::close_folder,
             commands_repo::folder_open_repo_session,
             commands_repo::folder_release_repo_session,

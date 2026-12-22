@@ -97,19 +97,26 @@ export function HomeScreen() {
     void openGroupAt(g.id);
   };
 
-  /** 최근 항목 열기 (폴더면 폴더 탭) */
-  const open = (r: RecentEntry) => {
-    if (useAppStore.getState().isOpening) return;
-    const existing = Object.values(sessions).find((session) => session.path === r.path);
+  /**
+   * 최근 항목 열기. 폴더 항목은 폴더 탭으로 열되, 그사이 루트가 저장소가 되었으면 저장소 탭으로 연다 (확인하지 못하면 폴더
+   * 탭). 같은 경로의 탭이 둘이면(폴더 탭과 저장소 탭) 항목과 종류가 같은 탭으로 간다
+   */
+  const open = async (r: RecentEntry) => {
+    const app = useAppStore.getState();
+    if (app.isOpening) return;
+    const same = Object.values(sessions).filter((session) => session.path === r.path);
+    const existing = same.find((session) => session.kind === r.kind) ?? same[0];
     if (existing) {
       useAppStore.getState().setActiveSession(existing.id);
       return;
     }
-    if (r.kind === 'folder') {
-      void openFolderAt(r.path);
-    } else {
-      void openRepositoryAt(r.path);
-    }
+    const asFolder =
+      r.kind === 'folder' &&
+      !(await app.client.probeRepoRoot(r.path).then(
+        (probe) => probe.repository,
+        () => false,
+      ));
+    await (asFolder ? openFolderAt(r.path) : openRepositoryAt(r.path));
   };
 
   return (
@@ -271,7 +278,7 @@ export function HomeScreen() {
                     type="button"
                     disabled={isOpening}
                     className={styles.entry}
-                    onClick={() => open(r)}
+                    onClick={() => void open(r)}
                     title={r.path}
                   >
                     <span className={styles.name}>

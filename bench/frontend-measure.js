@@ -847,13 +847,13 @@
   }
 
   /**
-   * 저장소 장면에서 두 번째 저장소 열기 (툴바 "열기", 툴팁 "저장소 열기" — 목은 `path` 를 연다): 새 탭의 첫 그래프 행이 그려질 때까지
+   * 저장소 장면에서 두 번째 저장소 열기 (툴바 "열기", 툴팁 "폴더 열기" — 목은 `path` 를 연다): 새 탭의 첫 그래프 행이 그려질 때까지
    * (`switchedTo`). 한 번만 잰다 (같은 저장소를 다시 열면 그 탭으로 갈 뿐이다)
    */
   async function openRepo({ path = '/mock/repo-100000', strict = true } = {}) {
-    const open = buttonNamed('저장소 열기');
+    const open = buttonNamed('폴더 열기');
     if (!open) {
-      throw new Error('"저장소 열기" 단추 없음');
+      throw new Error('"폴더 열기" 단추 없음');
     }
     return time(() => click(open), switchedTo(path, repoTabReady(), { strict }), 60_000);
   }

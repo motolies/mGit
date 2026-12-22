@@ -125,6 +125,55 @@ describe('재시작 뒤 편집기 탭 복원', () => {
     expect(c.fsListDir).toHaveBeenCalledTimes(2);
   });
 
+  it('저장소가 아닌 폴더의 탭과 그 편집기 탭도 되살린다', async () => {
+    writeSavedEditorTabs('/notes', {
+      files: ['a.md', 'gone.md', 'docs/b.md'].map((path) => ({
+        path,
+        repoPath: null,
+        repoName: null,
+      })),
+      active: 'a.md',
+    });
+    const c = client(['/r1', '/notes'], { '/r1': { '': [] } });
+    const names: Record<string, string[]> = { '': ['a.md'], docs: ['b.md'] };
+    const store = createAppStore({
+      client: {
+        ...c,
+        openRepo: async (path, onEvent) => {
+          if (path === '/notes') throw { kind: 'notARepository', path };
+          return c.openRepo(path, onEvent);
+        },
+        openFolder: async (path) => ({ session: 50, path, repos: [] }),
+        fsListDir: async (session, dir, limit) =>
+          session === 50
+            ? {
+                kind: 'listed',
+                entries: (names[dir] ?? []).map((name) => ({
+                  name,
+                  kind: 'file',
+                  size: 1,
+                  mtimeMs: 1,
+                  openable: true,
+                })),
+                total: 1,
+                truncated: false,
+                nonUtf8Names: 0,
+              }
+            : c.fsListDir(session, dir, limit),
+      },
+      pickDirectory: async () => null,
+    });
+    await store.getState().bootstrap();
+    await settle();
+    expect(store.getState().sessions[idOf(store, '/notes')]?.kind).toBe('folder');
+    const ws = getWorkspaceStore(idOf(store, '/notes'))?.getState();
+    expect(ws?.docs.flatMap((doc) => (doc.kind === 'file' ? [doc.id] : []))).toEqual([
+      fileViewDocId('a.md'),
+      fileViewDocId('docs/b.md'),
+    ]);
+    expect(ws?.activeDocId).toBe(fileViewDocId('a.md'));
+  });
+
   it('편집기를 나눠 두었으면 오른쪽 그룹과 폭도 되살린다 (R3)', async () => {
     writeSavedEditorTabs('/r1', {
       ...saved(['a.ts'], 'a.ts'),

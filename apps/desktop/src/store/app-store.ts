@@ -59,6 +59,7 @@ import { guardFileEditorClose } from './file-editor-close';
 import { fileEditors } from './file-editor-store';
 import { clearFileSession, registerFilePath, releaseFilePath } from './file-sessions';
 import { createFolderStore } from './folder-store';
+import { carryFileDocs, repoTakesOver } from './folder-to-repo';
 import {
   finishOpenGroupEdit,
   groupPathMove,
@@ -560,16 +561,19 @@ export interface AppStore extends WindowState {
 
   /** 시작 시 git 버전을 읽고 테마를 적용하고, 탭을 복원하고, 시작 인자·앱 이벤트를 처리한다 */
   bootstrap(restoreWindows?: () => Promise<void>): Promise<void>;
-  /** 폴더 선택 대화상자를 띄워 저장소를 연다 */
+  /** 폴더 선택 대화상자를 띄워 고른 폴더를 연다. 저장소가 아니면 폴더 탭으로 연다 */
   openRepository(): Promise<void>;
-  /** 주어진 경로를 연다: 저장소면 저장소 탭, 멀티 저장소 폴더면 폴더 탭 (REPO-01) */
-  /** 저장소를 탭으로 연다. 열린(또는 이미 열려 있던) 세션 id 를 돌려주고 실패하면 null */
+  /**
+   * 주어진 경로를 연다: 저장소면 저장소 탭, 멀티 저장소 폴더면 폴더 탭 (REPO-01). 열린(또는 이미 열려 있던) 저장소 세션
+   * id 를 돌려주고, 폴더 탭으로 열었거나 실패하면 null 이다. 저장소가 아닌 경로는 오류(`lastError`)이며, 사용자가 경로를
+   * 직접 고른 길만 `allowPlainFolder` 를 켜 폴더 탭으로 연다
+   */
   openRepositoryAt(
     path: string,
     parent?: SessionId | null,
-    options?: { activate: () => boolean },
+    options?: { activate?: () => boolean; allowPlainFolder?: boolean },
   ): Promise<SessionId | null>;
-  /** 멀티 저장소 폴더를 연다 (MR-01) */
+  /** 폴더를 폴더 탭으로 연다 (MR-01). 하위 저장소가 없어도 열린다 */
   openFolderAt(path: string, options?: { activate: () => boolean }): Promise<void>;
   /**
    * 가상 그룹을 연다 (MR-13). 탭은 폴더 탭(`kind: 'folder'`)이고 경로가 `mgit-group:<id>`, 이름이 그룹 이름이다. 이미 열려
@@ -729,8 +733,24 @@ export interface AppStore extends WindowState {
   cloneRepositories(request: CloneBatchRequest): Promise<BatchResult | null>;
   cancelClone(): Promise<void>;
   /** 새 저장소를 만들고 연다 (REPO-04) */
-  initRepository(path: string, defaultBranch: string, template: string | null): Promise<boolean>;
+  initRepository(
+    path: string,
+    defaultBranch: string,
+    template: string | null,
+  ): Promise<RepoInitOutcome>;
+  /**
+   * 폴더 탭을 같은 경로의 저장소 탭으로 바꾼다. `init` 을 주면 그 폴더를 먼저 저장소로 만든다. 저장하지 않은 초안을 확인하고
+   * (취소하면 아무것도 바꾸지 않는다) 저장소 세션을 연 다음, 열린 파일 문서와 탭 자리·고정을 옮기고 폴더 세션을 닫는다.
+   * 저장소 탭의 세션 id 를 돌려주며, 취소·실패면 null 이고 폴더 탭과 문서는 그대로다 (실패 사유는 `lastError`)
+   */
+  reopenFolderAsRepo(
+    folder: SessionId,
+    init?: { branch: string; template: string | null },
+  ): Promise<SessionId | null>;
 }
+
+/** 새 저장소 만들기의 결과: 만들고 열었음 / 만들었지만 열지 못함 / 만들지 못함 (사유는 `lastError`) */
+export type RepoInitOutcome = 'opened' | 'created' | 'failed';
 
 /** 충돌 탭을 떠나기 전 확인할 것 (ED-06) */
 export interface ConflictLeave {
@@ -1759,6 +1779,8 @@ export function createAppStore(deps: AppStoreDeps) {
 
     // 일괄 사전 검증을 끝낸 탭만 기존 닫기 본체의 중복 확인을 건너뛴다.
     const approvedCloseIds = new Set<SessionId>();
+    // 저장소 탭으로 바꾸는 중인 폴더 탭 (겹쳐 누른 요청은 버린다)
+    const reopeningFolders = new Set<SessionId>();
     let closeFinishing = false;
 
     /** 실행 중 명령과 메시지 편집은 종료 대신 탭을 보존한다. */
@@ -2467,6 +2489,7 @@ export function createAppStore(deps: AppStoreDeps) {
           if (path)
             await get().openRepositoryAt(path, null, {
               activate: () => version === navigationVersion,
+              allowPlainFolder: true,
             });
         } catch (error) {
           set({ lastError: describeError(error) });
@@ -2478,7 +2501,7 @@ export function createAppStore(deps: AppStoreDeps) {
 
       async openRepositoryAt(path, parent = null, options) {
         const version = navigationVersion;
-        const activate = () => version === navigationVersion && options?.activate() !== false;
+        const activate = () => version === navigationVersion && options?.activate?.() !== false;
         set({ isOpening: true, lastError: null });
         const { onEvent, flush } = bufferedEvents();
         try {
@@ -2545,11 +2568,13 @@ export function createAppStore(deps: AppStoreDeps) {
           return id;
         } catch (e) {
           const err = toIpcError(e);
-          if (err.kind === 'multiRepoFolder') {
+          if (
+            err.kind === 'multiRepoFolder' ||
+            (err.kind === 'notARepository' && options?.allowPlainFolder)
+          ) {
             set({ isOpening: false });
-            if (activate()) {
-              await get().openFolderAt(err.path, { activate });
-            }
+            // 여는 도중 다른 탭으로 옮겼어도 저장소 탭처럼 뒤에서 연다 (`activate` 는 활성화만 가른다)
+            await get().openFolderAt(err.path || path, { activate });
             return null;
           }
           set({ lastError: describeError(e) });
@@ -2726,7 +2751,7 @@ export function createAppStore(deps: AppStoreDeps) {
               typeof parentPath === 'string'
                 ? (sessionOrder.find((id) => sessions[id]?.path === parentPath) ?? null)
                 : null;
-            await get().openRepositoryAt(p, parent);
+            await get().openRepositoryAt(p, parent, { allowPlainFolder: true });
             if (get().lastError) failures.push(`${p}: ${get().lastError}`);
           }
         }
@@ -2968,7 +2993,9 @@ export function createAppStore(deps: AppStoreDeps) {
         if (!approved) persistTabs();
         // 사용자가 탭을 닫았으니 다음에 다시 켜도 그 파일 탭을 되살리지 않는다 (앱 종료는 이 길을 지나지 않는다)
         stopEditorWatch(id);
-        writeSavedEditorTabs(meta.path, null);
+        // 같은 경로의 탭이 남아 있으면(폴더 탭과 저장소 탭) 기록은 그 탭의 것이다
+        if (!Object.values(rest).some((other) => other.path === meta.path))
+          writeSavedEditorTabs(meta.path, null);
         disposeWorkspace(id);
         fileEditors.releaseSession(id);
         folderRepoWatches.get(id)?.();
@@ -3352,11 +3379,60 @@ export function createAppStore(deps: AppStoreDeps) {
         set({ lastError: null });
         try {
           const created = await deps.client.initRepo(path, defaultBranch, template);
-          await get().openRepositoryAt(created);
-          return true;
+          if ((await get().openRepositoryAt(created)) !== null) return 'opened';
+          get().notice({ kind: 'error', title: S.folder.plain.createdNotOpened });
+          return 'created';
         } catch (e) {
           set({ lastError: describeError(e) });
-          return false;
+          return 'failed';
+        }
+      },
+
+      async reopenFolderAsRepo(folder, init) {
+        const meta = get().sessions[folder];
+        if (meta?.kind !== 'folder' || reopeningFolders.has(folder)) return null;
+        reopeningFolders.add(folder);
+        set({ lastError: null });
+        try {
+          if (!(await guardFileEditorClose([{ session: folder }]))) return null;
+          if (init) {
+            try {
+              await deps.client.initRepo(meta.path, init.branch, init.template);
+            } catch (e) {
+              set({ lastError: describeError(e) });
+              return null;
+            }
+          }
+          const tabsBefore = get().sessions;
+          const repo = await get().openRepositoryAt(meta.path, null, { activate: () => false });
+          if (repo === null) {
+            // 만들기까지는 끝났을 수 있다: 바로 확인해 "저장소로 다시 열기" 안내가 재시도 길이 되게 한다
+            await getFolderStore(folder)?.getState().probeRoot();
+            if (init) get().notice({ kind: 'error', title: S.folder.plain.createdNotOpened });
+            return null;
+          }
+          // 확인한 뒤에 다시 고친 문서는 저장소 세션에도 이어 두어, 폴더 세션을 놓아도 초안과 저장이 남게 한다
+          for (const doc of fileEditors.documents(folder)) {
+            if (!doc.dirty && !doc.inflight) continue;
+            for (const source of [...doc.sources.values()])
+              if (source.session === folder)
+                await fileEditors.open(deps.client, repo, source.path).catch(() => {});
+          }
+          // 여기부터 폴더 탭을 떼어 낼 때까지는 기다리는 것이 없다 (두 탭이 엇갈린 채 보이지 않게)
+          const from = getWorkspaceStore(folder);
+          const to = getWorkspaceStore(repo);
+          const opened = get().sessions[repo];
+          if (!get().sessions[folder] || !from || !to || !opened) return repo;
+          carryFileDocs(from, to, opened);
+          set(repoTakesOver(get(), folder, repo, !tabsBefore[repo]));
+          approvedCloseIds.add(folder);
+          const closing = get().closeSession(folder);
+          approvedCloseIds.delete(folder);
+          persistTabs();
+          await closing;
+          return repo;
+        } finally {
+          reopeningFolders.delete(folder);
         }
       },
     };

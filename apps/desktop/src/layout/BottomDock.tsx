@@ -17,6 +17,7 @@ import { FolderTimeline } from '../features/folder/FolderTimeline';
 import { TaskHistoryPanel } from '../features/folder/TaskHistoryPanel';
 import { CommandLogPanel } from '../features/log/CommandLogPanel';
 import { TerminalPanel, TerminalTabs } from '../features/terminal/TerminalPanel';
+import { plainFolderDock, usePlainFolder } from '../features/workspace/plain-folder';
 import { RepoGitLog } from '../features/workspace/RepoGitLog';
 import { useAppStore, useFolder } from '../store';
 import {
@@ -77,6 +78,15 @@ export function dockPercentOf(layout: Layout | undefined): number {
     : DEFAULT_DOCK_PERCENT;
 }
 
+/**
+ * 화면에 그릴 슬롯 상태의 값 하나를 구독한다: `shownDock` 에 일반 폴더 탭(저장소 0개)의 숨김을 더한 것. 그 탭에서는 Git
+ * 도구 창이 숨고 터미널만 보인다
+ */
+function useDock<K extends keyof DockState>(key: K): DockState[K] {
+  const plain = usePlainFolder();
+  return useAppStore((s) => plainFolderDock(shownDock(s), plain)[key]);
+}
+
 /** Git 도구 창 탭의 DOM id (탭 ↔ 탭 패널 연결) */
 export function gitTabId(tab: GitDockTab): string {
   return `git-dock-tab-${tab}`;
@@ -108,7 +118,7 @@ function ConsoleFailureBadge({ unseen }: { unseen: number }) {
  */
 function GitTabs() {
   const { document } = useWorkWindow().window;
-  const active = useAppStore((s) => shownDock(s).gitTab);
+  const active = useDock('gitTab');
   const select = useAppStore((s) => s.setGitDockTab);
   const kind = useAppStore(activeTabKind);
   const unseen = useFolder((f) => f.commandLogUnseenFailures) ?? 0;
@@ -158,7 +168,7 @@ function GitTabs() {
  * 그 안에서 다시 누르면 숨긴다)
  */
 function GitToolWindow() {
-  const tab = useAppStore((s) => shownDock(s).gitTab);
+  const tab = useDock('gitTab');
   const kind = useAppStore(activeTabKind);
   const consoleTab = tab === 'console';
   return (
@@ -189,8 +199,8 @@ function GitToolWindow() {
  * (`hideSlot`)라, 도구 창 안에 있던 포커스를 에디터 공간으로 돌린다
  */
 function DockWindow() {
-  const tool = useAppStore((s) => shownDock(s).tool);
-  const maximized = useAppStore((s) => shownDock(s).maximized);
+  const tool = useDock('tool');
+  const maximized = useDock('maximized');
   const toggleMaximized = useAppStore((s) => s.toggleDockMaximized);
   const terminal = tool === 'terminal';
   const sizeLabel = maximized ? S.dock.restore : S.dock.maximize;
@@ -231,11 +241,11 @@ function DockWindow() {
  * 한 번에 적용하고, 사용자가 분할선을 끌어 접은 경우만 거꾸로 스토어에 반영한다.
  * 저장하는 것은 보통 상태의 높이뿐이라 숨김·최대화는 저장된 배치를 덮어쓰지 않는다.
  * 그리는 것은 화면에 그릴 상태(`shownDock`)다 — 고른 Git 탭을 지금 탭 종류에서 쓸 수 없으면 저장소 탭은 로그로, 홈은
- * 숨김으로 그린다
+ * 숨김으로 그린다. 저장소가 없는 일반 폴더 탭도 Git 도구 창을 숨김으로 그린다 (`useDock`)
  */
 export function BottomDock({ children }: { children: ReactNode }) {
-  const tool = useAppStore((s) => shownDock(s).tool);
-  const maximized = useAppStore((s) => shownDock(s).maximized);
+  const tool = useDock('tool');
+  const maximized = useDock('maximized');
   const hideDock = useAppStore((s) => s.hideDock);
   const setDockMaximized = useAppStore((s) => s.setDockMaximized);
   const mode = dockModeOf({ tool, maximized });

@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { ContextMenuArea, type MenuItem, menuGroups } from '../components/ContextMenu';
 import { hasModifier } from '../components/roving';
 import { TabListMenu, tabNavigationIndex, useRevealActiveTab } from '../components/tab-navigation';
+import { usePlainFolderOf } from '../features/workspace/plain-folder';
 import { useAppStore } from '../store';
 import type { SessionMeta } from '../store/app-store';
 import { GROUP_GLYPH, isGroupKey } from '../store/root-space';
@@ -58,11 +59,15 @@ function rootCellText(meta: SessionMeta): string {
       : S.toolbar.rootTab.repo;
 }
 
-/** 탭 종류 아이콘. 연결된 워크트리가 아닌 저장소는 어디서 열었든 아이콘이 없다 */
+/**
+ * 탭 종류 아이콘. 연결된 워크트리가 아닌 저장소는 어디서 열었든 아이콘이 없다. 폴더 탭은 저장소가 없는 일반 폴더와 하위
+ * 저장소를 품은 폴더의 아이콘이 다르고, 저장소가 생기거나 사라지면 따라 바뀐다
+ */
 function KindIcon({ meta }: { meta: SessionMeta }) {
+  const plain = usePlainFolderOf(meta.id);
   if (isGroupKey(meta.path)) return <span aria-hidden="true">{GROUP_GLYPH}</span>;
   if (meta.kind === 'files') return <Icon name="file" />;
-  if (meta.kind === 'folder') return <Icon name="folder" />;
+  if (meta.kind === 'folder') return <Icon name={plain ? 'folder' : 'repoFolder'} />;
   return meta.worktree ? <Icon name="worktree" /> : null;
 }
 

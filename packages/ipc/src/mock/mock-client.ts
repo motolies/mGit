@@ -2045,6 +2045,28 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
           }
           return folder.data.openFolder;
         },
+        // 장면의 폴더는 저장소가 아니고, 그 하위 저장소와 저장소 장면의 경로는 저장소 최상위다
+        async probeRepoRoot(path) {
+          const roots = [...sessions.values()].map((s) => s.path);
+          const repos = scene.folder?.openFolder.map((r) => r.path) ?? [];
+          const isFolder = path === scene.folder?.path;
+          const repository = !isFolder && (roots.includes(path) || repos.includes(path));
+          // 파일 목은 모르는 루트에도 기본 트리를 만들어 주므로 아는 경로만 묻는다
+          const known = isFolder || repository;
+          return {
+            repository,
+            gitignore: known && scene.fs.kind(path, '.gitignore') !== null,
+          };
+        },
+        // 가상 그룹은 루트가 없다
+        async folderProbeRoot(session) {
+          const folder = folderOf(session);
+          if (folder.group !== undefined) return { repository: false, gitignore: false };
+          return {
+            repository: false,
+            gitignore: scene.fs.kind(folder.data.path, '.gitignore') !== null,
+          };
+        },
         folderChanges: async (session, repos) =>
           onlyRepos(folderOf(session).data.folderChanges, repos),
         // 브랜치 목록은 타임라인을 만들지 않고 답한다

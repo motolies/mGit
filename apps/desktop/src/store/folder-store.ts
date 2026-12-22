@@ -30,6 +30,7 @@ import {
   isListModeQuery,
   type RepoChanges,
   type RepoCommitMessage,
+  type RepoRootProbe,
   type RepoSummary,
   type SessionEvent,
   type TimelineInfo,
@@ -428,6 +429,11 @@ export interface TimelineState {
   containing: ContainingEntry<TimelineSelection> | null;
 }
 
+/** 일반 폴더인지: 가상 그룹이 아니고 저장소가 0개다. 재스캔으로 저장소가 생기거나 사라지면 답도 바뀐다 */
+export function isPlainFolder(folder: Pick<FolderState, 'group' | 'repos'>): boolean {
+  return !folder.group && folder.repos.length === 0;
+}
+
 /** 멀티 저장소 폴더 탭 상태 (MR-01~04) */
 export interface FolderState {
   id: number;
@@ -448,6 +454,11 @@ export interface FolderState {
   /** 탭 이름. 폴더는 폴더 이름, 그룹은 그룹 이름 */
   name: string;
   repos: FoundRepo[];
+  /**
+   * 일반 폴더(`isPlainFolder`)의 루트 자신이 저장소가 되었는지. 재스캔은 루트를 잡지 않아 저장소 목록을 확인할 때 따로 묻는다
+   * (`probeRoot`). 참이면 화면이 저장소로 다시 열기를 권한다 — 스스로 바꾸지는 않는다
+   */
+  rootIsRepo: boolean;
   summaries: RepoSummary[];
   /** 개요 표의 브랜치 색 칸. 필터 전 전체 요약으로 정해 필터·정렬·다시 읽기가 색을 바꾸지 않는다 */
   branchColors: BranchColors;
@@ -541,6 +552,11 @@ export interface FolderState {
    * 실패해도 던지지 않는다
    */
   syncRepos(): Promise<void>;
+  /**
+   * 일반 폴더의 루트가 저장소인지 확인해 `rootIsRepo` 에 두고 읽은 것을 돌려준다. 저장소가 있는 폴더·가상 그룹이면 묻지 않고,
+   * 확인하지 못하면 상태를 그대로 둔다 (둘 다 null)
+   */
+  probeRoot(): Promise<RepoRootProbe | null>;
   /**
    * 사용자가 고른 새로고침: 저장소를 다시 찾고(감시·열어 둔 로그도 다시) 상태와 파일 트리를 다시 읽는다. 모두 읽은 뒤에
    * 끝난다. 다시 찾지 못해도 상태는 읽고 사유를 `error` 에 둔다. 도는 것이 있으면 그것을 기다린다
@@ -1502,6 +1518,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       }
       rereadExplicit();
       await Promise.all([
+        get().probeRoot(),
         filesReading === treeBefore ? reloadFiles() : filesReading,
         refreshAllOnce(true, readsBefore),
       ]);
@@ -1843,6 +1860,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       group: opened.group ?? null,
       name: opened.group?.name ?? nameOf(opened.path),
       repos: opened.repos,
+      rootIsRepo: false,
       summaries: [],
       branchColors: new Map(),
       branches: null,
@@ -2115,6 +2133,23 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
         };
       },
 
+      async probeRoot() {
+        if (disposed) return null;
+        if (!isPlainFolder(get())) {
+          if (get().rootIsRepo) set({ rootIsRepo: false });
+          return null;
+        }
+        try {
+          const probe = await client.folderProbeRoot(id);
+          if (!disposed && get().rootIsRepo !== probe.repository)
+            set({ rootIsRepo: probe.repository });
+          return probe;
+        } catch {
+          // 다음 확인이 다시 본다
+          return null;
+        }
+      },
+
       syncRepos() {
         if (disposed || get().batchRunning) {
           return Promise.resolve();
@@ -2125,6 +2160,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
           } catch {
             // 다음 확인이 다시 본다. 이어지는 상태 읽기를 막지 않는다
           }
+          await get().probeRoot();
         })().finally(() => {
           syncing = null;
           markListed();

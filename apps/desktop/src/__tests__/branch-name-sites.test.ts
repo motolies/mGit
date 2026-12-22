@@ -40,7 +40,7 @@ describe('branch 이름을 받는 흐름은 정규화한 이름으로 실행한�
 
   it('저장소 만들기의 첫 branch 이름도 정규화한다', async () => {
     const d = typed({ name: 'repo', branch: 'my main', template: '' });
-    const initRepository = vi.fn(async () => true);
+    const initRepository = vi.fn(async () => 'opened' as const);
     await initFlow(d, { pickDirectory: async () => '/work', templates: [], initRepository });
     expect(initRepository).toHaveBeenCalledWith('/work/repo', 'my-main', null);
   });

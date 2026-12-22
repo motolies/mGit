@@ -49,6 +49,8 @@ export interface ProjectTreeProps {
   now?: number;
   /** 트리 위의 안내 한 줄 (폴더에 저장소가 없음 등). 없으면 그리지 않는다 */
   notice?: string | null;
+  /** 안내 줄 끝의 실행 단추 (여기에 저장소 만들기 등). 안내가 없으면 그리지 않는다 */
+  noticeAction?: { label: string; onClick: () => void } | null;
   /**
    * 머리의 도구 단추 뒤(새로고침·설정 다음)에 붙는 도구. 무엇인지는 컨테이너가 정한다 (저장소 탭의 모듈·서브모듈
    * 메뉴, W25). 없으면 그리지 않는다
@@ -206,6 +208,7 @@ export function ProjectTree({
   decorate,
   now,
   notice,
+  noticeAction,
   tools,
   createTools,
   inline,
@@ -607,7 +610,16 @@ export function ProjectTree({
         {tools}
       </header>
       {banner}
-      {notice ? <div className={styles.notice}>{notice}</div> : null}
+      {notice ? (
+        <div className={styles.notice}>
+          {notice}
+          {noticeAction ? (
+            <button type="button" className={styles.noticeAction} onClick={noticeAction.onClick}>
+              {noticeAction.label}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <ContextMenuArea<RootRow | EntryRow>
         className={styles.menuArea}
         resolveTarget={(e) => {

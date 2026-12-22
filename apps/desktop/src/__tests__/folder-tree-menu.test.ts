@@ -132,6 +132,21 @@ describe('menuTargets (PT-07)', () => {
 });
 
 describe('folderTreeMenu — 행 종류별 항목 (PT-07)', () => {
+  it('일반 폴더의 동작은 루트 메뉴 맨 위에만 두고, 없으면 메뉴가 그대로다', () => {
+    const onSelect = vi.fn();
+    const plainFolder = { label: S.folder.plain.initHere, onSelect };
+    const root = input(ROOT_ROW, ['']);
+    const items = folderTreeMenu({ ...root, plainFolder }, actions());
+    const usual = labels(folderTreeMenu(root, actions()));
+    expect(labels(items)).toEqual([S.folder.plain.initHere, ...usual]);
+    expect(items[1]?.separator).toBe(true);
+    pick(items, S.folder.plain.initHere);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(labels(folderTreeMenu({ ...root, plainFolder: null }, actions()))).toEqual(usual);
+    const dir = folderTreeMenu({ ...input(row('docs'), ['docs']), plainFolder }, actions());
+    expect(labels(dir)).not.toContain(S.folder.plain.initHere);
+  });
+
   it('루트: 새로고침, 폴더 설정…, 전체 Fetch, 경로 복사 (다시 스캔은 새로고침에 합쳤다)', () => {
     const act = actions();
     const items = folderTreeMenu(input(ROOT_ROW, ['']), act);

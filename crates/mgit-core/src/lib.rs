@@ -135,7 +135,7 @@ pub use hosting::{HostingAccount, OauthConfig, Profile, SshKeyInfo, account_id};
 pub use hosting_pr::{PrTemplate, RemoteProject, avatar_url_for, parse_remote_url};
 pub use inspect::{CommitDetail, ContainingBranch, ContainingRefs, SearchFields, SearchResult};
 pub use lfs::{LfsFile, LfsLock, LfsStatus};
-pub use light::RepoSessionRelease;
+pub use light::{RepoRootProbe, RepoSessionRelease};
 pub use merge_ops::{MergeMode, OpOutcome, ResetMode};
 pub use mgit_hosting::{
     CreatePr, DeviceCodes, HostKind, HostingClient, HostingError, PullRequest, RepoPage,

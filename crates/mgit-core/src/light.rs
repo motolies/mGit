@@ -38,6 +38,21 @@ pub struct RepoSessionRelease {
     pub profile: Option<SessionProfile>,
 }
 
+/// 폴더 하나를 저장소로 열거나 만들 수 있는지 판단할 때 쓰는 사실 (일반 폴더 열기)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RepoRootProbe {
+    /// 이 폴더가 git 작업 트리의 최상위인지. 상위 저장소의 하위 폴더면 거짓이다
+    pub repository: bool,
+    /// 이 폴더 바로 아래에 `.gitignore` 가 있는지 (있으면 `init_repo` 가 템플릿을 거부한다)
+    pub gitignore: bool,
+}
+
+/// 폴더 바로 아래에 `.gitignore` 라는 이름이 있는지. 링크는 따라가지 않는다 — 대상이 없는 링크도 이름은 차지하고,
+/// 거기에 쓰면 링크 너머에 파일이 생긴다
+pub(crate) fn has_gitignore(dir: &Path) -> bool {
+    dir.join(".gitignore").symlink_metadata().is_ok()
+}
+
 /// 두 경로가 같은 디렉터리인지 (정규화 뒤 비교)
 fn same_dir(a: &Path, b: &Path) -> bool {
     let ca = a.canonicalize().unwrap_or_else(|_| a.to_path_buf());
@@ -76,6 +91,31 @@ pub(crate) async fn discover_member(
 }
 
 impl Core {
+    /// 경로가 지금 저장소(작업 트리) 최상위인지와 `.gitignore` 가 있는지 읽는다. 세션이 없어도 된다. 저장소가
+    /// 아니거나 앱이 열 수 없는 저장소(bare·sha256)·없는 경로는 `repository` 가 거짓이고, git 실행 자체의 실패만
+    /// 오류다. `.git` 이 없으면 git 을 돌리지 않는다
+    pub async fn probe_repo_root(&self, path: &Path) -> Result<RepoRootProbe, CoreError> {
+        let inner = self.inner_arc();
+        let repository = match discover_member(inner.runner(), path).await {
+            Ok(_) => true,
+            Err(CoreError::Git(GitError::NotARepository(_) | GitError::Unsupported(_))) => false,
+            Err(e) => return Err(e),
+        };
+        Ok(RepoRootProbe {
+            repository,
+            gitignore: has_gitignore(path),
+        })
+    }
+
+    /// 폴더 세션의 루트를 `probe_repo_root` 로 읽는다. 가상 그룹은 루트가 없어 둘 다 거짓이다
+    pub async fn folder_probe_root(&self, session: SessionId) -> Result<RepoRootProbe, CoreError> {
+        let folder = self.inner_arc().folders_get(session)?;
+        match folder.scan_root() {
+            Some(root) => self.probe_repo_root(root).await,
+            None => Ok(RepoRootProbe::default()),
+        }
+    }
+
     /// 폴더 저장소의 가벼운 세션을 연다 (계획 5.1절). `repo` 는 이 폴더의 저장소 목록에 있는 경로여야
     /// 하고(FS-11, git 을 돌리기 전에 확인), 워크트리는 원 저장소가 아니라 **그 워크트리 자신**의 작업
     /// 트리로 연다 (status·stage·commit 은 작업 트리마다 다르다 — 폴더 읽기 API 가 원 저장소로 읽는 것과 다르다).

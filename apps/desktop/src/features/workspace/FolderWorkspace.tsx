@@ -1,5 +1,5 @@
 import { S } from '@mgit/ui';
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
 import { useCopyText } from '../../clipboard';
 import type { CommandSource } from '../../components/command-context';
 import { WorkspaceShell } from '../../layout/WorkspaceShell';
@@ -42,9 +42,12 @@ import { docDetail, docTitle, docTooltip } from './doc-labels';
 import { EditorEmptyState } from './EditorArea';
 import { FileViewDoc, type FileViewRepoTools } from './FileViewDoc';
 import { type FileMenuSource, folderTreeMenu, menuTargets } from './folder-tree-menu';
+import { PlainFolderEmpty } from './PlainFolderEmpty';
+import { isPlainFolder } from './plain-folder';
 import { useRepoSessionActions } from './repo-session-actions';
 import { SplitEditorArea } from './SplitEditorArea';
 import { useEditorFileMenu } from './use-current-file';
+import { usePlainFolderAction } from './use-plain-folder-action';
 import { WorktreeDiffDoc } from './WorktreeDiffDoc';
 
 /**
@@ -161,21 +164,33 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
     scrollTop: t.scrollTop,
   }));
   const flows = useFolderBatchFlows(useBatchReport());
+  const plainAction = usePlainFolderAction(flows.dialogs);
   const ws = useWorkspace((w) => ({
     // 트리에서 찾기는 지금 편집기 그룹의 보고 있는 문서를 본다 (R3)
     focusedDoc: focusedEditorDoc(w),
     openDoc: w.openDoc,
+    setOverviewAvailable: w.setOverviewAvailable,
     setActiveRepo: w.setActiveRepo,
     retainActiveRepo: w.retainActiveRepo,
   }));
   // 왼쪽 도구 창: Project 와 Commit 이 같은 자리에 번갈아 뜬다 (폭은 함께 쓴다, WS-05). 저장된 값이 Pull Requests(저장소
   // 탭 전용, W24)여도 폴더 탭은 Project 를 보인다 — 띠의 강조·접기와 같은 값(`useShownLeftTool`)을 본다
-  const leftTool = useShownLeftTool();
+  const shownLeftTool = useShownLeftTool();
+  // 저장소가 없는 일반 폴더면 git 화면을 숨긴다. 왼쪽은 Commit 이 골라져 있어도 Project 를 그린다 (저장된 값은 그대로라
+  // 저장소가 생기거나 다른 탭으로 가면 Commit 이 다시 보인다). 폴더 스토어가 아직 없으면(null) 판단하지 않는다
+  const plain = f ? isPlainFolder(f) : null;
+  const leftTool = plain && shownLeftTool === 'commit' ? 'project' : shownLeftTool;
   const setLeftTool = useAppStore((s) => s.setLeftTool);
   const openRepositoryAt = useAppStore((s) => s.openRepositoryAt);
   const refreshTab = useAppStore((s) => s.refreshTab);
   // 저장소 세션 기능 (W13): 파일 히스토리·blame. 세션은 요청할 때만 열린다
   const repoActions = useRepoSessionActions();
+
+  // 개요 문서를 저장소 유무에 맞춘다. 닫힐 개요 탭이 한 번도 화면에 나오지 않게 그리기 전에 한다
+  const setOverviewAvailable = ws?.setOverviewAvailable;
+  useLayoutEffect(() => {
+    if (plain !== null) setOverviewAvailable?.(!plain);
+  }, [setOverviewAvailable, plain]);
 
   const startAutoRefresh = f?.startAutoRefresh;
   useEffect(() => startAutoRefresh?.(), [startAutoRefresh]);
@@ -408,7 +423,9 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
         isOpenable: (rel) => openableFiles.has(rel),
         fileRepo,
         repoCount: f.repos.length,
-        busy: flows.running,
+        // 일반 폴더의 루트 메뉴에 남는 "전체 Fetch" 도 끈다
+        busy: flows.running || plain === true,
+        plainFolder: plainAction && { label: plainAction.label, onSelect: plainAction.run },
         files,
       },
       {
@@ -466,7 +483,8 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
               selection={tree.selection}
               decorate={decorate}
               now={now}
-              notice={f.repos.length === 0 ? S.folder.empty : null}
+              notice={plainAction?.notice ?? (f.repos.length === 0 ? S.folder.empty : null)}
+              noticeAction={plainAction && { label: plainAction.label, onClick: plainAction.run }}
               onSelect={select}
               onToggleSelect={toggleSelect}
               onSelectRange={selectRange}
@@ -499,16 +517,24 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
             titleOf={docTitle}
             detailOf={docDetail}
             tooltipOf={docTooltip}
-            renderDoc={(doc) => renderDoc(doc, fileTools, (path) => openDocument(path, 'pinned'))}
+            renderDoc={(doc) =>
+              plain && doc.kind === 'overview'
+                ? null
+                : renderDoc(doc, fileTools, (path) => openDocument(path, 'pinned'))
+            }
             tabMenu={editorFileMenu}
             empty={
-              <EditorEmptyState
-                hints={hints}
-                action={{
-                  label: S.workspace.empty.openOverview,
-                  onClick: () => ws.openDoc(OVERVIEW_DOC, 'pinned'),
-                }}
-              />
+              plainAction ? (
+                <PlainFolderEmpty action={plainAction} />
+              ) : (
+                <EditorEmptyState
+                  hints={hints}
+                  action={{
+                    label: S.workspace.empty.openOverview,
+                    onClick: () => ws.openDoc(OVERVIEW_DOC, 'pinned'),
+                  }}
+                />
+              )
             }
           />
         }

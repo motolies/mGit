@@ -283,7 +283,7 @@ export const ko = {
 
     // 시작 화면을 여는 툴바 단추의 글자. 툴팁과 OS 폴더 선택 창의 제목은 openRepo 다
     open: '열기',
-    openRepo: '저장소 열기',
+    openRepo: '폴더 열기',
     opening: '여는 중…',
     // 상단 탭·편집기 탭의 고정과 이동. 편집기의 "미리보기 탭 유지"·홈의 "즐겨찾기"와 다른 것이다
     pinTab: '탭 고정',
@@ -1843,7 +1843,7 @@ export const ko = {
     favorites: '즐겨찾기',
     noFavorites: '별 버튼으로 즐겨찾기를 추가하세요.',
     back: '작업으로 돌아가기',
-    chooseDirectory: '디렉토리 선택…',
+    chooseDirectory: '폴더 열기…',
     kindFilter: '항목 종류',
     all: '전체',
     repo: 'Git 저장소',
@@ -1852,7 +1852,7 @@ export const ko = {
 
     browseRemote: '원격 저장소…',
     title: '시작',
-    open: '저장소 열기…',
+    open: '폴더 열기…',
     clone: '복제…',
     cloneMany: '여러 저장소 복제…',
     init: '새 저장소…',
@@ -1860,7 +1860,7 @@ export const ko = {
     scanTitle: '저장소를 찾을 폴더 선택',
     recent: '최근',
     search: '이름 또는 경로 검색',
-    empty: '최근에 연 저장소가 없습니다.',
+    empty: '최근에 연 저장소나 폴더가 없습니다.',
     pin: '즐겨찾기 추가',
     unpin: '즐겨찾기 해제',
     remove: '목록에서 제거',
@@ -2030,6 +2030,18 @@ export const ko = {
     },
     never: '없음',
     empty: '하위 저장소가 없습니다.',
+    // 저장소가 하나도 없는 일반 폴더 탭: 트리 안내 줄·빈 에디터 공간·저장소 만들기
+    plain: {
+      title: '저장소가 아닌 폴더입니다.',
+      hint: '왼쪽 트리에서 파일을 열거나 빠른 열기를 사용하세요.',
+      initHere: '여기에 저장소 만들기…',
+      initTitle: '여기에 저장소 만들기',
+      gitignoreKept: '이미 .gitignore 가 있어 템플릿을 고를 수 없습니다.',
+      createdNotOpened: '저장소는 만들었지만 열지 못했습니다.',
+      // 루트가 저장소가 된 뒤 (git init 등)
+      became: '저장소가 되었습니다.',
+      reopen: '저장소로 다시 열기',
+    },
     openHint: '더블클릭으로 열기',
     // 개요 표의 체크박스 (프로젝트 트리 선택과 한 상태, PT-07)
     selectAll: '보이는 저장소 모두 고르기',
@@ -2462,7 +2474,7 @@ export const ko = {
     focusOtherGroup: '편집기: 다른 쪽 그룹으로 이동',
     renameBranch: '브랜치 이름 변경',
     checkoutBranch: '브랜치 전환',
-    openRepo: '저장소 열기…',
+    openRepo: '폴더 열기…',
     clone: '저장소 복제…',
     init: '새 저장소…',
     closeTab: '탭 닫기',

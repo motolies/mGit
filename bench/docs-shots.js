@@ -1053,10 +1053,10 @@ async (page) => {
     {
       name: 'home-lists',
       scene: 'folder',
-      // 사용법 1.4: 시작 화면의 그룹·즐겨찾기·최근 묶음. 툴바의 저장소 열기로 시작 화면을 연다. 폴더 장면에는 그룹 하나
+      // 사용법 1.4: 시작 화면의 그룹·즐겨찾기·최근 묶음. 툴바의 폴더 열기로 시작 화면을 연다. 폴더 장면에는 그룹 하나
       // (사라진 멤버 포함)가 있고, 목의 최근 목록은 늘 비어 있어 폴더 하나(즐겨찾기)와 저장소 셋을 앱 상태에 넣는다
       steps: async (page, h) => {
-        await h.click(h.button('저장소 열기', 'header'));
+        await h.click(h.button('폴더 열기', 'header'));
         await h.visible('section[aria-label="그룹"] li');
         const at = Date.parse('2025-10-28T06:20:00+09:00');
         await page.evaluate(async (t) => {
@@ -1088,7 +1088,7 @@ async (page) => {
       // 사용법 2.9 별칭·그룹 편집: 시작 화면 그룹 줄의 ✎ → 그룹 편집 대화상자. 저장소 줄 맨 앞이 별칭 칸이고, 사라진 멤버는
       // 경로 뒤에 찾을 수 없음이 붙는다
       steps: async (_page, h) => {
-        await h.click(h.button('저장소 열기', 'header'));
+        await h.click(h.button('폴더 열기', 'header'));
         await h.click('button[aria-label="그룹 편집: Platform core"]');
         await h.visible('dialog[open] input');
         await h.afterPaint();
@@ -1101,7 +1101,7 @@ async (page) => {
       // 사용법 2.9 그룹 열기·찾을 수 없는 저장소: 시작 화면에서 Platform core 그룹을 연 그룹 탭. ◈ 탭, Project 트리의 별칭
       // 행(legacy-tools 에 찾을 수 없음), 개요 탭의 찾을 수 없는 저장소 줄이 보이게 툴바부터 편집기 영역까지 찍는다
       steps: async (page, h) => {
-        await h.click(h.button('저장소 열기', 'header'));
+        await h.click(h.button('폴더 열기', 'header'));
         await h.click(page.locator('section[aria-label="그룹"] button').filter({ hasText: 'Platform core' }).first());
         await h.waitFor(() => document.querySelector('[data-panel="editor"]')?.textContent.includes('찾을 수 없는 저장소'));
         await h.waitFor(() => /갱신 \d/.test(document.querySelector('[data-panel="editor"]')?.textContent ?? ''));

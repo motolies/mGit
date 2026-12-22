@@ -376,6 +376,56 @@ pub async fn folder_rescan(
     Ok(list.into_iter().map(Into::into).collect())
 }
 
+/// 폴더 하나가 저장소 최상위인지와 `.gitignore` 가 있는지 (일반 폴더 열기)
+#[derive(Debug, Clone, Copy, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoRootProbeDto {
+    /// git 작업 트리의 최상위인지. 상위 저장소의 하위 폴더면 거짓이다
+    pub repository: bool,
+    /// 바로 아래에 `.gitignore` 가 있는지. 있으면 `init_repo` 가 템플릿을 거부한다
+    pub gitignore: bool,
+}
+
+impl From<mgit_core::RepoRootProbe> for RepoRootProbeDto {
+    /// 코어 모양과 1:1
+    fn from(p: mgit_core::RepoRootProbe) -> Self {
+        Self {
+            repository: p.repository,
+            gitignore: p.gitignore,
+        }
+    }
+}
+
+/// 경로가 저장소 최상위인지 세션 없이 묻는다 (폴더를 열기 전). 저장소가 아니거나 없는 경로는 오류가 아니라 거짓이다
+#[tauri::command]
+#[specta::specta]
+pub async fn probe_repo_root(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<RepoRootProbeDto, IpcError> {
+    Ok(state
+        .core()?
+        .core
+        .probe_repo_root(Path::new(&path))
+        .await?
+        .into())
+}
+
+/// 열린 폴더 세션의 루트가 지금 저장소 최상위인지 묻는다. 가상 그룹은 늘 거짓이다
+#[tauri::command]
+#[specta::specta]
+pub async fn folder_probe_root(
+    state: State<'_, AppState>,
+    session: u32,
+) -> Result<RepoRootProbeDto, IpcError> {
+    Ok(state
+        .core()?
+        .core
+        .folder_probe_root(SessionId(session))
+        .await?
+        .into())
+}
+
 /// 폴더 세션 닫기. 그 폴더만 잡고 있던 가벼운 세션도 함께 닫힌다 (승격된 탭의 세션은 남는다)
 #[tauri::command]
 #[specta::specta]
@@ -478,7 +528,7 @@ pub async fn clone_many(
         .into())
 }
 
-/// 새 저장소 초기화 (REPO-04)
+/// 새 저장소 초기화 (REPO-04). `.gitignore` 가 있는데 템플릿을 주면 아무것도 만들지 않고 거부한다
 #[tauri::command]
 #[specta::specta]
 pub async fn init_repo(

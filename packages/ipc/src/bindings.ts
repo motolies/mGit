@@ -232,6 +232,10 @@ export const commands = {
 	folderSummaries: (session: number, repos: string[]) => __TAURI_INVOKE<RepoSummary_Serialize[]>("folder_summaries", { session, repos }),
 	/**  하위 저장소 재스캔. `only_changed` 면 목록이 달라졌을 때만 반영하고 알린다 (같으면 아무 일도 없다) */
 	folderRescan: (session: number, onlyChanged: boolean) => __TAURI_INVOKE<FoundRepo[]>("folder_rescan", { session, onlyChanged }),
+	/**  경로가 저장소 최상위인지 세션 없이 묻는다 (폴더를 열기 전). 저장소가 아니거나 없는 경로는 오류가 아니라 거짓이다 */
+	probeRepoRoot: (path: string) => __TAURI_INVOKE<RepoRootProbeDto>("probe_repo_root", { path }),
+	/**  열린 폴더 세션의 루트가 지금 저장소 최상위인지 묻는다. 가상 그룹은 늘 거짓이다 */
+	folderProbeRoot: (session: number) => __TAURI_INVOKE<RepoRootProbeDto>("folder_probe_root", { session }),
 	/**  폴더 세션 닫기. 그 폴더만 잡고 있던 가벼운 세션도 함께 닫힌다 (승격된 탭의 세션은 남는다) */
 	closeFolder: (session: number) => __TAURI_INVOKE<null>("close_folder", { session }),
 	/**
@@ -276,7 +280,7 @@ export const commands = {
 	 *  오고 `cancel_operation` 으로 취소한다. 이미 있는 폴더는 건너뛰고, 실패·취소한 clone 은 만들던 폴더를 지운다
 	 */
 	cloneMany: (request: CloneBatchRequest_Deserialize, onEvent: Channel<SessionEvent_Deserialize>) => __TAURI_INVOKE<BatchResult_Serialize>("clone_many", { request, onEvent }),
-	/**  새 저장소 초기화 (REPO-04) */
+	/**  새 저장소 초기화 (REPO-04). `.gitignore` 가 있는데 템플릿을 주면 아무것도 만들지 않고 거부한다 */
 	initRepo: (path: string, defaultBranch: string, template: string | null) => __TAURI_INVOKE<string>("init_repo", { path, defaultBranch, template }),
 	/**  `.gitignore` 템플릿 목록 */
 	gitignoreTemplates: () => __TAURI_INVOKE<GitignoreTemplate[]>("gitignore_templates"),
@@ -3666,6 +3670,14 @@ export type RepoResult_Serialize = {
 	note?: string,
 	/**  병합되지 않아 지우지 않은 로컬 브랜치의 그때 커밋 (로컬 브랜치 일괄 삭제). 강제 삭제 확인에 쓴다 */
 	notMerged?: string,
+};
+
+/**  폴더 하나가 저장소 최상위인지와 `.gitignore` 가 있는지 (일반 폴더 열기) */
+export type RepoRootProbeDto = {
+	/**  git 작업 트리의 최상위인지. 상위 저장소의 하위 폴더면 거짓이다 */
+	repository: boolean,
+	/**  바로 아래에 `.gitignore` 가 있는지. 있으면 `init_repo` 가 템플릿을 거부한다 */
+	gitignore: boolean,
 };
 
 /**  `folder_release_repo_session` 응답. 이미 닫혔거나 잡지 않은 세션도 오류가 아니라 이 모양이다 */

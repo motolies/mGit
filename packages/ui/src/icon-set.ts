@@ -18,6 +18,8 @@ export const ICON_GLYPHS = {
   chevronDown: 'chevron-down',
   rootFolder: 'root-folder',
   folder: 'folder',
+  // 하위 저장소를 품은 폴더 탭 (저장소가 없는 일반 폴더 탭의 `folder` 와 구분한다)
+  repoFolder: 'folder-library',
   file: 'file',
   symlink: 'file-symlink-file',
   special: 'question',

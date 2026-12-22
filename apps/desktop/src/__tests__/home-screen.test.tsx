@@ -66,3 +66,46 @@ it('즐겨찾기 해제는 최근 구역으로 이동하고 열린 항목은 기
   fireEvent.click(screen.getByRole('button', { name: /api.*Git/ }));
   expect(select).toHaveBeenCalledExactlyOnceWith(7);
 });
+
+it('최근 폴더 항목은 루트가 저장소가 되었으면 저장소 탭으로, 아니거나 확인하지 못하면 폴더 탭으로 연다', async () => {
+  setup();
+  const openFolderAt = vi.fn(async () => {});
+  const openRepositoryAt = vi.fn(async () => null);
+  const probeRepoRoot = vi.fn();
+  act(() =>
+    useAppStore.setState((s) => ({
+      openFolderAt,
+      openRepositoryAt,
+      client: { ...s.client, probeRepoRoot },
+    })),
+  );
+  const click = () =>
+    act(async () => {
+      fireEvent.click(screen.getByTitle('/work/team'));
+    });
+  probeRepoRoot.mockResolvedValueOnce({ repository: true, gitignore: false });
+  await click();
+  expect(probeRepoRoot).toHaveBeenCalledWith('/work/team');
+  expect(openRepositoryAt).toHaveBeenCalledExactlyOnceWith('/work/team');
+  expect(openFolderAt).not.toHaveBeenCalled();
+  probeRepoRoot.mockResolvedValueOnce({ repository: false, gitignore: false });
+  await click();
+  probeRepoRoot.mockRejectedValueOnce(new Error('dubious ownership'));
+  await click();
+  expect(openFolderAt).toHaveBeenCalledTimes(2);
+  expect(openRepositoryAt).toHaveBeenCalledTimes(1);
+});
+
+it('같은 경로의 폴더 탭과 저장소 탭이 함께 있으면 항목과 종류가 같은 탭으로 간다', () => {
+  const select = setup();
+  act(() =>
+    useAppStore.setState((s) => ({
+      sessions: {
+        5: { id: 5, kind: 'folder', name: 'api', path: '/work/api', parent: null },
+        ...s.sessions,
+      },
+    })),
+  );
+  fireEvent.click(screen.getByTitle('/work/api'));
+  expect(select).toHaveBeenCalledExactlyOnceWith(7);
+});

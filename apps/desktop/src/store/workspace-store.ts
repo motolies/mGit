@@ -987,6 +987,12 @@ export interface WorkspaceState extends EditorTabs {
     activeId: string | null,
     overview?: RestoredOverview,
   ): void;
+  /**
+   * 개요 문서를 쓸 수 있는지 맞춘다 (폴더 탭). 쓸 수 없게 되면(저장소 0개인 일반 폴더) 열려 있던 개요를 닫고, 다시 쓸 수
+   * 있게 되면 폴더 탭을 처음 열 때처럼 맨 앞에 연다 — 보던 문서가 있으면 그 문서를 계속 보인다. 다른 문서와 활성 저장소는
+   * 건드리지 않고, 값이 그대로면 아무것도 하지 않는다 (사용자가 닫은 개요를 되살리지 않는다)
+   */
+  setOverviewAvailable(available: boolean): void;
   activateDoc(id: string): void;
   /** diff 탭의 문서를 같은 탭에서 다른 파일로 바꾼다. 고정한 탭은 그대로 두고 미리보기 탭으로 연다 */
   navigateDiffDoc(id: string, next: DocRequest): void;
@@ -1139,6 +1145,8 @@ export function activeRepoInList(
 export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {}): WorkspaceStore {
   const closingFiles = new Set<string>();
   let closingBatch = false;
+  // 개요 문서를 쓸 수 있는지 (일반 폴더 탭이면 거짓, `setOverviewAvailable`)
+  let overviewAvailable = true;
   // 문서별 스크롤 위치. 닫힌 문서의 것은 탭이 바뀔 때 버린다
   const scrolls = new Map<string, number>();
   // Commit 도구 창 변경 트리의 스크롤 위치 (다시 그릴 값이 아니라 구독 상태 밖에 둔다)
@@ -1225,6 +1233,7 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
     splitRatio: SPLIT_RATIO_DEFAULT,
 
     openDoc(doc, mode) {
+      if (doc.kind === 'overview' && !overviewAvailable) return;
       const before = get();
       const current = before.activeRepo;
       if (doc.kind === 'file' && before.split && before.focusedGroup === 'side') {
@@ -1251,6 +1260,32 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
       const current = before.activeRepo;
       const tabs = docsRestored(tabsOf(before), docs, activeId, overview);
       set(applyTabs(tabs, settle(current, activeRepoAfter(tabs, current)), before.split));
+    },
+
+    setOverviewAvailable(available) {
+      if (rootKind !== 'folder' || available === overviewAvailable) return;
+      overviewAvailable = available;
+      const before = get();
+      const main = tabsOf(before);
+      if (!available) {
+        const grouped = normalizeGroups({
+          ...groupsOf(before),
+          main: docClosed(main, OVERVIEW_DOC.id),
+        });
+        set(applyGroups(grouped, before.activeRepo));
+        return;
+      }
+      const tabs: EditorTabs = {
+        ...main,
+        docs: stickyFirst([{ ...OVERVIEW_DOC, pinned: true }, ...main.docs]),
+      };
+      set(
+        applyTabs(
+          tabs.activeDocId === null ? docActivated(tabs, OVERVIEW_DOC.id) : tabs,
+          before.activeRepo,
+          before.split,
+        ),
+      );
     },
 
     navigateDiffDoc(id, next) {

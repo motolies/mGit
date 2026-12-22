@@ -172,6 +172,8 @@ export function createNullClient(): IpcClient {
     openFolder: async (path: string) => ({ session: 0, path, repos: [] }),
     folderSummaries: async () => [],
     folderRescan: async () => [],
+    probeRepoRoot: async () => ({ repository: false, gitignore: false }),
+    folderProbeRoot: async () => ({ repository: false, gitignore: false }),
     closeFolder: async () => {},
     folderOpenRepoSession: noSession,
     folderReleaseRepoSession: async () => ({ released: false, profile: null }),

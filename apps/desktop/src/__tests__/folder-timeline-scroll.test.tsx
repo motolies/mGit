@@ -113,7 +113,10 @@ function folderClient(findRow: IpcClient['folderTimelineFindRow']) {
 
 /** 폴더 탭 하나를 등록한다 */
 function registerFolderTab(id: number, client: IpcClient): FolderStore {
-  const store = createFolderStore({ session: id, path: `/f${id}`, repos: [] }, client);
+  const store = createFolderStore(
+    { session: id, path: `/f${id}`, repos: [{ path: `/f${id}/api`, kind: 'standalone' }] },
+    client,
+  );
   registerFolder(id, store);
   return store;
 }
@@ -390,7 +393,14 @@ describe('로그 탭의 행 선택: 저장소 경로 식별자 (W7)', () => {
       ],
     };
     act(() =>
-      store.getState().applyEvent({ type: 'folderRescanned', session: FOLDER_ID, repos: [] }),
+      store.getState().applyEvent({
+        type: 'folderRescanned',
+        session: FOLDER_ID,
+        repos: ['api', 'auth', 'web'].map((name) => ({
+          path: `/f/${name}`,
+          kind: 'standalone' as const,
+        })),
+      }),
     );
     act(() =>
       store.getState().applyEvent({

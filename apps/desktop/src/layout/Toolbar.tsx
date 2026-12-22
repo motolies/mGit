@@ -7,6 +7,7 @@ import { useCommandTitle } from '../components/use-command-shortcut';
 import { useBatchReport } from '../features/folder/batch-report';
 import { useBatchScope, useFolderBatchFlows } from '../features/folder/FolderBatchBar';
 import { RemotesDialog } from '../features/remote/RemotesDialog';
+import { usePlainFolder } from '../features/workspace/plain-folder';
 import { useActiveTab, useAppStore, useFolder, useIsRepoTab, useSession } from '../store';
 import styles from './Toolbar.module.css';
 
@@ -319,8 +320,9 @@ function FolderSyncButtons() {
 }
 
 /**
- * 상단 툴바: 저장소 열기, 동기화, 설정(⌘,). 열린 탭은 아래의 `SessionTabs` 가 그린다. 세션
- * 버튼(동기화·undo·진행 중인 명령·원격 관리)은 저장소 탭일 때만 보인다 — 폴더 탭의 숨은 세션에 대고 동작하지 않는다 (W13)
+ * 상단 툴바: 폴더 열기, 동기화, 설정(⌘,). 열린 탭은 아래의 `SessionTabs` 가 그린다. 세션
+ * 버튼(동기화·undo·진행 중인 명령·원격 관리)은 저장소 탭일 때만 보인다 — 폴더 탭의 숨은 세션에 대고 동작하지 않는다 (W13).
+ * 저장소가 없는 일반 폴더 탭에는 동기화 단추도 없다
  */
 export function Toolbar() {
   const isOpening = useAppStore((s) => s.isOpening);
@@ -329,6 +331,7 @@ export function Toolbar() {
   const clearError = useAppStore((s) => s.clearError);
   const repoTab = useIsRepoTab();
   const folderTab = useActiveTab()?.kind === 'folder';
+  const plainFolder = usePlainFolder();
   const [showRemotes, setShowRemotes] = useState(false);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
   const settingsTitle = useCommandTitle('app.settings', S.actions.settings);
@@ -348,7 +351,7 @@ export function Toolbar() {
         </Button>
       </ActionGroup>
       {repoTab ? <SyncButtons onRemotes={() => setShowRemotes(true)} /> : null}
-      {folderTab ? <FolderSyncButtons /> : null}
+      {folderTab && !plainFolder ? <FolderSyncButtons /> : null}
       {repoTab ? <UndoButtons /> : null}
 
       <div className={styles.end}>

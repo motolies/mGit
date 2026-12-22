@@ -265,7 +265,7 @@ export const enWorkspace: Pick<
     closeTabDraft: (repo: string, path: string) => `${repo}: unsaved conflict edits in ${path}`,
 
     open: 'Open',
-    openRepo: 'Open repository',
+    openRepo: 'Open folder',
     opening: 'Opening…',
     pinTab: 'Pin tab',
     unpinTab: 'Unpin tab',

@@ -80,6 +80,8 @@ export interface FolderTreeMenuInput {
   repoCount: number;
   /** 일괄 작업이 도는 중이면 쓰기 동작을 막는다 */
   busy: boolean;
+  /** 일반 폴더의 루트 메뉴 맨 위에 두는 동작 (여기에 저장소 만들기·저장소로 다시 열기). 일반 폴더가 아니면 없다 */
+  plainFolder?: Pick<MenuItem, 'label' | 'onSelect'> | null;
   /** 파일 동작의 재료. 없으면 그 항목들을 두지 않는다 */
   files?: FileMenuSource;
 }
@@ -206,7 +208,13 @@ export function folderTreeMenu(input: FolderTreeMenuInput, act: FolderTreeMenuAc
       return head;
     }
     const openIn = act.files ? openInItems(rootAbs, act.files) : [];
-    return joinGroups([head, openIn, [{ label: m.copyPath, onSelect: () => act.copy(rootAbs) }]]);
+    const plain = input.plainFolder ? [input.plainFolder] : [];
+    return joinGroups([
+      plain,
+      head,
+      openIn,
+      [{ label: m.copyPath, onSelect: () => act.copy(rootAbs) }],
+    ]);
   }
   if (input.repoAt(row.path) !== null) {
     const repos = targets.flatMap((t) => {

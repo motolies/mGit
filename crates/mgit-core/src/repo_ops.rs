@@ -1,5 +1,6 @@
 //! 저장소 관리 (REPO-02 clone, REPO-04 init, REPO-05 최근 목록, REPO-06 폴더 스캔, 탭 복원)
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,6 +15,7 @@ use crate::core::Core;
 use crate::error::CoreError;
 use crate::events::{CoreEvent, EventSink, SessionId};
 use crate::folder::SCAN_DEPTH;
+use crate::light::has_gitignore;
 use crate::messages;
 use crate::ops::LineEventSink;
 
@@ -213,7 +215,8 @@ impl Core {
         }
     }
 
-    /// 새 저장소 초기화 (REPO-04): `git init -b <branch>` + 템플릿 `.gitignore`
+    /// 새 저장소 초기화 (REPO-04): `git init -b <branch>` + 템플릿 `.gitignore`. 이미 있는 파일은 바꾸지 않는다 —
+    /// 모르는 템플릿이거나 `.gitignore` 가 있는데 템플릿을 고르면 `git init` 전에 거부해 `.git` 도 남기지 않는다
     pub async fn init_repo(
         &self,
         path: &Path,
@@ -227,6 +230,24 @@ impl Core {
                 "Already a repository: {}",
                 path.display()
             )));
+        }
+        let ignore_body = match template {
+            Some(id) => Some(gitignore_body(id).ok_or_else(|| {
+                CoreError::Invalid(tr!(
+                    "알 수 없는 템플릿입니다: {id}",
+                    "Unknown template: {id}"
+                ))
+            })?),
+            None => None,
+        };
+        if ignore_body.is_some() && has_gitignore(path) {
+            return Err(CoreError::Invalid(
+                pick(
+                    ".gitignore 가 이미 있어 템플릿을 쓸 수 없습니다. 템플릿 없이 만드세요",
+                    "A .gitignore already exists, so a template cannot be used. Create without a template",
+                )
+                .into(),
+            ));
         }
         std::fs::create_dir_all(path)?;
         let req = GitRequest::new(
@@ -244,14 +265,9 @@ impl Core {
                 hint: None,
             });
         }
-        if let Some(id) = template {
-            let body = gitignore_body(id).ok_or_else(|| {
-                CoreError::Invalid(tr!(
-                    "알 수 없는 템플릿입니다: {id}",
-                    "Unknown template: {id}"
-                ))
-            })?;
-            std::fs::write(path.join(".gitignore"), body)?;
+        if let Some(body) = ignore_body {
+            // 확인한 뒤에 생긴 파일도 덮어쓰지 않는다
+            std::fs::File::create_new(path.join(".gitignore"))?.write_all(body.as_bytes())?;
         }
         let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let _ = self

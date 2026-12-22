@@ -118,6 +118,7 @@ import type {
   RepoCommitMessage,
   RepoOpened,
   RepoPage,
+  RepoRootProbe,
   RepoSessionRelease,
   RepoSettings,
   RepoState,
@@ -427,6 +428,13 @@ export interface IpcClient {
    * 때만 그렇게 하고, 같으면 이벤트도 없다 (짧은 주기 확인)
    */
   folderRescan(session: SessionId, onlyChanged?: boolean): Promise<FoundRepo[]>;
+  /**
+   * 경로가 지금 git 작업 트리의 최상위인지(`repository`)와 바로 아래에 `.gitignore` 가 있는지(`gitignore`)를 세션 없이
+   * 읽는다. 상위 저장소의 하위 폴더·저장소가 아닌 폴더·없는 경로는 오류가 아니라 `repository: false` 다
+   */
+  probeRepoRoot(path: string): Promise<RepoRootProbe>;
+  /** 열린 폴더 세션의 루트를 `probeRepoRoot` 처럼 읽는다. 가상 그룹은 둘 다 false 다 */
+  folderProbeRoot(session: SessionId): Promise<RepoRootProbe>;
   /** 폴더 세션을 닫는다. 그 폴더만 잡고 있던 가벼운 세션도 함께 닫힌다 (승격된 탭의 세션은 남는다) */
   closeFolder(session: SessionId): Promise<void>;
   /**
@@ -482,6 +490,10 @@ export interface IpcClient {
     request: CloneBatchRequest,
     onEvent: (event: SessionEvent) => void,
   ): Promise<BatchResult>;
+  /**
+   * 폴더를 저장소로 만들고 그 경로를 돌려준다. 이미 있는 파일은 바꾸지 않는다 — `.gitignore` 가 있는데 `template` 을
+   * 주거나 모르는 템플릿이면 아무것도 만들지 않고 거부한다 (`probeRepoRoot` 의 `gitignore` 로 미리 알 수 있다)
+   */
   initRepo(path: string, defaultBranch: string, template: string | null): Promise<string>;
   gitignoreTemplates(): Promise<GitignoreTemplate[]>;
   recentList(): Promise<RecentEntry[]>;
@@ -1288,6 +1300,8 @@ export function createTauriClient(): IpcClient {
       call(() => commands.folderSummaries(session, [...(repos ?? [])])),
     folderRescan: (session, onlyChanged = false) =>
       call(() => commands.folderRescan(session, onlyChanged)),
+    probeRepoRoot: (path) => call(() => commands.probeRepoRoot(path)),
+    folderProbeRoot: (session) => call(() => commands.folderProbeRoot(session)),
     closeFolder: (session) => voidCall(() => commands.closeFolder(session)),
     groupsList: () => call(() => commands.groupsList()),
     groupCheckPaths: (group, paths) =>

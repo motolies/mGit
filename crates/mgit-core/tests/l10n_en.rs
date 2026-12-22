@@ -268,6 +268,28 @@ fn gitignore_template_label_is_english() {
     assert_eq!(empty.label, "Empty file");
 }
 
+/// 저장소 만들기의 템플릿 거부 문구가 영어다
+#[tokio::test]
+async fn init_template_refusals_are_english() {
+    english();
+    let core = core().await;
+    let dir = tempfile::tempdir().unwrap();
+    let err = core
+        .init_repo(dir.path(), "main", Some("nope"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "Unknown template: nope");
+    std::fs::write(dir.path().join(".gitignore"), "").unwrap();
+    let err = core
+        .init_repo(dir.path(), "main", Some("rust"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "A .gitignore already exists, so a template cannot be used. Create without a template"
+    );
+}
+
 /// tag push 의 검사 오류와 op 끝 요약이 영어다 (등록되지 않은 원격, 잘못된 tag 이름, 일부 거부)
 #[tokio::test]
 async fn tag_push_errors_and_summary_are_english() {

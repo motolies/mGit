@@ -15,9 +15,15 @@ import { PREF_TAB_PARENTS, PREF_TAB_PINNED } from '../store/tab-order';
 
 const HEAD = 'a'.repeat(40);
 
-/** 경로별 응답을 정하는 가짜 클라이언트. `fail` 의 경로는 열기에 실패한다 */
+/** 경로별 응답을 정하는 가짜 클라이언트. `fail` 의 경로는 열기에 실패하고 `plain` 은 저장소가 없는 폴더다 */
 function client(
-  opts: { folders?: string[]; tabs?: string[]; startup?: string[]; fail?: string[] } = {},
+  opts: {
+    folders?: string[];
+    plain?: string[];
+    tabs?: string[];
+    startup?: string[];
+    fail?: string[];
+  } = {},
 ) {
   let next = 1;
   const opened = (path: string): RepoOpened => ({
@@ -47,15 +53,20 @@ function client(
       if (opts.folders?.includes(path)) {
         throw { kind: 'multiRepoFolder', path, repos: [`${path}/a`, `${path}/b`] };
       }
+      if (opts.plain?.includes(path)) {
+        throw { kind: 'notARepository', path };
+      }
       return opened(path);
     }),
     openFolder: vi.fn(async (path: string) => ({
       session: next++,
       path,
-      repos: [
-        { path: `${path}/a`, kind: 'standalone' as const },
-        { path: `${path}/b`, kind: 'worktree' as const },
-      ],
+      repos: opts.plain?.includes(path)
+        ? []
+        : [
+            { path: `${path}/a`, kind: 'standalone' as const },
+            { path: `${path}/b`, kind: 'worktree' as const },
+          ],
     })),
     folderSummaries: vi.fn(async () => []),
     closeFolder: vi.fn(async () => {}),
@@ -198,6 +209,119 @@ describe('AppStore (S5)', () => {
     expect(store.getState().cloneOp).toBeNull();
     const id = store.getState().activeSessionId;
     expect(store.getState().sessions[id ?? -1]?.path).toBe('/dest');
+  });
+});
+
+describe('저장소가 아닌 폴더 열기', () => {
+  /** 열린 탭의 종류·경로·부모를 순서대로 */
+  const tabsOf = (store: ReturnType<typeof setup>['store']) =>
+    store.getState().sessionOrder.map((id) => {
+      const meta = store.getState().sessions[id];
+      return { kind: meta?.kind, path: meta?.path, parent: meta?.parent };
+    });
+
+  it('폴더 고르기로 고르면 오류 없이 폴더 탭으로 열려 활성이 된다', async () => {
+    const c = client({ plain: ['/notes'] });
+    const store = createAppStore({ client: c, pickDirectory: async () => '/notes' });
+    await store.getState().openRepository();
+    expect(tabsOf(store)).toEqual([{ kind: 'folder', path: '/notes', parent: null }]);
+    expect(store.getState().activeSessionId).toBe(store.getState().sessionOrder[0]);
+    expect(store.getState().lastError).toBeNull();
+    expect(store.getState().isOpening).toBe(false);
+  });
+
+  it('openPaths 는 폴더 탭으로 열고, 정말 열지 못한 경로만 실패로 알린다', async () => {
+    const { store } = setup({ plain: ['/notes', '/docs'], fail: ['/bad'] });
+    const notice = vi.fn();
+    store.setState({ notice });
+    await store.getState().openPaths(['/notes']);
+    expect(store.getState().lastError).toBeNull();
+    expect(notice).not.toHaveBeenCalled();
+
+    await store.getState().openPaths(['/bad', '/docs', '/r']);
+    expect(tabsOf(store).map((t) => [t.kind, t.path])).toEqual([
+      ['folder', '/notes'],
+      ['folder', '/docs'],
+      ['repo', '/r'],
+    ]);
+    expect(notice).toHaveBeenCalledTimes(1);
+    const { message } = notice.mock.calls[0]?.[0] ?? {};
+    expect(message).toContain('/bad');
+    expect(message).not.toContain('/docs');
+  });
+
+  it('폴더 세션을 열지 못하면 실패로 알린다', async () => {
+    const { store, client: c } = setup({ plain: ['/notes'] });
+    vi.mocked(c.openFolder).mockRejectedValueOnce(new Error('denied'));
+    const notice = vi.fn();
+    store.setState({ notice });
+    await store.getState().openPaths(['/notes']);
+    expect(tabsOf(store)).toEqual([]);
+    expect(notice).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'error', message: expect.stringContaining('/notes') }),
+    );
+  });
+
+  it('저장소 전용 열기(옵션 없음)는 탭을 열지 않고 null 과 lastError 를 남긴다', async () => {
+    const { store, client: c } = setup({ plain: ['/notes'] });
+    expect(await store.getState().openRepositoryAt('/notes')).toBeNull();
+    expect(store.getState().lastError).toBe(`${S.error.notARepository}: /notes`);
+    expect(tabsOf(store)).toEqual([]);
+    expect(c.openFolder).not.toHaveBeenCalled();
+  });
+
+  it('여는 도중 다른 탭으로 옮겨도 폴더 탭(일반·멀티 레포)이 뒤에서 열리고 보던 탭은 그대로다', async () => {
+    const { store } = setup({ plain: ['/notes'], folders: ['/f'] });
+    await store.getState().openPaths(['/r1', '/r2']);
+    const [first, second] = store.getState().sessionOrder;
+    for (const path of ['/notes', '/f']) {
+      store.getState().setActiveSession(second ?? -1);
+      const opening = store.getState().openRepositoryAt(path, null, { allowPlainFolder: true });
+      store.getState().setActiveSession(first ?? -1);
+      await opening;
+      expect(store.getState().activeSessionId).toBe(first);
+    }
+    expect(tabsOf(store).map((t) => [t.kind, t.path])).toEqual([
+      ['repo', '/r1'],
+      ['repo', '/r2'],
+      ['folder', '/notes'],
+      ['folder', '/f'],
+    ]);
+  });
+
+  it('탭을 복원하는 도중 다른 탭을 눌러도 폴더 탭이 빠지지 않는다', async () => {
+    const { store, client: c } = setup({
+      plain: ['/notes'],
+      folders: ['/f'],
+      tabs: ['/r1', '/notes', '/f', '/r2'],
+    });
+    const open = vi.mocked(c.openRepo).getMockImplementation();
+    vi.mocked(c.openRepo).mockImplementation(async (path, onEvent) => {
+      const first = store.getState().sessionOrder[0];
+      if (first !== undefined) store.getState().setActiveSession(first);
+      if (!open) throw new Error('no openRepo');
+      return open(path, onEvent);
+    });
+    await store.getState().bootstrap();
+    expect(tabsOf(store).map((t) => t.path)).toEqual(['/r1', '/notes', '/f', '/r2']);
+    expect(store.getState().activeSessionId).toBe(store.getState().sessionOrder[0]);
+    expect(c.openTabsSet).toHaveBeenLastCalledWith(['/r1', '/notes', '/f', '/r2']);
+  });
+
+  it('저장소였던 탭이 더는 저장소가 아니면 복원 때 폴더 탭이 되고, 하위 탭이었으면 독립 탭이 된다', async () => {
+    writePref(PREF_TAB_PARENTS, { '/f/a': '/f' });
+    const { store } = setup({
+      folders: ['/f'],
+      plain: ['/f/a', '/was-repo'],
+      tabs: ['/f', '/f/a', '/was-repo'],
+    });
+    await store.getState().bootstrap();
+    expect(tabsOf(store)).toEqual([
+      { kind: 'folder', path: '/f', parent: null },
+      { kind: 'folder', path: '/f/a', parent: null },
+      { kind: 'folder', path: '/was-repo', parent: null },
+    ]);
+    expect(readPref(PREF_TAB_PARENTS, {})).toEqual({});
   });
 });
 

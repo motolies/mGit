@@ -349,6 +349,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands_fs::close_file_session,
             commands_fs::fs_read_file,
             commands_fs::fs_read_image,
+            commands_fs::fs_read_image_view,
             commands_fs::fs_read_editable_file,
             commands_fs::fs_file_stamps,
             commands_fs::fs_save_file,

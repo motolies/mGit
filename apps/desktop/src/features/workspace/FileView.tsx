@@ -273,6 +273,11 @@ export function FileMessage({ file }: { file: Exclude<FsFile, { kind: 'text' }> 
   );
 }
 
+/** 읽는 중 안내 */
+export function FileLoading() {
+  return <div className={styles.message}>{S.fileView.loading}</div>;
+}
+
 /** 결과의 크기 (바이트). 크기를 모르는 결과는 null */
 function sizeOf(file: FsFile): number | null {
   return 'size' in file ? file.size : null;
@@ -302,6 +307,8 @@ export interface FileViewProps {
   banner?: ReactNode;
   /** 머리줄 경로 뒤의 인코딩 단추 (R2 — 편집기로 열지 못한 텍스트 파일). 없으면 그리지 않는다 */
   encoding?: ReactNode;
+  /** 읽은 결과의 안내 대신 본문에 그릴 것 (이미지 뷰어 — 파일 크기는 그 도구 줄이 적는다) */
+  content?: ReactNode;
 }
 
 /**
@@ -318,10 +325,11 @@ export function FileView({
   repoTools = null,
   banner = null,
   encoding = null,
+  content = null,
 }: FileViewProps) {
   const file = load.state === 'loaded' ? load.file : null;
   const text = useMemo(() => (file?.kind === 'text' ? stripBom(file.text) : null), [file]);
-  const size = file ? sizeOf(file) : null;
+  const size = file && !content ? sizeOf(file) : null;
   const parts = path.split('/');
   const largeText = useMemo(
     () => text !== null && !canHighlight(countLines(text.text), text.text.length),
@@ -330,7 +338,7 @@ export function FileView({
 
   let body: ReactNode;
   if (load.state === 'loading') {
-    body = <div className={styles.message}>{S.fileView.loading}</div>;
+    body = <FileLoading />;
   } else if (load.state === 'error') {
     body = (
       <div className={styles.message} data-tone="error">
@@ -339,6 +347,8 @@ export function FileView({
         <Button onClick={onRetry}>{S.fileView.retry}</Button>
       </div>
     );
+  } else if (content) {
+    body = content;
   } else if (text !== null) {
     body =
       text.text === '' ? (

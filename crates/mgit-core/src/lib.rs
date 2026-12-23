@@ -115,9 +115,9 @@ pub use folder_branches::{FolderBranch, FolderBranchIn, FolderBranchRepo, Folder
 pub use folder_index::{IndexTarget, IndexWriteResult, SkipReason, SkippedPath};
 pub use folder_timeline::{TimelineInfo, TimelineRepoInfo};
 pub use fs_tree::{
-    FS_IMAGE_MAX_BYTES, FS_LIST_DEFAULT_LIMIT, FS_LIST_MAX_LIMIT, FS_READ_MAX_BYTES,
-    FsEditableFile, FsEncoding, FsEntry, FsEntryKind, FsFile, FsImage, FsLineEnding,
-    FsLineEndingCounts, FsListing, FsSaveResult,
+    FS_IMAGE_MAX_BYTES, FS_IMAGE_VIEW_MAX_BYTES, FS_LIST_DEFAULT_LIMIT, FS_LIST_MAX_LIMIT,
+    FS_READ_MAX_BYTES, FsEditableFile, FsEncoding, FsEntry, FsEntryKind, FsFile, FsImage,
+    FsLineEnding, FsLineEndingCounts, FsListing, FsSaveResult,
 };
 pub use fs_tree::{
     FsConflictKind, FsDecisionAction, FsLocation, FsOperationDecision, FsOperationDecisionError,

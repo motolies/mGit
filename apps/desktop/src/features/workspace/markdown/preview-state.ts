@@ -22,6 +22,15 @@ export function isMarkdown(path: string): boolean {
   return isMarkdownPath(path);
 }
 
+/** 편집기가 미리보기를 줄 수 있는 문서의 종류: Markdown 은 본문으로, SVG 는 그림으로 그린다. 그 밖의 파일은 null */
+export type PreviewKind = 'markdown' | 'svg';
+
+/** 경로로 미리보기 종류를 정한다 */
+export function previewKind(path: string): PreviewKind | null {
+  if (isMarkdown(path)) return 'markdown';
+  return /\.svg$/i.test(path) ? 'svg' : null;
+}
+
 /** 그림·링크 주소를 문서 디렉터리를 기준으로 정규화하되 루트 탈출·절대 경로·Git 내부 경로는 거부한다. */
 export function localFilePath(documentPath: string, source: string): string | null {
   let decoded: string;

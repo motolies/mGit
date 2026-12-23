@@ -739,8 +739,8 @@ export const ko = {
     edit: '편집',
     preview: '미리보기',
     split: '분할',
-    viewMode: 'Markdown 보기',
-    resize: 'Markdown 분할 크기 조절',
+    viewMode: '보기 방식',
+    resize: '분할 크기 조절',
     tooLarge: '5,000줄 또는 128Ki 문자를 초과하여 자동 미리보기를 생략했습니다.',
     loading: '불러오는 중…',
     image: '이미지',
@@ -766,7 +766,7 @@ export const ko = {
     zoomOut: '축소',
     zoomReset: '100%로 초기화',
     zoom: '본문 배율',
-    // 편집기 헤더의 보기 도구 막대 (줄바꿈·Markdown 보기 모드)
+    // 편집기 헤더의 보기 도구 막대 (줄바꿈·Markdown 과 SVG 의 보기 모드)
     viewTools: '보기',
     format: '파일 포맷',
     formatting: '포맷 중…',
@@ -910,6 +910,13 @@ export const ko = {
     blameTip: (repo: string, path: string) => `${repo}: ${path}의 줄별 마지막 커밋 (작업 트리)`,
   },
   // 폴더 탭이 쓰는 저장소 세션 (W13)
+  imageView: {
+    content: '이미지',
+    zoom: '이미지 배율',
+    toggleFit: '화면 맞춤과 100% 전환',
+    undrawable: '이 형식은 그릴 수 없습니다.',
+    undrawableSvg: 'SVG 를 그릴 수 없습니다. 소스를 확인하세요.',
+  },
   repoSession: {
     opening: (repo: string) => `${repo} 세션 여는 중…`,
     openFailed: (repo: string) => `${repo}: 저장소 세션을 열지 못했습니다.`,

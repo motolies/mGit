@@ -63,7 +63,7 @@ pub(crate) use space::{FsSpace, Located};
 pub(super) static FS_MUTATION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub use edit::{FsEditableFile, FsLineEnding, FsLineEndingCounts, FsSaveResult};
 use encoding::{decode, is_utf16, sniff_bom};
-pub use image::{FS_IMAGE_MAX_BYTES, FsImage};
+pub use image::{FS_IMAGE_MAX_BYTES, FS_IMAGE_VIEW_MAX_BYTES, FsImage};
 
 /// 나열 항목 수의 기본 상한 (FS-09, PT-03)
 pub const FS_LIST_DEFAULT_LIMIT: u32 = 2_000;

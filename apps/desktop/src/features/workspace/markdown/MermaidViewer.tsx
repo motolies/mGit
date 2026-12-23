@@ -7,31 +7,14 @@ import {
   ToolButton,
   ToolGroup,
 } from '@mgit/ui';
-import {
-  type KeyboardEvent,
-  type PointerEvent,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type KeyboardEvent, type PointerEvent, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useCommandShortcut, useCommandTitle } from '../../../components/use-command-shortcut';
 import { useModal } from '../../../components/use-modal';
 import { useWorkWindow } from '../../../work-context';
+import { useImageZoom } from '../image/use-image-zoom';
 import styles from './MermaidViewer.module.css';
-import {
-  clampScale,
-  fitScale,
-  type Point,
-  type Size,
-  scalePercent,
-  stepScale,
-  type View,
-  wheelScale,
-  zoomAt,
-} from './mermaid-view';
+import type { Size } from './mermaid-view';
 
 /** 방향키 한 번에 옮기는 거리 (px) */
 const PAN_STEP = 60;
@@ -49,13 +32,6 @@ const ARROWS: Record<string, [number, number]> = {
   ArrowUp: [0, -1],
   ArrowDown: [0, 1],
 };
-
-/** WebKit 트랙패드 핀치 이벤트 (표준 타입에 없다) */
-interface GestureEvent extends UIEvent {
-  scale: number;
-  clientX: number;
-  clientY: number;
-}
 
 /** 단추 툴팁: 맨 글자 키에 앱 명령의 유효 키가 있으면 함께 적는다 */
 function keyTitle(label: string, key: string, shortcut: string | undefined): string {
@@ -77,139 +53,26 @@ export function MermaidViewer({ url, onClose }: { url: string; onClose: () => vo
   const zoomInKey = useCommandShortcut('editor.zoomIn');
   const zoomOutKey = useCommandShortcut('editor.zoomOut');
   const [natural, setNatural] = useState<Size | null>(null);
-  const [scale, setScale] = useState(1);
   const [status, setStatus] = useState('');
   const [dragging, setDragging] = useState(false);
-  /** 적용한 상태. 스크롤의 소수를 함께 지녀 연속 확대에서 반올림 오차가 쌓이지 않게 한다 */
-  const view = useRef<View>({ scale: 1, left: 0, top: 0 });
-  /** 맞춤을 따라가는 중인지 (배율을 직접 바꾸면 끈다) */
-  const fitted = useRef(true);
-  /** 사용자가 배율을 바꿨는지 (열 때와 창 크기에 따른 맞춤은 알리지 않는다) */
-  const touched = useRef(false);
-  const size = useRef<Size | null>(null);
-  size.current = natural;
-
-  /** 보이는 영역의 크기 */
-  const viewportSize = (): Size => ({
-    width: viewport.current?.clientWidth ?? 0,
-    height: viewport.current?.clientHeight ?? 0,
+  // 이미지가 바뀌면 배율·위치를 둔 채 새 크기를 적용한다 (맞춤을 보는 중이면 다시 맞춘다)
+  const { percent, touched, zoomTo, step, fitView, toggleFit, pointOf } = useImageZoom({
+    viewport,
+    image,
+    natural,
   });
-  /** 지금 상태. 사용자가 스크롤했으면 그 위치, 아니면 적용한 소수 위치다 */
-  const current = (): View => {
-    const box = viewport.current;
-    const { left, top } = view.current;
-    if (!box) return view.current;
-    return {
-      scale: view.current.scale,
-      left: Math.abs(box.scrollLeft - left) <= 1 ? left : box.scrollLeft,
-      top: Math.abs(box.scrollTop - top) <= 1 ? top : box.scrollTop,
-    };
-  };
-  /** 이미지 크기와 스크롤을 한 번에 적용한다. 화면 상태(표시 배율)도 맞춘다 */
-  const apply = (next: View) => {
-    const box = viewport.current;
-    const img = image.current;
-    const natural = size.current;
-    if (!box || !img || !natural) return;
-    view.current = next;
-    img.style.width = `${natural.width * next.scale}px`;
-    img.style.height = `${natural.height * next.scale}px`;
-    box.scrollLeft = next.left;
-    box.scrollTop = next.top;
-    setScale(next.scale);
-  };
-  /** 전체가 보이게 놓는다 */
-  const place = () => {
-    const natural = size.current;
-    if (natural) apply({ scale: fitScale(natural, viewportSize()), left: 0, top: 0 });
-  };
-  /** 지점(없으면 가운데)을 그대로 두고 배율을 바꾼다 */
-  const zoomTo = (target: number, point?: Point) => {
-    const natural = size.current;
-    if (!natural) return;
-    const box = viewportSize();
-    const at = point ?? { x: box.width / 2, y: box.height / 2 };
-    fitted.current = false;
-    touched.current = true;
-    apply(zoomAt(current(), clampScale(target, fitScale(natural, box)), at, natural, box));
-  };
-  const fitView = () => {
-    fitted.current = true;
-    touched.current = true;
-    place();
-  };
-  const step = (direction: 1 | -1) => zoomTo(stepScale(view.current.scale, direction));
-  /** 화면 좌표를 보이는 영역 기준 지점으로 바꾼다 */
-  const pointOf = (event: { clientX: number; clientY: number }): Point => {
-    const box = viewport.current?.getBoundingClientRect();
-    return { x: event.clientX - (box?.left ?? 0), y: event.clientY - (box?.top ?? 0) };
-  };
-  const actions = useRef({ apply, current, place, zoomTo, pointOf });
-  actions.current = { apply, current, place, zoomTo, pointOf };
 
   // 열리면 보이는 영역이 키를 받는다 (대화상자를 연 다음이라야 포커스할 수 있다)
   useEffect(() => {
     viewport.current?.focus({ preventScroll: true });
   }, []);
 
-  // 처음에는 맞추고, 이미지가 바뀌면 배율·위치를 둔 채 새 크기를 적용한다
-  useLayoutEffect(() => {
-    if (!natural) return;
-    if (fitted.current) actions.current.place();
-    else actions.current.apply(actions.current.current());
-  }, [natural]);
-
-  // 창 크기가 바뀌면 맞춤만 따라간다
-  useEffect(() => {
-    const box = viewport.current;
-    if (!box) return;
-    const observer = new ResizeObserver(() => {
-      if (fitted.current) actions.current.place();
-    });
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, []);
-
-  // 확대 휠과 핀치는 기본 동작(스크롤·페이지 확대)을 막아야 해서 passive 가 아닌 리스너로 받는다. 핀치는 WebKit 의 gesture 나
-  // Ctrl+휠로 온다 — 함께 오면 두 번 적용되므로 gesture 중의 휠은 무시한다
-  useEffect(() => {
-    const box = viewport.current;
-    if (!box) return;
-    let pinch: number | null = null;
-    const onWheel = (event: WheelEvent) => {
-      if (pinch === null && !event.ctrlKey && !event.metaKey) return;
-      event.preventDefault();
-      if (pinch === null)
-        actions.current.zoomTo(
-          wheelScale(view.current.scale, event.deltaY, event.deltaMode),
-          actions.current.pointOf(event),
-        );
-    };
-    const onGesture = (event: Event) => {
-      event.preventDefault();
-      if (event.type === 'gesturestart') pinch = view.current.scale;
-      else if (event.type === 'gestureend') pinch = null;
-      else if (pinch !== null) {
-        const gesture = event as GestureEvent;
-        actions.current.zoomTo(pinch * gesture.scale, actions.current.pointOf(gesture));
-      }
-    };
-    const gestures = ['gesturestart', 'gesturechange', 'gestureend'];
-    box.addEventListener('wheel', onWheel, { passive: false });
-    for (const type of gestures) box.addEventListener(type, onGesture, { passive: false });
-    return () => {
-      box.removeEventListener('wheel', onWheel);
-      for (const type of gestures) box.removeEventListener(type, onGesture);
-    };
-  }, []);
-
   // 사용자가 바꾼 배율이 멈추면 한 번 알린다
-  const percent = scalePercent(scale);
   useEffect(() => {
     if (!touched.current) return;
     const timer = setTimeout(() => setStatus(S.markdown.viewerStatus(percent)), ANNOUNCE_DELAY);
     return () => clearTimeout(timer);
-  }, [percent]);
+  }, [percent, touched]);
 
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const onPointerDown = (event: PointerEvent<HTMLElement>) => {
@@ -330,10 +193,7 @@ export function MermaidViewer({ url, onClose }: { url: string; onClose: () => vo
         onPointerMove={onPointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
-        onDoubleClick={(event) => {
-          if (fitted.current) zoomTo(1, pointOf(event));
-          else fitView();
-        }}
+        onDoubleClick={(event) => toggleFit(pointOf(event))}
       >
         <img
           ref={image}

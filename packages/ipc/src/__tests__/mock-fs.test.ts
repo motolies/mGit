@@ -457,6 +457,45 @@ describe('현재 파일 편집 API 목', () => {
 });
 
 describe('이미지 조회', () => {
+  it('이미지 뷰어 견본은 편집 조회에서 바이너리이고 형식·크기가 바이트와 맞는다', async () => {
+    const { client, session } = await open('folder');
+    const samples = [
+      ['alpha-shapes.png', 'image/png', '\x89PNG'],
+      ['icon-16.png', 'image/png', '\x89PNG'],
+      ['pattern.bmp', 'image/bmp', 'BM'],
+    ] as const;
+    for (const [name, mime, magic] of samples) {
+      const image = await client.fsReadImageView(session, `samples/${name}`);
+      if (image.kind !== 'image') throw new Error(name);
+      const bytes = atob(image.dataUrl.split(',')[1] ?? '');
+      expect([image.mime, image.size]).toEqual([mime, bytes.length]);
+      expect(bytes.startsWith(magic)).toBe(true);
+      expect(await client.fsReadEditableFile(session, `samples/${name}`)).toMatchObject({
+        kind: 'binary',
+      });
+    }
+    expect(await client.fsReadImageView(session, 'samples/firmware.bin')).toEqual({
+      kind: 'unsupported',
+    });
+  });
+
+  it('뷰어용 조회는 같은 결과와 경계를 쓰고 상한만 32 MiB 다', async () => {
+    const { client, session } = await open('folder');
+    expect(await client.fsReadImageView(session, 'samples/logo.png')).toEqual(
+      await client.fsReadImage(session, 'samples/logo.png'),
+    );
+    expect(await client.fsReadImageView(session, 'README.md')).toEqual({ kind: 'unsupported' });
+    expect(await client.fsReadImageView(session, 'gone.png')).toEqual({ kind: 'missing' });
+    expect(await client.fsReadImageView(session, 'samples/heap-dump.hprof')).toMatchObject({
+      kind: 'tooLarge',
+      limit: 32 * 1024 * 1024,
+    });
+    expect(await rejectionKind(client.fsReadImageView(session, '../secret.png'))).toBe('internal');
+    expect(await rejectionKind(client.fsReadImageView(9999, 'samples/logo.png'))).toBe(
+      'sessionNotFound',
+    );
+  });
+
   it('실제 이미지 data URL과 상태를 반환하고 세션·경로 경계를 유지한다', async () => {
     const { client, session } = await open('folder');
     expect(await client.fsReadImage(session, 'samples/logo.png')).toMatchObject({

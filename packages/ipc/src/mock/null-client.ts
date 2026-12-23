@@ -387,6 +387,7 @@ export function createNullClient(): IpcClient {
     fsListDir: noSession,
     fsReadFile: noSession,
     fsReadImage: noSession,
+    fsReadImageView: noSession,
     classifyOpenPath: async (path) => ({ directory: true, path }),
     registerFile: noSession,
     releaseFile: async () => {},

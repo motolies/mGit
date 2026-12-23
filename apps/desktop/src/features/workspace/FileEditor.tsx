@@ -23,7 +23,15 @@ import {
   ToolButton,
   ToolGroup,
 } from '@mgit/ui';
-import { type ComponentProps, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type ComponentProps,
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { registerCommand } from '../../command-registry';
 import { EditorZoomControls, useEditorZoom } from '../../components/EditorZoom';
@@ -63,13 +71,18 @@ import { panelTheme } from './editor/panel-theme';
 import { searchPhrases } from './editor/phrases';
 import { editorTheme } from './editor/theme';
 import styles from './FileEditor.module.css';
-import { canHighlight, type FileViewRepoTools } from './FileView';
+import { canHighlight, FileLoading, type FileViewRepoTools } from './FileView';
 import {
   MarkdownPreview,
   type PreviewControls,
   type PreviewSource,
 } from './markdown/MarkdownPreview';
-import { isMarkdown, type MarkdownMode, markdownViewState } from './markdown/preview-state';
+import { type MarkdownMode, markdownViewState, previewKind } from './markdown/preview-state';
+
+/** SVG 를 미리 볼 때만 불러온다 (편집기 초기 묶음에 넣지 않는다) */
+const SvgPreview = lazy(() =>
+  import('./image/SvgPreview').then((module) => ({ default: module.SvgPreview })),
+);
 
 /** HEAD 가 가리키는 곳을 비교할 값 (branch·commit). refs 를 다시 읽어 객체가 새로 와도 같은 곳이면 같다 */
 export function headKeyOf(head: HeadState | null | undefined): string {
@@ -89,7 +102,7 @@ function savedPlace(doc: EditorFile): ScrollPlace {
   return { top: doc.scrollTop, left: doc.scrollLeft };
 }
 
-/** Markdown 보기 모드 단추의 아이콘 */
+/** 보기 모드 단추의 아이콘 */
 const MODE_ICON: Record<MarkdownMode, IconName> = {
   edit: 'edit',
   preview: 'preview',
@@ -162,9 +175,14 @@ function extensions(
         return false;
       },
       // 분할 보기의 미리보기 동기화는 커서 줄을 쓴다. 우클릭은 커서를 옮기지 않으므로 누른 줄을 현재 줄로 삼는다. 선택 안을
-      // 누르면 복사할 선택을, 조합 중이면 조합을 지킨다. 공용 메뉴는 이 뒤에 선택을 읽는다
+      // 누르면 복사할 선택을, 조합 중이면 조합을 지킨다. 공용 메뉴는 이 뒤에 선택을 읽는다. SVG 의 그림에는 맞출 줄이 없다
       contextmenu: (event, view) => {
-        if (doc.composing || markdownViewState(doc.fileKey).mode !== 'split') return false;
+        if (
+          doc.composing ||
+          previewKind(doc.path) === 'svg' ||
+          markdownViewState(doc.fileKey).mode !== 'split'
+        )
+          return false;
         const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
         const inside = (range: { from: number; to: number; empty: boolean }) =>
           !range.empty && pos !== null && pos >= range.from && pos <= range.to;
@@ -332,7 +350,7 @@ export function FileEditor({
     const view = viewRef.current;
     if (view)
       editorContextItems.set(view, () => [
-        ...(previewVisible && mode === 'split'
+        ...(markdownVisible && mode === 'split'
           ? [
               {
                 label: S.markdown.syncPreview,
@@ -507,7 +525,8 @@ export function FileEditor({
   ]);
 
   const [wrap, setWrap] = useState(doc.wrap);
-  const markdown = !plainTextOnly && isMarkdown(source?.path ?? doc.path);
+  /** 미리보기를 줄 수 있는 문서의 종류 (없으면 null). Markdown 문법에 기대는 일은 `markdownVisible` 로 가른다 */
+  const preview = plainTextOnly ? null : previewKind(source?.path ?? doc.path);
   const viewState = markdownViewState(doc.fileKey);
   const [mode, setMode] = useState(viewState.mode);
   const [ratio, setRatio] = useState(viewState.ratio);
@@ -516,7 +535,9 @@ export function FileEditor({
   const previewPane = useRef<HTMLDivElement>(null);
   const previewControls = useRef<PreviewControls>(null);
   const [previewText, setPreviewText] = useState(() => doc.state.doc.toString());
-  const previewVisible = markdown && mode !== 'edit' && !!source;
+  const previewVisible = preview !== null && mode !== 'edit' && !!source;
+  /** 원문 줄·글자를 지닌 Markdown 미리보기가 보이는지 (줄 맞춤과 미리보기 안의 찾기가 있다) */
+  const markdownVisible = previewVisible && preview === 'markdown';
   const switchMode = (next: MarkdownMode) => {
     const view = viewRef.current;
     if (view && !host.current?.hidden) {
@@ -613,7 +634,7 @@ export function FileEditor({
   }, [doc, mode, horizontal, ratio]);
   const highlighting = canHighlight(doc.state.doc.lines, doc.state.doc.length);
   /** 도구 모음의 찾기가 미리보기 안의 찾기인지: 미리보기만 보이고 그 안에 원문이 그려져 있을 때 */
-  const previewOnlyFind = previewVisible && mode === 'preview' && highlighting;
+  const previewOnlyFind = markdownVisible && mode === 'preview' && highlighting;
 
   useLayoutEffect(() => {
     if (!host.current) return;
@@ -655,7 +676,7 @@ export function FileEditor({
     if (view) syncState(view);
     const focus = doc.revealFocus;
     const ownsReveal = !focus || (source?.session === focus.session && source.path === focus.path);
-    if (view && focus && ownsReveal && markdown && mode === 'preview') {
+    if (view && focus && ownsReveal && preview !== null && mode === 'preview') {
       switchMode('edit');
       return;
     }
@@ -754,9 +775,10 @@ export function FileEditor({
           event.stopPropagation();
           if (key === 's') void (doc.explicitSave?.() ?? fileEditors.save(doc));
           // 찾기는 누른 쪽에서 한다: 미리보기 칸 안이거나 미리보기만 보일 때는 미리보기에서. 큰 문서는 미리보기에 원문이 없어
-          // 편집기에서 찾는다. 바꾸기(⌘H)는 편집기 것이다
+          // 편집기에서 찾고, SVG 그림에도 찾을 글이 없다. 바꾸기(⌘H)는 편집기 것이다
           else if (
             key === 'f' &&
+            markdownVisible &&
             highlighting &&
             (mode === 'preview' || previewPane.current?.contains(event.target as Node))
           )
@@ -798,7 +820,10 @@ export function FileEditor({
         </span>
         {/* 크기(배율 세그먼트)와 편집(저장·포맷·찾기) 묶음. 한 막대라 방향키로 Format → Find 가 이어진다 */}
         <div {...editTools} className={styles.tools} role="toolbar" aria-label={S.fileEditor.title}>
-          <EditorZoomControls />
+          {/* SVG 그림만 보일 때는 뷰어의 배율 단추만 둔다 (숨은 편집기의 글자 크기를 바꾸는 단추와 두 벌이 되지 않게) */}
+          {previewVisible && preview === 'svg' && mode === 'preview' ? null : (
+            <EditorZoomControls />
+          )}
           <ToolGroup>
             {/* 저장·찾기의 키는 편집기가 직접 받는 고정 키다 (재지정 대상인 명령이 아니다) */}
             <ToolButton
@@ -826,7 +851,7 @@ export function FileEditor({
             />
           </ToolGroup>
         </div>
-        {/* 보기 묶음: 줄바꿈은 단독, Markdown 보기 모드는 붙인 세그먼트 */}
+        {/* 보기 묶음: 줄바꿈은 단독, 보기 모드(Markdown·SVG)는 붙인 세그먼트 */}
         <div
           {...viewTools}
           className={styles.tools}
@@ -841,7 +866,7 @@ export function FileEditor({
               onClick={() => setWrap(!wrap)}
             />
             {doc.saveMode === 'manual' ? <span>{S.standaloneFiles.manual}</span> : null}
-            {markdown && source ? (
+            {preview !== null && source ? (
               <ToolGroup segmented label={S.markdown.viewMode}>
                 {(['edit', 'preview', 'split'] as const).map((value) => (
                   <Button
@@ -962,18 +987,24 @@ export function FileEditor({
           />
         ) : null}
         {previewVisible ? (
-          <div className={styles.preview} ref={previewPane}>
-            <DocMarkdownPreview
-              doc={doc}
-              zoomPercent={zoom.scalePercent}
-              text={previewText}
-              source={source}
-              viewState={viewState}
-              refreshKey={String(refreshEpoch)}
-              onOpenPath={onOpenPath}
-              onRevealSource={revealSource}
-              controls={previewControls}
-            />
+          <div className={styles.preview} ref={previewPane} data-kind={preview}>
+            {preview === 'svg' ? (
+              <Suspense fallback={<FileLoading />}>
+                <SvgPreview text={previewText} viewKey={`svg:${doc.fileKey}`} />
+              </Suspense>
+            ) : (
+              <DocMarkdownPreview
+                doc={doc}
+                zoomPercent={zoom.scalePercent}
+                text={previewText}
+                source={source}
+                viewState={viewState}
+                refreshKey={String(refreshEpoch)}
+                onOpenPath={onOpenPath}
+                onRevealSource={revealSource}
+                controls={previewControls}
+              />
+            )}
           </div>
         ) : null}
       </div>

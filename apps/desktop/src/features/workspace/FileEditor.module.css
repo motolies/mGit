@@ -73,6 +73,10 @@
   min-height: 0;
   overflow: hidden;
 }
+/* 이미지 뷰어는 높이를 flex 로 채운다 */
+.preview[data-kind="svg"] {
+  display: flex;
+}
 .separator {
   flex: 0 0 6px;
   padding: 0;

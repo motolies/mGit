@@ -952,6 +952,52 @@ async fn images_use_repo_and_folder_session_roots() {
                 .await,
             Err(CoreError::SessionNotFound(_))
         ));
+        // 뷰어용 조회도 같은 경계를 쓰고 상한만 크다
+        std::fs::File::create(root.path.join("docs/large.svg"))
+            .unwrap()
+            .set_len(mgit_core::FS_IMAGE_VIEW_MAX_BYTES + 1)
+            .unwrap();
+        for (large, limit) in [
+            (
+                root.core
+                    .fs_read_image(root.session, "docs/large.svg")
+                    .await,
+                mgit_core::FS_IMAGE_MAX_BYTES,
+            ),
+            (
+                root.core
+                    .fs_read_image_view(root.session, "docs/large.svg")
+                    .await,
+                mgit_core::FS_IMAGE_VIEW_MAX_BYTES,
+            ),
+        ] {
+            assert_eq!(
+                large.unwrap(),
+                mgit_core::FsImage::TooLarge {
+                    size: mgit_core::FS_IMAGE_VIEW_MAX_BYTES + 1,
+                    limit
+                }
+            );
+        }
+        assert!(matches!(
+            root.core
+                .fs_read_image_view(root.session, "docs/한글 그림.svg")
+                .await
+                .unwrap(),
+            mgit_core::FsImage::Image { size: 6, .. }
+        ));
+        assert!(matches!(
+            root.core
+                .fs_read_image_view(root.session, ".git/mgit-marker")
+                .await,
+            Err(CoreError::Invalid(_))
+        ));
+        assert!(matches!(
+            root.core
+                .fs_read_image_view(SessionId(u32::MAX), "docs/한글 그림.svg")
+                .await,
+            Err(CoreError::SessionNotFound(_))
+        ));
     }
 }
 

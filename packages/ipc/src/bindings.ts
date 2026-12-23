@@ -701,6 +701,8 @@ export const commands = {
 	fsReadFile: (session: number, path: string) => __TAURI_INVOKE<FsFileDto>("fs_read_file", { session, path }),
 	/**  세션 루트의 이미지를 정규 파일과 5 MiB 상한 안에서 읽는다. */
 	fsReadImage: (session: number, path: string) => __TAURI_INVOKE<FsImageDto>("fs_read_image", { session, path }),
+	/**  이미지 뷰어용 조회. `fs_read_image` 와 같은 경계·결과이고 상한만 32 MiB 다. */
+	fsReadImageView: (session: number, path: string) => __TAURI_INVOKE<FsImageDto>("fs_read_image_view", { session, path }),
 	/**
 	 *  안전한 원문 편집 조회를 세션 루트에 한정한다. `encoding` 을 주면 그 인코딩으로만 읽는다 (사용자가 고른 인코딩, R2).
 	 *  없으면 BOM·UTF-8·후보 차례로 정한다

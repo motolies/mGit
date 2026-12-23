@@ -24,6 +24,7 @@ export const enWorkspace: Pick<
   | 'markdown'
   | 'fileEditor'
   | 'fileView'
+  | 'imageView'
   | 'repoSession'
   | 'opBand'
   | 'conflictLeave'
@@ -657,8 +658,8 @@ export const enWorkspace: Pick<
     edit: 'Edit',
     preview: 'Preview',
     split: 'Split',
-    viewMode: 'Markdown view',
-    resize: 'Resize Markdown split',
+    viewMode: 'View mode',
+    resize: 'Resize split',
     tooLarge: 'Automatic preview is skipped for documents over 5,000 lines or 128 Ki characters.',
     loading: 'Loading…',
     image: 'Image',
@@ -824,6 +825,13 @@ export const enWorkspace: Pick<
     historyTip: (repo: string, path: string) => `${repo}: commit history of ${path}`,
     blameTip: (repo: string, path: string) =>
       `${repo}: last commit for each line of ${path} (working tree)`,
+  },
+  imageView: {
+    content: 'Image',
+    zoom: 'Image zoom',
+    toggleFit: 'Toggle between fit and 100%',
+    undrawable: "This format can't be displayed",
+    undrawableSvg: "This SVG can't be displayed. Check its source.",
   },
   repoSession: {
     opening: (repo: string) => `Opening session for ${repo}…`,

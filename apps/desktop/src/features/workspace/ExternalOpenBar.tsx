@@ -31,6 +31,32 @@ export function externalOpenActions(kind: UnavailableKind): readonly ExternalOpe
   }
 }
 
+/** 고른 외부 앱 단추. 안내 띠와 이미지 뷰어의 도구 줄이 함께 쓴다 */
+export function ExternalOpenButtons({
+  actions,
+  onOpen,
+  size,
+}: {
+  actions: readonly ExternalOpenAction[];
+  onOpen: (action: ExternalOpenAction) => void;
+  size?: 'compact';
+}) {
+  return (
+    <>
+      {actions.includes('editor') ? (
+        <Button size={size} onClick={() => onOpen('editor')}>
+          {S.actions.openEditor}
+        </Button>
+      ) : null}
+      {actions.includes('reveal') ? (
+        <Button size={size} onClick={() => onOpen('reveal')}>
+          {revealLabel()}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 /**
  * 고른 단추만 보이는 띠. `message` 를 주면 기본 안내("다른 앱에서 확인하세요") 대신 그 글을 앞에 둔다 (다시 쓸 수 없는
  * 인코딩의 까닭 등, R2). 단추도 글도 없으면 그리지 않는다
@@ -50,12 +76,7 @@ export function ExternalOpenBar({
       <span className={styles.noticeText} role={message ? 'status' : undefined}>
         {message ?? S.fileView.openOutside}
       </span>
-      {actions.includes('editor') ? (
-        <Button onClick={() => onOpen('editor')}>{S.actions.openEditor}</Button>
-      ) : null}
-      {actions.includes('reveal') ? (
-        <Button onClick={() => onOpen('reveal')}>{revealLabel()}</Button>
-      ) : null}
+      <ExternalOpenButtons actions={actions} onOpen={onOpen} />
     </div>
   );
 }

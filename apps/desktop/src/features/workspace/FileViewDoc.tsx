@@ -1,6 +1,6 @@
-import type { FsEncoding, FsLineEnding, SessionId } from '@mgit/ipc';
+import type { FsEncoding, FsFile, FsLineEnding, SessionId } from '@mgit/ipc';
 import { S } from '@mgit/ui';
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { describeError, useActiveTab, useAppStore, useFileTree } from '../../store';
 import { useExplicitRefresh } from '../../store/explicit-refresh';
 import { type EditorOpenResult, encodingOf, fileEditors } from '../../store/file-editor-store';
@@ -15,12 +15,23 @@ import { tabSpace } from '../../store/session-space';
 import { useEditorSelect } from '../../store/use-file-editors';
 import type { FileViewTarget } from '../../store/workspace-store';
 import { EncodingMenu, encodingName } from './EncodingMenu';
-import { type ExternalOpenAction, ExternalOpenBar, externalOpenActions } from './ExternalOpenBar';
+import {
+  type ExternalOpenAction,
+  ExternalOpenBar,
+  ExternalOpenButtons,
+  externalOpenActions,
+} from './ExternalOpenBar';
 import { FileEditor } from './FileEditor';
-import { FileView, type FileViewRepoTools } from './FileView';
+import { FileLoading, FileView, type FileViewRepoTools } from './FileView';
+import { useFileImage } from './image/use-file-image';
 import { type MixedLineEndingsFile, MixedLineEndingsView } from './MixedLineEndingsView';
 
 export type { FileViewRepoTools } from './FileView';
+
+/** 이미지를 열 때만 불러온다 (편집기 초기 묶음에 넣지 않는다) */
+const ImageView = lazy(() =>
+  import('./image/ImageView').then((module) => ({ default: module.ImageView })),
+);
 
 /**
  * 저장 뒤 파일 감시가 Git 상태를 다시 읽기까지 기다리는 시간 (G1). 감시는 알림 감시가 안 되면 2초 폴링으로 바꾸므로 그 주기
@@ -196,6 +207,13 @@ export function FileViewDoc({
 
   // 이동·덮어쓰기에서 공유 별칭이 합쳐지면 이미 열린 대상 탭도 최신 문서를 사용한다.
   const current = session === undefined ? result : (aliased ?? result);
+  const image = useFileImage({
+    client,
+    session,
+    path: doc.path,
+    file: current && !('fileKey' in current) ? current : null,
+    refresh: explicitRefresh,
+  });
   if (current && 'fileKey' in current)
     return session === undefined ? null : (
       <FileEditor
@@ -265,11 +283,36 @@ export function FileViewDoc({
   const unavailable = !error && current ? current : null;
   // 어느 인코딩으로도 읽지 못한 파일은 인코딩을 골라 열 수 있다. 고른 인코딩이 바이너리로 끝났으면 되돌릴 수 있게 둔다
   const pickable = unavailable?.kind === 'notUtf8' || (unavailable?.kind === 'binary' && chosen);
+  // 이미지로 읽어 본 결과. 이미지가 아니거나 읽지 못했으면 원래 결과의 안내 그대로다
+  const picture = unavailable && image?.kind === 'image' ? image : null;
+  const shown: FsFile | null =
+    unavailable && image && image.kind !== 'image' && image.kind !== 'unsupported'
+      ? image
+      : unavailable;
+  const actions = shown && absolute !== null ? externalOpenActions(shown.kind) : [];
+  const viewKey = `${session}:${doc.path}`;
+  const content = picture ? (
+    <Suspense fallback={<FileLoading />}>
+      <ImageView
+        key={viewKey}
+        viewKey={viewKey}
+        src={picture.dataUrl}
+        mime={picture.mime}
+        size={picture.size}
+        tools={
+          actions.length > 0 ? (
+            <ExternalOpenButtons size="compact" actions={actions} onOpen={onOpen} />
+          ) : null
+        }
+      />
+    </Suspense>
+  ) : null;
+  const reading = unavailable !== null && image === undefined;
   const banner =
-    unavailable && absolute !== null ? (
+    shown && !picture && !reading && absolute !== null ? (
       <ExternalOpenBar
-        message={unavailable.kind === 'notUtf8' ? S.fileEditor.notUtf8Hint : undefined}
-        actions={externalOpenActions(unavailable.kind)}
+        message={shown.kind === 'notUtf8' ? S.fileEditor.notUtf8Hint : undefined}
+        actions={actions}
         onOpen={onOpen}
       />
     ) : null;
@@ -279,11 +322,12 @@ export function FileViewDoc({
       repoTools={repoTools}
       banner={banner}
       encoding={pickable ? encodingMenu(null, false) : null}
+      content={content}
       load={
         error
           ? { state: 'error', error }
-          : current
-            ? { state: 'loaded', file: current }
+          : shown && !reading
+            ? { state: 'loaded', file: shown }
             : { state: 'loading' }
       }
       onRetry={() => setAttempt((value) => value + 1)}

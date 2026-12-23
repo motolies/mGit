@@ -17,8 +17,17 @@ export interface Point {
   y: number;
 }
 
+/** 배율의 하한과 상한 */
+export interface ScaleRange {
+  min: number;
+  max: number;
+}
+
 export const MIN_SCALE = 0.1;
 export const MAX_SCALE = 4;
+
+/** 범위를 정하지 않았을 때의 10~400% */
+const DEFAULT_RANGE: ScaleRange = { min: MIN_SCALE, max: MAX_SCALE };
 
 /** 맞춤이 작은 차트를 키우는 한도 */
 const FIT_MAX_SCALE = 2;
@@ -26,8 +35,8 @@ const FIT_MAX_SCALE = 2;
 /** 맞춤에서 차트와 테두리 사이에 남기는 여백 (한쪽, px) */
 const FIT_MARGIN = 16;
 
-/** 단추·키가 오가는 배율 */
-const STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
+/** 단추·키가 오가는 배율. 범위의 상한을 넘는 단계는 쓰지 않는다 */
+const STEPS = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 8, 16, 32] as const;
 
 /** 휠 한 번이 배율에 주는 몫. 휠 마우스의 큰 값은 잘라 한 칸에 너무 크게 바뀌지 않게 한다 */
 const WHEEL_LIMIT = 40;
@@ -37,18 +46,18 @@ const WHEEL_DIVISOR = 150;
 const LINE_PX = 16;
 const PAGE_PX = 400;
 
-/** 전체가 보이는 배율. 작은 차트는 200% 까지만 키운다 */
-export function fitScale(image: Size, viewport: Size): number {
+/** 전체가 보이는 배율. 작은 이미지는 한도(없으면 200%)까지만 키운다 */
+export function fitScale(image: Size, viewport: Size, max = FIT_MAX_SCALE): number {
   const scale = Math.min(
     (viewport.width - FIT_MARGIN * 2) / image.width,
     (viewport.height - FIT_MARGIN * 2) / image.height,
   );
-  return Number.isFinite(scale) && scale > 0 ? Math.min(scale, FIT_MAX_SCALE) : 1;
+  return Number.isFinite(scale) && scale > 0 ? Math.min(scale, max) : 1;
 }
 
-/** 10~400% 로 자른다. 맞춤이 10% 보다 작은 큰 차트는 맞춤까지 줄일 수 있다 */
-export function clampScale(scale: number, fit: number): number {
-  return Math.min(MAX_SCALE, Math.max(Math.min(fit, MIN_SCALE), scale));
+/** 범위(없으면 10~400%)로 자른다. 맞춤이 하한보다 작은 큰 이미지는 맞춤까지 줄일 수 있다 */
+export function clampScale(scale: number, fit: number, range = DEFAULT_RANGE): number {
+  return Math.min(range.max, Math.max(Math.min(fit, range.min), scale));
 }
 
 /** 한 축에서 이미지가 보이는 영역 가운데에 놓일 때의 앞 여백 (넘치면 0) */
@@ -80,10 +89,11 @@ export function zoomAt(view: View, scale: number, point: Point, image: Size, vie
 }
 
 /** 한 단계 크거나 작은 배율. 단계 밖이면 절반·최대로 간다 (자르기는 clampScale 이 한다) */
-export function stepScale(scale: number, direction: 1 | -1): number {
+export function stepScale(scale: number, direction: 1 | -1, range = DEFAULT_RANGE): number {
+  const steps = STEPS.filter((step) => step <= range.max);
   return direction > 0
-    ? (STEPS.find((step) => step > scale * 1.001) ?? MAX_SCALE)
-    : (STEPS.findLast((step) => step < scale * 0.999) ?? scale / 2);
+    ? (steps.find((step) => step > scale * 1.001) ?? range.max)
+    : (steps.findLast((step) => step < scale * 0.999) ?? scale / 2);
 }
 
 /** 확대 휠 한 번 뒤의 배율 (위로 굴리면 커진다) */

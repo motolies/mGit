@@ -225,6 +225,22 @@ pub async fn fs_read_image(
         .into())
 }
 
+/// 이미지 뷰어용 조회. `fs_read_image` 와 같은 경계·결과이고 상한만 32 MiB 다.
+#[tauri::command]
+#[specta::specta]
+pub async fn fs_read_image_view(
+    state: State<'_, AppState>,
+    session: u32,
+    path: String,
+) -> Result<FsImageDto, IpcError> {
+    Ok(state
+        .core()?
+        .core
+        .fs_read_image_view(SessionId(session), &path)
+        .await?
+        .into())
+}
+
 /// 텍스트 파일 인코딩 (R2). 편집 조회 결과가 알리고, 사용자가 골라 다시 읽거나 저장할 때 보낸다
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -699,6 +715,21 @@ mod tests {
                 .unwrap(),
             serde_json::json!({"kind":"tooLarge", "size":8, "limit":7})
         );
+    }
+
+    /// 뷰어용 명령이 등록돼 있고 Markdown 용과 인자·응답 모양이 같다.
+    #[test]
+    fn image_view_command_shares_the_image_contract() {
+        let path = std::env::temp_dir().join(format!("mgit-bindings-{}.ts", uuid::Uuid::new_v4()));
+        crate::specta_builder()
+            .export(crate::ts_config(), &path)
+            .unwrap();
+        let bindings = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        for command in ["fs_read_image", "fs_read_image_view"] {
+            let call = format!("<FsImageDto>(\"{command}\", {{ session, path }})");
+            assert!(bindings.contains(&call), "{command}");
+        }
     }
 
     /// 거부(코어 `Invalid`)는 wire 에서 `internal` 이고 문구는 그대로다 (절대 경로 없음은 코어가 지킨다)

@@ -51,7 +51,12 @@ import {
 import { mockDiffDocument } from './mock-diff-document';
 import { createMockFileOperations } from './mock-file-operations';
 import { compileMockFilter, filterMockGraph, mockAuthors } from './mock-filter';
-import { type MockFs, mockNormalizeLineEndings } from './mock-fs';
+import {
+  MOCK_FS_IMAGE_MAX_BYTES,
+  MOCK_FS_IMAGE_VIEW_MAX_BYTES,
+  type MockFs,
+  mockNormalizeLineEndings,
+} from './mock-fs';
 import { MockGraphSource, windowOfGraph } from './mock-graph-source';
 import {
   createMockGroupStore,
@@ -2400,7 +2405,17 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
           if (standaloneFiles.has(session)) throw mockGroupTopRejected();
           countMockCall('fsReadImage');
           const at = fsTarget(session, path);
-          return at.present ? scene.fs.readImage(at.root, at.path) : { kind: 'missing' };
+          return at.present
+            ? scene.fs.readImage(at.root, at.path, MOCK_FS_IMAGE_MAX_BYTES)
+            : { kind: 'missing' };
+        },
+        async fsReadImageView(session, path) {
+          if (standaloneFiles.has(session)) throw mockGroupTopRejected();
+          countMockCall('fsReadImageView');
+          const at = fsTarget(session, path);
+          return at.present
+            ? scene.fs.readImage(at.root, at.path, MOCK_FS_IMAGE_VIEW_MAX_BYTES)
+            : { kind: 'missing' };
         },
         async fsReadEditableFile(session, path) {
           countMockCall('fsReadEditableFile');

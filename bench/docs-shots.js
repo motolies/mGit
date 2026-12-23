@@ -1176,6 +1176,31 @@ async (page) => {
       clip: '[data-panel="editor"]',
     },
     {
+      name: 'image-viewer',
+      scene: 'folder',
+      // 사용법 3.5 이미지 보기: 폴더 장면의 samples/alpha-shapes.png (투명 바탕)를 열어 위 줄과 체크무늬를 보인다
+      steps: async (_page, h) => {
+        await h.click(h.projectRow('samples'));
+        await h.projectRow('alpha-shapes.png').dblclick();
+        await h.visible('[data-panel="editor"] section > img[data-ready]');
+        await h.afterPaint();
+      },
+      clip: '[data-panel="editor"]',
+    },
+    {
+      name: 'svg-split',
+      scene: 'folder',
+      // 사용법 3.5 SVG 미리보기: samples/badge.svg 를 열고 보기 전환에서 분할을 고른다
+      steps: async (_page, h) => {
+        await h.click(h.projectRow('samples'));
+        await h.projectRow('badge.svg').dblclick();
+        await h.click(h.button('분할', '[data-panel="editor"]'));
+        await h.visible('[data-panel="editor"] section > img[data-ready]');
+        await h.afterPaint();
+      },
+      clip: '[data-panel="editor"]',
+    },
+    {
       name: 'editor-encoding-menu',
       scene: 'repo',
       // 사용법 3.5 UTF-8 이 아닌 파일: package.json 을 고정 탭으로 열고 위 줄의 인코딩 단추(UTF-8)를 눌러 다른 인코딩으로

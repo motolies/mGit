@@ -18,6 +18,7 @@ import type {
   FsLineEnding,
   FsSaveResult,
 } from '../types';
+import { MOCK_ALPHA_PNG, MOCK_ICON_PNG, MOCK_PATTERN_BMP } from './mock-images';
 import { pick } from './mock-l10n';
 
 /** 나열 항목 수 기본 상한 (코어 `FS_LIST_DEFAULT_LIMIT`) */
@@ -26,6 +27,9 @@ export const MOCK_FS_LIST_DEFAULT_LIMIT = 2_000;
 export const MOCK_FS_LIST_MAX_LIMIT = 50_000;
 /** 읽기 크기 상한 (코어 `FS_READ_MAX_BYTES`) */
 export const MOCK_FS_READ_MAX_BYTES = 1024 * 1024;
+/** 이미지 크기 상한 (코어 `FS_IMAGE_MAX_BYTES`·`FS_IMAGE_VIEW_MAX_BYTES`) */
+export const MOCK_FS_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const MOCK_FS_IMAGE_VIEW_MAX_BYTES = 32 * 1024 * 1024;
 /** 상대 경로 길이 상한 (코어 `REL_PATH_MAX_BYTES`·`REL_PATH_COMPONENT_MAX_BYTES`) */
 const REL_PATH_MAX_BYTES = 4096;
 const COMPONENT_MAX_BYTES = 255;
@@ -90,7 +94,7 @@ export interface MockFsLayout {
 export interface MockFs {
   list(root: string, dir: string, limit?: number | null): FsDirListing;
   read(root: string, path: string): FsFile;
-  readImage(root: string, path: string): FsImage;
+  readImage(root: string, path: string, limit: number): FsImage;
   readEditable(root: string, path: string): FsEditableFile;
   save(root: string, path: string, expectedRevision: string, text: string): FsSaveResult;
   /** 파일 작업 목에 필요한 변경 계약이다. */
@@ -323,17 +327,19 @@ function stateFile(
   return { kind: 'file', mtimeMs: mtimeOf(path), size, read };
 }
 
-/** 실제 PNG 바이트가 있는 이미지 표본을 만든다. 파일 조회에서는 바이너리다. */
-function imageFile(path: string): MockFile {
-  const data =
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-  const size = 68;
+/** 1×1 PNG */
+const PIXEL_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+/** 실제 이미지 바이트(base64)가 있는 표본을 만든다. 파일 조회에서는 바이너리다. */
+function imageFile(path: string, data = PIXEL_PNG, mime = 'image/png'): MockFile {
+  const size = (data.length / 4) * 3 - (data.match(/=+$/)?.[0].length ?? 0);
   return {
     kind: 'file',
     mtimeMs: mtimeOf(path),
     size,
     read: () => ({ kind: 'binary', size }),
-    image: { kind: 'image', mime: 'image/png', dataUrl: `data:image/png;base64,${data}`, size },
+    image: { kind: 'image', mime, dataUrl: `data:${mime};base64,${data}`, size },
   };
 }
 
@@ -494,10 +500,30 @@ function repoBasics(name: string): [string, MockNode][] {
   ];
 }
 
+/** 투명 바탕의 SVG 표본 (소스 편집과 미리보기를 함께 본다) */
+const SVG_SAMPLE = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120">
+  <rect x="20" y="20" width="200" height="80" rx="16" fill="#2f6feb" />
+  <circle cx="60" cy="60" r="22" fill="#ffd43b" />
+  <text x="96" y="67" font-family="sans-serif" font-size="20" fill="#ffffff">한글 배지</text>
+</svg>
+`;
+
+/** 이미지 뷰어 견본과 이미지가 아닌 바이너리 (`dir` 아래) */
+function imageSamples(dir: string): [string, MockNode][] {
+  return [
+    [`${dir}/alpha-shapes.png`, imageFile(`${dir}/alpha-shapes.png`, MOCK_ALPHA_PNG)],
+    [`${dir}/icon-16.png`, imageFile(`${dir}/icon-16.png`, MOCK_ICON_PNG)],
+    [`${dir}/pattern.bmp`, imageFile(`${dir}/pattern.bmp`, MOCK_PATTERN_BMP, 'image/bmp')],
+    [`${dir}/badge.svg`, textFile(`${dir}/badge.svg`, () => SVG_SAMPLE)],
+    [`${dir}/firmware.bin`, stateFile(`${dir}/firmware.bin`, 65_536, 'binary')],
+  ];
+}
+
 /** 저장소 장면의 상태 표본: 바이너리·너무 큼·UTF-8 아님·링크·읽는 순간 사라짐·소켓·긴 문서·한글 이름 */
 function repoShowcase(): [string, MockNode][] {
   return [
     ['public/images/logo.png', imageFile('public/images/logo.png')],
+    ...imageSamples('public/images'),
     ['dist/app.js.map', stateFile('dist/app.js.map', 3_482_113, 'tooLarge')],
     ['legacy/주문내역-euc-kr.csv', stateFile('legacy/주문내역-euc-kr.csv', 2_816, 'notUtf8')],
     ['config/current.json', special('config/current.json', 'symlink')],
@@ -543,6 +569,7 @@ function repoTree(
 function folderSamples(): [string, MockNode][] {
   return [
     ['samples/logo.png', imageFile('samples/logo.png')],
+    ...imageSamples('samples'),
     ['samples/heap-dump.hprof', stateFile('samples/heap-dump.hprof', 48_234_496, 'tooLarge')],
     ['samples/legacy-euc-kr.csv', stateFile('samples/legacy-euc-kr.csv', 2_816, 'notUtf8')],
     ['samples/current', special('samples/current', 'symlink')],
@@ -805,12 +832,11 @@ export function createMockFs(layout: MockFsLayout): MockFs {
       }
       return node.kind === 'file' ? node.read() : { kind: 'unsupported', fileKind: node.kind };
     },
-    readImage(root, path) {
+    readImage(root, path, limit) {
       const node = walk(rootOf(root), parseRel(path), path);
       if (typeof node === 'string') return { kind: node };
       if (node.kind !== 'file') return { kind: 'unsupported' };
-      if (node.size > 5 * 1024 * 1024)
-        return { kind: 'tooLarge', size: node.size, limit: 5 * 1024 * 1024 };
+      if (node.size > limit) return { kind: 'tooLarge', size: node.size, limit };
       const state = node.read();
       if (state.kind === 'missing' || state.kind === 'denied') return state;
       return node.image ?? { kind: 'unsupported' };

@@ -490,7 +490,10 @@ pub fn run() {
             app_state.set_startup_paths(existing_paths(argv.iter(), &cwd));
             app.manage(app_state);
             app.manage(pty::PtyState::default());
-            app.manage(updater::AppUpdater::detect(&profile));
+            let app_updater = updater::AppUpdater::detect(&profile);
+            // 앞선 실행이 남긴 옛 번들을 지운다. 새로 준비한 것을 지우지 않게 확인을 시작하기 전에 한다
+            app_updater.clean_leftovers();
+            app.manage(app_updater);
             updater::spawn_auto_check(app.handle().clone());
             install_menu_guards(app.handle())?;
             find_window::create_main(app.handle())?;
@@ -527,6 +530,8 @@ pub fn run() {
             tauri::RunEvent::Opened { urls } => {
                 request_open(app, open_request::file_url_paths(&urls));
             }
+            // 받아 둔 업데이트는 앱이 끝나는 지금 적용한다. 돌고 있는 동안 바꾸면 열기 창 등이 실패한다
+            tauri::RunEvent::Exit => updater::apply_on_exit(app),
             _ => {}
         });
 }

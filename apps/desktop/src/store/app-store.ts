@@ -557,7 +557,7 @@ export interface AppStore extends WindowState {
   update: UpdateInfo | null;
   /** 상태를 다시 읽는다 (네트워크를 쓰지 않는다) */
   refreshUpdate(): Promise<void>;
-  /** 지금 확인하고 새 버전이면 설치까지 한 뒤 결과를 `update` 에 둔다. 확인 실패는 `failed` 상태로 온다 */
+  /** 지금 확인하고 새 버전이면 받아서 준비해 둔 뒤 결과를 `update` 에 둔다. 확인 실패는 `failed` 상태로 온다 */
   checkUpdate(): Promise<UpdateInfo>;
   /** 새 버전으로 다시 시작하도록 요청한다. 종료와 같은 저장 확인을 거친다 (`file-editor-lifecycle.ts`) */
   requestUpdateRestart(): Promise<void>;

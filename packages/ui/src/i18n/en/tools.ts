@@ -158,8 +158,8 @@ export const enTools: Pick<
   },
   update: {
     latest: (version: string) => `You have the latest version (${version})`,
-    ready: (version: string) => `Installed new version ${version}`,
-    readyHint: 'Restart the app to switch to the new version.',
+    ready: (version: string) => `Downloaded new version ${version}`,
+    readyHint: 'Restart or quit the app to apply the new version.',
     failed: 'Could not update',
     disabled: 'This build does not check for updates',
     restartFailed: 'Could not restart the app',

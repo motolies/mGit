@@ -1259,7 +1259,7 @@ async function installCli(app: ActionContext['app']): Promise<void> {
   }
 }
 
-/** 새 버전을 확인하고 결과를 알린다. 새 버전이 있으면 설치까지 끝난 뒤에 알린다 */
+/** 새 버전을 확인하고 결과를 알린다. 새 버전이 있으면 받아서 준비해 둔 뒤에 알린다 */
 async function checkUpdate(app: ActionContext['app']): Promise<void> {
   try {
     const { currentVersion, status } = await app.checkUpdate();

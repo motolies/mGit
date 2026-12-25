@@ -2524,7 +2524,7 @@ export const ko = {
     settings: '설정…',
     // mgit 명령을 PATH 의 폴더에 설치한다
     installCli: '터미널용 mgit 명령 설치…',
-    // 새 버전을 확인하고 있으면 설치까지 한다 (branch 업데이트와 다르다)
+    // 새 버전을 확인하고 있으면 받아서 준비까지 한다 (branch 업데이트와 다르다)
     checkUpdate: '업데이트 확인',
     themeLight: '테마: 라이트',
     themeDark: '테마: 다크',
@@ -2589,8 +2589,8 @@ export const ko = {
   // 인앱 업데이트의 알림 (상태 바 글자는 status 구역)
   update: {
     latest: (version: string) => `최신 버전입니다 (${version})`,
-    ready: (version: string) => `새 버전 ${version} 을(를) 설치했습니다`,
-    readyHint: '앱을 다시 시작하면 새 버전으로 바뀝니다.',
+    ready: (version: string) => `새 버전 ${version} 을(를) 받아 두었습니다`,
+    readyHint: '앱을 다시 시작하거나 종료하면 새 버전이 적용됩니다.',
     failed: '업데이트하지 못했습니다',
     disabled: '이 빌드는 업데이트를 확인하지 않습니다',
     restartFailed: '앱을 다시 시작하지 못했습니다',

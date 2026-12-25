@@ -1,5 +1,7 @@
 //! 코드 서명으로 검증하는 앱 번들 업데이트. 안내 파일에서 새 버전을 찾아 받고, 받은 번들이 **고정한 인증서로 서명됐는지**
-//! 확인한 뒤 설치된 번들과 바꾼다.
+//! 확인해 설치된 번들 옆에 준비해 둔다([`Updater::stage`]). 설치된 번들은 앱이 끝날 때만 바꾼다([`Updater::apply`]).
+//! 돌고 있는 앱의 번들을 바꾸거나 지우면 그 앱의 시스템 호출이 실패하기 때문이다. 남은 폴더는 다음 실행이 시작할 때
+//! 지운다([`remove_leftovers`]).
 //!
 //! 안내 파일과 그 안의 해시·크기는 인증하지 않는다(일찍 실패하기 위한 값). 신뢰는 번들의 코드 서명·식별자·버전 검사에서만
 //! 나온다. 앱 이름·식별자·주소·인증서는 모두 호출하는 쪽이 넘기며, 화면 문구도 호출하는 쪽이 만든다.
@@ -14,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub use bundle::can_replace;
+pub use bundle::{Staged, can_replace, remove_leftovers};
 pub use command::{CommandOutput, CommandRunner, SystemRunner};
 pub use manifest::Release;
 use semver::Version;
@@ -120,7 +122,7 @@ pub struct Options {
     pub max_archive_bytes: u64,
 }
 
-/// 앱 하나의 업데이트를 확인하고 설치한다
+/// 앱 하나의 업데이트를 확인하고, 준비하고, 적용한다
 pub struct Updater {
     options: Options,
     runner: Arc<dyn CommandRunner>,
@@ -145,14 +147,13 @@ impl Updater {
         Ok(manifest::is_newer(&release.version, &options.current_version).then_some(release))
     }
 
-    /// 받아서 검증하고 설치된 번들을 바꾼다. 실패하면 설치된 번들은 그대로다([`UpdateError::NotRestored`] 만 예외).
-    /// 실행 중인 앱은 계속 돌며, 다시 시작하면 새 버전이 된다
-    pub async fn install(&self, release: &Release) -> Result<(), UpdateError> {
+    /// 받아서 검증하고 적용할 수 있게 준비해 둔다. 설치된 번들은 건드리지 않는다
+    pub async fn stage(&self, release: &Release) -> Result<Staged, UpdateError> {
         if !can_replace(&self.options.bundle) {
             return Err(UpdateError::NotWritable(self.options.bundle.clone()));
         }
         // 받는 동안 앱이 끝나면 임시 폴더가 남는다. 설치 폴더를 어지럽히지 않게 시스템 임시 폴더에 받는다
-        let scratch = bundle::private_dir(&std::env::temp_dir())?;
+        let scratch = bundle::private_dir(&std::env::temp_dir(), bundle::TEMP_PREFIX.as_ref())?;
         let archive = scratch.path().join("update.tar.gz");
         download::fetch_archive(&self.options, release, &archive).await?;
 
@@ -164,9 +165,17 @@ impl Updater {
         tokio::task::spawn_blocking(move || {
             // 받은 파일은 풀기가 끝날 때까지 남아 있어야 한다
             let _scratch = scratch;
-            bundle::install(&options, runner.as_ref(), &archive, &version)
+            bundle::stage(&options, runner.as_ref(), &archive, &version)
         })
         .await
         .map_err(io::Error::other)?
+    }
+
+    /// 준비해 둔 번들을 다시 검증하고 설치된 번들과 바꾼다. 종료 처리에서 부를 수 있게 끝날 때까지 막는다.
+    ///
+    /// **앱이 끝나거나 다시 시작하기 직전에만 부른다.** 성공하면 지금 프로세스의 실행 파일은 준비 폴더의 옛 번들에
+    /// 있다. 실패하면 준비한 것을 버리고 설치된 번들은 그대로 둔다([`UpdateError::NotRestored`] 만 예외)
+    pub fn apply(&self, staged: Staged) -> Result<(), UpdateError> {
+        bundle::apply(&self.options, self.runner.as_ref(), staged)
     }
 }

@@ -1,6 +1,10 @@
-//! 받은 묶음을 풀어 검증하고 설치된 번들과 바꾼다. 검증을 모두 통과하기 전에는 설치된 번들을 건드리지 않는다
+//! 받은 묶음을 풀어 검증해 두고(준비), 앱이 끝날 때 설치된 번들과 바꾼다(적용). 준비는 설치된 번들을 건드리지 않고,
+//! 적용은 검증을 모두 다시 통과해야 바꾼다.
+//!
+//! 둘로 나눈 이유: 돌고 있는 앱의 번들을 바꾸고 옛 번들을 지우면, 호출한 앱을 실행 파일 경로로 확인하는 시스템 서비스
+//! (권한, 열기·저장 창)가 실패해 앱이 죽는다
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
@@ -18,7 +22,13 @@ const PLUTIL: &str = "/usr/bin/plutil";
 const TOUCH: &str = "/usr/bin/touch";
 
 /// 임시 파일·폴더 이름의 앞부분. 점으로 시작해 Finder 에 보이지 않는다
-const TEMP_PREFIX: &str = ".app-update-";
+pub(crate) const TEMP_PREFIX: &str = ".app-update-";
+/// 준비 폴더에서 새 번들이 놓이는 폴더의 이름
+const NEW_DIR: &str = "new";
+/// 적용한 뒤 준비 폴더에 남는 옛 번들의 이름
+const OLD_BUNDLE: &str = "old.app";
+/// `Info.plist` 에서 버전이 든 키
+const VERSION_KEY: &str = "CFBundleShortVersionString";
 
 /// 관리자 권한 없이 번들을 바꿀 수 있는지. 번들이 놓인 폴더에 임시 파일을 만들어 보고, 번들도 같은 사용자의 것인지
 /// 본다 (남의 폴더는 부모에 쓸 수 있어도 옮길 수 없다)
@@ -49,9 +59,9 @@ fn is_movable(_probe: &File, _bundle: &Path) -> bool {
 }
 
 /// 본인만 들어갈 수 있는 임시 폴더를 만든다. 버려지면 내용까지 지운다
-pub(crate) fn private_dir(parent: &Path) -> io::Result<TempDir> {
+pub(crate) fn private_dir(parent: &Path, prefix: &OsStr) -> io::Result<TempDir> {
     let mut builder = tempfile::Builder::new();
-    builder.prefix(TEMP_PREFIX);
+    builder.prefix(prefix);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -60,37 +70,91 @@ pub(crate) fn private_dir(parent: &Path) -> io::Result<TempDir> {
     builder.tempdir_in(parent)
 }
 
-/// 묶음을 설치된 번들과 같은 폴더의 임시 폴더에 풀어 검증하고 바꾼다. 같은 볼륨이라 이름만 바꿔 옮길 수 있다
-pub(crate) fn install(
+/// 검증을 마치고 적용을 기다리는 새 번들. 설치된 번들과 같은 폴더의 비공개 폴더에 있으며, 적용하지 않고 버리면 폴더째
+/// 지운다. 프로세스가 그냥 끝나면 폴더가 남고 다음 실행의 [`remove_leftovers`] 가 지운다.
+///
+/// 폴더 안에는 새 번들 `new/<번들 이름>` 이 있고, 적용한 뒤에는 옛 번들 `old.app` 이 남는다
+#[derive(Debug)]
+pub struct Staged {
+    version: Version,
+    work: TempDir,
+}
+
+impl Staged {
+    /// 적용하면 될 버전
+    pub fn version(&self) -> &Version {
+        &self.version
+    }
+}
+
+/// 이 번들의 준비 폴더 이름의 앞부분. 같은 폴더(`/Applications` 등)에 이 크레이트를 쓰는 다른 앱이 있어도 서로의
+/// 폴더를 지우지 않도록 번들 이름을 넣는다
+fn stage_prefix(name: &OsStr) -> OsString {
+    let mut prefix = OsString::from(TEMP_PREFIX);
+    prefix.push(name);
+    prefix.push("-");
+    prefix
+}
+
+/// 설치된 번들이 놓인 폴더와 번들 이름
+fn location(installed: &Path) -> Result<(&Path, &OsStr), UpdateError> {
+    installed
+        .parent()
+        .zip(installed.file_name())
+        .ok_or_else(|| UpdateError::NotWritable(installed.to_path_buf()))
+}
+
+/// 묶음을 설치된 번들과 같은 폴더의 비공개 폴더에 풀어 검증한다. 설치된 번들은 건드리지 않는다. 같은 볼륨이라 적용할
+/// 때 이름만 바꿔 옮길 수 있다
+pub(crate) fn stage(
     options: &Options,
     runner: &dyn CommandRunner,
     archive: &Path,
-    expected: &Version,
-) -> Result<(), UpdateError> {
-    let installed = &options.bundle;
-    let (Some(dir), Some(name)) = (installed.parent(), installed.file_name()) else {
-        return Err(UpdateError::NotWritable(installed.clone()));
-    };
-    let work = private_dir(dir)?;
-    let unpacked = work.path().join("new");
+    version: &Version,
+) -> Result<Staged, UpdateError> {
+    let (dir, name) = location(&options.bundle)?;
+    let work = private_dir(dir, &stage_prefix(name))?;
+    let unpacked = work.path().join(NEW_DIR);
     fs::create_dir(&unpacked)?;
-    unpack(runner, archive, &unpacked, name)?;
+    unpack(runner, archive, &unpacked)?;
+    verify(options, runner, work.path(), version)?;
+    Ok(Staged {
+        version: version.clone(),
+        work,
+    })
+}
 
-    let fresh = unpacked.join(name);
-    let identifier =
-        plist_value(runner, installed, "CFBundleIdentifier")?.map_err(UpdateError::Installed)?;
-    verify_signature(runner, &fresh, &identifier, &options.signer, work.path())?;
-    verify_version(runner, &fresh, expected, &options.current_version)?;
-
-    let backup = work.path().join("old.app");
-    if let Err(error) = swap(installed, &fresh, &backup, |from, to| fs::rename(from, to)) {
-        if matches!(error, UpdateError::NotRestored { .. }) {
-            // 옛 번들이 이 폴더에만 있으므로 지우지 않는다
-            let _ = work.keep();
-        }
-        return Err(error);
+/// 준비해 둔 번들을 다시 검증하고 설치된 번들과 바꾼다. 준비한 뒤 시간이 지났으므로 규칙을 모두 다시 본다.
+///
+/// 성공하면 옛 번들이 든 폴더를 남긴다. 부른 프로세스가 아직 그 실행 파일 위에서 돌고 있어, 지우면 실행 파일 경로로
+/// 앱을 확인하는 시스템 서비스가 실패한다. 실패하면 준비 폴더를 지우며, 옛 번들이 그 안에만 있을 때만 남긴다
+pub(crate) fn apply(
+    options: &Options,
+    runner: &dyn CommandRunner,
+    staged: Staged,
+) -> Result<(), UpdateError> {
+    let Staged { version, work } = staged;
+    let installed = &options.bundle;
+    verify(options, runner, work.path(), &version)?;
+    // 준비한 뒤 사용자가 같거나 더 새 버전을 직접 설치했으면 덮어쓰지 않는다
+    let on_disk = plist_value(runner, installed, VERSION_KEY)?.map_err(UpdateError::Installed)?;
+    if !Version::parse(&on_disk).is_ok_and(|on_disk| is_newer(&version, &on_disk)) {
+        return Err(UpdateError::Version {
+            expected: version.to_string(),
+            found: version.to_string(),
+            current: on_disk,
+        });
     }
-    // Finder·Dock 이 새 정보를 읽게 한다. 이미 바꿨으므로 실패해도 설치는 성공이다
+
+    let (_, name) = location(installed)?;
+    let fresh = work.path().join(NEW_DIR).join(name);
+    let backup = work.path().join(OLD_BUNDLE);
+    let swapped = swap(installed, &fresh, &backup, |from, to| fs::rename(from, to));
+    if matches!(swapped, Ok(()) | Err(UpdateError::NotRestored { .. })) {
+        let _ = work.keep();
+    }
+    swapped?;
+    // Finder·Dock 이 새 정보를 읽게 한다. 이미 바꿨으므로 실패해도 적용은 성공이다
     match runner.run(TOUCH, &[installed.as_os_str()]) {
         Ok(output) if output.success() => {}
         Ok(output) => tracing::warn!(error = %output.failure(), "번들의 시각을 고치지 못했습니다"),
@@ -99,13 +163,80 @@ pub(crate) fn install(
     Ok(())
 }
 
-/// 묶음을 풀고, 최상위에 `name` 폴더 하나만 있는지 본다. 링크는 풀린 폴더 밖을 가리킬 수 있어 받지 않는다
-fn unpack(
+/// 준비 폴더의 새 번들이 검증 규칙을 모두 지키는지 확인한다 (번들 하나, 서명과 앱 ID, 인증서의 SHA-256, 버전)
+fn verify(
+    options: &Options,
     runner: &dyn CommandRunner,
-    archive: &Path,
-    dest: &Path,
-    name: &OsStr,
+    work: &Path,
+    version: &Version,
 ) -> Result<(), UpdateError> {
+    let (_, name) = location(&options.bundle)?;
+    let unpacked = work.join(NEW_DIR);
+    ensure_single_bundle(&unpacked, name)?;
+    let fresh = unpacked.join(name);
+    let identifier = plist_value(runner, &options.bundle, "CFBundleIdentifier")?
+        .map_err(UpdateError::Installed)?;
+    // 앞선 검증이 꺼내 둔 인증서를 읽지 않게 검증마다 새 폴더를 쓴다
+    let scratch = tempfile::tempdir_in(work)?;
+    verify_signature(runner, &fresh, &identifier, &options.signer, scratch.path())?;
+    verify_version(runner, &fresh, version, &options.current_version)
+}
+
+/// 앞선 실행이 `bundle` 옆에 남긴 준비 폴더(옛 번들이 든 폴더 포함)를 지운다. 이 번들의 것이고 지금 사용자가 소유한
+/// 폴더만 지우며 링크는 건드리지 않는다. 하나를 못 지워도 나머지는 지우고 첫 오류를 돌려준다.
+///
+/// 앱을 시작할 때, 새로 준비하기 전에 부른다. `bundle` 이 없으면 옛 번들이 준비 폴더에만 있을 수 있어 아무것도
+/// 지우지 않는다
+#[cfg(unix)]
+pub fn remove_leftovers(bundle: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    // 방금 만든 파일의 소유자가 지금 사용자다
+    let user = tempfile::tempfile()?.metadata()?.uid();
+    remove_leftovers_of(bundle, user)
+}
+
+/// `.app` 번들은 macOS 에만 있다
+#[cfg(not(unix))]
+pub fn remove_leftovers(_bundle: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// `user` 가 소유한 남은 준비 폴더를 지운다
+#[cfg(unix)]
+fn remove_leftovers_of(bundle: &Path, user: u32) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let (Some(dir), Some(name)) = (bundle.parent(), bundle.file_name()) else {
+        return Ok(());
+    };
+    if !bundle.is_dir() {
+        return Ok(());
+    }
+    let prefix = stage_prefix(name);
+    let mut result = Ok(());
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if !entry
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(prefix.as_encoded_bytes())
+        {
+            continue;
+        }
+        // `DirEntry::metadata` 는 링크를 따라가지 않는다
+        let removed = entry.metadata().and_then(|metadata| {
+            if metadata.is_dir() && metadata.uid() == user {
+                fs::remove_dir_all(entry.path())
+            } else {
+                Ok(())
+            }
+        });
+        result = result.and(removed);
+    }
+    result
+}
+
+/// 묶음을 `dest` 에 푼다
+fn unpack(runner: &dyn CommandRunner, archive: &Path, dest: &Path) -> Result<(), UpdateError> {
     let output = runner.run(
         TAR,
         &[
@@ -118,6 +249,11 @@ fn unpack(
     if !output.success() {
         return Err(UpdateError::Unpack(output.failure()));
     }
+    Ok(())
+}
+
+/// 최상위에 `name` 폴더 하나만 있는지 본다. 링크는 풀린 폴더 밖을 가리킬 수 있어 받지 않는다
+fn ensure_single_bundle(dest: &Path, name: &OsStr) -> Result<(), UpdateError> {
     let entries = fs::read_dir(dest)?.collect::<io::Result<Vec<_>>>()?;
     match entries.as_slice() {
         [entry] if entry.file_name() == name && entry.file_type()?.is_dir() => Ok(()),
@@ -188,8 +324,7 @@ fn verify_version(
     expected: &Version,
     current: &Version,
 ) -> Result<(), UpdateError> {
-    let found =
-        plist_value(runner, bundle, "CFBundleShortVersionString")?.map_err(UpdateError::Unpack)?;
+    let found = plist_value(runner, bundle, VERSION_KEY)?.map_err(UpdateError::Unpack)?;
     if Version::parse(&found).is_ok_and(|found| found == *expected && is_newer(&found, current)) {
         return Ok(());
     }
@@ -282,9 +417,51 @@ mod tests {
     #[test]
     fn temporary_folder_is_private() {
         let root = tempfile::tempdir().unwrap();
-        let dir = private_dir(root.path()).unwrap();
+        let dir = private_dir(root.path(), TEMP_PREFIX.as_ref()).unwrap();
         let mode = dir.path().metadata().unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
+    }
+
+    /// 정리는 이 번들의 준비 폴더 중 자기 것만 지운다. 다른 앱의 폴더, 접두사만 비슷한 것, 파일, 링크, 남의 폴더는
+    /// 둔다
+    #[test]
+    fn leftovers_are_removed_only_when_they_are_ours() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+        let root = tempfile::tempdir().unwrap();
+        let path = |name: &str| root.path().join(name);
+        let bundle = path("Sample.app");
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("keep"), "").unwrap();
+        let ours = [".app-update-Sample.app-a", ".app-update-Sample.app-b"];
+        let others = [
+            ".app-update-Other.app-a",
+            ".app-update-Sample.apple-a",
+            ".app-update-abc",
+            "app-update-Sample.app-a",
+            "x.app-update-Sample.app-a",
+        ];
+        for name in ours.iter().chain(&others) {
+            fs::create_dir_all(path(name).join("old.app")).unwrap();
+        }
+        fs::write(path(".app-update-Sample.app-file"), "").unwrap();
+        symlink(outside.path(), path(".app-update-Sample.app-link")).unwrap();
+
+        // 설치된 번들이 없으면 옛 번들이 폴더 안에만 있을 수 있어 지우지 않는다
+        remove_leftovers(&bundle).unwrap();
+        assert!(ours.iter().all(|name| path(name).exists()));
+
+        fs::create_dir(&bundle).unwrap();
+        let user = bundle.metadata().unwrap().uid();
+        remove_leftovers_of(&bundle, user + 1).unwrap();
+        assert!(ours.iter().all(|name| path(name).exists()));
+
+        remove_leftovers(&bundle).unwrap();
+        assert!(ours.iter().all(|name| !path(name).exists()));
+        assert!(others.iter().all(|name| path(name).exists()));
+        assert!(path(".app-update-Sample.app-file").exists());
+        assert!(path(".app-update-Sample.app-link").is_symlink());
+        assert!(outside.path().join("keep").exists());
+        assert!(bundle.exists());
     }
 
     /// 새 번들을 놓지 못하면 옛 번들을 되돌리고, 되돌리지도 못하면 남은 위치를 알린다

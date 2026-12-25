@@ -104,7 +104,7 @@ describe('업데이트 표시 (상태 바)', () => {
     act(() => useAppStore.setState({ update: null, requestUpdateRestart: original }));
   });
 
-  it('설치해 둔 버전이 있으면 알림 영역 안에 재시작 단추를 보이고 누르면 재시작을 요청한다', () => {
+  it('받아 둔 버전이 있으면 알림 영역 안에 재시작 단추를 보이고 누르면 재시작을 요청한다', () => {
     const requestUpdateRestart = vi.fn(async () => {});
     render(<StatusBar />);
     expect(screen.queryByRole('button')).toBeNull();

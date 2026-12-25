@@ -1,9 +1,12 @@
 //! 인앱 업데이트 커맨드: 상태, 수동 확인, 자동 확인 설정, 다시 시작
 
+use std::sync::Arc;
+
 use mgit_l10n::pick;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::app_events::{AppEvent, AppEvents};
 use crate::error::IpcError;
 use crate::find_window::MAIN;
 use crate::runtime_profile::RuntimeProfile;
@@ -58,11 +61,11 @@ pub async fn update_status(app: AppHandle) -> Result<UpdateInfo, IpcError> {
     Ok(update_info(&app))
 }
 
-/// 지금 확인하고 새 버전이면 설치까지 한 뒤 결과를 돌려준다. 실패도 상태(`failed`)로 돌려준다
+/// 지금 확인하고 새 버전이면 받아서 준비해 둔 뒤 결과를 돌려준다. 실패도 상태(`failed`)로 돌려준다
 #[tauri::command]
 #[specta::specta]
 pub async fn update_check(app: AppHandle) -> Result<UpdateInfo, IpcError> {
-    updater::check_and_install(&app).await;
+    updater::check_and_stage(&app).await;
     Ok(update_info(&app))
 }
 
@@ -106,15 +109,29 @@ pub async fn update_restart_request(app: AppHandle) -> Result<(), IpcError> {
     Ok(())
 }
 
-/// 앱을 다시 시작한다. 재시작은 종료 가로채기를 거치지 않으므로 저장 확인을 마친 화면만 부른다. 성공하면 돌아오지 않는다
+/// 준비해 둔 새 버전을 적용하고 앱을 다시 시작한다. 재시작은 종료 가로채기를 거치지 않으므로 저장 확인을 마친 화면만
+/// 부른다. 성공하면 돌아오지 않고, 적용하지 못하면 다시 시작하지 않고 오류를 돌려준다
 #[tauri::command]
 #[specta::specta]
 pub async fn update_restart(app: AppHandle) -> Result<(), IpcError> {
     ensure_ready(&app)?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || updater::apply_for_restart(&handle))
+        .await
+        .map_err(|e| IpcError::Internal {
+            message: e.to_string(),
+        })?
+        .map_err(|message| {
+            // 준비한 것이 없어졌으므로 다시 시작 단추를 거두게 한다
+            app.state::<Arc<AppEvents>>().emit(AppEvent::UpdateChanged {
+                info: update_info(&app),
+            });
+            IpcError::Internal { message }
+        })?;
     app.restart()
 }
 
-/// 바꿔 둔 새 버전이 있을 때만 다시 시작한다
+/// 준비해 둔 새 버전이 있을 때만 다시 시작한다
 fn ensure_ready(app: &AppHandle) -> Result<(), IpcError> {
     if app.state::<AppUpdater>().is_ready() {
         return Ok(());

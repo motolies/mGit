@@ -46,7 +46,7 @@ pnpm build     # .app·.dmg 만들기 → target/release/bundle/
 pnpm release 0.1.1   # 버전 준비·자동 버전 커밋·태그·검사·패키징을 순서대로 실행
 ```
 
-버전 준비는 `pnpm release:prepare <버전>`, 키 백업·복원은 `pnpm signing:export` / `pnpm signing:import --bundle ~/.ssh/motolies-apps`입니다. 새 백업은 Git에서 제외되는 `signing/`에 만들어지며, 개인키 백업과 암호는 저장소 밖 `~/.ssh/motolies-apps/`로 옮겨 보관합니다. 자세한 순서와 실패 조건은 [패키징 가이드](docs/패키징.md)를 봅니다. 위 명령은 GitHub push·게시를 하지 않으며, 만든 릴리스는 `pnpm release:publish`로 따로 게시합니다. 공식 릴리스로 설치한 앱은 게시된 새 버전을 스스로 받아, 같은 인증서로 서명됐는지 확인한 뒤 설치합니다(실제 릴리스 사이의 업데이트는 확인 전). 자체 서명은 Apple 공증과 별개입니다.
+버전 준비는 `pnpm release:prepare <버전>`, 키 백업·복원은 `pnpm signing:export` / `pnpm signing:import --bundle ~/.ssh/motolies-apps`입니다. 새 백업은 Git에서 제외되는 `signing/`에 만들어지며, 개인키 백업과 암호는 저장소 밖 `~/.ssh/motolies-apps/`로 옮겨 보관합니다. 자세한 순서와 실패 조건은 [패키징 가이드](docs/패키징.md)를 봅니다. 위 명령은 GitHub push·게시를 하지 않으며, 만든 릴리스는 `pnpm release:publish`로 따로 게시합니다. 공식 릴리스로 설치한 앱은 게시된 새 버전을 스스로 받아, 같은 인증서로 서명됐는지 확인해 준비해 두고 다시 시작하거나 종료할 때 적용합니다(실제 릴리스 사이의 업데이트는 확인 전). 자체 서명은 Apple 공증과 별개입니다.
 
 
 ## 요구 사항

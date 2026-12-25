@@ -1,4 +1,4 @@
-//! 확인 → 받기 → 풀기 → 검증 → 교체 전체 흐름. `codesign`·`plutil` 만 가짜이고 서버·`tar`·파일은 실제다
+//! 확인 → 받기 → 풀기 → 검증 → 준비 → 적용 전체 흐름. `codesign`·`plutil` 만 가짜이고 서버·`tar`·파일은 실제다
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use httpmock::MockServer;
 use mgit_update::{
-    CommandOutput, CommandRunner, Options, Signer, SystemRunner, UpdateError, Updater,
+    CommandOutput, CommandRunner, Options, Signer, Staged, SystemRunner, UpdateError, Updater,
+    remove_leftovers,
 };
 use semver::Version;
 use serde_json::json;
@@ -27,8 +28,11 @@ struct Fake {
     /// `codesign --verify` 의 종료 코드
     verify: i32,
     certificate: &'static [u8],
+    /// 새 번들의 버전
     version: &'static str,
-    /// 검증을 마친 순간 새 번들을 없애 둘째 이름 바꾸기를 실패시킨다
+    /// 설치된 번들의 버전
+    installed: &'static str,
+    /// 검증을 마친 순간(설치된 번들의 버전을 읽을 때) 새 번들을 없애 둘째 이름 바꾸기를 실패시킨다
     lose_new_bundle: bool,
 }
 
@@ -38,6 +42,7 @@ impl Default for Fake {
             verify: 0,
             certificate: CERTIFICATE,
             version: "1.1.0",
+            installed: "1.0.0",
             lose_new_bundle: false,
         }
     }
@@ -70,17 +75,36 @@ impl CommandRunner for Fake {
             ("/usr/bin/plutil", "-extract") => match arg(1) {
                 "CFBundleIdentifier" => answer(0, IDENTIFIER),
                 "CFBundleShortVersionString" => {
-                    if self.lose_new_bundle {
-                        let app = Path::new(args[5]).ancestors().nth(2).unwrap();
-                        fs::remove_dir_all(app)?;
+                    let app = Path::new(args[5]).ancestors().nth(2).unwrap();
+                    if app.parent().unwrap().ends_with("new") {
+                        return Ok(answer(0, &format!("{}\n", self.version)));
                     }
-                    answer(0, &format!("{}\n", self.version))
+                    if self.lose_new_bundle {
+                        let work = leftovers(app.parent().unwrap()).remove(0);
+                        fs::remove_dir_all(work.join("new/Sample.app"))?;
+                    }
+                    answer(0, self.installed)
                 }
                 key => panic!("모르는 키 {key}"),
             },
             _ => panic!("모르는 명령 {program} {args:?}"),
         })
     }
+}
+
+/// 설치된 앱 옆의 준비 폴더
+fn leftovers(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| {
+            let name = entry.file_name();
+            name.to_str()
+                .unwrap()
+                .starts_with(".app-update-Sample.app-")
+        })
+        .map(|entry| entry.path())
+        .collect()
 }
 
 /// 설치된 앱과 업데이트 서버
@@ -176,13 +200,13 @@ impl Case {
         }
     }
 
-    /// 확인해서 새 버전이면 설치한다. 설치했는지를 돌려준다
-    async fn run(
+    /// 확인해서 새 버전이면 준비한다
+    async fn stage(
         &self,
         manifest: serde_json::Value,
         options: Options,
         fake: Fake,
-    ) -> Result<bool, UpdateError> {
+    ) -> Result<Option<Staged>, UpdateError> {
         self.server.mock(|when, then| {
             when.path("/latest.json");
             then.status(200).body(manifest.to_string());
@@ -193,29 +217,119 @@ impl Case {
         });
         let updater = Updater::with_runner(options, Arc::new(fake));
         let Some(release) = updater.check().await? else {
-            return Ok(false);
+            return Ok(None);
         };
-        updater.install(&release).await?;
-        Ok(true)
+        updater.stage(&release).await.map(Some)
+    }
+
+    /// 올바른 새 버전을 준비해 둔다
+    async fn staged(&self) -> Staged {
+        self.stage(self.manifest(), self.options(), Fake::default())
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    /// 준비해 둔 것을 `fake` 의 답으로 적용한다
+    fn apply(&self, staged: Staged, fake: Fake) -> Result<(), UpdateError> {
+        Updater::with_runner(self.options(), Arc::new(fake)).apply(staged)
+    }
+
+    /// 설치된 앱의 내용
+    fn installed(&self) -> String {
+        fs::read_to_string(self.bundle().join("Contents/data")).unwrap()
     }
 
     /// 설치된 앱의 내용이 `text` 이고 옆에 임시 폴더가 남지 않았는지 본다
     fn assert_installed(&self, text: &str) {
-        let data = fs::read_to_string(self.bundle().join("Contents/data")).unwrap();
-        assert_eq!(data, text);
+        assert_eq!(self.installed(), text);
         assert_eq!(fs::read_dir(self.root.path()).unwrap().count(), 1);
     }
 }
 
-/// 검증을 통과한 새 번들로 바꾸고 옛 번들과 임시 폴더를 지운다
+/// 준비만으로는 설치된 번들이 그대로이고, 적용하면 바뀌며, 옛 번들은 돌고 있는 앱을 위해 남겼다가 정리 때 지운다
 #[tokio::test]
-async fn verified_bundle_replaces_the_installed_one() {
+async fn staged_bundle_replaces_the_installed_one_only_when_applied() {
+    use std::os::unix::fs::PermissionsExt;
     let case = Case::new();
-    let done = case
-        .run(case.manifest(), case.options(), Fake::default())
-        .await;
-    assert!(done.unwrap());
+    let staged = case.staged().await;
+    assert_eq!(staged.version(), &Version::new(1, 1, 0));
+    assert_eq!(case.installed(), "old");
+    let folders = leftovers(case.root.path());
+    let [work] = folders.as_slice() else {
+        panic!("준비 폴더가 하나가 아니다: {folders:?}");
+    };
+    assert_eq!(work.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    let data = |path: &str| fs::read_to_string(work.join(path)).unwrap();
+    assert_eq!(data("new/Sample.app/Contents/data"), "new");
+
+    case.apply(staged, Fake::default()).unwrap();
+    assert_eq!(case.installed(), "new");
+    assert_eq!(data("old.app/Contents/data"), "old");
+
+    remove_leftovers(&case.bundle()).unwrap();
     case.assert_installed("new");
+}
+
+/// 적용하지 않고 버리면(더 새 버전으로 바꿀 때) 준비 폴더를 지우고 설치된 번들은 그대로 둔다
+#[tokio::test]
+async fn dropping_a_staged_bundle_removes_its_folder() {
+    let case = Case::new();
+    let staged = case.staged().await;
+    assert_eq!(leftovers(case.root.path()).len(), 1);
+    drop(staged);
+    case.assert_installed("old");
+}
+
+/// 적용 직전의 재검증에서 하나라도 어긋나면 설치된 번들을 그대로 두고 준비 폴더를 지운다
+#[tokio::test]
+async fn apply_verifies_again_before_replacing() {
+    let base = Fake::default();
+    let signature: fn(&UpdateError) -> bool = |error| matches!(error, UpdateError::Signature(_));
+    let version: fn(&UpdateError) -> bool = |error| matches!(error, UpdateError::Version { .. });
+    let with = |change: fn(&mut Fake)| {
+        let mut fake = base.clone();
+        change(&mut fake);
+        fake
+    };
+    for (name, fake, expected) in [
+        ("깨진 서명", with(|fake| fake.verify = 1), signature),
+        ("다른 서명 주체", with(|fake| fake.verify = 3), signature),
+        (
+            "SHA-256 이 다른 인증서",
+            with(|fake| fake.certificate = b"other"),
+            signature,
+        ),
+        (
+            "준비한 것과 다른 버전",
+            with(|fake| fake.version = "1.2.0"),
+            version,
+        ),
+        // 준비한 뒤 사용자가 같거나 더 새 버전을 직접 설치한 경우
+        (
+            "이미 같은 버전이 설치됨",
+            with(|fake| fake.installed = "1.1.0"),
+            version,
+        ),
+        (
+            "더 새 버전이 설치됨",
+            with(|fake| fake.installed = "1.10.0"),
+            version,
+        ),
+    ] {
+        let case = Case::new();
+        let staged = case.staged().await;
+        let error = case.apply(staged, fake).unwrap_err();
+        assert!(expected(&error), "{name}: {error}");
+        case.assert_installed("old");
+    }
+
+    let case = Case::new();
+    let staged = case.staged().await;
+    fs::write(leftovers(case.root.path())[0].join("new/extra"), "x").unwrap();
+    let error = case.apply(staged, Fake::default()).unwrap_err();
+    assert!(matches!(error, UpdateError::Unpack(_)), "{error}");
+    case.assert_installed("old");
 }
 
 /// 지금 버전과 같거나 낮으면 받지 않는다
@@ -225,8 +339,8 @@ async fn same_or_older_version_is_not_an_update() {
         let case = Case::new();
         let mut options = case.options();
         options.current_version = current;
-        let done = case.run(case.manifest(), options, Fake::default()).await;
-        assert!(!done.unwrap());
+        let done = case.stage(case.manifest(), options, Fake::default()).await;
+        assert!(done.unwrap().is_none());
         case.assert_installed("old");
     }
 }
@@ -281,7 +395,7 @@ async fn rejected_bundle_leaves_the_installed_one_untouched() {
     ] {
         let case = Case::new();
         let error = case
-            .run(case.manifest(), case.options(), fake)
+            .stage(case.manifest(), case.options(), fake)
             .await
             .unwrap_err();
         assert!(expected(&error), "{name}: {error}");
@@ -289,9 +403,9 @@ async fn rejected_bundle_leaves_the_installed_one_untouched() {
     }
 }
 
-/// 안내와 번들이 서로 맞아도 지금 버전보다 높지 않으면 설치하지 않는다 (확인을 거치지 않고 불러도 막는다)
+/// 안내와 번들이 서로 맞아도 지금 버전보다 높지 않으면 준비하지 않는다 (확인을 거치지 않고 불러도 막는다)
 #[tokio::test]
-async fn install_itself_refuses_a_version_that_is_not_newer() {
+async fn stage_itself_refuses_a_version_that_is_not_newer() {
     let case = Case::new();
     case.server.mock(|when, then| {
         when.path("/latest.json");
@@ -305,7 +419,7 @@ async fn install_itself_refuses_a_version_that_is_not_newer() {
     let mut options = case.options();
     options.current_version = release.version.clone();
     let error = Updater::with_runner(options, Arc::new(Fake::default()))
-        .install(&release)
+        .stage(&release)
         .await
         .unwrap_err();
     assert!(matches!(error, UpdateError::Version { .. }), "{error}");
@@ -326,7 +440,7 @@ async fn unexpected_archive_layout_is_rejected() {
     ] {
         let case = Case::with_archive(archive);
         let error = case
-            .run(case.manifest(), case.options(), Fake::default())
+            .stage(case.manifest(), case.options(), Fake::default())
             .await
             .unwrap_err();
         assert!(matches!(error, UpdateError::Unpack(_)), "{error}");
@@ -351,7 +465,7 @@ async fn size_and_hash_must_match_the_manifest() {
         let mut options = case.options();
         options.max_archive_bytes = limit;
         let error = case
-            .run(manifest, options, Fake::default())
+            .stage(manifest, options, Fake::default())
             .await
             .unwrap_err();
         let expected = match (key, limit) {
@@ -372,10 +486,8 @@ async fn failed_replacement_restores_the_previous_bundle() {
         lose_new_bundle: true,
         ..Fake::default()
     };
-    let error = case
-        .run(case.manifest(), case.options(), fake)
-        .await
-        .unwrap_err();
+    let staged = case.staged().await;
+    let error = case.apply(staged, fake).unwrap_err();
     assert!(matches!(error, UpdateError::Replace(_)), "{error}");
     case.assert_installed("old");
 }
@@ -387,13 +499,13 @@ async fn http_is_refused_unless_allowed() {
     let mut options = case.options();
     options.allow_http = false;
     let error = case
-        .run(case.manifest(), options.clone(), Fake::default())
+        .stage(case.manifest(), options.clone(), Fake::default())
         .await
         .unwrap_err();
     assert!(matches!(error, UpdateError::InsecureUrl(_)), "{error}");
 
     let release = Updater::new(case.options()).check().await.unwrap().unwrap();
-    let error = Updater::new(options).install(&release).await.unwrap_err();
+    let error = Updater::new(options).stage(&release).await.unwrap_err();
     assert!(matches!(error, UpdateError::InsecureUrl(_)), "{error}");
 
     let mut options = case.options();
@@ -415,7 +527,7 @@ async fn server_errors_and_unwritable_folders_are_distinct() {
     let mut options = case.options();
     options.bundle = case.root.path().join("missing/Sample.app");
     let error = case
-        .run(case.manifest(), options, Fake::default())
+        .stage(case.manifest(), options, Fake::default())
         .await
         .unwrap_err();
     assert!(matches!(error, UpdateError::NotWritable(_)), "{error}");

@@ -804,7 +804,7 @@ export const commands = {
 	ptyClose: (id: number) => __TAURI_INVOKE<null>("pty_close", { id }),
 	/**  업데이트 상태. 네트워크를 쓰지 않는다 */
 	updateStatus: () => __TAURI_INVOKE<UpdateInfo>("update_status"),
-	/**  지금 확인하고 새 버전이면 설치까지 한 뒤 결과를 돌려준다. 실패도 상태(`failed`)로 돌려준다 */
+	/**  지금 확인하고 새 버전이면 받아서 준비해 둔 뒤 결과를 돌려준다. 실패도 상태(`failed`)로 돌려준다 */
 	updateCheck: () => __TAURI_INVOKE<UpdateInfo>("update_check"),
 	/**  업데이트 자동 확인 설정 읽기. 첫 실행의 기본값은 실행 환경을 따른다 */
 	updateAutoGet: () => __TAURI_INVOKE<boolean>("update_auto_get"),
@@ -812,7 +812,10 @@ export const commands = {
 	updateAutoSet: (enabled: boolean) => __TAURI_INVOKE<null>("update_auto_set", { enabled }),
 	/**  재시작을 요청한다. 메인 창이 종료와 같은 저장 확인을 마친 뒤 `update_restart` 를 부른다 */
 	updateRestartRequest: () => __TAURI_INVOKE<null>("update_restart_request"),
-	/**  앱을 다시 시작한다. 재시작은 종료 가로채기를 거치지 않으므로 저장 확인을 마친 화면만 부른다. 성공하면 돌아오지 않는다 */
+	/**
+	 *  준비해 둔 새 버전을 적용하고 앱을 다시 시작한다. 재시작은 종료 가로채기를 거치지 않으므로 저장 확인을 마친 화면만
+	 *  부른다. 성공하면 돌아오지 않고, 적용하지 못하면 다시 시작하지 않고 오류를 돌려준다
+	 */
 	updateRestart: () => __TAURI_INVOKE<null>("update_restart"),
 };
 
@@ -4614,11 +4617,14 @@ export type UpdateStatus =
 { type: "disabled" } | 
 /**  확인 전이거나 최신이다 */
 { type: "idle" } | { type: "checking" } | { type: "downloading"; version: string } | 
-/**  번들을 바꿨다. 다시 시작하면 `version` 이 된다. `notes` 는 변경 안내이고 없으면 비어 있다 */
+/**
+ *  받아서 준비해 두었다. 다시 시작하거나 종료하면 적용돼 `version` 이 된다. `notes` 는 변경 안내이고 없으면 비어
+ *  있다
+ */
 { type: "ready"; version: string; notes: string } | 
 /**  새 버전이 있지만 설치 폴더에 쓸 수 없어 사용자가 직접 설치해야 한다 */
 { type: "blocked"; version: string } | 
-/**  확인이나 설치에 실패했다. `message` 는 화면 언어의 안내 */
+/**  확인·준비·적용에 실패했다. `message` 는 화면 언어의 안내 */
 { type: "failed"; message: string };
 
 /**  일괄 푸시 창에서 승인한 기존 업스트림 변경 */

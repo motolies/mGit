@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "코드 서명으로 검증하는 macOS 앱 번들 업데이트 (안내 파일 확인·받기·검증·교체, Tauri 와 무관)"
+description = "코드 서명으로 검증하는 macOS 앱 번들 업데이트 (안내 파일 확인·받기·검증·준비·적용, Tauri 와 무관)"
 
 [dependencies]
 # mgit-hosting 과 같은 버전·같은 TLS 구성을 유지한다

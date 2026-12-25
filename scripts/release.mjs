@@ -1,9 +1,15 @@
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanArtifacts, processAlive } from './artifacts.mjs';
+import {
+  command,
+  keyStatus,
+  readPrivateKey,
+  signingEnvironment,
+  verifySignature,
+} from './updater-key.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const JSON_MANIFESTS = [
@@ -19,25 +25,18 @@ const TARGET = 'aarch64-apple-darwin';
 const MASTER = 'refs/heads/master';
 /** 게시를 끝까지 확인한 뒤 릴리스 폴더에 남기는 기록 */
 const PUBLISH_RECORD = 'published.json';
+/** 설치된 앱이 업데이트를 찾는 GitHub Releases 주소 */
+const RELEASES_URL = 'https://github.com/motolies/mGit/releases';
+/** 최신 릴리스에서 앱이 읽는 업데이트 안내 파일 */
+const UPDATE_MANIFEST = 'latest.json';
+/** 업데이트용 앱 묶음. 서명 안에 이 이름이 들어 있어 모을 때도 바꾸지 않는다. */
+const UPDATE_ARCHIVE = 'mGit.app.tar.gz';
 
 /** 릴리스 버전은 macOS 메타데이터에 그대로 기록할 정규 X.Y.Z만 받는다. */
 export function validateVersion(version) {
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version ?? ''))
     throw new Error('Version must be X.Y.Z without leading zeroes or prerelease/build suffixes.');
   return version;
-}
-
-/** 셸 해석 없이 명령을 실행하며 실패를 다음 단계로 넘기지 않는다. */
-function command(program, args, options = {}) {
-  const result = spawnSync(program, args, {
-    encoding: 'utf8',
-    maxBuffer: 16 * 1024 * 1024,
-    ...options,
-  });
-  if (result.error) throw new Error(`${program}: ${result.error.message}`);
-  if (result.status !== 0)
-    throw new Error(`${program} failed (${result.status}): ${(result.stderr ?? '').trim()}`);
-  return (result.stdout ?? '').trim();
 }
 
 /** 필요한 TOML 구획만 읽어 의존성 버전과 주석을 보존한다. */
@@ -178,7 +177,7 @@ export function checkMock(root, env) {
 /** 개발·테스트 환경과 배포 설정 변경을 버전 파일·커밋·태그 변경 전에 차단한다. */
 export function checkReleaseEnvironment(root, env) {
   const forbidden =
-    /^(?:MGIT_(?:RUNTIME_.*|CHECKOUT_ROOT|WORKTREE_ID|TEST_RUN_ID)|VITE_MGIT_RUNTIME_.*|TAURI_CONFIG|TAURI_ENV_DEBUG)$/;
+    /^(?:MGIT_(?:RUNTIME_.*|CHECKOUT_ROOT|WORKTREE_ID|TEST_RUN_ID)|VITE_MGIT_RUNTIME_.*|MGIT_BUILD_UPDATER|TAURI_CONFIG|TAURI_ENV_DEBUG|TAURI_SIGNING_.*)$/;
   for (const key of Object.keys(env)) {
     if (forbidden.test(key) && (env[key] ?? '').trim())
       throw new Error(`Unset ${key} before releasing.`);
@@ -268,6 +267,14 @@ export function checkIdentity(run, root, now = new Date()) {
   return pin;
 }
 
+/** 고정한 공개키와 키체인의 업데이트 서명 키가 짝인지 확인하고 공개 정보만 돌려준다. */
+export function checkUpdaterKey(run, root, env) {
+  const { status, reason, keyId, publicKey } = keyStatus({ run, root, env });
+  if (status !== 'ready')
+    throw new Error(`Updater key is not ready (${status}): ${reason} See pnpm updater:status.`);
+  return { keyId, publicKey };
+}
+
 /** 파일을 스트림 없이 해시하고 공개 검증용 SHA-256 문자열로 반환한다. */
 function sha256(file) {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -345,10 +352,51 @@ export function verifyDmg(run, dmg, expected, scratch, appInfo) {
   }
 }
 
-/** 지정 identity로 빌드하고 Finder를 여는 DMG 레이아웃 단계는 생략한다. */
-function buildEnvironment(env, identity, targetDir) {
+/**
+ * 앱이 내려받을 묶음의 서명을 고정한 공개키로 검증하고, 서명에 적힌 이름·버전과 풀어 낸 앱까지 확인한다.
+ * 풀어 낸 앱은 DMG 의 앱과 같은 검사를 통과하고 실행 파일도 같아야 한다.
+ */
+export function verifyUpdaterArchive(run, archive, expected, scratch, appInfo) {
+  const signature = fs.readFileSync(`${archive}.sig`, 'utf8');
+  const signed = verifySignature(fs.readFileSync(archive), signature, expected.updater.publicKey);
+  if (signed.file !== UPDATE_ARCHIVE)
+    throw new Error(`Updater signature does not name ${UPDATE_ARCHIVE}.`);
+  if (signed.version !== expected.version)
+    throw new Error(`Updater signature version does not match v${expected.version}.`);
+  const directory = path.join(scratch, 'updater');
+  fs.mkdirSync(directory);
+  run('/usr/bin/tar', ['-xpzf', archive, '-C', directory]);
+  if (fs.readdirSync(directory).join() !== 'mGit.app')
+    throw new Error('Updater archive must contain only mGit.app.');
+  const contents = verifyApp(run, path.join(directory, 'mGit.app'), expected, scratch);
+  if (contents.binarySha256 !== appInfo.binarySha256)
+    throw new Error('Updater archive contains a different application binary.');
+  return { signature, keyId: signed.keyId };
+}
+
+/** 빌드에만 더하는 Tauri 설정. 저장소의 설정은 바꾸지 않아 일반 빌드는 업데이트 키 없이 돈다. */
+function buildConfig(info) {
+  return {
+    bundle: { createUpdaterArtifacts: true, macOS: { signingIdentity: info.identity.sha1 } },
+    plugins: {
+      updater: {
+        pubkey: info.updater.publicKey,
+        endpoints: [`${RELEASES_URL}/latest/download/${UPDATE_MANIFEST}`],
+        // 서명에 적힌 버전이 latest.json 과 다르면 앱이 거부한다(옛 묶음을 새 버전으로 속이는 것을 막는다)
+        requireSignedVersion: true,
+      },
+    },
+  };
+}
+
+/**
+ * 지정 identity로 빌드하고 Finder를 여는 DMG 레이아웃 단계는 생략한다.
+ * 업데이트 서명 키는 이 자식 환경에만 넣는다.
+ */
+function buildEnvironment(env, identity, targetDir, updaterSecret) {
   const result = {
-    ...env,
+    ...signingEnvironment(env, updaterSecret),
+    MGIT_BUILD_UPDATER: '1',
     APPLE_SIGNING_IDENTITY: identity.sha1,
     CARGO_TARGET_DIR: targetDir,
     CI: 'true',
@@ -444,13 +492,18 @@ function packageMacos(ctx, info) {
         '--bundles',
         'app,dmg',
         '--config',
-        JSON.stringify({ bundle: { macOS: { signingIdentity: info.identity.sha1 } } }),
+        JSON.stringify(buildConfig(info)),
         '--',
         '--locked',
       ],
       {
         cwd: root,
-        env: buildEnvironment(env, info.identity, buildRoot),
+        env: buildEnvironment(
+          env,
+          info.identity,
+          buildRoot,
+          readPrivateKey(info.updater.keyId, { run, root, env }),
+        ),
         stdio: 'inherit',
       },
     );
@@ -468,14 +521,28 @@ function packageMacos(ctx, info) {
       path.join(stage, dmgName),
       fs.constants.COPYFILE_EXCL,
     );
+    for (const name of [UPDATE_ARCHIVE, `${UPDATE_ARCHIVE}.sig`])
+      fs.copyFileSync(
+        path.join(bundle, 'macos', name),
+        path.join(stage, name),
+        fs.constants.COPYFILE_EXCL,
+      );
     const scratchRoot = path.join(root, 'target/tmp');
     fs.mkdirSync(scratchRoot, { recursive: true });
     const scratch = fs.mkdtempSync(path.join(scratchRoot, 'release-verify-'));
     let appInfo;
+    let update;
     try {
       const expected = { ...info, root };
       appInfo = verifyApp(run, app, expected, scratch);
       verifyDmg(run, path.join(stage, dmgName), expected, scratch, appInfo);
+      update = verifyUpdaterArchive(
+        run,
+        path.join(stage, UPDATE_ARCHIVE),
+        expected,
+        scratch,
+        appInfo,
+      );
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -484,8 +551,20 @@ function packageMacos(ctx, info) {
       checkTag(run, root, checkVersions(root)) !== info.tag
     )
       throw new Error('Source changed during the release build.');
+    const latest = {
+      version: info.version,
+      notes: releaseNotes(ctx, info),
+      pub_date: ctx.now.toISOString(),
+      platforms: {
+        'darwin-aarch64': {
+          signature: update.signature,
+          url: `${RELEASES_URL}/download/${info.tag}/${UPDATE_ARCHIVE}`,
+        },
+      },
+    };
+    fs.writeFileSync(path.join(stage, UPDATE_MANIFEST), `${JSON.stringify(latest, null, 2)}\n`);
     const manifest = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       product: 'mGit',
       version: info.version,
       tag: info.tag,
@@ -497,12 +576,22 @@ function packageMacos(ctx, info) {
       notarized: false,
       executableSha256: appInfo.binarySha256,
       dmgSha256: sha256(path.join(stage, dmgName)),
+      updater: {
+        archive: UPDATE_ARCHIVE,
+        archiveSha256: sha256(path.join(stage, UPDATE_ARCHIVE)),
+        signatureKeyId: update.keyId,
+      },
     };
     fs.writeFileSync(path.join(stage, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-    fs.writeFileSync(
-      path.join(stage, 'SHA256SUMS'),
-      `${manifest.dmgSha256}  ${dmgName}\n${sha256(path.join(stage, 'manifest.json'))}  manifest.json\n${appInfo.binarySha256}  mGit.app/Contents/MacOS/mgit-desktop\n`,
-    );
+    const sums = [
+      dmgName,
+      UPDATE_ARCHIVE,
+      `${UPDATE_ARCHIVE}.sig`,
+      UPDATE_MANIFEST,
+      'manifest.json',
+      'mGit.app/Contents/MacOS/mgit-desktop',
+    ].map((name) => `${sha256(path.join(stage, name))}  ${name}\n`);
+    fs.writeFileSync(path.join(stage, 'SHA256SUMS'), sums.join(''));
     if (fs.existsSync(output)) throw new Error(`Release already exists: release/${info.tag}`);
     fs.renameSync(stage, output);
     stage = undefined;
@@ -543,6 +632,7 @@ function releaseAll(ctx, requested, dryRun, keepArtifacts) {
   if (ctx.platform !== 'darwin' || ctx.arch !== 'arm64')
     throw new Error('Release requires a native Apple Silicon macOS host.');
   checkIdentity(ctx.run, ctx.root, ctx.now);
+  checkUpdaterKey(ctx.run, ctx.root, ctx.env);
   const tag = `v${version}`;
   if (fs.existsSync(path.join(ctx.root, 'release', tag)))
     throw new Error(`Release already exists: release/${tag}`);
@@ -627,7 +717,7 @@ function checkReleaseFolder(root, info) {
   for (const key of ['commit', 'tag', 'version'])
     if (manifest[key] !== info[key])
       throw new Error(`${relative}/manifest.json ${key} does not match HEAD.`);
-  return { relative, files, sums };
+  return { relative, files };
 }
 
 /** origin 주소(https·ssh)에서 GitHub 의 owner/repo 를 얻는다. 주소에 인증 정보가 있을 수 있어 오류에 싣지 않는다. */
@@ -716,14 +806,19 @@ function extraAssets(release, files) {
     .filter((name) => !files.some((file) => file.name === name));
 }
 
-/** HEAD 커밋 제목과 직전 릴리스 태그 이후의 커밋 제목 목록으로 초안을 만든다. 본문 파일은 끝나면 지운다. */
-function createDraft(ctx, info, repository) {
+/** 직전 릴리스 태그 이후의 커밋 제목 목록. 게시 본문과 앱의 업데이트 안내가 같은 내용을 쓴다. */
+function releaseNotes(ctx, info) {
   const git = (...args) => ctx.run('git', args, { cwd: ctx.root });
   const previous = git('tag', '--list', 'v*', '--merged', 'HEAD', '--sort=-v:refname')
     .split(/\r?\n/)
     .find((name) => /^v\d+\.\d+\.\d+$/.test(name) && name !== info.tag);
-  const title = git('log', '-1', '--format=%s', 'HEAD');
-  const notes = git('log', '--format=- %s', ...(previous ? [`${previous}..HEAD`] : ['-1', 'HEAD']));
+  return git('log', '--format=- %s', ...(previous ? [`${previous}..HEAD`] : ['-1', 'HEAD']));
+}
+
+/** HEAD 커밋 제목과 직전 릴리스 이후의 커밋 제목 목록으로 초안을 만든다. 본문 파일은 끝나면 지운다. */
+function createDraft(ctx, info, repository) {
+  const title = ctx.run('git', ['log', '-1', '--format=%s', 'HEAD'], { cwd: ctx.root });
+  const notes = releaseNotes(ctx, info);
   const scratchRoot = path.join(ctx.root, 'target/tmp');
   fs.mkdirSync(scratchRoot, { recursive: true });
   const scratch = fs.mkdtempSync(path.join(scratchRoot, 'release-notes-'));
@@ -761,7 +856,7 @@ function publishRelease(ctx, info) {
   const { root, run } = ctx;
   if (run('git', ['rev-parse', MASTER], { cwd: root }) !== info.commit)
     throw new Error('HEAD must be the same commit as the local master branch.');
-  const { relative, files, sums } = checkReleaseFolder(root, info);
+  const { relative, files } = checkReleaseFolder(root, info);
   run('gh', ['auth', 'status', '--active', '--hostname', 'github.com'], { cwd: root });
 
   const repository = githubRepository(run('git', ['remote', 'get-url', 'origin'], { cwd: root }));
@@ -833,9 +928,14 @@ function publishRelease(ctx, info) {
     if (release?.isDraft !== false) throw new Error(`${info.tag} is still not published.`);
   }
 
-  const latest = `https://github.com/${repository}/releases/latest/download/SHA256SUMS`;
-  if (run('curl', ['-fsSL', latest], { cwd: root }).trim() !== sums)
-    throw new Error(`The latest release does not serve ${relative}/SHA256SUMS.`);
+  // 업데이트 파일이 없던 때 만든 릴리스에는 latest.json 이 없다
+  for (const name of ['SHA256SUMS', UPDATE_MANIFEST]) {
+    if (!files.some((file) => file.name === name)) continue;
+    const url = `https://github.com/${repository}/releases/latest/download/${name}`;
+    const local = fs.readFileSync(path.join(root, relative, name), 'utf8');
+    if (run('curl', ['-fsSL', url], { cwd: root }).trim() !== local.trim())
+      throw new Error(`The latest release does not serve ${relative}/${name}.`);
+  }
   const record = {
     schemaVersion: 1,
     tag: info.tag,
@@ -908,7 +1008,8 @@ export function main(args, options = {}) {
   if (ctx.platform !== 'darwin' || ctx.arch !== 'arm64')
     throw new Error('Release requires a native Apple Silicon macOS host.');
   const identity = checkIdentity(ctx.run, ctx.root, ctx.now);
-  const info = { action, version, tag, commit, identity, dryRun };
+  const updater = checkUpdaterKey(ctx.run, ctx.root, ctx.env);
+  const info = { action, version, tag, commit, identity, updater, dryRun };
   if (action === 'check' || dryRun) return { ...info, output: `release/${tag}`, target: TARGET };
   // 정리는 게시와 릴리스 잠금 해제가 끝난 뒤에 한 번만 한다
   const result = packageMacos(ctx, info);

@@ -1,0 +1,1 @@
+mgit updater signature test vector

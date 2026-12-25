@@ -9,6 +9,7 @@ import {
   checkIdentity,
   checkMock,
   checkTag,
+  checkUpdaterKey,
   checkVersions,
   githubRepository,
   main,
@@ -16,6 +17,7 @@ import {
   validateVersion,
   versionUpdates,
 } from '../release.mjs';
+import { createKey } from './fixtures/updater/minisign.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const fixtureBase = path.join(ROOT, 'target/tmp/release-tests');
@@ -29,6 +31,9 @@ const PIN = {
   sha256: createHash('sha256').update(CERTIFICATE).digest('hex').toUpperCase(),
   notAfter: '2035-01-01T00:00:00Z',
 };
+const KEY = createKey();
+const OTHER_KEY = createKey();
+const ARCHIVE = 'mGit.app.tar.gz';
 after(() => {
   for (const root of fixtures) fs.rmSync(root, { recursive: true, force: true });
 });
@@ -89,6 +94,10 @@ function fixture() {
   for (const [file, text] of versionUpdates(root, '1.2.3'))
     fs.writeFileSync(path.join(root, file), text);
   fs.writeFileSync(path.join(root, 'packaging/signing-identity.json'), JSON.stringify(PIN));
+  fs.writeFileSync(
+    path.join(root, 'packaging/updater-key.json'),
+    JSON.stringify({ schemaVersion: 1, keyId: KEY.keyId, publicKey: KEY.publicKey }),
+  );
   fs.writeFileSync(path.join(root, '.gitignore'), '/target/\n/release/\n/signing/\n');
   git(root, 'init', '-q');
   git(root, 'add', '.');
@@ -110,13 +119,12 @@ function remoteCommand(root, remote, program, args) {
     throw new Error(`${step} failed`);
   };
   if (program === 'curl') {
-    assert.deepEqual(args, [
-      '-fsSL',
-      'https://github.com/owner/repo/releases/latest/download/SHA256SUMS',
-    ]);
+    assert.equal(args[0], '-fsSL');
+    const [, name] =
+      /^https:\/\/github\.com\/owner\/repo\/releases\/latest\/download\/([\w.]+)$/.exec(args[1]);
     failAfter('curl');
     assert.equal(remote.release.isDraft, false);
-    return remote.latest ?? remote.release.sums;
+    return remote.latest?.[name] ?? remote.release.bodies[name];
   }
   if (program === 'git') {
     if (args[0] === 'remote') return remote.url;
@@ -169,6 +177,7 @@ function remoteCommand(root, remote, program, args) {
       title: args[args.indexOf('--title') + 1],
       notes: fs.readFileSync(args[args.indexOf('--notes-file') + 1], 'utf8'),
       assets: [],
+      bodies: {},
     };
     failAfter('create');
     return '';
@@ -179,7 +188,7 @@ function remoteCommand(root, remote, program, args) {
     for (const file of args.slice(3, args.indexOf('--repo'))) {
       const body = fs.readFileSync(path.join(root, file));
       const name = path.basename(file);
-      if (name === 'SHA256SUMS') remote.release.sums = body.toString();
+      remote.release.bodies[name] = body.toString();
       remote.release.assets = remote.release.assets.filter((asset) => asset.name !== name);
       remote.release.assets.push({
         name,
@@ -204,6 +213,35 @@ function remoteCommand(root, remote, program, args) {
   return '';
 }
 
+/** 만들어 둔 앱을 업데이트용으로 묶고 서명한다. overrides.updater 로 어긋난 결과를 만든다. */
+function bundleUpdater(app, version, { key = KEY, keyId, comment, change, contents } = {}) {
+  const directory = path.dirname(app);
+  const source = fs.mkdtempSync(path.join(directory, 'archive-'));
+  fs.cpSync(app, path.join(source, 'mGit.app'), { recursive: true, verbatimSymlinks: true });
+  contents?.(source);
+  const archive = path.join(directory, ARCHIVE);
+  const tar = spawnSync(
+    '/usr/bin/tar',
+    ['-czf', archive, '-C', source, ...fs.readdirSync(source)],
+    {
+      env: { ...process.env, COPYFILE_DISABLE: '1' },
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(tar.status, 0, tar.stderr);
+  fs.rmSync(source, { recursive: true });
+  const signature = key.sign(
+    fs.readFileSync(archive),
+    comment ?? `timestamp:1\tfile:${ARCHIVE}\tversion:${version}`,
+    keyId,
+  );
+  fs.writeFileSync(`${archive}.sig`, signature);
+  change?.(archive);
+}
+
+/** 앱 빌드만 고른다. 키 준비 검사의 시험 서명도 pnpm 을 쓴다. */
+const isBuild = (call) => call.program === 'pnpm' && call.args.includes('build');
+
 /** OS 도구만 대체하고 Git은 fixture에서 실제로 실행한다. 원격 명령은 가짜 저장소를 준 경우에만 받는다. */
 function runner(root, overrides = {}) {
   const calls = [];
@@ -223,12 +261,35 @@ function runner(root, overrides = {}) {
         keychain: '/test/login.keychain-db',
         ...overrides.identity,
       });
+    if (program === '/usr/bin/security') {
+      assert.equal(args[0], 'find-generic-password');
+      if (overrides.updaterSecret === null) throw new Error('security failed (44): not found');
+      return args.includes('-w') ? (overrides.updaterSecret ?? KEY.secret) : '';
+    }
+    if (program === '/usr/bin/tar') {
+      const result = spawnSync(program, args, { encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      return '';
+    }
+    if (program === 'pnpm' && args.includes('signer')) {
+      const file = args.at(-1);
+      const signer = [KEY, OTHER_KEY].find(
+        (key) => key.secret === options.env.TAURI_SIGNING_PRIVATE_KEY,
+      );
+      fs.writeFileSync(`${file}.sig`, signer.sign(fs.readFileSync(file), 'timestamp:1'));
+      return '';
+    }
     if (program === 'pnpm') {
       assert.equal(options.env.APPLE_SIGNING_IDENTITY, PIN.sha1);
       assert.equal(options.env.CI, 'true');
       assert.equal(options.env.TAURI_BUNDLER_DMG_IGNORE_CI, 'false');
       assert.equal(options.env.APPLE_PASSWORD, undefined);
       assert.equal(options.env.APPLE_API_KEY_PATH, undefined);
+      assert.equal(options.env.TAURI_SIGNING_PRIVATE_KEY, KEY.secret);
+      assert.equal(options.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD, '');
+      assert.equal('TAURI_SIGNING_PRIVATE_KEY_PATH' in options.env, false);
+      assert.equal(options.env.MGIT_BUILD_UPDATER, '1');
+      if (overrides.buildFailure) throw new Error('pnpm failed (1): ');
       assert.deepEqual(args.slice(-2), ['--', '--locked']);
       const bundle = path.join(root, 'target/aarch64-apple-darwin/release/bundle');
       const app = path.join(bundle, 'macos/mGit.app');
@@ -249,6 +310,7 @@ function runner(root, overrides = {}) {
       fs.symlinkSync('Resources/data', path.join(app, 'Contents/data'));
       fs.mkdirSync(path.join(bundle, 'dmg'));
       const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+      bundleUpdater(app, version, overrides.updater);
       fs.writeFileSync(path.join(bundle, `dmg/mGit_${version}_aarch64.dmg`), 'fixture dmg');
       return '';
     }
@@ -323,6 +385,7 @@ function context(root, overrides = {}) {
       APPLE_API_KEY_PATH: '/private/key',
       CI: 'false',
       TAURI_BUNDLER_DMG_IGNORE_CI: 'true',
+      TAURI_SIGNING_PRIVATE_KEY_PATH: '',
     },
     now: new Date('2026-01-01'),
   };
@@ -455,10 +518,7 @@ test('macos dry-run validates without building, tagging, or publishing', () => {
   const ctx = context(root);
   main(['tag'], ctx);
   assert.equal(main(['macos', '--dry-run'], ctx).output, 'release/v1.2.3');
-  assert.equal(
-    ctx.calls.some((call) => call.program === 'pnpm'),
-    false,
-  );
+  assert.equal(ctx.calls.some(isBuild), false);
   assert.equal(fs.existsSync(path.join(root, 'release')), false);
 });
 
@@ -474,10 +534,122 @@ test('successful packaging verifies embedded app, preserves symlinks, and refuse
   assert.equal(
     ctx.calls.filter((call) => call.program === '/usr/bin/codesign' && call.args[0] === '--verify')
       .length,
-    2,
+    3,
   );
   assert.throws(() => main(['macos'], ctx), /already exists/);
   assert.equal(fs.existsSync(path.join(root, 'release/.release.lock')), false);
+});
+
+test('packaging collects the signed update archive and describes it for the app', () => {
+  const root = fixture();
+  git(root, 'tag', '-a', 'v1.2.2', '-m', 'previous');
+  git(root, 'commit', '--allow-empty', '-qm', '첫 기능');
+  git(root, 'commit', '--allow-empty', '-qm', '둘째 기능');
+  const ctx = context(root);
+  main(['tag'], ctx);
+  const result = main(['macos'], ctx);
+  const output = path.join(root, 'release/v1.2.3');
+  const read = (name) => fs.readFileSync(path.join(output, name), 'utf8');
+  const hash = (name) =>
+    createHash('sha256')
+      .update(fs.readFileSync(path.join(output, name)))
+      .digest('hex');
+  assert.deepEqual(fs.readdirSync(output).sort(), [...ASSETS, 'mGit.app'].sort());
+  assert.deepEqual(JSON.parse(read('latest.json')), {
+    version: '1.2.3',
+    notes: '- 둘째 기능\n- 첫 기능',
+    pub_date: '2026-01-01T00:00:00.000Z',
+    platforms: {
+      'darwin-aarch64': {
+        signature: read(`${ARCHIVE}.sig`),
+        url: `https://github.com/motolies/mGit/releases/download/v1.2.3/${ARCHIVE}`,
+      },
+    },
+  });
+  const manifest = JSON.parse(read('manifest.json'));
+  assert.equal(manifest.schemaVersion, 2);
+  assert.deepEqual(manifest.updater, {
+    archive: ARCHIVE,
+    archiveSha256: hash(ARCHIVE),
+    signatureKeyId: KEY.keyId,
+  });
+  assert.equal(
+    read('SHA256SUMS'),
+    [
+      DMG,
+      ARCHIVE,
+      `${ARCHIVE}.sig`,
+      'latest.json',
+      'manifest.json',
+      'mGit.app/Contents/MacOS/mgit-desktop',
+    ]
+      .map((name) => `${hash(name)}  ${name}\n`)
+      .join(''),
+  );
+  // 서명 설정과 업데이트 설정은 저장소 파일이 아니라 빌드 인자로만 들어간다
+  const { args } = ctx.calls.find(isBuild);
+  assert.deepEqual(JSON.parse(args[args.indexOf('--config') + 1]), {
+    bundle: { createUpdaterArtifacts: true, macOS: { signingIdentity: PIN.sha1 } },
+    plugins: {
+      updater: {
+        pubkey: KEY.publicKey,
+        endpoints: ['https://github.com/motolies/mGit/releases/latest/download/latest.json'],
+        requireSignedVersion: true,
+      },
+    },
+  });
+  assert.equal(args[args.indexOf('--bundles') + 1], 'app,dmg');
+  assert.deepEqual(result.updater, { keyId: KEY.keyId, publicKey: KEY.publicKey });
+});
+
+test('the updater secret reaches only signing children, never arguments, results or files', () => {
+  const root = fixture();
+  const ctx = context(root);
+  main(['tag'], ctx);
+  const results = [main(['check'], ctx), main(['macos', '--dry-run'], ctx), main(['macos'], ctx)];
+  assert.equal(JSON.stringify(results).includes(KEY.secret), false);
+  for (const { program, args, options } of ctx.calls) {
+    assert.equal(args.join(' ').includes(KEY.secret), false);
+    if (program !== 'pnpm') assert.equal(JSON.stringify(options).includes(KEY.secret), false);
+  }
+  const output = path.join(root, 'release/v1.2.3');
+  for (const entry of fs.readdirSync(output, { withFileTypes: true }))
+    if (entry.isFile())
+      assert.equal(fs.readFileSync(path.join(output, entry.name)).includes(KEY.secret), false);
+  assert.equal(ctx.env.TAURI_SIGNING_PRIVATE_KEY, undefined);
+  const other = fixture();
+  main(['tag'], context(other));
+  assert.throws(
+    () => main(['macos'], context(other, { buildFailure: true })),
+    (error) => /pnpm failed/.test(error.message) && !error.message.includes(KEY.secret),
+  );
+});
+
+test('check, macos and all stop when the updater key is not ready', () => {
+  const root = fixture();
+  main(['tag'], context(root));
+  for (const [overrides, expected] of [
+    [{ updaterSecret: null }, /Updater key is not ready \(missing\)/],
+    [{ updaterSecret: OTHER_KEY.secret }, /Updater key is not ready \(mismatch\)/],
+  ])
+    for (const args of [['check'], ['macos'], ['all', '2.3.4']]) {
+      const ctx = context(root, overrides);
+      assert.throws(() => main(args, ctx), expected);
+      assert.equal(ctx.calls.some(isBuild), false);
+    }
+  const file = path.join(root, 'packaging/updater-key.json');
+  const saved = fs.readFileSync(file, 'utf8');
+  assert.throws(() => {
+    fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(saved), keyId: OTHER_KEY.keyId }));
+    checkUpdaterKey(runner(root).run, root, {});
+  }, /Invalid updater key pin/);
+  git(root, 'rm', '-qf', 'packaging/updater-key.json');
+  git(root, 'commit', '-qm', 'no pin');
+  git(root, 'tag', '-d', 'v1.2.3');
+  main(['tag'], context(root));
+  assert.throws(() => main(['check'], context(root)), /updater-key\.json does not exist/);
+  assert.equal(checkVersions(root), '1.2.3');
+  assert.equal(fs.existsSync(path.join(root, 'release')), false);
 });
 
 /** 이미 끝난 프로세스의 PID (자식 프로세스를 돌려 끝낸 뒤의 번호) */
@@ -522,10 +694,7 @@ test('packaging refuses a lock held by a live process and names its PID and path
   );
   assert.equal(fs.readFileSync(lock, 'utf8'), `${process.pid}\n`);
   assert.equal(fs.existsSync(path.join(root, 'release/.staging-v1.2.3-live/partial')), true);
-  assert.equal(
-    ctx.calls.some((call) => call.program === 'pnpm'),
-    false,
-  );
+  assert.equal(ctx.calls.some(isBuild), false);
 });
 
 test('packaging refuses a lock without an owner PID instead of guessing', () => {
@@ -548,6 +717,65 @@ for (const [name, overrides, expected] of [
   ['missing folder type', { documentType: 'public.data' }, /openable type/],
   ['wrong DMG app', { dmgBinary: 'wrong binary' }, /different application/],
   ['wrong Applications link', { applications: '/Other' }, /Applications link/],
+  [
+    'changed update archive',
+    { updater: { change: (archive) => fs.appendFileSync(archive, 'x') } },
+    /signature does not match the file/,
+  ],
+  ['update signed with another key', { updater: { key: OTHER_KEY } }, /different key/],
+  [
+    'update signed with another key under the pinned id',
+    { updater: { key: OTHER_KEY, keyId: KEY.keyId } },
+    /signature does not match the file/,
+  ],
+  [
+    'wrong version in the update signature',
+    { updater: { comment: `timestamp:1\tfile:${ARCHIVE}\tversion:1.2.2` } },
+    /signature version/,
+  ],
+  [
+    'missing version in the update signature',
+    { updater: { comment: `timestamp:1\tfile:${ARCHIVE}` } },
+    /signature version/,
+  ],
+  [
+    'wrong file name in the update signature',
+    { updater: { comment: 'timestamp:1\tfile:other.tar.gz\tversion:1.2.3' } },
+    /does not name/,
+  ],
+  [
+    'wrong app in the update archive',
+    {
+      updater: {
+        contents: (directory) =>
+          fs.writeFileSync(
+            path.join(directory, 'mGit.app/Contents/MacOS/mgit-desktop'),
+            'wrong binary',
+          ),
+      },
+    },
+    /archive contains a different application/,
+  ],
+  [
+    'incomplete app in the update archive',
+    {
+      updater: {
+        contents: (directory) =>
+          fs.unlinkSync(path.join(directory, 'mGit.app/Contents/Resources/LICENSE')),
+      },
+    },
+    /Bundled LICENSE/,
+  ],
+  [
+    'extra file in the update archive',
+    { updater: { contents: (directory) => fs.writeFileSync(path.join(directory, 'extra'), 'x') } },
+    /contain only mGit\.app/,
+  ],
+  [
+    'missing update archive',
+    { updater: { change: (archive) => fs.unlinkSync(archive) } },
+    /ENOENT.*mGit\.app\.tar\.gz/,
+  ],
 ])
   test(`packaging does not publish after ${name}`, () => {
     const root = fixture();
@@ -755,6 +983,10 @@ test('all release entrypoints reject development environment before writes', () 
     'MGIT_TEST_RUN_ID',
     'VITE_MGIT_RUNTIME_MODE',
     'TAURI_CONFIG',
+    'TAURI_SIGNING_PRIVATE_KEY',
+    'TAURI_SIGNING_PRIVATE_KEY_PATH',
+    'TAURI_SIGNING_PRIVATE_KEY_PASSWORD',
+    'MGIT_BUILD_UPDATER',
   ]) {
     for (const args of [
       ['prepare', '3.0.0'],
@@ -798,7 +1030,14 @@ test('release rejects persisted development config and runtime env files', () =>
 });
 
 const DMG = 'mGit_1.2.3_aarch64.dmg';
-const ASSETS = [DMG, 'manifest.json', 'SHA256SUMS'].sort();
+const ASSETS = [
+  DMG,
+  ARCHIVE,
+  `${ARCHIVE}.sig`,
+  'latest.json',
+  'manifest.json',
+  'SHA256SUMS',
+].sort();
 
 /** 직전 릴리스가 올라간 원격과, 그 뒤 커밋 두 개를 태그·패키징까지 마친 로컬을 만든다. */
 function publishable() {
@@ -815,7 +1054,7 @@ function publishable() {
 
 /** 게시를 한 번 실행해 결과(또는 오류)와 원격 쓰기·받는 쪽 확인의 순서를 돌려준다. 서명 키·플랫폼은 없다. */
 function publish(root, remote, ...flags) {
-  const ctx = context(root, { remote, identity: { status: 'missing' } });
+  const ctx = context(root, { remote, identity: { status: 'missing' }, updaterSecret: null });
   ctx.platform = 'linux';
   let result;
   let error;
@@ -838,7 +1077,7 @@ test('publish pushes, drafts, uploads, publishes, verifies and then records', ()
   fs.writeFileSync(path.join(folder, '.DS_Store'), 'finder');
   const { result, error, steps } = publish(root, remote);
   assert.ifError(error);
-  assert.deepEqual(steps, ['push', 'create', 'upload', 'edit', 'curl']);
+  assert.deepEqual(steps, ['push', 'create', 'upload', 'edit', 'curl', 'curl']);
   assert.equal(remote.release.title, '둘째 기능');
   assert.equal(remote.release.notes, '- 둘째 기능\n- 첫 기능\n');
   assert.deepEqual(remote.release.assets.map((asset) => asset.name).sort(), ASSETS);
@@ -898,11 +1137,11 @@ test('publish dry-run reports the remaining work without any write', () => {
 
 // 원격에는 반영됐지만 실패로 보고된 경우까지, 다음 실행은 원격 상태를 읽고 남은 일만 한다.
 for (const [step, remaining] of [
-  ['push', ['create', 'upload', 'edit', 'curl']],
-  ['create', ['upload', 'edit', 'curl']],
-  ['upload', ['upload', 'edit', 'curl']],
-  ['edit', ['curl']],
-  ['curl', ['curl']],
+  ['push', ['create', 'upload', 'edit', 'curl', 'curl']],
+  ['create', ['upload', 'edit', 'curl', 'curl']],
+  ['upload', ['upload', 'edit', 'curl', 'curl']],
+  ['edit', ['curl', 'curl']],
+  ['curl', ['curl', 'curl']],
 ])
   test(`publish resumes after a failure at ${step}`, () => {
     const { root, remote, folder } = publishable();
@@ -924,7 +1163,7 @@ test('publish accepts an identical published release and refuses a different one
   assert.ifError(publish(root, remote).error);
   const again = publish(root, remote);
   assert.ifError(again.error);
-  assert.deepEqual(again.steps, ['curl']);
+  assert.deepEqual(again.steps, ['curl', 'curl']);
   assert.equal(again.result.alreadyPublished, true);
   fs.unlinkSync(path.join(folder, 'published.json'));
   const { assets } = remote.release;
@@ -952,9 +1191,27 @@ test('publish keeps the draft when uploaded assets do not match', () => {
 
 test('publish does not record success when the latest download differs', () => {
   const { root, remote, folder } = publishable();
-  remote.latest = 'older release';
-  assert.match(publish(root, remote).error.message, /latest release does not serve/);
-  assert.equal(fs.existsSync(path.join(folder, 'published.json')), false);
+  for (const name of ['SHA256SUMS', 'latest.json']) {
+    remote.latest = { [name]: 'older release' };
+    assert.match(
+      publish(root, remote).error.message,
+      new RegExp(`latest release does not serve release/v1\\.2\\.3/${name}`),
+    );
+    assert.equal(fs.existsSync(path.join(folder, 'published.json')), false);
+  }
+});
+
+// 업데이트 파일이 생기기 전에 만든 릴리스 폴더도 그대로 게시할 수 있다.
+test('publish accepts a release folder without update files', () => {
+  const { root, remote, folder } = publishable();
+  const names = [ARCHIVE, `${ARCHIVE}.sig`, 'latest.json'];
+  for (const name of names) fs.unlinkSync(path.join(folder, name));
+  const sums = path.join(folder, 'SHA256SUMS');
+  const lines = fs.readFileSync(sums, 'utf8').split('\n');
+  fs.writeFileSync(sums, lines.filter((line) => !names.includes(line.split('  ')[1])).join('\n'));
+  const { error, steps } = publish(root, remote);
+  assert.ifError(error);
+  assert.deepEqual(steps, ['push', 'create', 'upload', 'edit', 'curl']);
 });
 
 test('publish stops before any write when the remote conflicts or cannot be read', () => {

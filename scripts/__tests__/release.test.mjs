@@ -26,7 +26,7 @@ const fixtures = [];
 const CERTIFICATE = Buffer.from('public test signing certificate');
 const PIN = {
   schemaVersion: 1,
-  commonName: 'mGit',
+  commonName: 'motolies',
   sha1: 'A'.repeat(40),
   sha256: createHash('sha256').update(CERTIFICATE).digest('hex').toUpperCase(),
   notAfter: '2035-01-01T00:00:00Z',
@@ -511,6 +511,18 @@ test('identity pin requires matching ready identity and valid expiration', () =>
     /identity/,
   );
   assert.throws(() => checkIdentity(runner(root).run, root, new Date('2040-01-01')), /expired/);
+});
+
+test('identity pin with a name other than the shared certificate is rejected', () => {
+  const root = fixture();
+  fs.writeFileSync(
+    path.join(root, 'packaging/signing-identity.json'),
+    JSON.stringify({ ...PIN, commonName: 'mGit' }),
+  );
+  assert.throws(
+    () => checkIdentity(runner(root, { identity: { commonName: 'mGit' } }).run, root),
+    /Invalid signing identity pin/,
+  );
 });
 
 test('macos dry-run validates without building, tagging, or publishing', () => {

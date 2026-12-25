@@ -40,7 +40,7 @@ pnpm dev:test  # 실행별로 격리된 네이티브 목 앱을 띄웁니다
 pnpm build     # .app·.dmg 만들기 → target/release/bundle/
 ```
 
-버전을 고정한 Apple Silicon용 로컬 릴리스는 별도 명령을 사용합니다. 최초에 `pnpm signing:setup`으로 `mGit` 자체 서명 키와 복구용 백업을 준비하고, 공개 인증서 정보와 버전 변경을 검토해 commit합니다.
+버전을 고정한 Apple Silicon용 로컬 릴리스는 별도 명령을 사용합니다. 최초에 `pnpm signing:setup`으로 여러 앱이 함께 쓰는 자체 서명 인증서 `motolies`와 복구용 백업을 준비하고, 공개 인증서 정보와 버전 변경을 검토해 commit합니다.
 
 ```bash
 pnpm release 0.1.1   # 버전 준비·자동 버전 커밋·태그·검사·패키징을 순서대로 실행

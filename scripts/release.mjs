@@ -23,6 +23,8 @@ const JSON_MANIFESTS = [
 const MOCK_KEYS = ['VITE_MGIT_MOCK', 'VITE_MGIT_MOCK_SCENE'];
 const TARGET = 'aarch64-apple-darwin';
 const MASTER = 'refs/heads/master';
+/** 여러 앱이 함께 쓰는 통일 코드 서명 인증서의 CN. scripts/signing-identity.swift 의 commonName 과 같아야 한다. */
+const SIGNING_NAME = 'motolies';
 /** 게시를 끝까지 확인한 뒤 릴리스 폴더에 남기는 기록 */
 const PUBLISH_RECORD = 'published.json';
 /** 설치된 앱이 업데이트를 찾는 GitHub Releases 주소 */
@@ -246,7 +248,7 @@ export function checkIdentity(run, root, now = new Date()) {
   );
   if (
     pin.schemaVersion !== 1 ||
-    pin.commonName !== 'mGit' ||
+    pin.commonName !== SIGNING_NAME ||
     !/^[A-F0-9]{40}$/.test(pin.sha1) ||
     !/^[A-F0-9]{64}$/.test(pin.sha256)
   )

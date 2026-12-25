@@ -10,6 +10,7 @@ import {
   checkMock,
   checkTag,
   checkVersions,
+  githubRepository,
   main,
   syncCargoLock,
   validateVersion,
@@ -95,11 +96,125 @@ function fixture() {
   return root;
 }
 
-/** OS 도구만 대체하고 Git은 fixture에서 실제로 실행한다. */
+/** 가짜 GitHub 저장소의 상태. fail 에 적은 단계는 원격에 반영된 뒤(upload 는 일부만) 한 번 실패한다. */
+function fakeRemote(master, state = {}) {
+  return { url: 'https://github.com/owner/repo.git', master, fail: undefined, ...state };
+}
+
+/** 원격을 읽고 바꾸는 git·gh·curl 호출을 가짜 저장소 상태로 처리한다. */
+function remoteCommand(root, remote, program, args) {
+  const tag = 'v1.2.3';
+  const failAfter = (step) => {
+    if (remote.fail !== step) return;
+    remote.fail = undefined;
+    throw new Error(`${step} failed`);
+  };
+  if (program === 'curl') {
+    assert.deepEqual(args, [
+      '-fsSL',
+      'https://github.com/owner/repo/releases/latest/download/SHA256SUMS',
+    ]);
+    failAfter('curl');
+    assert.equal(remote.release.isDraft, false);
+    return remote.latest ?? remote.release.sums;
+  }
+  if (program === 'git') {
+    if (args[0] === 'remote') return remote.url;
+    if (args[0] === 'ls-remote') {
+      assert.deepEqual(args, ['ls-remote', 'origin', 'refs/heads/master', `refs/tags/${tag}`]);
+      return [
+        remote.master && `${remote.master}\trefs/heads/master`,
+        remote.tag && `${remote.tag}\trefs/tags/${tag}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+    assert.deepEqual(args, [
+      'push',
+      '--atomic',
+      'origin',
+      'refs/heads/master:refs/heads/master',
+      `refs/tags/${tag}`,
+    ]);
+    remote.master = git(root, 'rev-parse', 'refs/heads/master');
+    remote.tag = git(root, 'rev-parse', `refs/tags/${tag}`);
+    failAfter('push');
+    return '';
+  }
+  if (args[0] === 'auth') {
+    failAfter('auth');
+    return '';
+  }
+  assert.equal(args[0], 'release');
+  assert.equal(args[2], tag);
+  assert.equal(args[args.indexOf('--repo') + 1], 'owner/repo');
+  if (args[1] === 'view') {
+    failAfter('view');
+    if (!remote.release) throw new Error('gh failed (1): release not found');
+    const { isDraft, assets } = remote.release;
+    return JSON.stringify({
+      isDraft,
+      tagName: tag,
+      assets,
+      publishedAt: isDraft ? null : '2026-01-02T03:04:05Z',
+      url: `https://github.com/owner/repo/releases/tag/${isDraft ? 'untagged-1' : tag}`,
+    });
+  }
+  if (args[1] === 'create') {
+    assert.equal(remote.release, undefined);
+    assert.ok(remote.tag, '--verify-tag needs the remote tag');
+    assert.ok(args.includes('--draft') && args.includes('--verify-tag'));
+    remote.release = {
+      isDraft: true,
+      title: args[args.indexOf('--title') + 1],
+      notes: fs.readFileSync(args[args.indexOf('--notes-file') + 1], 'utf8'),
+      assets: [],
+    };
+    failAfter('create');
+    return '';
+  }
+  if (args[1] === 'upload') {
+    assert.equal(remote.release.isDraft, true);
+    assert.ok(args.includes('--clobber'));
+    for (const file of args.slice(3, args.indexOf('--repo'))) {
+      const body = fs.readFileSync(path.join(root, file));
+      const name = path.basename(file);
+      if (name === 'SHA256SUMS') remote.release.sums = body.toString();
+      remote.release.assets = remote.release.assets.filter((asset) => asset.name !== name);
+      remote.release.assets.push({
+        name,
+        size: body.length,
+        state: 'uploaded',
+        digest: `sha256:${remote.corrupt === name ? '0'.repeat(64) : createHash('sha256').update(body).digest('hex')}`,
+      });
+      failAfter('upload');
+    }
+    return '';
+  }
+  assert.deepEqual(args.slice(1), [
+    'edit',
+    tag,
+    '--repo',
+    'owner/repo',
+    '--draft=false',
+    '--latest',
+  ]);
+  remote.release.isDraft = false;
+  failAfter('edit');
+  return '';
+}
+
+/** OS 도구만 대체하고 Git은 fixture에서 실제로 실행한다. 원격 명령은 가짜 저장소를 준 경우에만 받는다. */
 function runner(root, overrides = {}) {
   const calls = [];
   const run = (program, args, options = {}) => {
     calls.push({ program, args, options });
+    if (
+      overrides.remote &&
+      (['gh', 'curl'].includes(program) ||
+        (program === 'git' && ['ls-remote', 'push', 'remote'].includes(args[0])))
+    )
+      return remoteCommand(root, overrides.remote, program, args);
     if (program === 'git') return git(root, ...args);
     if (program === 'swift')
       return JSON.stringify({
@@ -641,7 +756,14 @@ test('all release entrypoints reject development environment before writes', () 
     'VITE_MGIT_RUNTIME_MODE',
     'TAURI_CONFIG',
   ]) {
-    for (const args of [['prepare', '3.0.0'], ['tag'], ['all', '3.0.0'], ['check'], ['macos']]) {
+    for (const args of [
+      ['prepare', '3.0.0'],
+      ['tag'],
+      ['all', '3.0.0'],
+      ['check'],
+      ['macos'],
+      ['publish'],
+    ]) {
       const ctx = context(root);
       ctx.env[key] = 'private-value';
       assert.throws(
@@ -672,5 +794,233 @@ test('release rejects persisted development config and runtime env files', () =>
   assert.throws(
     () => main(['prepare', '3.0.0', '--dry-run'], context(root)),
     /Runtime setting in environment file/,
+  );
+});
+
+const DMG = 'mGit_1.2.3_aarch64.dmg';
+const ASSETS = [DMG, 'manifest.json', 'SHA256SUMS'].sort();
+
+/** 직전 릴리스가 올라간 원격과, 그 뒤 커밋 두 개를 태그·패키징까지 마친 로컬을 만든다. */
+function publishable() {
+  const root = fixture();
+  git(root, 'branch', '-M', 'master');
+  git(root, 'tag', '-a', 'v1.2.2', '-m', 'previous');
+  const remote = fakeRemote(git(root, 'rev-parse', 'HEAD'));
+  git(root, 'commit', '--allow-empty', '-qm', '첫 기능');
+  git(root, 'commit', '--allow-empty', '-qm', '둘째 기능');
+  main(['tag'], context(root));
+  main(['macos'], context(root));
+  return { root, remote, folder: path.join(root, 'release/v1.2.3') };
+}
+
+/** 게시를 한 번 실행해 결과(또는 오류)와 원격 쓰기·받는 쪽 확인의 순서를 돌려준다. 서명 키·플랫폼은 없다. */
+function publish(root, remote, ...flags) {
+  const ctx = context(root, { remote, identity: { status: 'missing' } });
+  ctx.platform = 'linux';
+  let result;
+  let error;
+  try {
+    result = main(['publish', ...flags], ctx);
+  } catch (caught) {
+    error = caught;
+  }
+  const steps = ctx.calls.flatMap(({ program, args }) => {
+    if (program === 'curl') return ['curl'];
+    if (program === 'git' && args[0] === 'push') return ['push'];
+    if (program === 'gh' && ['create', 'upload', 'edit'].includes(args[1])) return [args[1]];
+    return [];
+  });
+  return { result, error, steps };
+}
+
+test('publish pushes, drafts, uploads, publishes, verifies and then records', () => {
+  const { root, remote, folder } = publishable();
+  fs.writeFileSync(path.join(folder, '.DS_Store'), 'finder');
+  const { result, error, steps } = publish(root, remote);
+  assert.ifError(error);
+  assert.deepEqual(steps, ['push', 'create', 'upload', 'edit', 'curl']);
+  assert.equal(remote.release.title, '둘째 기능');
+  assert.equal(remote.release.notes, '- 둘째 기능\n- 첫 기능\n');
+  assert.deepEqual(remote.release.assets.map((asset) => asset.name).sort(), ASSETS);
+  assert.equal(result.action, 'publish');
+  assert.deepEqual(result.upload, ASSETS);
+  const url = 'https://github.com/owner/repo/releases/tag/v1.2.3';
+  assert.equal(result.url, url);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(folder, 'published.json'), 'utf8')), {
+    schemaVersion: 1,
+    tag: 'v1.2.3',
+    commit: git(root, 'rev-parse', 'HEAD'),
+    url,
+    publishedAt: '2026-01-02T03:04:05Z',
+    assets: ASSETS.map((name) => ({
+      name,
+      sha256: createHash('sha256')
+        .update(fs.readFileSync(path.join(folder, name)))
+        .digest('hex'),
+    })),
+  });
+  assert.deepEqual(
+    fs
+      .readdirSync(path.join(root, 'target/tmp'))
+      .filter((name) => name.startsWith('release-notes-')),
+    [],
+  );
+});
+
+test('publish without a previous release tag notes only the HEAD commit', () => {
+  const { root, remote } = publishable();
+  git(root, 'tag', '-d', 'v1.2.2');
+  assert.ifError(publish(root, remote).error);
+  assert.equal(remote.release.notes, '- 둘째 기능\n');
+});
+
+test('publish dry-run reports the remaining work without any write', () => {
+  const { root, remote, folder } = publishable();
+  const fresh = publish(root, remote, '--dry-run');
+  assert.ifError(fresh.error);
+  assert.deepEqual(fresh.steps, []);
+  const { push, createDraft, upload, skip } = fresh.result;
+  assert.deepEqual(
+    { push, createDraft, upload, skip },
+    { push: true, createDraft: true, upload: ASSETS, skip: [] },
+  );
+  // 일부만 올라간 뒤에는 남은 파일만 할 일로 보인다
+  remote.fail = 'upload';
+  assert.match(publish(root, remote).error.message, /upload failed/);
+  const partial = publish(root, remote, '--dry-run');
+  assert.deepEqual(partial.steps, []);
+  assert.equal(partial.result.push, false);
+  assert.equal(partial.result.createDraft, false);
+  assert.deepEqual(partial.result.skip, ASSETS.slice(0, 1));
+  assert.deepEqual(partial.result.upload, ASSETS.slice(1));
+  assert.equal(fs.existsSync(path.join(folder, 'published.json')), false);
+});
+
+// 원격에는 반영됐지만 실패로 보고된 경우까지, 다음 실행은 원격 상태를 읽고 남은 일만 한다.
+for (const [step, remaining] of [
+  ['push', ['create', 'upload', 'edit', 'curl']],
+  ['create', ['upload', 'edit', 'curl']],
+  ['upload', ['upload', 'edit', 'curl']],
+  ['edit', ['curl']],
+  ['curl', ['curl']],
+])
+  test(`publish resumes after a failure at ${step}`, () => {
+    const { root, remote, folder } = publishable();
+    remote.fail = step;
+    const failed = publish(root, remote);
+    assert.match(failed.error.message, new RegExp(`${step} failed`));
+    assert.equal(failed.steps.at(-1), step);
+    assert.equal(fs.existsSync(path.join(folder, 'published.json')), false);
+    const resumed = publish(root, remote);
+    assert.ifError(resumed.error);
+    assert.deepEqual(resumed.steps, remaining);
+    if (step === 'upload') assert.deepEqual(resumed.result.upload, ASSETS.slice(1));
+    assert.equal(remote.release.isDraft, false);
+    assert.equal(fs.existsSync(path.join(folder, 'published.json')), true);
+  });
+
+test('publish accepts an identical published release and refuses a different one', () => {
+  const { root, remote, folder } = publishable();
+  assert.ifError(publish(root, remote).error);
+  const again = publish(root, remote);
+  assert.ifError(again.error);
+  assert.deepEqual(again.steps, ['curl']);
+  assert.equal(again.result.alreadyPublished, true);
+  fs.unlinkSync(path.join(folder, 'published.json'));
+  const { assets } = remote.release;
+  for (const changed of [
+    assets.map((asset) => (asset.name === DMG ? { ...asset, digest: 'sha256:other' } : asset)),
+    assets.slice(1),
+    [...assets, { ...assets[0], name: 'extra.zip' }],
+  ]) {
+    remote.release.assets = changed;
+    const refused = publish(root, remote);
+    assert.match(refused.error.message, /already published with different assets/);
+    assert.deepEqual(refused.steps, []);
+  }
+  assert.equal(fs.existsSync(path.join(folder, 'published.json')), false);
+});
+
+test('publish keeps the draft when uploaded assets do not match', () => {
+  const { root, remote } = publishable();
+  remote.corrupt = DMG;
+  const { error, steps } = publish(root, remote);
+  assert.match(error.message, /Uploaded assets do not match/);
+  assert.deepEqual(steps, ['push', 'create', 'upload']);
+  assert.equal(remote.release.isDraft, true);
+});
+
+test('publish does not record success when the latest download differs', () => {
+  const { root, remote, folder } = publishable();
+  remote.latest = 'older release';
+  assert.match(publish(root, remote).error.message, /latest release does not serve/);
+  assert.equal(fs.existsSync(path.join(folder, 'published.json')), false);
+});
+
+test('publish stops before any write when the remote conflicts or cannot be read', () => {
+  const { root, remote } = publishable();
+  const unrelated = git(root, 'commit-tree', 'HEAD^{tree}', '-m', 'unrelated');
+  const stray = { name: 'stray.zip', size: 1, state: 'uploaded', digest: 'sha256:1' };
+  for (const [state, expected] of [
+    [{ tag: 'f'.repeat(40) }, /different object/],
+    [{ master: unrelated }, /not an ancestor/],
+    [{ master: 'f'.repeat(40) }, /not available locally/],
+    [{ fail: 'auth' }, /auth failed/],
+    // 읽기 실패를 "릴리스 없음" 으로 보고 초안을 만들면 안 된다
+    [{ fail: 'view' }, /view failed/],
+    [{ url: 'https://example.com/owner/repo.git' }, /github\.com/],
+    [{ release: { isDraft: true, assets: [stray] } }, /stray\.zip/],
+  ]) {
+    const { error, steps } = publish(root, { ...remote, ...state });
+    assert.match(error.message, expected);
+    assert.deepEqual(steps, []);
+  }
+});
+
+test('publish requires the verified local release of HEAD on master', () => {
+  const cases = [
+    [({ folder }) => fs.appendFileSync(path.join(folder, DMG), 'x'), /does not match SHA256SUMS/],
+    [({ folder }) => fs.writeFileSync(path.join(folder, 'key.pem'), 'x'), /not listed/],
+    [({ folder }) => fs.rmSync(folder, { recursive: true }), /Missing release\/v1\.2\.3/],
+    [({ root }) => git(root, 'branch', '-f', 'master', 'HEAD^'), /local master/],
+    [
+      ({ folder }) => {
+        // 해시까지 맞춘 다른 커밋의 결과물도 거부한다
+        const file = path.join(folder, 'manifest.json');
+        const before = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+        const text = JSON.stringify({
+          ...JSON.parse(fs.readFileSync(file, 'utf8')),
+          commit: 'f'.repeat(40),
+        });
+        fs.writeFileSync(file, text);
+        const sums = path.join(folder, 'SHA256SUMS');
+        const next = createHash('sha256').update(text).digest('hex');
+        fs.writeFileSync(sums, fs.readFileSync(sums, 'utf8').replace(before, next));
+      },
+      /manifest\.json commit/,
+    ],
+  ];
+  for (const [change, expected] of cases) {
+    const state = publishable();
+    git(state.root, 'switch', '-qc', 'feature');
+    change(state);
+    const { error, steps } = publish(state.root, state.remote);
+    assert.match(error.message, expected);
+    assert.deepEqual(steps, []);
+  }
+});
+
+test('origin URLs resolve to owner/repo without exposing credentials', () => {
+  for (const url of [
+    'https://github.com/owner/repo.git',
+    'https://github.com/owner/repo',
+    'https://token@github.com/owner/repo.git',
+    'git@github.com:owner/repo.git',
+    'ssh://git@github.com/owner/repo.git',
+  ])
+    assert.equal(githubRepository(url), 'owner/repo');
+  assert.throws(
+    () => githubRepository('https://secret-marker@example.com/owner/repo.git'),
+    (error) => !error.message.includes('secret-marker'),
   );
 });

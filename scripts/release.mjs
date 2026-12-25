@@ -16,6 +16,9 @@ const JSON_MANIFESTS = [
 ];
 const MOCK_KEYS = ['VITE_MGIT_MOCK', 'VITE_MGIT_MOCK_SCENE'];
 const TARGET = 'aarch64-apple-darwin';
+const MASTER = 'refs/heads/master';
+/** 게시를 끝까지 확인한 뒤 릴리스 폴더에 남기는 기록 */
+const PUBLISH_RECORD = 'published.json';
 
 /** 릴리스 버전은 macOS 메타데이터에 그대로 기록할 정규 X.Y.Z만 받는다. */
 export function validateVersion(version) {
@@ -580,7 +583,275 @@ function releaseAll(ctx, requested, dryRun, keepArtifacts) {
   return main(keepArtifacts ? ['macos', '--keep-artifacts'] : ['macos'], ctx);
 }
 
-/** 릴리스 준비·검사·로컬 태그·macOS 패키징의 공통 진입점이다. */
+/** 폴더의 최상위 일반 파일 이름. 게시 기록과 Finder 가 만드는 점 파일(.DS_Store 등)은 올리지 않는다. */
+function releaseFileNames(directory) {
+  return fs
+    .readdirSync(directory, { withFileTypes: true })
+    .filter(
+      (entry) => entry.isFile() && !entry.name.startsWith('.') && entry.name !== PUBLISH_RECORD,
+    )
+    .map((entry) => entry.name)
+    .sort();
+}
+
+/**
+ * 로컬 릴리스 폴더가 이 커밋의 검증된 결과 그대로인지 확인하고 올릴 파일의 이름·크기·해시를 돌려준다.
+ * SHA256SUMS 에 없는 파일은 패키징이 만든 것이 아니므로 공개 저장소에 올리지 않고 중단한다.
+ */
+function checkReleaseFolder(root, info) {
+  const relative = `release/${info.tag}`;
+  const directory = path.join(root, relative);
+  if (!fs.existsSync(directory))
+    throw new Error(`Missing ${relative}. Run pnpm release:macos first.`);
+  const files = releaseFileNames(directory).map((name) => {
+    const file = path.join(directory, name);
+    return { name, size: fs.statSync(file).size, sha256: sha256(file) };
+  });
+  for (const name of ['SHA256SUMS', 'manifest.json'])
+    if (!files.some((file) => file.name === name)) throw new Error(`Missing ${relative}/${name}.`);
+  const sums = fs.readFileSync(path.join(directory, 'SHA256SUMS'), 'utf8').trim();
+  const listed = new Map();
+  for (const line of sums.split(/\r?\n/)) {
+    const match = /^([a-f0-9]{64}) {2}(.+)$/.exec(line);
+    if (!match) throw new Error(`Malformed line in ${relative}/SHA256SUMS.`);
+    // 앱 번들 안의 파일은 올리지 않으므로 최상위 파일만 대조한다
+    if (!match[2].includes('/')) listed.set(match[2], match[1]);
+  }
+  for (const [name, hash] of listed)
+    if (files.find((file) => file.name === name)?.sha256 !== hash)
+      throw new Error(`${relative}/${name} is missing or does not match SHA256SUMS.`);
+  for (const { name } of files)
+    if (name !== 'SHA256SUMS' && !listed.has(name))
+      throw new Error(`${relative}/${name} is not listed in SHA256SUMS.`);
+  const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8'));
+  for (const key of ['commit', 'tag', 'version'])
+    if (manifest[key] !== info[key])
+      throw new Error(`${relative}/manifest.json ${key} does not match HEAD.`);
+  return { relative, files, sums };
+}
+
+/** origin 주소(https·ssh)에서 GitHub 의 owner/repo 를 얻는다. 주소에 인증 정보가 있을 수 있어 오류에 싣지 않는다. */
+export function githubRepository(url) {
+  const match =
+    /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(
+      url,
+    );
+  if (!match) throw new Error('origin must be a github.com repository.');
+  return `${match[1]}/${match[2]}`;
+}
+
+/** 로컬 ref 를 바꾸지 않고 원격 master·태그를 읽어, 빨리 감기로 올릴 수 있고 태그가 어긋나지 않았는지 확인한다. */
+function readRemoteRefs(ctx, info) {
+  const git = (...args) => ctx.run('git', args, { cwd: ctx.root });
+  const tagRef = `refs/tags/${info.tag}`;
+  const refs = new Map(
+    git('ls-remote', 'origin', MASTER, tagRef)
+      .split(/\r?\n/)
+      .filter(Boolean)
+      .map((line) => line.split('\t').reverse()),
+  );
+  const master = refs.get(MASTER);
+  if (master && master !== info.commit) {
+    try {
+      git('merge-base', '--is-ancestor', master, info.commit);
+    } catch (cause) {
+      throw new Error(
+        `origin/master (${master}) is not an ancestor of HEAD or is not available locally.`,
+        { cause },
+      );
+    }
+  }
+  const tag = refs.get(tagRef);
+  if (tag && tag !== git('rev-parse', tagRef))
+    throw new Error(`Remote tag ${info.tag} points to a different object.`);
+  return { master, tag };
+}
+
+/** 릴리스 상태를 읽는다. "없음" 이라는 답만 undefined 로 보고, 통신 실패 등 다른 오류는 그대로 올린다. */
+function readRelease(ctx, repository, tag) {
+  try {
+    return JSON.parse(
+      ctx.run(
+        'gh',
+        [
+          'release',
+          'view',
+          tag,
+          '--repo',
+          repository,
+          '--json',
+          'isDraft,tagName,url,publishedAt,assets',
+        ],
+        { cwd: ctx.root },
+      ),
+    );
+  } catch (error) {
+    if (/release not found/.test(error.message)) return undefined;
+    throw error;
+  }
+}
+
+/** 원격 자산이 업로드를 마쳤고 로컬 파일과 크기·해시가 같은지 본다. */
+function sameAsset(asset, file) {
+  return (
+    asset?.state === 'uploaded' &&
+    asset.size === file.size &&
+    asset.digest === `sha256:${file.sha256}`
+  );
+}
+
+/** 원격 자산이 로컬 파일과 다른 이름을 돌려준다. 로컬에 없는 원격 자산도 다른 것으로 본다. */
+function differingAssets(release, files) {
+  const assets = new Map(release.assets.map((asset) => [asset.name, asset]));
+  return [
+    ...files.filter((file) => !sameAsset(assets.get(file.name), file)).map((file) => file.name),
+    ...extraAssets(release, files),
+  ];
+}
+
+/** 로컬 릴리스 폴더에 없는 원격 자산 이름 */
+function extraAssets(release, files) {
+  return release.assets
+    .map((asset) => asset.name)
+    .filter((name) => !files.some((file) => file.name === name));
+}
+
+/** HEAD 커밋 제목과 직전 릴리스 태그 이후의 커밋 제목 목록으로 초안을 만든다. 본문 파일은 끝나면 지운다. */
+function createDraft(ctx, info, repository) {
+  const git = (...args) => ctx.run('git', args, { cwd: ctx.root });
+  const previous = git('tag', '--list', 'v*', '--merged', 'HEAD', '--sort=-v:refname')
+    .split(/\r?\n/)
+    .find((name) => /^v\d+\.\d+\.\d+$/.test(name) && name !== info.tag);
+  const title = git('log', '-1', '--format=%s', 'HEAD');
+  const notes = git('log', '--format=- %s', ...(previous ? [`${previous}..HEAD`] : ['-1', 'HEAD']));
+  const scratchRoot = path.join(ctx.root, 'target/tmp');
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const scratch = fs.mkdtempSync(path.join(scratchRoot, 'release-notes-'));
+  try {
+    const file = path.join(scratch, 'notes.md');
+    fs.writeFileSync(file, `${notes}\n`);
+    ctx.run(
+      'gh',
+      [
+        'release',
+        'create',
+        info.tag,
+        '--repo',
+        repository,
+        '--draft',
+        '--verify-tag',
+        '--title',
+        title,
+        '--notes-file',
+        file,
+      ],
+      { cwd: ctx.root },
+    );
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/**
+ * 만들어 둔 로컬 릴리스를 GitHub 에 게시한다. 확정 지점은 초안을 게시로 바꾸는 한 번뿐이다.
+ * 매번 원격 상태를 읽어 끝난 일은 건너뛰므로, 어디서 실패했든 같은 명령을 다시 실행하면 이어진다.
+ * 태그 이동·릴리스 삭제·강제 push 는 하지 않으며, 원격이 로컬과 어긋나면 고치지 않고 중단한다.
+ */
+function publishRelease(ctx, info) {
+  const { root, run } = ctx;
+  if (run('git', ['rev-parse', MASTER], { cwd: root }) !== info.commit)
+    throw new Error('HEAD must be the same commit as the local master branch.');
+  const { relative, files, sums } = checkReleaseFolder(root, info);
+  run('gh', ['auth', 'status', '--active', '--hostname', 'github.com'], { cwd: root });
+
+  const repository = githubRepository(run('git', ['remote', 'get-url', 'origin'], { cwd: root }));
+  const remote = readRemoteRefs(ctx, info);
+  let release = readRelease(ctx, repository, info.tag);
+  const published = release?.isDraft === false;
+  if (published) {
+    const different = differingAssets(release, files);
+    if (different.length)
+      throw new Error(
+        `${info.tag} is already published with different assets: ${different.join(', ')}`,
+      );
+    if (!remote.tag) throw new Error(`${info.tag} is published but its remote tag is missing.`);
+  } else if (release) {
+    const extra = extraAssets(release, files);
+    if (extra.length)
+      throw new Error(`Draft ${info.tag} has assets not in ${relative}: ${extra.join(', ')}`);
+  }
+  const uploaded = (file) =>
+    sameAsset(
+      release?.assets.find((asset) => asset.name === file.name),
+      file,
+    );
+  const names = (list) => list.map((file) => file.name);
+  // dry-run 이면 할 일, 아니면 이번 실행에서 한 일이다
+  const result = {
+    ...info,
+    repository,
+    alreadyPublished: published,
+    push: !published && (remote.master !== info.commit || !remote.tag),
+    createDraft: !release,
+    upload: names(files.filter((file) => !uploaded(file))),
+    skip: names(files.filter(uploaded)),
+    publish: !published,
+  };
+  if (info.dryRun) return result;
+
+  if (!published) {
+    if (result.push)
+      run('git', ['push', '--atomic', 'origin', `${MASTER}:${MASTER}`, `refs/tags/${info.tag}`], {
+        cwd: root,
+      });
+    if (result.createDraft) createDraft(ctx, info, repository);
+    if (result.upload.length)
+      run(
+        'gh',
+        [
+          'release',
+          'upload',
+          info.tag,
+          // gh 는 경로의 '#' 뒤를 표시 이름으로 읽으므로 저장소 기준 상대 경로를 넘긴다
+          ...result.upload.map((name) => `${relative}/${name}`),
+          '--repo',
+          repository,
+          '--clobber',
+        ],
+        { cwd: root },
+      );
+    release = readRelease(ctx, repository, info.tag);
+    if (!release) throw new Error(`Draft ${info.tag} was not found after uploading.`);
+    const different = differingAssets(release, files);
+    if (different.length)
+      throw new Error(`Uploaded assets do not match ${relative}: ${different.join(', ')}`);
+    run('gh', ['release', 'edit', info.tag, '--repo', repository, '--draft=false', '--latest'], {
+      cwd: root,
+    });
+    // 초안의 주소는 임시 주소라서 게시한 뒤의 주소와 시각을 다시 읽는다
+    release = readRelease(ctx, repository, info.tag);
+    if (release?.isDraft !== false) throw new Error(`${info.tag} is still not published.`);
+  }
+
+  const latest = `https://github.com/${repository}/releases/latest/download/SHA256SUMS`;
+  if (run('curl', ['-fsSL', latest], { cwd: root }).trim() !== sums)
+    throw new Error(`The latest release does not serve ${relative}/SHA256SUMS.`);
+  const record = {
+    schemaVersion: 1,
+    tag: info.tag,
+    commit: info.commit,
+    url: release.url,
+    publishedAt: release.publishedAt,
+    assets: files.map((file) => ({ name: file.name, sha256: file.sha256 })),
+  };
+  fs.writeFileSync(
+    path.join(root, relative, PUBLISH_RECORD),
+    `${JSON.stringify(record, null, 2)}\n`,
+  );
+  return { ...result, url: release.url, record: `${relative}/${PUBLISH_RECORD}` };
+}
+
+/** 릴리스 준비·검사·로컬 태그·macOS 패키징·GitHub 게시의 공통 진입점이다. */
 export function main(args, options = {}) {
   const ctx = {
     root: ROOT,
@@ -597,12 +868,12 @@ export function main(args, options = {}) {
   const values = args.filter((value) => value !== '--dry-run' && value !== '--keep-artifacts');
   const [action, versionArg, ...rest] = values;
   if (
-    !['prepare', 'check', 'tag', 'macos', 'all'].includes(action) ||
+    !['prepare', 'check', 'tag', 'macos', 'publish', 'all'].includes(action) ||
     rest.length ||
     (!['prepare', 'all'].includes(action) && versionArg !== undefined)
   )
     throw new Error(
-      'Usage: release.mjs prepare X.Y.Z|check|tag|macos|all [X.Y.Z] [--dry-run] [--keep-artifacts]',
+      'Usage: release.mjs prepare X.Y.Z|check|tag|macos|publish|all [X.Y.Z] [--dry-run] [--keep-artifacts]',
     );
   checkReleaseEnvironment(ctx.root, ctx.env);
   if (action === 'all') return releaseAll(ctx, versionArg, dryRun, keepArtifacts);
@@ -632,6 +903,8 @@ export function main(args, options = {}) {
     return { action, version, tag, commit, dryRun, pushed: false };
   }
   const tag = checkTag(ctx.run, ctx.root, version);
+  // 이미 만든 결과를 올리기만 하므로 서명 키와 Apple Silicon 이 필요 없다
+  if (action === 'publish') return publishRelease(ctx, { action, version, tag, commit, dryRun });
   if (ctx.platform !== 'darwin' || ctx.arch !== 'arm64')
     throw new Error('Release requires a native Apple Silicon macOS host.');
   const identity = checkIdentity(ctx.run, ctx.root, ctx.now);

@@ -144,6 +144,7 @@ function pickApp(s: AppStore): ActionApp {
     openInTerminal: s.openInTerminal,
     setSettingsOpen: s.setSettingsOpen,
     installCliTool: s.installCliTool,
+    checkUpdate: s.checkUpdate,
     notice: s.notice,
     setTheme: s.setTheme,
     setGroupDialog: s.setGroupDialog,

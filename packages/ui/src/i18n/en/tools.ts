@@ -9,6 +9,7 @@ export const enTools: Pick<
   | 'actions'
   | 'credential'
   | 'cliTool'
+  | 'update'
   | 'settings'
   | 'external'
   | 'safety'
@@ -98,6 +99,7 @@ export const enTools: Pick<
     revealFinder: 'Reveal in Finder',
     settings: 'Settings…',
     installCli: 'Install mgit command for terminal…',
+    checkUpdate: 'Check for updates',
     themeLight: 'Theme: Light',
     themeDark: 'Theme: Dark',
     themeSystem: 'Theme: System',
@@ -154,6 +156,14 @@ export const enTools: Pick<
     install: 'Install',
     copyCommand: 'Copy command',
   },
+  update: {
+    latest: (version: string) => `You have the latest version (${version})`,
+    ready: (version: string) => `Installed new version ${version}`,
+    readyHint: 'Restart the app to switch to the new version.',
+    failed: 'Could not update',
+    disabled: 'This build does not check for updates',
+    restartFailed: 'Could not restart the app',
+  },
   settings: {
     general: 'General',
     title: 'Settings',
@@ -170,6 +180,7 @@ export const enTools: Pick<
     autoFetch: 'Auto fetch interval',
     autoFetchOff: 'Off',
     autoFetchMinutes: (n: number) => `${formatNumber(n)} ${plural(n, 'minute', 'minutes')}`,
+    autoUpdate: 'Check for updates automatically',
     codeFont: 'Code font',
     codeFontBuiltin: 'JetBrains Mono (built-in)',
     codeFontSystem: 'System monospace (SF Mono)',

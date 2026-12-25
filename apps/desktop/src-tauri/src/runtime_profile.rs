@@ -180,6 +180,11 @@ impl RuntimeProfile {
             0
         }
     }
+
+    /// 업데이트 자동 확인의 기본값. 배포만 켜고, 개발·테스트는 명시적으로 켜기 전에는 스스로 확인하지 않는다.
+    pub fn update_auto_check_default(&self) -> bool {
+        self.info.kind == RuntimeKind::Production
+    }
 }
 
 /// 디버그 여부만으로 배포를 판단하지 않아 최적화한 개발 실행도 격리한다.
@@ -281,6 +286,9 @@ mod tests {
         assert_ne!(a.data_store_identifier, b.data_store_identifier);
         assert_eq!(RuntimeProfile::production().keyring_service, "mGit");
         assert_eq!(dev.auto_fetch_default(), 0);
+        assert!(!dev.update_auto_check_default());
+        assert!(!a.update_auto_check_default());
+        assert!(RuntimeProfile::production().update_auto_check_default());
         assert!(RuntimeProfile::isolated(&checkout, RuntimeKind::Test, "../escape").is_err());
     }
 }

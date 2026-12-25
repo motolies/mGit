@@ -24,6 +24,7 @@ import type {
   SessionProfile,
   StatusEntry,
   TagRefResult,
+  UpdateInfo,
 } from '../types';
 import { mockAmendPreview } from './mock-amend';
 import { bigDiffDelay, bigDiffDocument, bigDiffKnobs } from './mock-big-diff';
@@ -234,6 +235,9 @@ const TAGS_KEY = 'mgit.mock.tags';
 /** 상태 바에 보일 git 버전 글자 (매뉴얼 그림용). 없으면 `DEFAULT_GIT_VERSION` */
 const GIT_VERSION_KEY = 'mgit.mock.gitVersion';
 const DEFAULT_GIT_VERSION = '2.54.0 (mock)';
+/** 업데이트 상태 바 표시 (화면 확인용): `ready`(또는 `1`)·`blocked`. 없으면 업데이트하지 않는 빌드다 */
+const UPDATE_KEY = 'mgit.mock.update';
+const AUTO_UPDATE_KEY = 'mgit.mock.autoUpdate';
 /** 크기 조절값의 이름들 (저장 키는 `mgit.mock.<이름>`) */
 const SCALE_NAMES = [
   'repos',
@@ -252,6 +256,21 @@ function storedValue(key: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** 목 업데이트 상태 (`mgit.mock.update`). 자동 확인은 끈 적이 없으면 켜져 있다 */
+function mockUpdate(): UpdateInfo {
+  const scene = storedValue(UPDATE_KEY);
+  const autoCheck = storedValue(AUTO_UPDATE_KEY) !== '0';
+  const currentVersion = '1.0.0';
+  if (scene === 'ready' || scene === '1') {
+    const notes = '- mock change 1\n- mock change 2';
+    return { currentVersion, status: { type: 'ready', version: '1.1.0', notes }, autoCheck };
+  }
+  if (scene === 'blocked') {
+    return { currentVersion, status: { type: 'blocked', version: '1.1.0' }, autoCheck };
+  }
+  return { currentVersion, status: { type: 'disabled' }, autoCheck: false };
 }
 
 /** 저장해 둔 양수 (지연 ms·개수). 없거나 숫자가 아니거나 0 이하면 0 */
@@ -2734,6 +2753,19 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
     },
     async autoFetchSet(minutes) {
       settingsStorage.setItem('mgit.mock.autoFetch', String(minutes));
+    },
+    /** 업데이트 상태. 부를 때마다 `mgit.mock.update` 를 본다 */
+    async updateStatus() {
+      return mockUpdate();
+    },
+    async updateCheck() {
+      return mockUpdate();
+    },
+    async updateAutoGet() {
+      return mockUpdate().autoCheck;
+    },
+    async updateAutoSet(enabled) {
+      settingsStorage.setItem(AUTO_UPDATE_KEY, enabled ? '1' : '0');
     },
     /** 목 비교도 브랜치 이름을 고정하고 편집 초안을 독립 원문으로 표시한다. */
     async resolveRevision(session, rev) {

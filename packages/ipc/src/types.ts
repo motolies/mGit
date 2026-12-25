@@ -249,6 +249,8 @@ export type {
   UndoOutcome,
   UndoState,
   UnresolveModeDto as UnresolveMode,
+  UpdateInfo,
+  UpdateStatus,
   WindowEdge,
   WindowSegment,
   WindowStub,

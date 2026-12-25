@@ -106,6 +106,7 @@ export const DEFAULT_KEYMAP: Readonly<Record<string, KeymapEntry>> = {
   'app.settings': ij(os('mod+,', 'ctrl+alt+s')),
   'app.mergeAllWindows': NONE,
   'app.installCli': NONE,
+  'app.checkUpdate': NONE,
   'app.accounts': NONE,
   'app.profiles': NONE,
   'app.sshKeys': NONE,

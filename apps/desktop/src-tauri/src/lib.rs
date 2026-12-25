@@ -33,6 +33,7 @@ mod commands_search;
 mod commands_settings;
 mod commands_submodule;
 mod commands_tags;
+mod commands_update;
 mod commands_verify;
 mod dto;
 mod dto_diff;
@@ -52,6 +53,7 @@ mod pty;
 mod runtime_profile;
 mod state;
 mod tooltip_delay;
+mod updater;
 mod work_window;
 
 use std::path::Path;
@@ -395,6 +397,12 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands_pty::pty_write,
             commands_pty::pty_resize,
             commands_pty::pty_close,
+            commands_update::update_status,
+            commands_update::update_check,
+            commands_update::update_auto_get,
+            commands_update::update_auto_set,
+            commands_update::update_restart_request,
+            commands_update::update_restart,
         ])
         .error_handling(tauri_specta::ErrorHandlingMode::Throw)
 }
@@ -482,6 +490,13 @@ pub fn run() {
             app_state.set_startup_paths(existing_paths(argv.iter(), &cwd));
             app.manage(app_state);
             app.manage(pty::PtyState::default());
+            // 업데이터 플러그인은 공식 릴리스 빌드에만 넣는다. Rust 에서만 부르므로 웹뷰 권한은 주지 않는다
+            if updater::official_build() {
+                app.handle()
+                    .plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
+            app.manage(updater::AppUpdater::detect(&profile));
+            updater::spawn_auto_check(app.handle().clone());
             install_menu_guards(app.handle())?;
             find_window::create_main(app.handle())?;
             Ok(())
@@ -503,7 +518,10 @@ pub fn run() {
         .expect("mGit 실행 실패")
         .run(|app, event| match event {
             // 메뉴 종료·Cmd+Q도 프런트의 초안 저장 보호를 거친다. 보호가 끝나 창을 파괴하면 종료를 허용한다.
-            tauri::RunEvent::ExitRequested { api, .. } => {
+            // 업데이트 뒤 재시작은 저장 확인을 이미 마쳤고 막을 수도 없으므로 다시 묻지 않는다.
+            tauri::RunEvent::ExitRequested { code, api, .. }
+                if code != Some(tauri::RESTART_EXIT_CODE) =>
+            {
                 if let Some(window) = app.get_webview_window(find_window::MAIN) {
                     api.prevent_exit();
                     let _ = window.emit("mgit-close-requested", ());

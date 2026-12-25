@@ -68,6 +68,7 @@ export async function bootstrap(): Promise<void> {
       await useAppStore.getState().flushTabs();
       flushWindowLayout();
     },
+    () => useAppStore.getState().restartForUpdate(),
   );
   // 파일에서 찾기를 OS 창으로 연다. macOS 에서만 확인했으므로 다른 환경은 앱 안의 창으로 보인다
   if (isNativeRuntime() && isMac())

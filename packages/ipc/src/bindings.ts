@@ -802,6 +802,18 @@ export const commands = {
 	ptyResize: (id: number, cols: number, rows: number) => __TAURI_INVOKE<null>("pty_resize", { id, cols, rows }),
 	/**  닫기 */
 	ptyClose: (id: number) => __TAURI_INVOKE<null>("pty_close", { id }),
+	/**  업데이트 상태. 네트워크를 쓰지 않는다 */
+	updateStatus: () => __TAURI_INVOKE<UpdateInfo>("update_status"),
+	/**  지금 확인하고 새 버전이면 설치까지 한 뒤 결과를 돌려준다. 실패도 상태(`failed`)로 돌려준다 */
+	updateCheck: () => __TAURI_INVOKE<UpdateInfo>("update_check"),
+	/**  업데이트 자동 확인 설정 읽기. 첫 실행의 기본값은 실행 환경을 따른다 */
+	updateAutoGet: () => __TAURI_INVOKE<boolean>("update_auto_get"),
+	/**  업데이트 자동 확인 설정 저장. 다음 확인 시각부터 따른다 */
+	updateAutoSet: (enabled: boolean) => __TAURI_INVOKE<null>("update_auto_set", { enabled }),
+	/**  재시작을 요청한다. 메인 창이 종료와 같은 저장 확인을 마친 뒤 `update_restart` 를 부른다 */
+	updateRestartRequest: () => __TAURI_INVOKE<null>("update_restart_request"),
+	/**  앱을 다시 시작한다. 재시작은 종료 가로채기를 거치지 않으므로 저장 확인을 마친 화면만 부른다. 성공하면 돌아오지 않는다 */
+	updateRestart: () => __TAURI_INVOKE<null>("update_restart"),
 };
 
 /* Types */
@@ -898,7 +910,9 @@ export type AppEvent =
 /**  git·ssh 가 자격 증명을 묻는다 (AU-01). 프런트는 `credential_reply` 로 답한다 */
 { type: "credentialRequested"; reqId: number; 
 /**  `username` | `password` | `passphrase` | `other` */
-kind: string; target: string; prompt: string };
+kind: string; target: string; prompt: string } | 
+/**  인앱 업데이트의 보여 줄 상태(재시작 대기·직접 설치 필요)가 바뀌었다. 프런트는 `info` 로 그대로 덮어쓴다 */
+{ type: "updateChanged"; info: UpdateInfo };
 
 /**  작성자 후보 하나 */
 export type AuthorCandidateDto = {
@@ -4584,6 +4598,28 @@ export type UndoState = {
 
 /**  되돌리기 방식 */
 export type UnresolveModeDto = "remake" | "keepWorktree";
+
+/**  화면에 넘기는 업데이트 정보 */
+export type UpdateInfo = {
+	/**  지금 실행 중인 버전 */
+	currentVersion: string,
+	status: UpdateStatus,
+	/**  자동 확인 설정 */
+	autoCheck: boolean,
+};
+
+/**  업데이트 상태 (TS 쪽 `type` 태그와 1:1) */
+export type UpdateStatus = 
+/**  이 실행은 스스로 업데이트하지 않는다 (공식 빌드가 아니거나 앱 번들 밖에서 실행) */
+{ type: "disabled" } | 
+/**  확인 전이거나 최신이다 */
+{ type: "idle" } | { type: "checking" } | { type: "downloading"; version: string } | 
+/**  번들을 바꿨다. 다시 시작하면 `version` 이 된다. `notes` 는 변경 안내이고 없으면 비어 있다 */
+{ type: "ready"; version: string; notes: string } | 
+/**  새 버전이 있지만 설치 폴더에 쓸 수 없어 사용자가 직접 설치해야 한다 */
+{ type: "blocked"; version: string } | 
+/**  확인이나 설치에 실패했다. `message` 는 화면 언어의 안내 */
+{ type: "failed"; message: string };
 
 /**  일괄 푸시 창에서 승인한 기존 업스트림 변경 */
 export type UpstreamChange = {

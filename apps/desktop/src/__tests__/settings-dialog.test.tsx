@@ -40,12 +40,14 @@ const APPS: ExternalApps = { editor: 'vscode', editorCustom: '', terminal: '', t
 
 /**
  * 설정 대화상자를 연 상태로 스토어를 채운다. 저장·자동 fetch 간격 저장·닫기·언어 바꾸기를 부른 차례를 `order` 에
- * 적는다. `autoFetch` 는 저장돼 있는 자동 fetch 간격(분), `theme` 은 지금 테마 선호다
+ * 적는다. `autoFetch` 는 저장돼 있는 자동 fetch 간격(분), `theme` 은 지금 테마 선호, `autoUpdate` 는 업데이트 자동
+ * 확인(null 이면 업데이트하지 않는 빌드)이다
  */
 function openSettings(
   language: LanguagePreference,
   autoFetch = 5,
   theme: ThemePreference = 'system',
+  autoUpdate: boolean | null = null,
 ) {
   const order: string[] = [];
   const externalAppsSet = vi.fn(async (_apps: ExternalApps) => {
@@ -53,6 +55,9 @@ function openSettings(
   });
   const autoFetchSet = vi.fn(async (minutes: number) => {
     order.push(`autoFetch:${minutes}`);
+  });
+  const autoUpdateSet = vi.fn(async (enabled: boolean) => {
+    order.push(`autoUpdate:${enabled}`);
   });
   const setSettingsOpen = vi.fn((open: boolean) => {
     order.push(`open:${open}`);
@@ -77,13 +82,23 @@ function openSettings(
       externalAppsSet,
       autoFetchGet: async () => autoFetch,
       autoFetchSet,
+      autoUpdateGet: async () => autoUpdate,
+      autoUpdateSet,
       setSettingsOpen,
       setLanguage,
       codeFontsList: async () => ['D2Coding', 'Menlo'],
       setCodeFont,
     });
   });
-  return { order, externalAppsSet, autoFetchSet, setLanguage, setCodeFont, setTheme };
+  return {
+    order,
+    externalAppsSet,
+    autoFetchSet,
+    autoUpdateSet,
+    setLanguage,
+    setCodeFont,
+    setTheme,
+  };
 }
 
 /** 대화상자의 자동 fetch 간격 select */
@@ -558,6 +573,42 @@ describe('설정 대화상자의 자동 fetch 간격', () => {
       '1 minute',
       '5 minutes',
     ]);
+  });
+});
+
+describe('설정 대화상자의 업데이트 자동 확인', () => {
+  /** 업데이트 자동 확인 체크박스 */
+  const autoUpdateBox = () =>
+    screen.queryByRole('checkbox', { name: S.settings.autoUpdate }) as HTMLInputElement | null;
+
+  it('업데이트하지 않는 빌드에서는 보이지 않고 저장하지도 않는다', async () => {
+    const { autoUpdateSet } = openSettings('ko');
+    render(<SettingsDialog />);
+    await tick();
+    expect(autoUpdateBox()).toBeNull();
+    submit();
+    await tick();
+    expect(autoUpdateSet).not.toHaveBeenCalled();
+  });
+
+  it('저장된 값을 보이고, 바꿔 저장한 때만 저장한다', async () => {
+    const same = openSettings('ko', 5, 'system', true);
+    const { unmount } = render(<SettingsDialog />);
+    await tick();
+    expect(autoUpdateBox()?.checked).toBe(true);
+    submit();
+    await tick();
+    expect(same.autoUpdateSet).not.toHaveBeenCalled();
+    unmount();
+
+    const { order, autoUpdateSet } = openSettings('ko', 5, 'system', true);
+    render(<SettingsDialog />);
+    await tick();
+    fireEvent.click(autoUpdateBox() as HTMLInputElement);
+    submit();
+    await tick();
+    expect(autoUpdateSet).toHaveBeenCalledWith(false);
+    expect(order).toEqual(['save', 'autoUpdate:false', 'open:false']);
   });
 });
 

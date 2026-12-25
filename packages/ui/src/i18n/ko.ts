@@ -329,6 +329,11 @@ export const ko = {
     reloading: '그래프 갱신 중…',
     gitVersion: (v: string) => `git ${v}`,
     gitUnavailable: 'Git을 찾을 수 없음',
+    // 인앱 업데이트: 새 버전을 설치해 둔 상태의 단추와, 직접 설치해야 하는 상태의 글자
+    updateReady: (version: string) => `다시 시작하면 ${version}`,
+    updateBlocked: (version: string) => `새 버전 ${version}, 직접 설치 필요`,
+    updateBlockedHint:
+      '앱이 있는 폴더에 쓸 수 없어 자동으로 설치하지 못했습니다. 새 버전의 dmg 파일을 받아 직접 설치하세요.',
     detached: '분리된 HEAD',
     unborn: (branch: string) => `${branch} (커밋 없음)`,
     // 폴더 탭의 활성 저장소 (WS-07)
@@ -2519,6 +2524,8 @@ export const ko = {
     settings: '설정…',
     // mgit 명령을 PATH 의 폴더에 설치한다
     installCli: '터미널용 mgit 명령 설치…',
+    // 새 버전을 확인하고 있으면 설치까지 한다 (branch 업데이트와 다르다)
+    checkUpdate: '업데이트 확인',
     themeLight: '테마: 라이트',
     themeDark: '테마: 다크',
     themeSystem: '테마: 시스템',
@@ -2579,6 +2586,15 @@ export const ko = {
     install: '설치',
     copyCommand: '명령 복사',
   },
+  // 인앱 업데이트의 알림 (상태 바 글자는 status 구역)
+  update: {
+    latest: (version: string) => `최신 버전입니다 (${version})`,
+    ready: (version: string) => `새 버전 ${version} 을(를) 설치했습니다`,
+    readyHint: '앱을 다시 시작하면 새 버전으로 바뀝니다.',
+    failed: '업데이트하지 못했습니다',
+    disabled: '이 빌드는 업데이트를 확인하지 않습니다',
+    restartFailed: '앱을 다시 시작하지 못했습니다',
+  },
   settings: {
     general: '일반',
     title: '설정',
@@ -2596,6 +2612,8 @@ export const ko = {
     autoFetch: '자동 원격 정보 가져오기 간격',
     autoFetchOff: '끔',
     autoFetchMinutes: (n: number) => `${formatNumber(n)}분`,
+    // 업데이트하지 않는 빌드에서는 보이지 않는다
+    autoUpdate: '업데이트 자동 확인',
     // 코드 글꼴 (편집기·diff·병합·터미널). 글꼴 이름은 번역하지 않는다
     codeFont: '코드 글꼴',
     codeFontBuiltin: 'JetBrains Mono (내장)',

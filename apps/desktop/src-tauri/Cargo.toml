@@ -40,6 +40,9 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
+# 인앱 업데이터. 등록과 설정은 공식 릴리스 빌드에서만 한다 (`updater.rs`)
+tauri-plugin-updater = "2"
+semver = "1"
 portable-pty = "0.9"
 # OS 로캘 (화면 언어의 "시스템 언어 따름")
 sys-locale = "0.3"

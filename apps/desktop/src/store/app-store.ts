@@ -27,6 +27,7 @@ import {
   type SshKeyInfo,
   tauriGraphSource,
   toIpcError,
+  type UpdateInfo,
 } from '@mgit/ipc';
 import { getLocale, type Locale, S } from '@mgit/ui';
 import { create, type StoreApi } from 'zustand';
@@ -552,6 +553,20 @@ export interface AppStore extends WindowState {
   /** 자동 fetch 간격을 저장하고 곧바로 적용한다 (저장소 탭·폴더 탭 공용). 실패하면 사유를 `lastError` 에 둔다 */
   /** 저장 실패는 lastError에 기록하고 호출자에게 거부로 전달한다. */
   autoFetchSet(minutes: number): Promise<void>;
+  /** 인앱 업데이트 상태. 아직 읽지 않았거나 읽지 못했으면 null */
+  update: UpdateInfo | null;
+  /** 상태를 다시 읽는다 (네트워크를 쓰지 않는다) */
+  refreshUpdate(): Promise<void>;
+  /** 지금 확인하고 새 버전이면 설치까지 한 뒤 결과를 `update` 에 둔다. 확인 실패는 `failed` 상태로 온다 */
+  checkUpdate(): Promise<UpdateInfo>;
+  /** 새 버전으로 다시 시작하도록 요청한다. 종료와 같은 저장 확인을 거친다 (`file-editor-lifecycle.ts`) */
+  requestUpdateRestart(): Promise<void>;
+  /** 저장 확인을 마친 뒤 다시 시작한다. 실패하면 알리고 앱은 그대로 둔다 */
+  restartForUpdate(): Promise<void>;
+  /** 업데이트 자동 확인 설정. 업데이트하지 않는 빌드이거나 읽지 못하면 null (설정 칸을 보이지 않는다) */
+  autoUpdateGet(): Promise<boolean | null>;
+  /** 저장 실패는 lastError에 기록하고 호출자에게 거부로 전달한다. */
+  autoUpdateSet(enabled: boolean): Promise<void>;
   /** 설치된 고정폭 글꼴 이름. 읽지 못하거나 1초를 넘기면 빈 목록 (설정 대화상자가 막히지 않게) */
   codeFontsList(): Promise<string[]>;
   /** 코드 글꼴을 저장하고 적용을 시작한다 (기다리지 않는다). 글꼴을 읽지 못하면 내장 글꼴로 보이고 알린다 */
@@ -2094,6 +2109,7 @@ export function createAppStore(deps: AppStoreDeps) {
       settingsOpen: false,
       settingsPage: 'general',
       cliTool: null,
+      update: null,
       toasts: [],
       shortcutOverrides: readPref<Record<string, string | null>>(PREF_SHORTCUTS, {}),
       shortcutsOpen: false,
@@ -2358,6 +2374,57 @@ export function createAppStore(deps: AppStoreDeps) {
         }
       },
 
+      async refreshUpdate() {
+        try {
+          set({ update: await deps.client.updateStatus() });
+        } catch {
+          // 읽지 못하면 아무것도 보이지 않는다
+        }
+      },
+
+      async checkUpdate() {
+        const update = await deps.client.updateCheck();
+        set({ update });
+        return update;
+      },
+
+      async requestUpdateRestart() {
+        try {
+          await deps.client.updateRestartRequest();
+        } catch (e) {
+          get().notice({ kind: 'error', title: S.update.restartFailed, message: describeError(e) });
+        }
+      },
+
+      async restartForUpdate() {
+        try {
+          await deps.client.updateRestart();
+        } catch (e) {
+          get().notice({ kind: 'error', title: S.update.restartFailed, message: describeError(e) });
+        }
+      },
+
+      async autoUpdateGet() {
+        const update = get().update;
+        if (update === null || update.status.type === 'disabled') return null;
+        try {
+          return await deps.client.updateAutoGet();
+        } catch {
+          return null;
+        }
+      },
+
+      async autoUpdateSet(enabled) {
+        set({ lastError: null });
+        try {
+          await deps.client.updateAutoSet(enabled);
+          set((s) => (s.update ? { update: { ...s.update, autoCheck: enabled } } : s));
+        } catch (e) {
+          set({ lastError: describeError(e) });
+          throw e;
+        }
+      },
+
       async codeFontsList() {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timeout = new Promise<string[]>((resolve) => {
@@ -2387,6 +2454,7 @@ export function createAppStore(deps: AppStoreDeps) {
       async bootstrap(restoreWindows) {
         notifyHub.setHandler((n) => get().notice(n));
         applyTheme(resolveTheme(get().theme, readSystemDark()));
+        void get().refreshUpdate();
         try {
           const info = await deps.client.gitVersion();
           set({ gitVersion: info.version, gitError: null });
@@ -2455,6 +2523,8 @@ export function createAppStore(deps: AppStoreDeps) {
                 prompt: event.prompt,
                 receivedAt: Date.now(),
               });
+            } else if (event.type === 'updateChanged') {
+              set({ update: event.info });
             }
           })
           .catch(() => {});

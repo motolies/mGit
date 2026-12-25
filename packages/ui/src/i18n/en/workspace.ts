@@ -305,6 +305,10 @@ export const enWorkspace: Pick<
     reloading: 'Refreshing graph…',
     gitVersion: (v: string) => `git ${v}`,
     gitUnavailable: 'git not found',
+    updateReady: (version: string) => `Restart to get ${version}`,
+    updateBlocked: (version: string) => `New version ${version}, manual install required`,
+    updateBlockedHint:
+      'The app folder is not writable, so the update was not installed automatically. Download the new dmg and install it manually.',
     detached: 'HEAD (detached)',
     unborn: (branch: string) => `${branch} (no commits)`,
     activeRepo: (path: string) => `Active repo: ${path}`,

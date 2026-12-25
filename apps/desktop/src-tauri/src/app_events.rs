@@ -6,6 +6,8 @@ use std::sync::{Mutex, PoisonError};
 use serde::Serialize;
 use tauri::ipc::Channel;
 
+use crate::updater::UpdateInfo;
+
 /// 앱 이벤트 (TS 쪽 `type` 태그와 1:1)
 #[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(
@@ -24,6 +26,8 @@ pub enum AppEvent {
         target: String,
         prompt: String,
     },
+    /// 인앱 업데이트의 보여 줄 상태(재시작 대기·직접 설치 필요)가 바뀌었다. 프런트는 `info` 로 그대로 덮어쓴다
+    UpdateChanged { info: UpdateInfo },
 }
 
 #[derive(Default)]

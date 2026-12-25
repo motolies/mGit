@@ -67,6 +67,7 @@ async function open(overrides: Record<string, string | null> = {}, list: Action[
       externalAppsSet: async () => {},
       autoFetchGet: async () => 5,
       autoFetchSet: async () => {},
+      autoUpdateGet: async () => null,
       language: 'ko',
       setShortcutOverrides: save,
       setSettingsOpen: (settingsOpen) => useAppStore.setState({ settingsOpen }),

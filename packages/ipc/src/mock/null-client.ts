@@ -1,11 +1,18 @@
 import type { IpcClient } from '../client';
 import { EMPTY_COMMIT_FILTER } from '../commit-filter';
-import type { AuthorList } from '../types';
+import type { AuthorList, UpdateInfo } from '../types';
 import { mockDiffDocument } from './mock-diff-document';
 import { emptyTagReport } from './mock-tags';
 
 /** 빈 작성자 후보 */
 const NO_AUTHORS: AuthorList = { authors: [], total: 0, truncated: false, timedOut: false };
+
+/** 스스로 업데이트하지 않는 빌드 (개발·테스트와 같다) */
+const DISABLED_UPDATE: UpdateInfo = {
+  currentVersion: '0.0.0',
+  status: { type: 'disabled' },
+  autoCheck: false,
+};
 
 /** 세션 없음 오류 */
 function noSession(): Promise<never> {
@@ -241,6 +248,12 @@ export function createNullClient(): IpcClient {
     cliToolInstall: async () => ({ state: 'unavailable', path: null, command: null }),
     autoFetchGet: async () => 5,
     autoFetchSet: async () => {},
+    updateStatus: async () => DISABLED_UPDATE,
+    updateCheck: async () => DISABLED_UPDATE,
+    updateAutoGet: async () => false,
+    updateAutoSet: async () => {},
+    updateRestartRequest: async () => {},
+    updateRestart: async () => {},
     codeFontsList: async () => [],
     codeFontFace: async () => new ArrayBuffer(0),
     systemLocale: async () => null,

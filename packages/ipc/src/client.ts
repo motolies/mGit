@@ -150,6 +150,7 @@ import type {
   UndoOutcome,
   UndoState,
   UnresolveMode,
+  UpdateInfo,
   WorkspaceFileList,
   WorkspaceSearchQuery,
   WorkspaceSearchResult,
@@ -542,6 +543,19 @@ export interface IpcClient {
    * 다시 걸린다(타이머도 처음부터). 범위를 벗어나면 `internal` 오류다
    */
   autoFetchSet(minutes: number): Promise<void>;
+
+  // 인앱 업데이트 (공식 릴리스 빌드만. 그 밖에는 상태가 늘 `disabled`)
+  /** 지금 상태. 네트워크를 쓰지 않는다 */
+  updateStatus(): Promise<UpdateInfo>;
+  /** 지금 확인하고 새 버전이면 설치까지 한 뒤 결과를 준다. 확인·설치의 실패는 거부가 아니라 `failed` 상태로 온다 */
+  updateCheck(): Promise<UpdateInfo>;
+  /** 자동 확인 설정. 저장된 값이 없으면 배포 앱만 켜짐 */
+  updateAutoGet(): Promise<boolean>;
+  updateAutoSet(enabled: boolean): Promise<void>;
+  /** 재시작을 요청한다. 메인 창에 `mgit-restart-requested` 가 오고, 창이 저장 확인을 거쳐 `updateRestart` 를 부른다 */
+  updateRestartRequest(): Promise<void>;
+  /** 저장 확인 없이 곧바로 다시 시작한다. 저장 확인을 마친 곳에서만 부른다 */
+  updateRestart(): Promise<void>;
 
   // 코드 글꼴
   /** 설치된 고정폭 글꼴 이름 (이름순). 지원하지 않는 OS 에서는 비어 있다 */
@@ -1381,6 +1395,12 @@ export function createTauriClient(): IpcClient {
     cliToolInstall: () => call(() => commands.cliToolInstall()),
     autoFetchGet: () => call(() => commands.autoFetchGet()),
     autoFetchSet: (minutes) => voidCall(() => commands.autoFetchSet(minutes)),
+    updateStatus: () => call(() => commands.updateStatus()),
+    updateCheck: () => call(() => commands.updateCheck()),
+    updateAutoGet: () => call(() => commands.updateAutoGet()),
+    updateAutoSet: (enabled) => voidCall(() => commands.updateAutoSet(enabled)),
+    updateRestartRequest: () => voidCall(() => commands.updateRestartRequest()),
+    updateRestart: () => voidCall(() => commands.updateRestart()),
     codeFontsList: () => call(() => commands.codeFontsList()),
     codeFontFace: (family, style) =>
       call(async () => rawBytes(await commands.codeFontFace(family, style))),

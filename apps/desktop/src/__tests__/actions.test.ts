@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { CliTool } from '@mgit/ipc';
+import type { CliTool, UpdateInfo } from '@mgit/ipc';
 import { formatShortcut, isMac, matchShortcut, S } from '@mgit/ui';
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -1559,6 +1559,59 @@ describe('터미널 명령 설치 (app.installCli)', () => {
       title: S.cliTool.failed,
       message: 'disk full',
     });
+  });
+});
+
+describe('업데이트 확인 (app.checkUpdate)', () => {
+  /** 확인 결과를 정해 실행하고 알림을 돌려준다 */
+  async function run(check: () => Promise<UpdateInfo>) {
+    const c = ctx();
+    const notice = vi.fn();
+    Object.assign(c.app, { checkUpdate: vi.fn(check), notice });
+    const action = buildActions(c).find((a) => a.id === 'app.checkUpdate');
+    expect(action?.enabled).toBe(true);
+    expect(action?.shortcut).toBeUndefined();
+    action?.run();
+    await vi.waitFor(() => expect(notice).toHaveBeenCalledOnce());
+    return notice.mock.calls[0]?.[0];
+  }
+  const info = (status: UpdateInfo['status']) => async (): Promise<UpdateInfo> => ({
+    currentVersion: '1.0.0',
+    status,
+    autoCheck: true,
+  });
+
+  it('결과마다 알맞은 알림을 보인다', async () => {
+    expect(await run(info({ type: 'idle' }))).toEqual({
+      kind: 'success',
+      title: S.update.latest('1.0.0'),
+    });
+    expect(await run(info({ type: 'ready', version: '1.1.0', notes: '' }))).toEqual({
+      kind: 'success',
+      title: S.update.ready('1.1.0'),
+      message: S.update.readyHint,
+    });
+    expect(await run(info({ type: 'blocked', version: '1.1.0' }))).toEqual({
+      kind: 'info',
+      title: S.status.updateBlocked('1.1.0'),
+      message: S.status.updateBlockedHint,
+    });
+    expect(await run(info({ type: 'failed', message: 'offline' }))).toEqual({
+      kind: 'error',
+      title: S.update.failed,
+      message: 'offline',
+    });
+    expect(await run(info({ type: 'disabled' }))).toEqual({
+      kind: 'info',
+      title: S.update.disabled,
+    });
+  });
+
+  it('명령이 거부돼도 알린다', async () => {
+    const notice = await run(async () => {
+      throw { kind: 'internal', message: 'boom' };
+    });
+    expect(notice).toEqual({ kind: 'error', title: S.update.failed, message: 'boom' });
   });
 });
 

@@ -151,10 +151,11 @@ export function codeFontOptions(
   ];
 }
 
-/** 설정 대화상자를 열 때 읽는 값: 외부 앱, 자동 fetch 간격(분), 저장된 코드 글꼴과 설치된 고정폭 글꼴 */
+/** 설정 대화상자를 열 때 읽는 값: 외부 앱, 자동 fetch 간격(분), 업데이트 자동 확인(업데이트하지 않는 빌드면 null), 저장된 코드 글꼴과 설치된 고정폭 글꼴 */
 interface SettingsValues {
   apps: ExternalApps;
   autoFetch: number;
+  autoUpdate: boolean | null;
   codeFont: CodeFontPreference;
   codeFonts: readonly string[];
 }
@@ -164,15 +165,22 @@ export function SettingsDialog({ actions = [] }: { actions?: readonly Action[] }
   const open = useAppStore((s) => s.settingsOpen);
   const get = useAppStore((s) => s.externalAppsGet);
   const getAutoFetch = useAppStore((s) => s.autoFetchGet);
+  const getAutoUpdate = useAppStore((s) => s.autoUpdateGet);
   const getCodeFonts = useAppStore((s) => s.codeFontsList);
   const [loaded, setLoaded] = useState<SettingsValues | null>(null);
   useEffect(() => {
     let cancelled = false;
     if (open) {
-      void Promise.all([get(), getAutoFetch(), getCodeFonts()]).then(
-        ([apps, autoFetch, codeFonts]) => {
+      void Promise.all([get(), getAutoFetch(), getAutoUpdate(), getCodeFonts()]).then(
+        ([apps, autoFetch, autoUpdate, codeFonts]) => {
           if (!cancelled) {
-            setLoaded({ apps, autoFetch, codeFont: loadCodeFontPreference(), codeFonts });
+            setLoaded({
+              apps,
+              autoFetch,
+              autoUpdate,
+              codeFont: loadCodeFontPreference(),
+              codeFonts,
+            });
           }
         },
       );
@@ -180,7 +188,7 @@ export function SettingsDialog({ actions = [] }: { actions?: readonly Action[] }
     return () => {
       cancelled = true;
     };
-  }, [open, get, getAutoFetch, getCodeFonts]);
+  }, [open, get, getAutoFetch, getAutoUpdate, getCodeFonts]);
   return open && loaded ? <SettingsForm actions={actions} initial={loaded} /> : null;
 }
 
@@ -219,6 +227,7 @@ function SettingsForm({
   const [draft, setDraft] = useState(() => ({ ...overrides }));
   const save = useAppStore((s) => s.externalAppsSet);
   const saveAutoFetch = useAppStore((s) => s.autoFetchSet);
+  const saveAutoUpdate = useAppStore((s) => s.autoUpdateSet);
   const setCodeFont = useAppStore((s) => s.setCodeFont);
   const initialLanguage = useAppStore((s) => s.language);
   const setLanguage = useAppStore((s) => s.setLanguage);
@@ -346,6 +355,16 @@ function SettingsForm({
       initial: String(initial.autoFetch),
       options: autoFetchOptions(initial.autoFetch),
     },
+    ...(initial.autoUpdate === null
+      ? []
+      : [
+          {
+            key: 'autoUpdate',
+            label: S.settings.autoUpdate,
+            type: 'checkbox' as const,
+            initial: initial.autoUpdate,
+          },
+        ]),
     {
       key: 'codeFont',
       label: S.settings.codeFont,
@@ -399,6 +418,8 @@ function SettingsForm({
       const nextAutoFetch = Number(str(values, 'autoFetch') || initial.autoFetch);
       if (Number.isInteger(nextAutoFetch) && nextAutoFetch !== initial.autoFetch)
         await saveAutoFetch(nextAutoFetch);
+      if (initial.autoUpdate !== null && bool(values, 'autoUpdate') !== initial.autoUpdate)
+        await saveAutoUpdate(bool(values, 'autoUpdate'));
       if (JSON.stringify(draft) !== JSON.stringify(overrides)) setOverrides(draft);
       setEditorPreferences({
         printWidth: numberOf('printWidth'),

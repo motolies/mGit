@@ -74,7 +74,38 @@ function FolderRepoStatus() {
 }
 
 /**
- * 최하단 상태 바: 현재 브랜치·진행 중 작업, 변경 수, ahead·behind, 로드 진행, git 버전. 세션 줄은 저장소 탭일 때만
+ * 인앱 업데이트: 새 버전을 설치해 뒀으면 다시 시작하는 단추, 직접 설치해야 하면 글자만 보인다. 그 밖의 상태(확인 중·
+ * 최신·실패)는 보이지 않는다. 나타날 때 읽히도록 감싼 칸이 알리고 단추의 뜻은 그대로다
+ */
+function UpdateStatusItem() {
+  const status = useAppStore((s) => s.update?.status);
+  const restart = useAppStore((s) => s.requestUpdateRestart);
+  if (status?.type === 'ready') {
+    return (
+      <span role="status">
+        <button
+          type="button"
+          className={styles.update}
+          title={status.notes || S.update.readyHint}
+          onClick={() => void restart()}
+        >
+          {S.status.updateReady(status.version)}
+        </button>
+      </span>
+    );
+  }
+  if (status?.type === 'blocked') {
+    return (
+      <span role="status" className={styles.item} title={S.status.updateBlockedHint}>
+        {S.status.updateBlocked(status.version)}
+      </span>
+    );
+  }
+  return null;
+}
+
+/**
+ * 최하단 상태 바: 현재 브랜치·진행 중 작업, 변경 수, ahead·behind, 로드 진행, 업데이트 안내, git 버전. 세션 줄은 저장소 탭일 때만
  * 보인다 — 폴더 탭은 활성 저장소의 요약을 보이고, 숨은 세션이 열려 있어도 그 세션의 줄을 쓰지 않는다 (W13)
  */
 export function StatusBar() {
@@ -153,6 +184,7 @@ export function StatusBar() {
         </span>
       ) : null}
       <span className={styles.spacer} />
+      <UpdateStatusItem />
       <span className={styles.item} title={gitError ?? undefined}>
         {gitVersion ? S.status.gitVersion(gitVersion) : S.status.gitUnavailable}
       </span>

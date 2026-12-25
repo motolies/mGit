@@ -202,18 +202,24 @@ fn manual_command(launcher: &Path, link: &Path) -> String {
     )
 }
 
-/// 이 실행 파일이 든 번들의 명령 파일. 번들 밖이거나 곧 사라질 위치(디스크 이미지, 격리된 앱의 임시 복사본)면 없다.
-/// 그런 위치를 가리키는 링크는 이미지를 꺼내거나 앱을 다시 켜면 깨진다
-fn bundled_launcher(exe: &Path) -> Option<PathBuf> {
+/// 실행 파일이 든 `.app` 번들 (`<이름>.app/Contents/MacOS/<실행 파일>`). 번들 안이 아니면 없다
+pub(crate) fn app_bundle(exe: &Path) -> Option<&Path> {
     let app = exe.ancestors().nth(3)?;
     let in_bundle =
         exe.parent()?.ends_with("Contents/MacOS") && app.extension().is_some_and(|e| e == "app");
+    in_bundle.then_some(app)
+}
+
+/// 이 실행 파일이 든 번들의 명령 파일. 번들 밖이거나 곧 사라질 위치(디스크 이미지, 격리된 앱의 임시 복사본)면 없다.
+/// 그런 위치를 가리키는 링크는 이미지를 꺼내거나 앱을 다시 켜면 깨진다
+fn bundled_launcher(exe: &Path) -> Option<PathBuf> {
+    let app = app_bundle(exe)?;
     let temporary = app.starts_with("/Volumes")
         || app
             .components()
             .any(|part| part.as_os_str() == "AppTranslocation");
     let launcher = app.join(BUNDLED);
-    (in_bundle && !temporary && launcher.is_file()).then_some(launcher)
+    (!temporary && launcher.is_file()).then_some(launcher)
 }
 
 /// 배포 앱의 설치기. 설치할 수 없는 실행이면 없다

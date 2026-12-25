@@ -133,6 +133,23 @@ describe('장면이 없는 목 클라이언트', () => {
     }
     expect((await client.gitVersion()).version).toBe('2.54.0 (mock)');
   });
+
+  it('업데이트 상태는 기본이 꺼짐이고 mgit.mock.update 로 화면 확인용 상태를 준다', async () => {
+    const client = createMockClient({ rows: ROWS, progressIntervalMs: 0 });
+    expect((await client.updateStatus()).status).toEqual({ type: 'disabled' });
+    try {
+      localStorage.setItem('mgit.mock.update', 'ready');
+      expect((await client.updateCheck()).status.type).toBe('ready');
+      expect(await client.updateAutoGet()).toBe(true);
+      await client.updateAutoSet(false);
+      expect(await client.updateAutoGet()).toBe(false);
+      localStorage.setItem('mgit.mock.update', 'blocked');
+      expect((await client.updateStatus()).status.type).toBe('blocked');
+    } finally {
+      localStorage.removeItem('mgit.mock.update');
+      localStorage.removeItem('mgit.mock.autoUpdate');
+    }
+  });
 });
 
 describe('folder 장면', () => {

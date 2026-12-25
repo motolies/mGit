@@ -88,6 +88,7 @@ export type ActionApp = Pick<
   | 'openInTerminal'
   | 'setSettingsOpen'
   | 'installCliTool'
+  | 'checkUpdate'
   | 'notice'
   | 'setTheme'
   | 'setGroupDialog'
@@ -1227,6 +1228,14 @@ function buildDefaultActions(ctx: ActionContext): Action[] {
       enabled: true,
       run: () => void installCli(app),
     },
+    // 새 버전 확인. 결과는 알림으로 보인다. 기본 키는 없다
+    {
+      id: 'app.checkUpdate',
+      title: S.actions.checkUpdate,
+      group: 'app',
+      enabled: true,
+      run: () => void checkUpdate(app),
+    },
   ];
 }
 
@@ -1247,6 +1256,44 @@ async function installCli(app: ActionContext['app']): Promise<void> {
     }
   } catch (error) {
     app.notice({ kind: 'error', title: S.cliTool.failed, message: describeError(error) });
+  }
+}
+
+/** 새 버전을 확인하고 결과를 알린다. 새 버전이 있으면 설치까지 끝난 뒤에 알린다 */
+async function checkUpdate(app: ActionContext['app']): Promise<void> {
+  try {
+    const { currentVersion, status } = await app.checkUpdate();
+    switch (status.type) {
+      case 'ready':
+        app.notice({
+          kind: 'success',
+          title: S.update.ready(status.version),
+          message: S.update.readyHint,
+        });
+        break;
+      case 'blocked':
+        app.notice({
+          kind: 'info',
+          title: S.status.updateBlocked(status.version),
+          message: S.status.updateBlockedHint,
+        });
+        break;
+      case 'failed':
+        app.notice({ kind: 'error', title: S.update.failed, message: status.message });
+        break;
+      case 'disabled':
+        app.notice({ kind: 'info', title: S.update.disabled });
+        break;
+      case 'idle':
+        app.notice({ kind: 'success', title: S.update.latest(currentVersion) });
+        break;
+      // 확인이 끝난 응답에는 오지 않는다
+      case 'checking':
+      case 'downloading':
+        break;
+    }
+  } catch (error) {
+    app.notice({ kind: 'error', title: S.update.failed, message: describeError(error) });
   }
 }
 

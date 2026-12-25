@@ -1,0 +1,26 @@
+[package]
+name = "mgit-update"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "코드 서명으로 검증하는 macOS 앱 번들 업데이트 (안내 파일 확인·받기·검증·교체, Tauri 와 무관)"
+
+[dependencies]
+# mgit-hosting 과 같은 버전·같은 TLS 구성을 유지한다
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "charset", "http2"] }
+semver = { version = "1", features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+tracing.workspace = true
+
+[dev-dependencies]
+httpmock = "0.9.0"
+
+[lints]
+workspace = true

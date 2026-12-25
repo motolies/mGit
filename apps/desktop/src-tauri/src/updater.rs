@@ -1,5 +1,5 @@
-//! 인앱 업데이터: 새 버전을 확인해 받고, 서명을 검증해 설치된 번들을 바꾼다. 실행 중인 앱은 그대로 두고 재시작은
-//! 사용자가 고른다. 공식 릴리스 빌드에서만 켜진다
+//! 인앱 업데이터: 새 버전을 확인해 받고, 고정한 인증서로 서명된 번들인지 검증해 설치된 번들을 바꾼다(`mgit-update`).
+//! 실행 중인 앱은 그대로 두고 재시작은 사용자가 고른다. 공식 릴리스 빌드에서만 켜진다
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use mgit_l10n::{pick, tr};
 use mgit_model::redact_text;
+use mgit_update::{Options, Signer, UpdateError, Updater, can_replace};
 use semver::Version;
-use serde::Serialize;
-use tauri::{AppHandle, Manager, Url};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
 
 use crate::app_events::{AppEvent, AppEvents};
 use crate::commands_cli::app_bundle;
@@ -23,8 +23,21 @@ const FIRST_CHECK_DELAY: Duration = Duration::from_secs(20);
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 /// 새 버전 정보를 읽는 요청의 시간 제한
 const CHECK_TIMEOUT: Duration = Duration::from_secs(2 * 60);
-/// 업데이트 파일을 받는 요청의 시간 제한. 플러그인은 확인 요청의 제한을 다운로드에 쓰지 않으므로 따로 준다
+/// 업데이트 파일을 받는 요청의 시간 제한
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// 업데이트 파일의 크기 상한
+const MAX_ARCHIVE_BYTES: u64 = 300 * 1024 * 1024;
+/// 최신 릴리스의 안내 파일. `scripts/release.mjs` 가 만들고 게시한다
+const RELEASE_ENDPOINT: &str =
+    "https://github.com/motolies/mGit/releases/latest/download/latest.json";
+/// 안내 파일에서 이 빌드가 읽을 항목
+const TARGET: &str = if cfg!(target_arch = "aarch64") {
+    "darwin-aarch64"
+} else {
+    "darwin-x86_64"
+};
+/// 릴리스에 서명하는 인증서의 공개 정보. 릴리스 스크립트가 같은 파일로 서명 키를 확인한다
+const SIGNING_IDENTITY: &str = include_str!("../../../../packaging/signing-identity.json");
 /// 리허설에서 쓸 업데이트 주소. 배포 프로필은 이 변수를 읽지 않는다
 const REHEARSAL_ENDPOINT: &str = "MGIT_UPDATER_ENDPOINT";
 
@@ -108,14 +121,31 @@ impl UpdateStatus {
 enum Source {
     /// 업데이트하지 않는다
     Disabled,
-    /// 릴리스 빌드가 설정에 넣은 주소
+    /// 최신 릴리스의 고정 주소
     Release,
     /// 리허설: 개발·테스트 프로필의 공식 빌드에 환경 변수로 준 주소
     Rehearsal(String),
 }
 
+/// 고정한 인증서 정보에서 업데이터가 쓰는 부분
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SigningIdentity {
+    schema_version: u32,
+    sha1: String,
+    sha256: String,
+}
+
+/// 믿을 서명 인증서를 읽는다. 형식이 틀리면 없다
+fn pinned_signer(json: &str) -> Option<Signer> {
+    let pin: SigningIdentity = serde_json::from_str(json).ok()?;
+    (pin.schema_version == 1)
+        .then(|| Signer::new(&pin.sha1, &pin.sha256))
+        .flatten()
+}
+
 /// 공식 릴리스 빌드인지 (`build.rs` 가 넣은 표시)
-pub fn official_build() -> bool {
+fn official_build() -> bool {
     is_official(env!("MGIT_BUILD_UPDATER"))
 }
 
@@ -144,8 +174,8 @@ fn select_source(
 /// 앱 하나의 업데이트 상태
 pub struct AppUpdater {
     source: Source,
-    /// 바꿀 `.app` 번들
-    bundle: PathBuf,
+    /// 바꿀 `.app` 번들과 믿을 서명 인증서. 꺼져 있으면 없다
+    target: Option<(PathBuf, Signer)>,
     status: Mutex<UpdateStatus>,
     /// 확인·설치는 한 번에 하나만 한다 (자동 확인과 수동 확인이 겹칠 수 있다)
     running: tokio::sync::Mutex<()>,
@@ -158,12 +188,14 @@ impl AppUpdater {
             std::env::var(REHEARSAL_ENDPOINT).ok()
         });
         let exe = std::env::current_exe().ok();
-        Self::new(source, exe.as_deref().and_then(app_bundle))
+        let bundle = exe.as_deref().and_then(app_bundle);
+        Self::new(source, bundle, pinned_signer(SIGNING_IDENTITY))
     }
 
-    /// 번들 밖에서 실행 중이면 바꿀 대상이 없으므로 끈다
-    fn new(source: Source, bundle: Option<&Path>) -> Self {
-        let source = if bundle.is_some() {
+    /// 번들 밖에서 실행 중이거나 믿을 인증서를 읽을 수 없으면 끈다
+    fn new(source: Source, bundle: Option<&Path>, signer: Option<Signer>) -> Self {
+        let target = bundle.map(Path::to_path_buf).zip(signer);
+        let source = if target.is_some() {
             source
         } else {
             Source::Disabled
@@ -175,7 +207,7 @@ impl AppUpdater {
         };
         Self {
             source,
-            bundle: bundle.unwrap_or(Path::new("")).to_path_buf(),
+            target,
             status: Mutex::new(status),
             running: tokio::sync::Mutex::default(),
         }
@@ -206,18 +238,37 @@ impl AppUpdater {
         status.clone()
     }
 
-    /// 새 버전 정보를 읽는다. 최신이면 없다
-    async fn find(&self, app: &AppHandle) -> tauri_plugin_updater::Result<Option<Update>> {
-        let mut builder = app.updater_builder().timeout(CHECK_TIMEOUT);
-        if let Source::Rehearsal(endpoint) = &self.source {
-            builder = builder.endpoints(vec![Url::parse(endpoint)?])?;
-        }
-        builder.build()?.check().await
+    /// 이 앱을 바꿀 업데이터. 꺼져 있으면 없다. http 주소는 리허설에서만 받는다
+    fn updater(&self, current_version: Version) -> Option<Updater> {
+        let (bundle, signer) = self.target.clone()?;
+        let (manifest_url, allow_http) = match &self.source {
+            Source::Disabled => return None,
+            Source::Release => (RELEASE_ENDPOINT.to_string(), false),
+            Source::Rehearsal(endpoint) => (endpoint.clone(), true),
+        };
+        Some(Updater::new(Options {
+            manifest_url,
+            target: TARGET.into(),
+            current_version,
+            bundle,
+            signer,
+            user_agent: "mGit".into(),
+            allow_http,
+            check_timeout: CHECK_TIMEOUT,
+            download_timeout: DOWNLOAD_TIMEOUT,
+            max_archive_bytes: MAX_ARCHIVE_BYTES,
+        }))
     }
 
     /// 확인하고, 새 버전이면 받아서 번들을 바꾼다. 다음 상태를 돌려주며 실패는 화면 언어의 안내로 돌려준다
     async fn run(&self, app: &AppHandle) -> Result<UpdateStatus, String> {
-        let found = self.find(app).await.map_err(|error| {
+        let (Some(updater), Some((bundle, _))) = (
+            self.updater(app.package_info().version.clone()),
+            &self.target,
+        ) else {
+            return Ok(UpdateStatus::Disabled);
+        };
+        let found = updater.check().await.map_err(|error| {
             tracing::warn!(error = %redact_text(&error.to_string()), "새 버전을 확인하지 못했습니다");
             pick(
                 "새 버전 정보를 읽지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.",
@@ -225,40 +276,36 @@ impl AppUpdater {
             )
             .to_string()
         })?;
-        let Some(mut update) = found else {
+        let Some(release) = found else {
             return Ok(UpdateStatus::Idle);
         };
+        let version = release.version.to_string();
         let current = self.status();
-        if !current.needs_install(&update.version) {
+        if !current.needs_install(&version) {
             return Ok(current);
         }
-        let version = update.version.clone();
-        // 플러그인은 권한이 없으면 관리자 암호 창을 띄우므로 먼저 걸러 낸다
-        if !can_replace(&self.bundle) {
+        // 쓸 수 없는 폴더면 받기 전에 알린다
+        if !can_replace(bundle) {
             tracing::info!(%version, "설치 폴더에 쓸 수 없어 업데이트를 설치하지 않습니다");
             return Ok(UpdateStatus::Blocked { version });
         }
         self.advance(UpdateStatus::Downloading {
             version: version.clone(),
         });
-        update.timeout = Some(DOWNLOAD_TIMEOUT);
-        update
-            .download_and_install(|_, _| {}, || {})
-            .await
-            .map_err(|error| {
-                tracing::warn!(error = %redact_text(&error.to_string()), %version, "업데이트를 설치하지 못했습니다");
-                install_failure(&version, &error)
-            })?;
+        updater.install(&release).await.map_err(|error| {
+            tracing::warn!(error = %redact_text(&error.to_string()), %version, "업데이트를 설치하지 못했습니다");
+            install_failure(&version, &error)
+        })?;
         Ok(UpdateStatus::Ready {
             version,
-            notes: update.body.unwrap_or_default(),
+            notes: release.notes,
         })
     }
 }
 
 /// 설치 실패 안내. 옛 앱을 제자리로 되돌리지 못한 드문 경우에는 옮겨 둔 위치를 알린다
-fn install_failure(version: &str, error: &tauri_plugin_updater::Error) -> String {
-    if let tauri_plugin_updater::Error::PreviousAppNotRestored(kept) = error {
+fn install_failure(version: &str, error: &UpdateError) -> String {
+    if let UpdateError::NotRestored { kept, .. } = error {
         return tr!(
             "{version} 설치가 중간에 멈춰 쓰던 앱을 {} 에 옮겨 두었습니다. 새 버전을 직접 설치하세요.",
             "Installing {version} stopped midway and the previous app was kept at {}. Install the new version manually.",
@@ -269,42 +316,6 @@ fn install_failure(version: &str, error: &tauri_plugin_updater::Error) -> String
         "{version} 을 받거나 설치하지 못했습니다. 잠시 뒤 다시 시도하세요.",
         "Could not download or install {version}. Try again later."
     )
-}
-
-/// 관리자 권한 없이 번들을 바꿀 수 있는지. 번들이 놓인 폴더에 임시 파일을 만들어 보고, 번들도 같은 사용자의 것인지
-/// 본다 (남의 폴더는 부모에 쓸 수 있어도 옮길 수 없다)
-fn can_replace(bundle: &Path) -> bool {
-    let Some(dir) = bundle.parent() else {
-        return false;
-    };
-    let probe = dir.join(format!(".mgit-update-{}", uuid::Uuid::new_v4().simple()));
-    let Ok(file) = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe)
-    else {
-        return false;
-    };
-    let movable = is_movable(&file, bundle);
-    drop(file);
-    let _ = std::fs::remove_file(&probe);
-    movable
-}
-
-/// 방금 만든 파일과 번들의 소유자가 같고 번들에 쓸 수 있는지
-#[cfg(unix)]
-fn is_movable(probe: &std::fs::File, bundle: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (probe.metadata(), bundle.metadata()) {
-        (Ok(probe), Ok(bundle)) => probe.uid() == bundle.uid() && bundle.mode() & 0o200 != 0,
-        _ => false,
-    }
-}
-
-/// `.app` 번들은 macOS 에만 있다
-#[cfg(not(unix))]
-fn is_movable(_probe: &std::fs::File, _bundle: &Path) -> bool {
-    false
 }
 
 /// 확인·설치를 한 번 한다. 이미 돌고 있으면 끝난 뒤에 이어서 하고, 보이는 상태가 바뀌면 화면에 알린다
@@ -422,7 +433,8 @@ mod tests {
             "/Applications/mGit.app/Contents/MacOS/mgit-desktop",
         ));
         assert_eq!(inside, Some(Path::new("/Applications/mGit.app")));
-        let on = AppUpdater::new(Source::Release, inside);
+        let signer = || pinned_signer(SIGNING_IDENTITY);
+        let on = AppUpdater::new(Source::Release, inside, signer());
         assert!(on.enabled());
         assert_eq!(on.status(), UpdateStatus::Idle);
 
@@ -432,12 +444,17 @@ mod tests {
         ] {
             let bundle = app_bundle(Path::new(exe));
             assert_eq!(bundle, None, "{exe}");
-            let off = AppUpdater::new(Source::Release, bundle);
+            let off = AppUpdater::new(Source::Release, bundle, signer());
             assert!(!off.enabled());
             assert_eq!(off.status(), UpdateStatus::Disabled);
         }
         assert_eq!(
-            AppUpdater::new(Source::Disabled, inside).status(),
+            AppUpdater::new(Source::Disabled, inside, signer()).status(),
+            UpdateStatus::Disabled
+        );
+        // 믿을 인증서를 읽을 수 없으면 번들 안에서도 끈다
+        assert_eq!(
+            AppUpdater::new(Source::Release, inside, None).status(),
             UpdateStatus::Disabled
         );
     }
@@ -503,30 +520,31 @@ mod tests {
         );
     }
 
-    /// 번들이 놓인 폴더와 번들에 모두 쓸 수 있을 때만 바꾸고, 확인하느라 만든 파일을 남기지 않는다
-    #[cfg(unix)]
+    /// 저장소에 고정한 인증서 정보는 읽히고, 형식이 틀리면 없다
     #[test]
-    fn replaceable_only_when_folder_and_bundle_are_writable() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("mgit-updater-{}", uuid::Uuid::new_v4()));
-        let bundle = root.join("mGit.app");
-        std::fs::create_dir_all(&bundle).unwrap();
-        let mode = |path: &Path, mode: u32| {
-            std::fs::set_permissions(path, PermissionsExt::from_mode(mode)).unwrap();
+    fn signing_identity_is_read_or_rejected() {
+        assert!(pinned_signer(SIGNING_IDENTITY).is_some());
+        let pin = |schema: u32, sha1: usize, sha256: usize| {
+            serde_json::json!({
+                "schemaVersion": schema,
+                "commonName": "x",
+                "sha1": "A".repeat(sha1),
+                "sha256": "B".repeat(sha256),
+            })
+            .to_string()
         };
-        assert!(can_replace(&bundle));
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
-
-        mode(&bundle, 0o555);
-        assert!(!can_replace(&bundle));
-        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
-        mode(&bundle, 0o755);
-
-        mode(&root, 0o555);
-        assert!(!can_replace(&bundle));
-        mode(&root, 0o755);
-
-        assert!(!can_replace(&root.join("missing/mGit.app")));
-        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(
+            pinned_signer(&pin(1, 40, 64)),
+            Signer::new(&"A".repeat(40), &"B".repeat(64))
+        );
+        for broken in [
+            pin(2, 40, 64),
+            pin(1, 39, 64),
+            pin(1, 40, 40),
+            r#"{"schemaVersion":1}"#.into(),
+            "not json".into(),
+        ] {
+            assert_eq!(pinned_signer(&broken), None, "{broken}");
+        }
     }
 }

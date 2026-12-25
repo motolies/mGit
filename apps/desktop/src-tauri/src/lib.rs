@@ -490,11 +490,6 @@ pub fn run() {
             app_state.set_startup_paths(existing_paths(argv.iter(), &cwd));
             app.manage(app_state);
             app.manage(pty::PtyState::default());
-            // 업데이터 플러그인은 공식 릴리스 빌드에만 넣는다. Rust 에서만 부르므로 웹뷰 권한은 주지 않는다
-            if updater::official_build() {
-                app.handle()
-                    .plugin(tauri_plugin_updater::Builder::new().build())?;
-            }
             app.manage(updater::AppUpdater::detect(&profile));
             updater::spawn_auto_check(app.handle().clone());
             install_menu_guards(app.handle())?;

@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.90" # tauri 2.12 MSRV
 license = "MIT"
@@ -27,6 +27,7 @@ mgit-helper = { path = "crates/mgit-helper" }
 mgit-hosting = { path = "crates/mgit-hosting" }
 mgit-syntax = { path = "crates/mgit-syntax" }
 mgit-l10n = { path = "crates/mgit-l10n" }
+mgit-update = { path = "crates/mgit-update" }
 
 # 직렬화·오류
 serde = { version = "1", features = ["derive"] }

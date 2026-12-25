@@ -1,7 +1,7 @@
 {
   "name": "mgit",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "packageManager": "pnpm@11.20.0",
   "scripts": {
@@ -27,11 +27,6 @@
     "signing:import": "swift -suppress-warnings scripts/signing-identity.swift import",
     "signing:verify-backup": "swift -suppress-warnings scripts/signing-identity.swift verify-backup",
     "test:signing": "node --test scripts/signing-tests/signing.test.mjs",
-    "updater:setup": "node scripts/updater-key.mjs setup",
-    "updater:status": "node scripts/updater-key.mjs status",
-    "updater:export": "node scripts/updater-key.mjs export",
-    "updater:import": "node scripts/updater-key.mjs import",
-    "test:updater-key": "node --test scripts/__tests__/updater-key.test.mjs",
     "release": "bash scripts/release.sh",
     "dev:web": "node scripts/dev.mjs --web",
     "dev:test": "node scripts/dev.mjs --test",

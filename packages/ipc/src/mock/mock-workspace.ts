@@ -29,6 +29,7 @@ import type {
   FileState,
   FolderBranch,
   FolderBranches,
+  FolderPullRequests,
   FoundRepo,
   GraphQuery,
   GraphRow,
@@ -2474,8 +2475,41 @@ export function parseMockHosting(raw: string | null | undefined): MockHostingMod
   return MOCK_HOSTING_MODES.find((m) => m === raw) ?? 'github';
 }
 
+/** 폴더의 워크트리는 원 저장소의 호스팅 장면을 공유한다. */
+function folderHostingData(folder: MockFolderData, repo: string, seed: number) {
+  const index = folder.folderCommitDetail.repoIndex[repo];
+  const primary = index === undefined ? repo : (folder.folderTimeline[index]?.path ?? repo);
+  return mockHostingData(primary.slice(primary.lastIndexOf('/') + 1), (row) =>
+    timelineCommitOid(index ?? 0, row, seed),
+  );
+}
+
+/** 폴더 저장소의 원격 프로젝트 (`folderRemoteProject`). 로컬 판별이라 `error` 조절값에도 던지지 않는다. */
+export function mockFolderRemoteProject(
+  folder: MockFolderData,
+  repo: string,
+  mode: MockHostingMode,
+  seed = 42,
+): RemoteProject | null {
+  return mockRemoteProject(folderHostingData(folder, repo, seed), mode);
+}
+
+/** 폴더의 워크트리는 원 저장소의 프로젝트와 요청을 공유한다. */
+export function mockFolderPullRequests(
+  folder: MockFolderData,
+  repo: string,
+  mode: MockHostingMode,
+  seed = 42,
+): FolderPullRequests {
+  const data = folderHostingData(folder, repo, seed);
+  return { project: mockRemoteProject(data, mode), requests: mockPullRequests(data, mode) };
+}
+
 /** 조절값에 맞춘 원격 프로젝트 응답 (`hostingRemoteProject`) */
-export function mockRemoteProject(data: MockRepoData, mode: MockHostingMode): RemoteProject | null {
+export function mockRemoteProject(
+  data: ReturnType<typeof mockHostingData>,
+  mode: MockHostingMode,
+): RemoteProject | null {
   const project = data.hostingRemoteProject;
   switch (mode) {
     case 'none':
@@ -2498,7 +2532,10 @@ export function mockRemoteProject(data: MockRepoData, mode: MockHostingMode): Re
  * 조절값에 맞춘 PR 목록 응답 (`pullRequests`). `error` 면 코어의 호스팅 API 오류처럼 던진다. GitLab 이면 웹 주소가 MR
  * 주소다. 원격 프로젝트·계정이 없으면 빈 목록 (화면은 그때 부르지 않는다)
  */
-export function mockPullRequests(data: MockRepoData, mode: MockHostingMode): PullRequest[] {
+export function mockPullRequests(
+  data: ReturnType<typeof mockHostingData>,
+  mode: MockHostingMode,
+): PullRequest[] {
   switch (mode) {
     case 'none':
     case 'noAccount':

@@ -28,6 +28,27 @@ function summary(partial: Partial<RepoSummary> & { name: string }): RepoSummary 
 }
 
 describe('visibleSummaries', () => {
+  it('브랜치 부분 검색과 정확한 검색은 상태 조건과 함께 쓰며 분리 HEAD·미확인 행은 제외한다', () => {
+    const list = [
+      summary({ name: 'a', branch: 'feat/ABC', changed: 1 }),
+      summary({ name: 'b', branch: 'feat/abc' }),
+      summary({ name: 'c', branch: 'feat/ABC', detached: true }),
+      summary({ name: 'd', branch: 'feat/ABC', error: 'failed' }),
+      summary({ name: 'e', branch: null }),
+    ];
+    expect(visibleSummaries(list, 'all', 'name', { query: 'Ab', exact: false })).toEqual(
+      list.slice(0, 2),
+    );
+    expect(visibleSummaries(list, 'changed', 'name', { query: 'Ab', exact: false })).toEqual([
+      list[0],
+    ]);
+    expect(visibleSummaries(list, 'all', 'name', { query: 'feat/abc', exact: true })).toEqual([
+      list[1],
+    ]);
+    expect(visibleSummaries(list, 'all', 'name', { query: 'abc', exact: true })).toEqual([]);
+    expect(visibleSummaries(list, 'all', 'name', { query: '', exact: true })).toEqual(list);
+  });
+
   const rows = [
     summary({ name: 'b', changed: 2 }),
     summary({ name: 'a' }),

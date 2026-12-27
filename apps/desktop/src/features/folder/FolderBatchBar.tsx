@@ -1281,11 +1281,77 @@ export function useBatchScope(): { count: number; scope: string } {
   return { count, scope: count === 0 ? t.allRepos(total) : t.selected(count) };
 }
 
+interface OverviewSelection {
+  selected: readonly string[];
+  visible: readonly string[];
+}
+
+/** 개요 표 밖에도 실행 대상이 있으면 경로로 구분한다. 선택이 비면 전체 실행이 되므로 마지막 선택은 남긴다. */
+function HiddenTargets({ selected, visible }: OverviewSelection) {
+  const f = useFolder((st) => ({
+    repos: st.repos,
+    summaries: st.summaries,
+    refreshedAt: st.refreshedAt,
+    error: st.error,
+    setSelected: st.setSelected,
+  }));
+  const [expanded, setExpanded] = useState(false);
+  if (!f) return null;
+  // 첫 요약이 오기 전에는 모든 저장소가 미확인으로 보이므로 그리지 않는다. 읽기에 실패했으면 안내한다.
+  if (f.refreshedAt === null && f.error === null) return null;
+  const targets = selected.length ? selected : f.repos.map((r) => r.path);
+  const shown = new Set(visible);
+  const outside = targets.filter((path) => !shown.has(path));
+  if (outside.length === 0) return null;
+  const summaries = new Map(f.summaries.map((s) => [s.path, s]));
+  const unknown = new Set(
+    targets.filter((path) => {
+      const row = summaries.get(path);
+      return !row || row.error != null || (!row.detached && !row.branch);
+    }),
+  );
+  const hidden = outside.filter((path) => summaries.has(path));
+  const kept = selected.filter((path) => shown.has(path));
+  const t = S.folder.batch;
+  return (
+    <>
+      {hidden.length > 0 && <span>{t.hidden(hidden.length)}</span>}
+      {unknown.size > 0 && <span>{t.unknown(unknown.size)}</span>}
+      <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? t.hideTargets : t.showTargets}
+      </Button>
+      {selected.length > 0 && (
+        <Button
+          disabled={kept.length === 0 || unknown.size > 0 || f.error !== null}
+          onClick={() => f.setSelected(kept)}
+        >
+          {t.keepVisible}
+        </Button>
+      )}
+      {expanded && (
+        <ul
+          className={styles.hiddenTargets}
+          aria-label={t.hidden(outside.length)}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: 긴 경로 목록을 키보드로 스크롤할 수 있게 한다.
+          tabIndex={0}
+        >
+          {outside.map((path) => (
+            <li key={path}>
+              <strong>{summaries.get(path)?.name ?? repoNameOf(path)}</strong> <span>{path}</span>
+              {unknown.has(path) && <> · {t.unknownState}</>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
 /**
  * 일괄 작업 툴바 + 진행 (MR-05·06·07). 대상은 고른 저장소(트리 선택), 없으면 전부다. 결과는 다른 진입점처럼 토스트로
  * 알리고, 자세한 저장소별 결과는 Git 도구 창의 작업 기록 탭에 남는다
  */
-export function FolderBatchBar() {
+export function FolderBatchBar({ overview }: { overview?: OverviewSelection }) {
   const f = useFolder((st) => ({
     setSelected: st.setSelected,
     progress: st.batchProgress,
@@ -1303,6 +1369,7 @@ export function FolderBatchBar() {
     <div className={styles.batch}>
       <div className={styles.batchRow}>
         <span className={styles.scope}>{target.scope}</span>
+        {overview && <HiddenTargets {...overview} />}
         {target.count > 0 ? <Button onClick={() => f.setSelected([])}>{t.none}</Button> : null}
         <span className={styles.sep} />
         <Button disabled={flows.running} onClick={() => void flows.fetch()}>

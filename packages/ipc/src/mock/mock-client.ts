@@ -125,6 +125,8 @@ import {
   mockFolderCommitFileDiff,
   mockFolderContainingRefs,
   mockFolderEntries,
+  mockFolderPullRequests,
+  mockFolderRemoteProject,
   mockIndexPathError,
   mockModules,
   mockPullRequests,
@@ -670,6 +672,21 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
     const folder = folders.get(session);
     if (!folder) {
       throw new IpcClientError({ kind: 'sessionNotFound', session });
+    }
+    return folder;
+  };
+
+  /** 세션을 만들기 전에 이 폴더·그룹 소속 저장소인지 확인한다. */
+  const folderMember = (session: SessionId, repo: string): MockFolderSession => {
+    const folder = folderOf(session);
+    if (!folder.data.openFolder.some((r) => r.path === repo)) {
+      throw new IpcClientError({
+        kind: 'internal',
+        message: pick(
+          `이 폴더의 저장소가 아닙니다: ${repo}`,
+          `Not a repository in this folder: ${repo}`,
+        ),
+      });
     }
     return folder;
   };
@@ -1614,6 +1631,24 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
         // 호스팅 (W24 Pull Requests 도구 창): 장면 값을 조절값(`hosting`)에 맞춰 준다. 만들기·체크아웃은 상태를 바꾸지
         // 않고 인자만 남긴다 (`__mgitMockBatches` 의 `{method, session, …}`)
         hostingRemoteProject: async (session) => mockRemoteProject(dataOf(session), hostingMode()),
+        async folderRemoteProject(session, repo) {
+          countMockCall('folderRemoteProject');
+          return mockFolderRemoteProject(
+            folderMember(session, repo).data,
+            repo,
+            hostingMode(),
+            opts.seed,
+          );
+        },
+        async folderPullRequests(session, repo) {
+          countMockCall('folderPullRequests');
+          return mockFolderPullRequests(
+            folderMember(session, repo).data,
+            repo,
+            hostingMode(),
+            opts.seed,
+          );
+        },
         async pullRequests(session) {
           countMockCall('pullRequests');
           return mockPullRequests(dataOf(session), hostingMode());
@@ -2007,16 +2042,7 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
         // 가벼운 세션 (W13): 폴더의 저장소 경로로 연다. 그래프 이벤트는 내지 않는다
         async folderOpenRepoSession(session, repo, onEvent) {
           countMockCall('folderOpenRepoSession');
-          const folder = folderOf(session);
-          if (!folder.data.openFolder.some((r) => r.path === repo)) {
-            throw new IpcClientError({
-              kind: 'internal',
-              message: pick(
-                `이 폴더의 저장소가 아닙니다: ${repo}`,
-                `Not a repository in this folder: ${repo}`,
-              ),
-            });
-          }
+          const folder = folderMember(session, repo);
           for (const [open, entry] of sessions) {
             if (entry.path !== repo) {
               continue;

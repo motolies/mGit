@@ -165,6 +165,11 @@ export const enTools: Pick<
     restartFailed: 'Could not restart the app',
   },
   settings: {
+    gitEnvironment: 'Git environment',
+    gitVersion: 'Version',
+    gitPath: 'Executable path',
+    gitCopy: 'Copy information',
+    gitFailed: 'Could not load Git information',
     general: 'General',
     title: 'Settings',
     language: 'Language',

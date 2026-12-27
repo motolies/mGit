@@ -350,6 +350,8 @@ export function createNullClient(): IpcClient {
     sshKeygen: noSession,
     openUrl: async () => {},
     hostingRemoteProject: async () => null,
+    folderRemoteProject: async () => null,
+    folderPullRequests: async () => ({ project: null, requests: [] }),
     pullRequests: async () => [],
     prTemplates: async () => [],
     createPullRequest: noSession,

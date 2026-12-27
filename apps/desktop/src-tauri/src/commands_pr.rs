@@ -114,6 +114,48 @@ pub async fn hosting_remote_project(
         .map(Into::into))
 }
 
+/// 폴더·그룹에 속한 저장소의 호스팅 프로젝트 (없으면 null)
+#[tauri::command]
+#[specta::specta]
+pub async fn folder_remote_project(
+    state: State<'_, AppState>,
+    session: u32,
+    repo: String,
+) -> Result<Option<RemoteProjectDto>, IpcError> {
+    Ok(state
+        .core()?
+        .core
+        .folder_remote_project(SessionId(session), std::path::Path::new(&repo))
+        .await?
+        .map(Into::into))
+}
+
+/// 폴더의 저장소 한 곳에서 확인한 프로젝트와 열린 요청
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct FolderPullRequestsDto {
+    pub project: Option<RemoteProjectDto>,
+    pub requests: Vec<PullRequestDto>,
+}
+
+/// 폴더·그룹의 저장소에서 열린 PR/MR을 조회한다.
+#[tauri::command]
+#[specta::specta]
+pub async fn folder_pull_requests(
+    state: State<'_, AppState>,
+    session: u32,
+    repo: String,
+) -> Result<FolderPullRequestsDto, IpcError> {
+    let (project, requests) = state
+        .core()?
+        .core
+        .folder_pull_requests(SessionId(session), std::path::Path::new(&repo))
+        .await?;
+    Ok(FolderPullRequestsDto {
+        project: project.map(Into::into),
+        requests: requests.into_iter().map(Into::into).collect(),
+    })
+}
+
 /// 열린 PR/MR (HO-02)
 #[tauri::command]
 #[specta::specta]

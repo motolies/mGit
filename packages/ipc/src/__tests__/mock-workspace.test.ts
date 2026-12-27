@@ -170,6 +170,43 @@ describe('folder 장면', () => {
     await expect(client.openFolder('/mock/elsewhere', ignore)).rejects.toThrow();
   });
 
+  it('폴더 PR 조회는 소속을 확인하고 워크트리와 원 저장소에서 같은 요청을 반환한다', async () => {
+    const { client, path } = await start('folder');
+    const { session, repos } = await client.openFolder(path, ignore);
+    await expect(client.folderPullRequests(session, '/outside')).rejects.toThrow();
+    await expect(client.folderRemoteProject(session, '/outside')).rejects.toThrow();
+    const worktree = repos.find((r) => r.kind === 'worktree')?.path ?? '';
+    const result = await client.folderPullRequests(session, worktree);
+    expect(result.project).toMatchObject({ kind: 'github', project: 'acme/design-system' });
+    expect(result.requests[0]?.review).toBe('approved');
+    expect(await client.folderRemoteProject(session, worktree)).toEqual(result.project);
+    expect(result).toEqual(await client.folderPullRequests(session, `${path}/design-system`));
+    await client.closeFolder(session);
+    await expect(client.folderPullRequests(session, worktree)).rejects.toThrow();
+  });
+
+  it('폴더 PR 조회는 호스팅 없음·계정 미연결·GitLab·오류를 구분한다', async () => {
+    const query = async (hosting: MockHostingMode) => {
+      const client = createMockClient({
+        rows: ROWS,
+        scene: 'folder',
+        hosting,
+        progressIntervalMs: 0,
+      });
+      const [path] = await client.takeStartupPaths();
+      const { session, repos } = await client.openFolder(path ?? '', ignore);
+      return client.folderPullRequests(session, repos[0]?.path ?? '');
+    };
+    expect(await query('none')).toEqual({ project: null, requests: [] });
+    expect(await query('noAccount')).toMatchObject({ project: { accountId: null }, requests: [] });
+    const gitlab = await query('gitlab');
+    expect(gitlab.project?.kind).toBe('gitlab');
+    expect(gitlab.requests[0]?.webUrl).toContain('/-/merge_requests/');
+    await expect(query('error')).rejects.toMatchObject({
+      error: { kind: 'internal', message: expect.stringContaining('401') },
+    });
+  });
+
   it('요약에 성격이 다른 저장소가 하나씩 있다', async () => {
     const { client, path } = await start('folder');
     const { session } = await client.openFolder(path, ignore);

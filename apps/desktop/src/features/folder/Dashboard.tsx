@@ -1,4 +1,4 @@
-import { Button, formatNumber, formatTime, S } from '@mgit/ui';
+import { Button, formatNumber, formatTime, isImeKey, S } from '@mgit/ui';
 import { type KeyboardEvent, useMemo, useState } from 'react';
 import { hasModifier, rovingIndex } from '../../components/roving';
 import { type FolderFilter, useAppStore, useFolder, visibleSummaries } from '../../store';
@@ -37,6 +37,8 @@ export function Dashboard() {
     branchColors: st.branchColors,
     error: st.error,
     filter: st.filter,
+    branchFilter: st.branchFilter,
+    setBranchFilter: st.setBranchFilter,
     sort: st.sort,
     refreshedAt: st.refreshedAt,
     setFilter: st.setFilter,
@@ -52,11 +54,15 @@ export function Dashboard() {
   // 표 본문의 Tab 정지인 줄 (W19 ③): 마지막으로 포커스를 받은 줄
   const [focusRow, setFocusRow] = useState(0);
 
-  const rows = useMemo(() => (f ? visibleSummaries([...f.summaries], f.filter, f.sort) : []), [f]);
+  const rows = useMemo(
+    () => (f ? visibleSummaries(f.summaries, f.filter, f.sort, f.branchFilter) : []),
+    [f],
+  );
   if (!f) {
     return null;
   }
   const visible = rows.map((r) => r.path);
+  const setQuery = (query: string) => f.setBranchFilter({ ...f.branchFilter, query });
   const allChecked = visible.length > 0 && visible.every((p) => selected.includes(p));
   const stop = Math.min(focusRow, Math.max(0, rows.length - 1));
   /** 정렬 머리의 상태 (보조 기술): 지금 정렬 기준인 열만 내림·오름을 알린다 */
@@ -96,6 +102,9 @@ export function Dashboard() {
       <div className={styles.header}>
         <span className={styles.title}>{S.folder.title(f.name)}</span>
         <span className={styles.count}>{S.folder.repos(f.summaries.length)}</span>
+        {f.refreshedAt ? (
+          <span className={styles.count}>{S.folder.refreshedAt(formatTime(f.refreshedAt))}</span>
+        ) : null}
         <span className={styles.filters}>
           {FILTERS.map((k) => (
             <button
@@ -110,18 +119,50 @@ export function Dashboard() {
             </button>
           ))}
         </span>
+        <span className={styles.branchFilter}>
+          <input
+            className={styles.query}
+            aria-label={S.folder.branchFilter}
+            placeholder={S.folder.branchFilter}
+            value={f.branchFilter.query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && !hasModifier(e) && !isImeKey(e)) {
+                e.preventDefault();
+                e.stopPropagation();
+                setQuery('');
+              }
+            }}
+          />
+          {f.branchFilter.query && (
+            <Button
+              size="compact"
+              aria-label={S.folder.clearBranchFilter}
+              onClick={() => setQuery('')}
+            >
+              ×
+            </Button>
+          )}
+          <label className={styles.exact}>
+            <input
+              type="checkbox"
+              checked={f.branchFilter.exact}
+              onChange={(e) => f.setBranchFilter({ ...f.branchFilter, exact: e.target.checked })}
+            />
+            {S.folder.exactBranch}
+          </label>
+        </span>
         <span className={styles.spacer} />
-        {f.refreshedAt ? (
-          <span className={styles.count}>{S.folder.refreshedAt(formatTime(f.refreshedAt))}</span>
-        ) : null}
         <Button onClick={() => setLeftTool('commit')}>{S.folder.openCommitTool}</Button>
         <Button onClick={() => f.setSettingsOpen(true)}>{S.folder.settings.open}</Button>
       </div>
       {f.error ? <div className={styles.error}>{f.error}</div> : null}
       {f.group ? <GroupMissingMembers group={f.group} /> : null}
-      <FolderBatchBar />
+      <FolderBatchBar overview={{ visible, selected }} />
       {rows.length === 0 ? (
-        <div className={styles.empty}>{S.folder.empty}</div>
+        <div className={styles.empty}>
+          {f.summaries.length > 0 ? S.folder.noMatches : S.folder.empty}
+        </div>
       ) : (
         <div className={styles.scroll}>
           <table className={styles.table}>

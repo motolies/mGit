@@ -15,6 +15,7 @@ import { tabNavigationIndex } from '../components/tab-navigation';
 import { useCommandTitle } from '../components/use-command-shortcut';
 import { FolderTimeline } from '../features/folder/FolderTimeline';
 import { TaskHistoryPanel } from '../features/folder/TaskHistoryPanel';
+import { FolderRequestsPanel } from '../features/hosting/FolderRequestsPanel';
 import { CommandLogPanel } from '../features/log/CommandLogPanel';
 import { TerminalPanel, TerminalTabs } from '../features/terminal/TerminalPanel';
 import { plainFolderDock, usePlainFolder } from '../features/workspace/plain-folder';
@@ -163,7 +164,7 @@ function GitTabs() {
 
 /**
  * Git 도구 창의 내용: 그리는 탭 하나 (탭 패널, `shownDock`). 로그 탭은 탭 종류에 맞는 로그다 — 폴더 탭은 통합 타임라인,
- * 저장소 탭은 옛 사이드바·그래프·상세 (W21). 작업 기록 탭은 폴더 탭에만 있다. 로그 탭은 보일 때만 마운트하므로 통합
+ * 저장소 탭은 옛 사이드바·그래프·상세 (W21). 작업 기록과 PR/MR 탭은 폴더 탭에만 있다. 로그 탭은 보일 때만 마운트하므로 통합
  * 타임라인은 로그 탭이 처음 보일 때 열린다 (PF-04). 콘솔 탭이면 탭 패널이 `git-console` 영역이다 (⌘J 가 포커스를 주고,
  * 그 안에서 다시 누르면 숨긴다)
  */
@@ -184,6 +185,8 @@ function GitToolWindow() {
         <CommandLogPanel />
       ) : tab === 'history' ? (
         <TaskHistoryPanel />
+      ) : tab === 'requests' ? (
+        <FolderRequestsPanel />
       ) : kind === 'folder' ? (
         <FolderTimeline />
       ) : kind === 'repo' ? (

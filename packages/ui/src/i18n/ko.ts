@@ -387,12 +387,32 @@ export const ko = {
   },
   // 아래 도구 창 슬롯 (WS-02·03)
   dock: {
+    requests: {
+      targets: (n: number) => `조회 대상 ${n}개`,
+      limit: '원격 프로젝트별 최근 갱신된 열린 요청 최대 50개',
+      refresh: '새로고침',
+      loading: '조회 중…',
+      changed: (n: number) =>
+        `이전 대상 ${n}개 기준입니다. 현재 선택으로 조회하려면 새로고침하세요.`,
+      summary: (n: number, disconnected: number, unsupported: number, failed: number) =>
+        `열린 요청 ${n}개 · 계정 미연결 ${disconnected}개 · 호스팅 없음 ${unsupported}개 · 조회 실패 ${failed}개`,
+      details: '조회하지 못한 저장소',
+      disconnected: '계정 미연결',
+      unsupported: '호스팅 프로젝트 없음',
+      repo: '저장소',
+      number: '번호',
+      title: '제목',
+      author: '작성자',
+      review: '리뷰',
+      checks: 'CI',
+    },
     label: '아래 도구 창',
     git: 'Git',
     tabs: {
       log: '로그',
       // 폴더 탭에만 있는 탭: 일괄 작업·자동 fetch 결과를 시각과 함께 쌓는다
       history: '작업 기록',
+      requests: 'PR/MR',
       console: '콘솔',
     },
     maximize: '도구 창 최대화',
@@ -2014,6 +2034,9 @@ export const ko = {
       stashed: '스태시 있음',
       inProgress: '진행 중',
     },
+    branchFilter: '현재 브랜치 검색',
+    clearBranchFilter: '브랜치 검색어 지우기',
+    exactBranch: '정확히 일치',
     columns: {
       name: '저장소',
       kind: '종류',
@@ -2042,6 +2065,7 @@ export const ko = {
     },
     never: '없음',
     empty: '하위 저장소가 없습니다.',
+    noMatches: '필터에 맞는 저장소가 없습니다. 상태 필터와 브랜치 검색어를 확인하세요.',
     // 저장소가 하나도 없는 일반 폴더 탭: 트리 안내 줄·빈 에디터 공간·저장소 만들기
     plain: {
       title: '저장소가 아닌 폴더입니다.',
@@ -2116,6 +2140,11 @@ export const ko = {
     batch: {
       selected: (n: number) => `선택 ${n}개`,
       allRepos: (n: number) => `전체 ${n}개`,
+      hidden: (n: number) => `필터로 숨김 ${n}개`,
+      unknown: (n: number) => `상태 미확인 ${n}개`,
+      showTargets: '목록 보기',
+      hideTargets: '목록 닫기',
+      keepVisible: '보이는 선택만 남기기',
       // 확인창과 툴팁에 쓰는 대상 표기: 수와 저장소 이름
       targets: (scope: string, names: string) => `${scope}: ${names}`,
       withScope: (label: string, scope: string) => `${label} (${scope})`,
@@ -2596,6 +2625,11 @@ export const ko = {
     restartFailed: '앱을 다시 시작하지 못했습니다',
   },
   settings: {
+    gitEnvironment: 'Git 실행 환경',
+    gitVersion: '버전',
+    gitPath: '실행 경로',
+    gitCopy: '정보 복사',
+    gitFailed: 'Git 실행 정보를 가져오지 못했습니다',
     general: '일반',
     title: '설정',
     language: '언어 (Language)',

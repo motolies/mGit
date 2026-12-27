@@ -28,6 +28,7 @@ import {
 } from '../../store/terminal-preferences';
 import { parseThemePreference } from '../../store/theme';
 import { CliToolField } from './CliToolField';
+import { GitEnvironmentField } from './GitEnvironmentField';
 import {
   draftActions,
   hasNewShortcutConflicts,
@@ -546,6 +547,7 @@ function SettingsForm({
               )}
             </label>
           ))}
+          <GitEnvironmentField />
           <CliToolField />
         </div>
         <div

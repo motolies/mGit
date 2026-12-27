@@ -1253,6 +1253,7 @@ describe('폴더 설정 저장 표시', () => {
       summaries: [],
       error: null,
       filter: 'all',
+      branchFilter: { query: '', exact: false },
       sort: 'name',
       refreshedAt: null,
       view: 'summary',

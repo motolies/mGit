@@ -10,6 +10,89 @@ use httpmock::prelude::*;
 use mgit_core::{HostKind, HostingClient};
 use mgit_testkit::{Scenario, build};
 
+/// 폴더·그룹의 소속을 검사한 뒤 저장소를 열지 않고 현재 원격을 판별한다.
+#[tokio::test]
+async fn folder_pull_requests_check_members_and_read_live_remotes() {
+    let core = core().await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let path = root.join("app");
+    std::fs::create_dir(&path).unwrap();
+    let mut repo = mgit_testkit::TestRepo::at(&path);
+    repo.git_ok(["init", "-q", "-b", "main"]);
+    repo.git_ok(["commit", "--allow-empty", "-m", "initial"]);
+    repo.git_ok(["worktree", "add", "-b", "feature", "../feature"]);
+    let worktree = root.join("feature");
+    let (sink, _rx) = collector();
+    let folder = core.open_folder(&root, sink).await.unwrap().session;
+    let outside = build(Scenario::Linear(1));
+    for invalid in [outside.path(), root.as_path(), &path.join(".git")] {
+        assert!(matches!(
+            core.folder_pull_requests(folder, invalid).await,
+            Err(mgit_core::CoreError::Invalid(_))
+        ));
+        assert!(matches!(
+            core.folder_remote_project(folder, invalid).await,
+            Err(mgit_core::CoreError::Invalid(_))
+        ));
+    }
+    assert_eq!(
+        core.folder_pull_requests(folder, &path).await.unwrap(),
+        (None, vec![])
+    );
+    assert_eq!(
+        core.folder_remote_project(folder, &path).await.unwrap(),
+        None
+    );
+
+    repo.git_ok(["remote", "add", "alpha", "git@github.com:kim/app.git"]);
+    let (project, requests) = core.folder_pull_requests(folder, &path).await.unwrap();
+    assert_eq!(project.unwrap().remote, "alpha");
+    assert!(requests.is_empty());
+    repo.git_ok(["remote", "add", "origin", "git@gitlab.com:grp/sub/app.git"]);
+    let (project, requests) = core.folder_pull_requests(folder, &worktree).await.unwrap();
+    let project = project.unwrap();
+    assert_eq!(project.kind, HostKind::GitLab);
+    assert_eq!(project.project, "grp/sub/app");
+    assert_eq!(project.remote, "origin");
+    assert!(project.account_id.is_none() && requests.is_empty());
+    assert_eq!(
+        core.folder_remote_project(folder, &worktree).await.unwrap(),
+        Some(project.clone())
+    );
+
+    let group = core
+        .group_create("apps", std::slice::from_ref(&path))
+        .unwrap();
+    let (sink, _rx) = collector();
+    let session = core
+        .open_group(&group.group.id, sink)
+        .await
+        .unwrap()
+        .session;
+    assert_eq!(
+        core.folder_pull_requests(session, &path).await.unwrap().0,
+        Some(project)
+    );
+    assert!(core.folder_pull_requests(session, &worktree).await.is_err());
+    assert!(
+        core.folder_remote_project(session, &worktree)
+            .await
+            .is_err()
+    );
+    // 계정이 연결되었지만 토큰을 잃어버린 경우에는 빈 목록 대신 오류를 돌려준다.
+    add_gitlab_account(&core, "gitlab.com").await;
+    core.set_secret_vault(std::sync::Arc::new(mgit_core::MemoryVault::default()));
+    assert!(matches!(
+        core.folder_pull_requests(session, &path).await,
+        Err(mgit_core::CoreError::Invalid(_))
+    ));
+    // 프로젝트 판별은 토큰이 필요 없어 연결된 계정까지 돌려준다.
+    let project = core.folder_remote_project(session, &path).await.unwrap();
+    assert!(project.unwrap().account_id.is_some());
+    assert!(core.sessions().is_empty());
+}
+
 #[tokio::test]
 async fn remote_project_and_templates() {
     let core = core().await;

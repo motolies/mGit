@@ -132,6 +132,16 @@ describe('대시보드 선택 ↔ 일괄 대상 (그룹)', () => {
 });
 
 describe('그룹 폴더 스토어', () => {
+  it('폴더와 그룹마다 현재 브랜치 검색어·일치 방식을 따로 기억한다', () => {
+    const client = createNullClient();
+    const folder = createFolderStore({ session: 9404, path: '/w', repos: [] }, client);
+    const group = createFolderStore({ session: 9405, path: KEY, group: GROUP, repos: [] }, client);
+    group.getState().setBranchFilter({ query: 'fix/API', exact: true });
+    expect(folder.getState().branchFilter).toEqual({ query: '', exact: false });
+    folder.getState().setBranchFilter({ query: 'dev', exact: false });
+    expect(group.getState().branchFilter).toEqual({ query: 'fix/API', exact: true });
+  });
+
   it('열기 응답의 그룹으로 공간·이름을 정하고, groupChanged 는 멤버가 바뀔 때만 공간을 새로 만든다', () => {
     const opened: FolderOpened = { session: 9401, path: KEY, repos: [], group: GROUP };
     const store = createFolderStore(opened, createNullClient());

@@ -38,7 +38,7 @@ import {
 } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { createStore, type StoreApi } from 'zustand';
-import { assignBranchColors, type BranchColors } from './branch-colors';
+import { assignBranchColors, type BranchColors, coloredBranch } from './branch-colors';
 import { commandFailed, type FolderLogEntry, prependCapped } from './command-log';
 import { type ContainingEntry, createContainingLoader } from './containing-loader';
 import { describeError } from './errors';
@@ -61,6 +61,7 @@ export type FolderFilter =
   | 'stashed'
   | 'inProgress';
 export type FolderSort = 'name' | 'changed' | 'behind' | 'stash';
+export type BranchFilter = { query: string; exact: boolean };
 
 /** 폴더 stage·unstage 의 방향 (Commit 도구 창의 체크 = stage, 해제 = unstage) */
 export type IndexOp = 'stage' | 'unstage';
@@ -470,6 +471,7 @@ export interface FolderState {
   loading: boolean;
   error: string | null;
   filter: FolderFilter;
+  branchFilter: BranchFilter;
   sort: FolderSort;
   /** 마지막 요약 시각 (epoch ms) */
   refreshedAt: number | null;
@@ -563,6 +565,7 @@ export interface FolderState {
    */
   rescan(): Promise<void>;
   setFilter(filter: FolderFilter): void;
+  setBranchFilter(filter: BranchFilter): void;
   setSort(sort: FolderSort): void;
   setSettingsOpen(open: boolean): void;
   /**
@@ -789,8 +792,17 @@ export function visibleSummaries(
   summaries: readonly RepoSummary[],
   filter: FolderFilter,
   sort: FolderSort,
+  branchFilter?: BranchFilter,
 ): RepoSummary[] {
+  const query = branchFilter?.query.trim() ?? '';
+  const needle = branchFilter?.exact ? query : query.toLowerCase();
   const filtered = summaries.filter((s) => {
+    if (needle) {
+      const branch = coloredBranch(s);
+      if (branchFilter?.exact ? branch !== needle : !branch?.toLowerCase().includes(needle)) {
+        return false;
+      }
+    }
     switch (filter) {
       case 'changed':
         return s.changed > 0;
@@ -1867,6 +1879,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
       loading: false,
       error: null,
       filter: 'all',
+      branchFilter: { query: '', exact: false },
       sort: 'name',
       refreshedAt: null,
       settingsOpen: false,
@@ -2177,6 +2190,10 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
 
       setFilter(filter) {
         set({ filter });
+      },
+
+      setBranchFilter(branchFilter) {
+        set({ branchFilter });
       },
 
       setSort(sort) {

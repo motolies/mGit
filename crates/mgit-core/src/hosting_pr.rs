@@ -2,9 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+use mgit_git::cmd::list_remotes;
 use mgit_hosting::{CreatePr, HostKind, HostingClient, PullRequest};
 use mgit_l10n::{pick, tr};
-use mgit_model::{EnvProfile, GitRequest};
+use mgit_model::{EnvProfile, GitRequest, RemoteInfo};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -12,6 +13,7 @@ use crate::branch::CheckoutTarget;
 use crate::core::Core;
 use crate::error::CoreError;
 use crate::events::SessionId;
+use crate::light::{discover_member, folder_member};
 use crate::messages;
 use crate::worktree::WorktreeSource;
 use crate::write::WriteSpec;
@@ -242,19 +244,16 @@ pub fn read_pr_templates(work_tree: &Path, kind: HostKind) -> Vec<PrTemplate> {
 impl Core {
     /// 세션의 원격(`origin` 우선)이 가리키는 호스팅 프로젝트와 연결 계정
     pub fn remote_project(&self, session: SessionId) -> Result<Option<RemoteProject>, CoreError> {
-        let s = self.inner_arc().get(session)?;
-        let remotes = s.state().refs.remotes.clone();
+        Ok(self.project_from_remotes(&self.remotes(session)?))
+    }
+
+    /// 폴더와 단일 저장소에서 같은 원격과 호스팅 계정을 고른다.
+    fn project_from_remotes(&self, remotes: &[RemoteInfo]) -> Option<RemoteProject> {
         let remote = remotes
             .iter()
             .find(|r| r.name == "origin")
-            .or_else(|| remotes.first())
-            .cloned();
-        let Some(remote) = remote else {
-            return Ok(None);
-        };
-        let Some((host, path)) = parse_remote_url(&remote.fetch_url) else {
-            return Ok(None);
-        };
+            .or_else(|| remotes.first())?;
+        let (host, path) = parse_remote_url(&remote.fetch_url)?;
         let accounts = self.hosting_accounts();
         // SSH URL 에는 웹 포트가 없으므로 호스트 이름이 같은 계정을 쓴다. 토큰은 계정의 호스트로만 간다
         let account = accounts.iter().find(|a| a.host == host).or_else(|| {
@@ -263,13 +262,47 @@ impl Core {
                 .find(|a| !host.contains(':') && a.host.split(':').next() == Some(host.as_str()))
         });
         let kind = account.map(|a| a.kind).unwrap_or_else(|| guess_kind(&host));
-        Ok(Some(RemoteProject {
+        Some(RemoteProject {
             kind,
             account_id: account.map(|a| a.id.clone()),
             project: project_path(kind, &path),
             host,
-            remote: remote.name,
-        }))
+            remote: remote.name.clone(),
+        })
+    }
+
+    /// 저장소 세션을 만들지 않고 폴더·그룹에 속한 작업 트리의 원격 프로젝트를 판별한다. 네트워크는 쓰지 않는다.
+    pub async fn folder_remote_project(
+        &self,
+        session: SessionId,
+        repo: &Path,
+    ) -> Result<Option<RemoteProject>, CoreError> {
+        let inner = self.inner_arc();
+        let folder = inner.folders_get(session)?;
+        let path = folder_member(&folder, repo)?;
+        let found = discover_member(inner.runner(), &path).await?;
+        let remotes = list_remotes(inner.runner(), &found.work_tree).await?;
+        Ok(self.project_from_remotes(&remotes))
+    }
+
+    /// 저장소 세션을 만들지 않고 폴더·그룹에 속한 작업 트리의 열린 요청을 읽는다.
+    pub async fn folder_pull_requests(
+        &self,
+        session: SessionId,
+        repo: &Path,
+    ) -> Result<(Option<RemoteProject>, Vec<PullRequest>), CoreError> {
+        let project = self.folder_remote_project(session, repo).await?;
+        let mut requests = match &project {
+            Some(RemoteProject {
+                account_id: Some(id),
+                project,
+                ..
+            }) => self.hosting_client(id)?.list_prs(project).await?,
+            _ => Vec::new(),
+        };
+        // 자체 호스팅 서버가 페이지 크기를 무시해도 저장소별 한도를 지킨다.
+        requests.truncate(50);
+        Ok((project, requests))
     }
 
     /// 프로젝트 + 계정 클라이언트 (계정이 없으면 안내 오류)

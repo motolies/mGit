@@ -544,6 +544,10 @@ export const commands = {
 	openUrl: (url: string) => __TAURI_INVOKE<null>("open_url", { url }),
 	/**  세션 원격의 호스팅 프로젝트 (없으면 null) */
 	hostingRemoteProject: (session: number) => __TAURI_INVOKE<RemoteProjectDto_Serialize | null>("hosting_remote_project", { session }),
+	/**  폴더·그룹에 속한 저장소의 호스팅 프로젝트 (없으면 null) */
+	folderRemoteProject: (session: number, repo: string) => __TAURI_INVOKE<RemoteProjectDto_Serialize | null>("folder_remote_project", { session, repo }),
+	/**  폴더·그룹의 저장소에서 열린 PR/MR을 조회한다. */
+	folderPullRequests: (session: number, repo: string) => __TAURI_INVOKE<FolderPullRequestsDto_Serialize>("folder_pull_requests", { session, repo }),
 	/**  열린 PR/MR (HO-02) */
 	pullRequests: (session: number) => __TAURI_INVOKE<PullRequestDto_Serialize[]>("pull_requests", { session }),
 	/**  PR 본문 템플릿 (HO-03) */
@@ -1955,6 +1959,21 @@ export type FolderOpened_Serialize = {
 	path: string,
 	repos: FoundRepo[],
 	group?: GroupInfo_Serialize,
+};
+
+/**  폴더의 저장소 한 곳에서 확인한 프로젝트와 열린 요청 */
+export type FolderPullRequestsDto = FolderPullRequestsDto_Serialize | FolderPullRequestsDto_Deserialize;
+
+/**  폴더의 저장소 한 곳에서 확인한 프로젝트와 열린 요청 */
+export type FolderPullRequestsDto_Deserialize = {
+	project?: RemoteProjectDto_Deserialize | null,
+	requests: PullRequestDto_Deserialize[],
+};
+
+/**  폴더의 저장소 한 곳에서 확인한 프로젝트와 열린 요청 */
+export type FolderPullRequestsDto_Serialize = {
+	project: RemoteProjectDto_Serialize | null,
+	requests: PullRequestDto_Serialize[],
 };
 
 /**  폴더 설정 */

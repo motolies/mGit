@@ -91,6 +91,7 @@ describe('AppStore', () => {
     const store = createAppStore({ client, pickDirectory: async () => null });
     await store.getState().bootstrap();
     expect(store.getState().gitVersion).toBe('2.54.0');
+    expect(store.getState().gitPath).toBe('/usr/bin/git');
   });
 
   it('openRepositoryAt 이 세션을 만들고 이벤트에 따라 loadState 가 바뀐다', async () => {
@@ -336,7 +337,7 @@ describe('아래 도구 창 슬롯 (WS-02~04)', () => {
   };
 
   it('처음 실행하면 Git 도구 창의 로그 탭이 보인다 (WS-01)', () => {
-    expect(GIT_DOCK_TABS).toEqual(['log', 'history', 'console']);
+    expect(GIT_DOCK_TABS).toEqual(['log', 'history', 'requests', 'console']);
     expect(DEFAULT_DOCK).toEqual({ tool: 'git', maximized: false, gitTab: 'log' });
     expect(launch().getState().dock).toEqual(DEFAULT_DOCK);
     // 아무것도 바꾸지 않았으면 저장도 하지 않는다
@@ -525,7 +526,7 @@ describe('탭 종류별 Git 탭과 슬롯의 유효 상태 (WS-01)', () => {
   const HIDDEN: DockState = { tool: null, maximized: false, gitTab: 'log' };
 
   it('로그 탭은 폴더 탭·저장소 탭(W21)에서 쓰고, 작업 기록은 폴더 탭에만 있으며, 탭이 없을 때(홈)는 콘솔만 쓴다', () => {
-    expect(gitDockTabsFor('folder')).toEqual(['log', 'history', 'console']);
+    expect(gitDockTabsFor('folder')).toEqual(['log', 'history', 'requests', 'console']);
     expect(gitDockTabsFor('repo')).toEqual(['log', 'console']);
     expect(gitDockTabsFor(null)).toEqual(['console']);
   });

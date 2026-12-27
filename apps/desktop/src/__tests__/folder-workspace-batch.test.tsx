@@ -243,6 +243,79 @@ afterEach(() => {
   clearSessionRegistry();
 });
 
+describe('개요 필터와 일괄 대상', () => {
+  const t = S.folder.batch;
+  const search = () =>
+    area('editor').getByRole<HTMLInputElement>('textbox', { name: S.folder.branchFilter });
+  const button = (name: string) => area('editor').getByRole<HTMLButtonElement>('button', { name });
+
+  it('선택이 없으면 필터 밖도 대상이며 검색은 추가 조회 없이 Esc로 해제된다', async () => {
+    const folderSummaries = vi.fn(async () => SUMMARIES);
+    const { folderBatch } = await mount({ folderSummaries });
+    folderSummaries.mockClear();
+    fireEvent.change(search(), { target: { value: 'MAIN' } });
+    fireEvent.click(area('editor').getByRole('checkbox', { name: S.folder.exactBranch }));
+    expect(area('editor').getByText(t.hidden(3))).toBeTruthy();
+    expect(area('editor').getByText(S.folder.noMatches)).toBeTruthy();
+    expect(area('editor').queryByText(S.folder.empty)).toBeNull();
+    expect(area('editor').queryByText(t.keepVisible)).toBeNull();
+    fireEvent.keyDown(search(), { key: 'Escape', shiftKey: true });
+    expect(search().value).toBe('MAIN');
+    fireEvent.keyDown(search(), { key: 'Escape' });
+    expect(search().value).toBe('');
+    expect(area('editor').queryByText(t.hidden(3))).toBeNull();
+    fireEvent.click(button(S.folder.filter.ahead));
+    expect(area('editor').getByText(t.hidden(2))).toBeTruthy();
+    expect(folderSummaries).not.toHaveBeenCalled();
+    fireEvent.click(button(t.fetch));
+    await tick();
+    expect(folderBatch).toHaveBeenCalledWith(FOLDER_ID, { kind: 'fetch', prune: true }, []);
+  });
+
+  it('동명 저장소를 경로로 구별하고 보이는 선택만 남겨도 일반 파일은 유지한다', async () => {
+    await mount({ folderSummaries: async () => SUMMARIES.map((s) => ({ ...s, name: 'service' })) });
+    for (const name of ['README.md', 'api', 'auth', 'web'])
+      fireEvent.click(row(name), { metaKey: true });
+    fireEvent.click(button(S.folder.filter.ahead));
+    fireEvent.click(button(t.showTargets));
+    const list = within(area('editor').getByRole('list'));
+    expect(list.getAllByText('service')).toHaveLength(2);
+    expect(list.getByText('/f/auth')).toBeTruthy();
+    expect(list.getByText('/f/web')).toBeTruthy();
+    fireEvent.click(button(t.keepVisible));
+    expect(treeSelected()).toEqual(['api', 'README.md']);
+    expect(area('editor').queryByText(t.hidden(2))).toBeNull();
+  });
+
+  it('전부 숨겨졌거나 일부 요약을 읽지 못한 선택은 정리하지 않는다', async () => {
+    await mount({ folderSummaries: async () => SUMMARIES.slice(0, 2) });
+    fireEvent.click(row('auth'), { metaKey: true });
+    fireEvent.click(button(S.folder.filter.ahead));
+    expect(button(t.keepVisible).disabled).toBe(true);
+    fireEvent.click(row('api'), { metaKey: true });
+    expect(button(t.keepVisible).disabled).toBe(false);
+    fireEvent.click(row('web'), { metaKey: true });
+    expect(button(t.keepVisible).disabled).toBe(true);
+    expect(area('editor').getByText(t.unknown(1))).toBeTruthy();
+    expect(treeSelected()).toEqual(['api', 'auth', 'web']);
+  });
+
+  it('첫 요약이 오기 전에는 상태 미확인과 목록 단추를 그리지 않고, 읽기에 실패하면 그린다', async () => {
+    let fail!: (reason: unknown) => void;
+    const pending = new Promise<RepoSummary[]>((_, reject) => {
+      fail = reject;
+    });
+    await mount({ folderSummaries: () => pending });
+    expect(button(t.fetch)).toBeTruthy();
+    expect(area('editor').queryByText(t.unknown(NAMES.length))).toBeNull();
+    expect(area('editor').queryByRole('button', { name: t.showTargets })).toBeNull();
+    fail({ kind: 'internal', message: 'timeout' });
+    await tick();
+    expect(area('editor').getByText(t.unknown(NAMES.length))).toBeTruthy();
+    expect(button(t.showTargets)).toBeTruthy();
+  });
+});
+
 describe('트리 선택과 개요 체크박스는 한 상태다 (PT-07)', () => {
   it('⌘클릭으로 저장소 셋을 고르면 개요의 체크박스 셋이 체크되고, 개요에서 풀면 트리 선택에서 빠진다', async () => {
     await mount();

@@ -15,6 +15,21 @@
   flex-wrap: wrap;
 }
 
+.hiddenTargets {
+  flex-basis: 100%;
+  max-height: 100px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  user-select: text;
+}
+
+.hiddenTargets span {
+  color: var(--fg-muted);
+}
+
 .scope {
   color: var(--fg-muted);
   white-space: nowrap;

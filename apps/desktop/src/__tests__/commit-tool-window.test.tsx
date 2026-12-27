@@ -238,7 +238,7 @@ describe('Commit 도구 창 자리 (WS-05, ⌘0)', () => {
     const editor = within(document.querySelector('[data-panel="editor"]') as HTMLElement);
     // W17: 보기 전환이 없다 (커밋 검색은 로그 필터 바로 옮겼다). 옛 통합 변경 보기의 커밋 입력란·검색 칸도 없다
     expect(editor.getByRole('table')).toBeTruthy();
-    expect(editor.queryByRole('textbox')).toBeNull();
+    expect(editor.getByRole('textbox').getAttribute('aria-label')).toBe(S.folder.branchFilter);
     act(() => fireEvent.click(editor.getByRole('button', { name: S.folder.openCommitTool })));
     await tick();
     expect(useAppStore.getState().leftTool).toBe('commit');

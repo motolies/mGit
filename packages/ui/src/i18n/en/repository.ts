@@ -747,6 +747,9 @@ export const enRepository: Pick<
       stashed: 'Has stashes',
       inProgress: 'In progress',
     },
+    branchFilter: 'Search current branch',
+    clearBranchFilter: 'Clear branch search',
+    exactBranch: 'Exact match',
     columns: {
       name: 'Repository',
       kind: 'Type',
@@ -775,6 +778,7 @@ export const enRepository: Pick<
     },
     never: 'Never',
     empty: 'No repositories in this folder',
+    noMatches: 'No repositories match. Check the status filter and branch search.',
     // 저장소가 하나도 없는 일반 폴더 탭: 트리 안내 줄·빈 에디터 공간·저장소 만들기
     plain: {
       title: 'This folder is not a repository',
@@ -850,6 +854,11 @@ export const enRepository: Pick<
     batch: {
       selected: (n: number) => `${formatNumber(n)} selected`,
       allRepos: (n: number) => `All ${formatNumber(n)}`,
+      hidden: (n: number) => `${formatNumber(n)} hidden by filters`,
+      unknown: (n: number) => `${formatNumber(n)} with unknown status`,
+      showTargets: 'Show list',
+      hideTargets: 'Hide list',
+      keepVisible: 'Keep only visible selections',
       // 확인창과 툴팁에 쓰는 대상 표기: 수와 저장소 이름
       targets: (scope: string, names: string) => `${scope}: ${names}`,
       withScope: (label: string, scope: string) => `${label} (${scope})`,

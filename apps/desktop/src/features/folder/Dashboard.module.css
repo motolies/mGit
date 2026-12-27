@@ -5,6 +5,7 @@
   flex-direction: column;
   flex: 1 1 0;
   min-height: 0;
+  overflow: auto;
   font-size: 12px;
 }
 
@@ -30,8 +31,35 @@
 
 .filters {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 2px;
-  margin-left: 8px;
+}
+
+.branchFilter,
+.exact {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.branchFilter {
+  min-width: 0;
+  flex: 0 1 280px;
+}
+
+.exact {
+  white-space: nowrap;
+}
+
+.query {
+  min-width: 0;
+  flex: 1 1 0;
+  padding: 4px 6px;
+  background: var(--bg);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  color: var(--fg);
+  font: inherit;
 }
 
 .filter {
@@ -61,10 +89,10 @@
   color: var(--fg-muted);
 }
 
-/* 요약 표의 스크롤 자리. 표가 에디터 공간보다 크면 여기서만 스크롤한다 */
+/* 도구 창을 펼쳐 세로 공간이 좁아져도 표 머리와 몇 줄은 남기고 개요 전체를 스크롤한다 */
 .scroll {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 120px;
   min-width: 0;
   overflow: auto;
 }

@@ -164,8 +164,27 @@ async (page) => {
     {
       name: 'overview',
       scene: 'folder',
-      // 폴더 탭을 열면 기본으로 열려 있는 개요 탭 (편집기 영역만)
+      // 두 저장소를 고른 뒤 브랜치 검색으로 하나를 숨겨 일괄 대상과 표의 차이를 보인다.
+      steps: async (page, h) => {
+        for (const name of ['api-gateway', 'auth-service']) {
+          await page.getByRole('checkbox', { name: `${name} 고르기`, exact: true }).check();
+        }
+        await page.getByRole('textbox', { name: '현재 브랜치 검색' }).fill('dev');
+        await h.click(h.button('목록 보기'));
+        await h.visible('button:has-text("보이는 선택만 남기기")');
+      },
       clip: '[data-panel="editor"]',
+    },
+    {
+      name: 'folder-requests',
+      scene: 'folder',
+      // 개요에서 선택하지 않은 채 전체를 조회한다.
+      steps: async (page, h) => {
+        await page.getByRole('tab', { name: 'PR/MR' }).click();
+        await page.getByRole('tabpanel', { name: 'PR/MR' }).getByRole('button', { name: '새로고침' }).click();
+        await h.visible('table[aria-label="PR/MR"] tbody tr');
+      },
+      clip: { selector: ['[role="tablist"][aria-label="Git"]', '#git-dock-panel'], pad: 0 },
     },
     {
       name: 'command-palette',

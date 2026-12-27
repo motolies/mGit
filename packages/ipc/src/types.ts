@@ -262,6 +262,9 @@ export type {
   WorkWindowBounds,
 } from './bindings';
 
+/* 원격이 없는 응답에도 project 키는 null로 존재한다. 내부 필드는 기존 RemoteProject·PullRequest와 같다. */
+export type FolderPullRequests = Required<import('./bindings').FolderPullRequestsDto>;
+
 /** 세션 식별자. Rust 쪽 `SessionId(u32)` */
 export type SessionId = number;
 

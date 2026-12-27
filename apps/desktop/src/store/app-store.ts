@@ -202,11 +202,11 @@ export type { LoadState } from './session-store';
 /** 아래 도구 창 슬롯에 들어가는 도구 창 (WS-02). 한 번에 하나만 보인다 */
 export type DockTool = 'git' | 'terminal';
 
-/** Git 도구 창의 탭. 배열 순서가 화면 순서이고 첫 항목이 기본 탭이다. 작업 기록은 폴더 탭에만 있다 */
-export const GIT_DOCK_TABS = ['log', 'history', 'console'] as const;
+/** Git 도구 창의 탭. 배열 순서가 화면 순서이고 첫 항목이 기본 탭이다. 작업 기록과 PR/MR은 폴더 탭에만 있다 */
+export const GIT_DOCK_TABS = ['log', 'history', 'requests', 'console'] as const;
 export type GitDockTab = (typeof GIT_DOCK_TABS)[number];
-/** 저장소 탭의 Git 탭: 작업 기록(폴더 일괄 작업)이 없다 */
-const REPO_DOCK_TABS: readonly GitDockTab[] = GIT_DOCK_TABS.filter((t) => t !== 'history');
+/** 저장소 탭의 Git 탭: 작업 기록과 통합 PR/MR이 없다 */
+const REPO_DOCK_TABS: readonly GitDockTab[] = ['log', 'console'];
 /** 탭이 없을 때(홈)의 Git 탭: 그릴 로그·기록이 없어 콘솔만이다 */
 const HOME_DOCK_TABS: readonly GitDockTab[] = ['console'];
 
@@ -266,7 +266,7 @@ export function restoreDock(saved: { tool?: unknown; gitTab?: unknown }): DockSt
 }
 
 /**
- * 탭 종류에서 쓸 수 있는 Git 탭 (화면 순서). 폴더 탭은 로그·작업 기록·콘솔, 저장소 탭은 로그와 콘솔이다 (W21 — 저장소
+ * 탭 종류에서 쓸 수 있는 Git 탭 (화면 순서). 폴더 탭은 로그·작업 기록·PR/MR·콘솔, 저장소 탭은 로그와 콘솔이다 (W21 — 저장소
  * 탭의 로그도 이 자리로 들어왔다). 탭이 없으면(홈) 그릴 로그가 없어 콘솔만이다
  */
 export function gitDockTabsFor(kind: TabKind | null): readonly GitDockTab[] {
@@ -419,6 +419,7 @@ export interface AppStore extends WindowState {
   showHome(): void;
   returnToWorkspace(): void;
   gitVersion: string | null;
+  gitPath: string | null;
   gitError: string | null;
   theme: ThemePreference;
   /** 화면 언어 선호 (다국어 L3, 저장 키 `mgit.language`) */
@@ -2067,6 +2068,7 @@ export function createAppStore(deps: AppStoreDeps) {
       homeVisible: false,
       homeReturnSessionId: null,
       gitVersion: null,
+      gitPath: null,
       gitError: null,
       theme: loadThemePreference(),
       language: loadLanguagePreference(),
@@ -2457,9 +2459,9 @@ export function createAppStore(deps: AppStoreDeps) {
         void get().refreshUpdate();
         try {
           const info = await deps.client.gitVersion();
-          set({ gitVersion: info.version, gitError: null });
+          set({ gitVersion: info.version, gitPath: info.path, gitError: null });
         } catch (e) {
-          set({ gitVersion: null, gitError: describeError(e) });
+          set({ gitVersion: null, gitPath: null, gitError: describeError(e) });
           return;
         }
         await get().loadRecent();

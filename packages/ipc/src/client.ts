@@ -43,6 +43,7 @@ import type {
   FileDiff,
   FolderBranches,
   FolderOpened,
+  FolderPullRequests,
   FolderSettings,
   FoundRepo,
   FsClipboard,
@@ -725,6 +726,8 @@ export interface IpcClient {
 
   // PR/MR·아바타 (B2)
   hostingRemoteProject(session: SessionId): Promise<RemoteProject | null>;
+  folderRemoteProject(session: SessionId, repo: string): Promise<RemoteProject | null>;
+  folderPullRequests(session: SessionId, repo: string): Promise<FolderPullRequests>;
   pullRequests(session: SessionId): Promise<PullRequest[]>;
   prTemplates(session: SessionId): Promise<PrTemplate[]>;
   createPullRequest(session: SessionId, spec: CreatePr): Promise<PullRequest>;
@@ -1498,6 +1501,8 @@ export function createTauriClient(): IpcClient {
     sshKeygen: (name, comment, passphrase) =>
       call(() => commands.sshKeygen(name, comment, passphrase)),
     openUrl: (url) => voidCall(() => commands.openUrl(url)),
+    folderRemoteProject: (session, repo) => call(() => commands.folderRemoteProject(session, repo)),
+    folderPullRequests: (session, repo) => call(() => commands.folderPullRequests(session, repo)),
     hostingRemoteProject: (session) => call(() => commands.hostingRemoteProject(session)),
     pullRequests: (session) => call(() => commands.pullRequests(session)),
     prTemplates: (session) => call(() => commands.prTemplates(session)),

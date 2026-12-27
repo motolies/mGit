@@ -289,6 +289,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands_hosting::ssh_keygen,
             commands_hosting::open_url,
             commands_pr::hosting_remote_project,
+            commands_pr::folder_remote_project,
+            commands_pr::folder_pull_requests,
             commands_pr::pull_requests,
             commands_pr::pr_templates,
             commands_pr::create_pull_request,

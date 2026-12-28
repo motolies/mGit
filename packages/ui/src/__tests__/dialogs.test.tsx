@@ -623,7 +623,12 @@ describe('PromptDialog 묶음의 전체 선택·해제', () => {
     expect(tools.previousElementSibling?.tagName).toBe('LEGEND');
     expect(tools.classList.contains(styles.groupTools as string)).toBe(true);
     const confirm = screen.getByRole<HTMLButtonElement>('button', { name: '실행' });
+    // 체크한 수가 단추 앞에 보이고 체크에 따라 바뀐다
+    const count = tools.firstElementChild as HTMLElement;
+    const initial = ['a', 'b', 'c', 'd'].filter((k) => box(k).checked).length;
+    expect(count.textContent).toBe(S.selection.checked(initial));
     fireEvent.click(tool(S.selection.none) as HTMLButtonElement);
+    expect(count.textContent).toBe(S.selection.checked(0));
     expect(['a', 'b', 'c', 'd'].map((k) => box(k).checked)).toEqual([false, false, false, false]);
     // 묶음 밖 칸은 그대로다
     expect(box('옵션').checked).toBe(false);
@@ -632,6 +637,10 @@ describe('PromptDialog 묶음의 전체 선택·해제', () => {
     expect(screen.getByRole('status').textContent).toBe('없음');
     fireEvent.click(tool(S.selection.all) as HTMLButtonElement);
     expect(['a', 'b', 'c', 'd'].map((k) => box(k).checked)).toEqual([true, false, true, true]);
+    expect(count.textContent).toBe(S.selection.checked(3));
+    fireEvent.click(box('a'));
+    expect(count.textContent).toBe(S.selection.checked(2));
+    fireEvent.click(box('a'));
     expect(box('옵션').checked).toBe(false);
     expect(confirm.disabled).toBe(false);
     // 단추는 제출하지 않는다 (type="button")
@@ -896,7 +905,7 @@ describe('PromptDialog 여러 줄 입력 크기 (메시지 수정 대화상자)'
     expect(block).toMatch(/min-width:\s*0/);
   });
 
-  it('부르는 쪽이 `tallList` 를 줄 때만 목록이 창 높이까지 쓴다 (넓은 대화상자·여러 줄 칸만으로는 아니다)', async () => {
+  it('묶음이 있거나 `tallList` 를 주면 목록이 창 높이까지 쓴다 (넓은 대화상자·여러 줄 칸만으로는 아니다)', async () => {
     const list: PromptField[] = [
       { key: 'a', label: 'a', type: 'checkbox', group: '대상' },
       { key: 'b', label: 'b', type: 'checkbox', group: '대상' },
@@ -917,9 +926,9 @@ describe('PromptDialog 여러 줄 입력 크기 (메시지 수정 대화상자)'
     const open = () => document.querySelector('dialog') as HTMLDialogElement;
     expect([open().dataset.list, open().dataset.size]).toEqual(['tall', undefined]);
     rerender(at({}));
-    expect(open().dataset.list).toBeUndefined();
+    expect(open().dataset.list).toBe('tall');
     rerender(at({ wide: true }));
-    expect([open().dataset.list, open().dataset.size]).toEqual([undefined, 'wide']);
+    expect([open().dataset.list, open().dataset.size]).toEqual(['tall', 'wide']);
     rerender(at({ fields: [messageField] }));
     expect([open().dataset.list, open().dataset.size]).toEqual([undefined, 'wide']);
   });

@@ -173,6 +173,12 @@
   font-size: 12px;
 }
 
+/* 체크한 칸의 수: 단추 왼쪽, 누를 수 없는 글자라 흐리게 */
+.groupCount {
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .groupTool {
   all: unset;
   color: var(--accent-text);
@@ -199,7 +205,7 @@
 }
 
 /*
- * 목록이 창 높이까지 쓰는 대화상자 (PromptDialog `tallList`, 일괄 push): 목록은 내용만큼 자라고, 창보다 커지면 목록만 줄어
+ * 목록이 창 높이까지 쓰는 대화상자 (묶음이 있는 PromptDialog, 일괄 push): 목록은 내용만큼 자라고, 창보다 커지면 목록만 줄어
  * 스크롤한다. 남는 높이는 대화상자(브라우저가 창 안으로 제한) → 폼 → 묶음 → 목록으로 흘려 보낸다 — 설명 줄 수가 저장소
  * 이름 나열에 따라 달라져 빼는 값을 정해 둘 수 없다. 대화상자를 grid 한 줄(`1fr`)로 두어 폼의 높이가 확정값이 되게 한다:
  * flex 로 줄이면 Chromium 이 `fieldset` 의 안쪽 상자에 줄어든 높이를 넘기지 않고, 줄이 `auto` 면 두 엔진 모두 대화상자의

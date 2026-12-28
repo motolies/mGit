@@ -330,6 +330,8 @@ export const enTools: Pick<
   selection: {
     all: 'Select all',
     none: 'Deselect all',
+    // 묶음에서 체크한 칸의 수 (제목 줄 오른쪽)
+    checked: (n: number) => `${formatNumber(n)} checked`,
   },
   panel: {
     sidebar: 'Branches & tags',

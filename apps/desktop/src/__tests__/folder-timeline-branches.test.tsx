@@ -1186,8 +1186,8 @@ describe('브랜치 checkout (BT-07)', () => {
 
     const open = dialog() as HTMLDialogElement;
     expect(open.querySelector('h2')?.textContent).toBe(S.folder.timeline.checkoutTitle('main'));
-    // 넓은 폭·창 높이 목록은 push 만의 것이다
-    expect([open.dataset.size, open.dataset.list]).toEqual([undefined, undefined]);
+    // 넓은 폭은 push 만의 것이고, 체크 목록은 창 높이까지 쓴다
+    expect([open.dataset.size, open.dataset.list]).toEqual([undefined, 'tall']);
     expect(open.textContent).toContain(S.folder.timeline.checkoutTargets(3));
     expect(open.textContent).not.toContain(S.folder.timeline.checkoutTracking);
     const boxes = within(open).getAllByRole<HTMLInputElement>('checkbox');
@@ -1732,7 +1732,7 @@ describe('멀티 저장소 병합·리베이스 확인', () => {
     const enabled = await findCheckedRepo(
       S.folder.integration.mergeDirection('api', 'hotfix', 'development'),
     );
-    expect([dialog()?.dataset.size, dialog()?.dataset.list]).toEqual([undefined, undefined]);
+    expect([dialog()?.dataset.size, dialog()?.dataset.list]).toEqual([undefined, 'tall']);
     const disabled = screen.getByRole('checkbox', {
       name: (name) =>
         name.startsWith(S.folder.integration.mergeDirection('docs', 'hotfix', 'main')),

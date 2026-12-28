@@ -2793,6 +2793,8 @@ export const ko = {
   selection: {
     all: '전체 선택',
     none: '전체 해제',
+    // 묶음에서 체크한 칸의 수 (제목 줄 오른쪽)
+    checked: (n: number) => `${formatNumber(n)}개 선택`,
   },
   panel: {
     sidebar: '브랜치·태그',

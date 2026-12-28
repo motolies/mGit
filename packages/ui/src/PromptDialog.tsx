@@ -113,7 +113,7 @@ export interface PromptDialogProps {
   wide?: boolean;
   /**
    * 묶음 목록이 내용만큼 자라고 창 높이까지 쓴다 (대상이 많은 체크 목록). 창이 낮으면 목록만 스크롤하고 제목·설명·단추는
-   * 남는다. 기본은 false — 목록 높이를 정해 두고 그 안에서 스크롤한다
+   * 남는다. 묶음이 있는 대화상자는 주지 않아도 늘 이렇게 그린다 — 목록이 창에 들어가는 만큼 다 보인다
    */
   tallList?: boolean;
   onConfirm: (values: Record<string, string | boolean>) => void;
@@ -256,20 +256,42 @@ export function PromptDialog({
     setValues((prev) => ({ ...prev, ...Object.fromEntries(keys.map((k) => [k, checked])) }));
 
   /**
-   * 묶음 제목 줄 오른쪽의 전체 선택·해제 단추 (legend 밖 — 묶음의 이름에 섞이지 않게). 바꿀 칸이 없으면 그리지 않는다.
+   * 묶음 제목 줄 오른쪽의 체크한 수와 전체 선택·해제 단추 (legend 밖 — 묶음의 이름에 섞이지 않게). 바꿀 칸이 없으면 그리지 않는다.
    * `type="button"` 이라 제출하지 않는다
    */
-  const renderGroupTools = (keys: readonly string[]) =>
-    keys.length === 0 ? null : (
+  const renderGroupTools = (segment: PromptFieldSegment) => {
+    const keys = groupToggleKeys(segment.fields, danger);
+    const boxes = segment.fields.filter(({ field }) => field.type === 'checkbox');
+    // 체크 칸이 2개 이상이면 지금 체크한 수를 보인다 (스크롤에 가린 칸까지 센다). 단추가 없는 묶음에도 보인다
+    const count =
+      boxes.length >= 2 ? boxes.filter(({ field }) => values[field.key] === true).length : null;
+    if (keys.length === 0 && count === null) {
+      return null;
+    }
+    return (
       <div className={styles.groupTools}>
-        <button type="button" className={styles.groupTool} onClick={() => setGroup(keys, true)}>
-          {S.selection.all}
-        </button>
-        <button type="button" className={styles.groupTool} onClick={() => setGroup(keys, false)}>
-          {S.selection.none}
-        </button>
+        {count !== null ? (
+          <span className={styles.groupCount} aria-live="polite">
+            {S.selection.checked(count)}
+          </span>
+        ) : null}
+        {keys.length === 0 ? null : (
+          <>
+            <button type="button" className={styles.groupTool} onClick={() => setGroup(keys, true)}>
+              {S.selection.all}
+            </button>
+            <button
+              type="button"
+              className={styles.groupTool}
+              onClick={() => setGroup(keys, false)}
+            >
+              {S.selection.none}
+            </button>
+          </>
+        )}
       </div>
     );
+  };
 
   /** 필드 하나 (`index` 는 전체 목록에서의 차례 — 첫 입력 칸이 포커스를 받는다) */
   const renderField = (f: PromptField, index: number) => {
@@ -399,7 +421,7 @@ export function PromptDialog({
       ref={ref}
       className={styles.dialog}
       data-size={sizedWide ? 'wide' : undefined}
-      data-list={tallList ? 'tall' : undefined}
+      data-list={tallList || fields.some((f) => f.group != null) ? 'tall' : undefined}
       // 제목이 대화상자의 이름, 설명이 설명이 된다 (W19 ③)
       aria-labelledby={titleId}
       aria-describedby={message ? messageId : undefined}
@@ -430,7 +452,7 @@ export function PromptDialog({
             : [
                 <fieldset key={`group:${segment.fields[0]?.field.key}`} className={styles.group}>
                   <legend className={styles.groupTitle}>{segment.group}</legend>
-                  {renderGroupTools(groupToggleKeys(segment.fields, danger))}
+                  {renderGroupTools(segment)}
                   <div className={styles.groupBody}>
                     {segment.fields.map(({ field, index }) => renderField(field, index))}
                   </div>

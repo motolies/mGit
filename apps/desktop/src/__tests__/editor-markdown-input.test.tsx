@@ -1,3 +1,4 @@
+import { undo } from '@codemirror/commands';
 import { EditorSelection } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { loadLanguage } from '@mgit/diff-view';
@@ -68,6 +69,45 @@ describe('Markdown 목록·인용 이어쓰기', () => {
     ['항목 가운데에서 누르면 뒤 글이 새 항목이 된다', '- a|b', '- a\n- |b'],
   ])('%s', async (_name, source, expected) => {
     expect(await press(source, ENTER)).toBe(expected);
+  });
+
+  it.each([
+    '1. a\n   설명\n   상세|\n2. b\n3. c',
+    '1. a\n2. b\n   • 설명|\n3. c',
+    '1. a\n   설명|\n\n2. b\n\n3. c',
+    '1. a\n   1. b\n      설명|\n   2. c\n2. d',
+    '> 8) a\n>    설명|\n> 9) b\n> 10) c',
+    '1. a\n   설명|\n2. b\n   상세|\n3. c',
+  ])('설명 줄에서는 들여쓰기와 인용만 이어간다 (%s)', async (source) => {
+    const expected = source.replace(/^([ >]*)(.*)\|/gm, '$1$2\n$1|');
+    expect(await press(source, ENTER)).toBe(expected);
+  });
+
+  it.each([
+    ['1. a\n   설명|\n2. b|\n3. c', '1. a\n   설명\n   |\n2. b\n3. |\n4. c'],
+    ['8. a|\n9. b\n10. c', '8. a\n9. |\n10. b\n11. c'],
+    ['1. a\n2. |\n3. c', '1. a\n|\n2. c'],
+    ['1. a\n   - b|\n2. c', '1. a\n   - b\n   - |\n2. c'],
+    ['1. a\n   - b\n   - |\n2. c', '1. a\n   - b\n2. |\n3. c'],
+  ])('항목이 바뀐 목록에서만 번호를 조정한다 (%s)', async (source, expected) => {
+    expect(await press(source, ENTER)).toBe(expected);
+  });
+
+  it('여러 커서에서 추가한 번호를 순서대로 매기고 한 번에 되돌린다', async () => {
+    const source = '1. a|\n2. b|\n3. c';
+    const { view, content } = await open(source);
+    fireEvent.keyDown(content, ENTER);
+    expect(marked(view)).toBe('1. a\n2. |\n3. b\n4. |\n5. c');
+    act(() => void undo(view));
+    expect(marked(view)).toBe(source);
+  });
+
+  it('설명을 여러 줄 이어 써도 뒤 번호를 유지한다', async () => {
+    const { view, content } = await open('1. a\n   설명|\n2. b\n3. c');
+    fireEvent.keyDown(content, ENTER);
+    act(() => void type(view, '추가'));
+    fireEvent.keyDown(content, ENTER);
+    expect(marked(view)).toBe('1. a\n   설명\n   추가\n   |\n2. b\n3. c');
   });
 
   it.each([

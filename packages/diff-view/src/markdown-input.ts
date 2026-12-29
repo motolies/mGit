@@ -3,10 +3,11 @@ import {
   insertNewlineContinueMarkupCommand,
 } from '@codemirror/lang-markdown';
 import {
-  type ChangeSpec,
+  ChangeSet,
   EditorSelection,
   type Extension,
   Prec,
+  type SelectionRange,
   type StateCommand,
   type Transaction,
 } from '@codemirror/state';
@@ -19,45 +20,76 @@ const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false
 const BLANK_LINE = /^(\r?\n)([ \t>]*\r?\n)/;
 
 /**
- * 라이브러리는 첫 두 항목 사이가 떨어진 목록(느슨한 목록)에서 Enter 를 누르면 새 항목 앞에 빈 줄을 함께 넣는다.
- * 그 트랜잭션에서 끼어든 빈 줄만 뺀 트랜잭션을 다시 만든다. 번호 다시 매기기 같은 다른 변경은 그대로 둔다.
- * 빈 줄이 없으면 받은 트랜잭션을 그대로 돌려준다
+ * CodeMirror 는 설명 줄에서도 뒤 항목 번호를 먼저 올린다. 줄바꿈에 들여쓰기·인용만 붙으면
+ * 그 줄바꿈만 취하고, 실제 항목 추가·삭제 때는 뒤 번호 변경까지 유지한다.
+ * 항목 사이가 떨어진 목록에서 함께 삽입되는 빈 줄도 제거한다.
  */
-function withoutBlankLines(tr: Transaction): Transaction {
-  const changes: ChangeSpec[] = [];
-  /** 빈 줄을 뺀 자리: 원래 트랜잭션 결과 문서에서 빠진 글의 끝 위치와 길이 */
-  const removed: { end: number; length: number }[] = [];
-  tr.changes.iterChanges((fromA, toA, fromB, _toB, inserted) => {
+function normalizeEnter(tr: Transaction): Transaction {
+  let edit = tr;
+  tr.changes.iterChanges((from, to, fromB, _toB, inserted) => {
+    if (inserted.lines < 2) return;
     const text = inserted.toString();
-    const blank = BLANK_LINE.exec(text);
-    if (!blank) {
-      changes.push({ from: fromA, to: toA, insert: inserted });
-      return;
+    const insert = text.replace(BLANK_LINE, '$1');
+    if (/^\n[ \t>]*$/.test(insert)) {
+      edit = tr.startState.update({
+        changes: { from, to, insert },
+        selection: { anchor: from + insert.length },
+        scrollIntoView: true,
+        userEvent: 'input',
+      });
+    } else if (insert !== text) {
+      const trim = ChangeSet.of(
+        { from: fromB, to: fromB + text.length - insert.length },
+        tr.newDoc.length,
+      );
+      edit = tr.startState.update({
+        changes: tr.changes.compose(trim),
+        selection: tr.newSelection.map(trim),
+        scrollIntoView: true,
+        userEvent: 'input',
+      });
     }
-    const [, lineBreak = '', line = ''] = blank;
-    removed.push({ end: fromB + lineBreak.length + line.length, length: line.length });
-    changes.push({ from: fromA, to: toA, insert: lineBreak + text.slice(blank[0].length) });
   });
-  if (!removed.length) return tr;
-  /** 원래 결과 문서의 위치를 빈 줄을 뺀 문서의 위치로 옮긴다. */
-  const shift = (pos: number) =>
-    pos - removed.reduce((sum, r) => (r.end <= pos ? sum + r.length : sum), 0);
-  const ranges = tr.newSelection.ranges.map((range) => EditorSelection.cursor(shift(range.head)));
-  return tr.startState.update({
-    changes,
-    selection: EditorSelection.create(ranges, tr.newSelection.mainIndex),
-    scrollIntoView: true,
-    userEvent: 'input',
-  });
+  return edit;
 }
 
+/** 한 커서에서 목록·인용을 이어 쓰거나 빈 항목을 끝낸다. */
+const continueSingle: StateCommand = ({ state, dispatch }) =>
+  continueMarkup({ state, dispatch: (tr) => dispatch(normalizeEnter(tr)) });
+
 /**
- * Markdown 목록·인용 줄에서 Enter: 바로 아랫줄에 같은 표시를 잇고, 빈 항목이면 목록을 끝낸다(중첩이면 한 단계
- * 내어쓴다). 항목 사이가 떨어진 목록에서도 빈 줄을 끼우지 않는다. Markdown 문맥이 아니거나 읽기 전용이면 false 라
- * 다음 Enter 명령으로 넘어간다
+ * 같은 목록의 여러 커서가 뒤 번호를 중복 치환하지 않도록 앞 커서의 결과에서 다음 번호를 계산한다.
+ * 모든 커서를 처리한 뒤 한 번만 적용하고, 하나라도 처리하지 못하면 기본 Enter 명령에 맡긴다.
  */
-export const continueMarkdownMarkup: StateCommand = ({ state, dispatch }) =>
-  !state.readOnly && continueMarkup({ state, dispatch: (tr) => dispatch(withoutBlankLines(tr)) });
+export const continueMarkdownMarkup: StateCommand = ({ state, dispatch }) => {
+  if (state.readOnly) return false;
+  if (state.selection.ranges.length === 1) return continueSingle({ state, dispatch });
+
+  let current = state;
+  let changes = ChangeSet.empty(state.doc.length);
+  const ranges: SelectionRange[] = [];
+  for (const range of state.selection.ranges) {
+    const single = current.update({ selection: range.map(changes), filter: false }).state;
+    const handled = continueSingle({
+      state: single,
+      dispatch: (tr) => {
+        changes = changes.compose(tr.changes);
+        ranges.push(tr.newSelection.main);
+        current = tr.state;
+      },
+    });
+    if (!handled) return false;
+  }
+  dispatch(
+    state.update({
+      changes,
+      selection: EditorSelection.create(ranges, state.selection.mainIndex),
+      scrollIntoView: true,
+      userEvent: 'input',
+    }),
+  );
+  return true;
+};
 
 /** 목록·인용 표시 바로 뒤의 Backspace: 표시 한 단계를 지운다. 읽기 전용이면 글을 바꾸지 않는다 */
 export const deleteMarkdownMarkup: StateCommand = (target) =>

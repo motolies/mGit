@@ -132,3 +132,49 @@ describe('커밋 뒤 로그의 맨 위 따라가기 (저장소 탭)', () => {
     expect(store.getState().followTop).toBe(false);
   });
 });
+
+describe('외부에서 만든 로컬 커밋', () => {
+  it('같은 브랜치에 커밋이 추가되면 위로 가고, 같은 알림이나 브랜치 전환에는 자리를 지킨다', () => {
+    const store = setup();
+    const change = (branch: string, oid: string) =>
+      store.getState().applyEvent({
+        type: 'refsChanged',
+        session: 1,
+        refs: emptyRepoState({ state: 'attached', branch, oid }).refs,
+      });
+    change('main', OTHER);
+    expect(store.getState().followTop).toBe(true);
+    store.getState().endFollowTop();
+    change('main', OTHER);
+    expect(store.getState().followTop).toBe(false);
+    change('feature', HEAD);
+    expect(store.getState().followTop).toBe(false);
+  });
+});
+
+it('업스트림을 따라잡은 경우에는 자리를 지키고 로컬 커밋으로 앞서면 위로 간다', () => {
+  const store = setup();
+  const change = (oid: string, ahead: number) => {
+    const refs = emptyRepoState({ state: 'attached', branch: 'main', oid }).refs;
+    refs.labels = [
+      {
+        fullName: 'refs/heads/main',
+        shortName: 'main',
+        kind: { kind: 'localBranch' },
+        target: oid,
+        isCurrent: true,
+        upstream: 'origin/main',
+        ahead,
+        behind: 0,
+        upstreamGone: false,
+        worktreePath: null,
+      },
+    ];
+    store.getState().applyEvent({ type: 'refsChanged', session: 1, refs });
+  };
+  change(HEAD, 0);
+  change(OTHER, 0);
+  expect(store.getState().followTop).toBe(false);
+  change('c'.repeat(40), 1);
+  expect(store.getState().followTop).toBe(true);
+});

@@ -656,3 +656,32 @@ describe('보기 옵션의 레이아웃 설정', () => {
     expect(store.getState().timeline.loadState).toBe('complete');
   });
 });
+
+it('폴더 범위에 포함된 저장소에 외부 커밋이 생긴 경우만 위로 간다', async () => {
+  const heads = new Map([
+    [API, OID],
+    [WEB, OID],
+  ]);
+  const store = await opened(
+    client({
+      folderBranches: async () => ({
+        repos: Array.from(heads, ([path, oid], color) => ({
+          path,
+          name: path,
+          color,
+          error: null,
+          head: { state: 'attached' as const, branch: 'main', oid },
+        })),
+        branches: [],
+      }),
+    }),
+  );
+  await store.getState().setTimelineScope([WEB]);
+  heads.set(API, 'b'.repeat(40));
+  await store.getState().refresh();
+  expect(store.getState().timeline.followTop).toBe(false);
+  heads.set(WEB, 'c'.repeat(40));
+  await store.getState().refresh();
+  expect(store.getState().timeline.followTop).toBe(true);
+  store.getState().dispose();
+});

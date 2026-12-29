@@ -44,6 +44,7 @@ import { type ContainingEntry, createContainingLoader } from './containing-loade
 import { describeError } from './errors';
 import { createFileTree, type FileTreeStore, type SelectionSet } from './file-tree';
 import { FocusTier, focusClock, onFocusRefresh, windowVisible } from './focus-refresh';
+import { localHeadAdvanced } from './local-head';
 import { notifyHub } from './notify';
 import { dirSpace, groupSpace, type RootSpace } from './root-space';
 import { shareRows } from './structural-share';
@@ -920,6 +921,26 @@ export function mergeFolderBranches(
   return { repos, branches };
 }
 
+/** 전체 또는 부분 갱신에서 현재 타임라인 범위 안의 로컬 커밋을 찾는다. */
+function hasLocalCommit(
+  previous: FolderBranches,
+  listed: FolderBranches,
+  scope: string[],
+): boolean {
+  const heads = new Map(previous.repos.map((repo) => [repo.path, repo.head]));
+  const visible = new Set(scope);
+  return listed.repos.some(({ path, head }) => {
+    if (visible.size > 0 && !visible.has(path)) return false;
+    return localHeadAdvanced(heads.get(path), head, (name) => {
+      const ahead = (list: FolderBranches) =>
+        list.branches
+          .find((branch) => !branch.remote && branch.name === name)
+          ?.repos.find((repo) => repo.path === path)?.ahead;
+      return [ahead(previous), ahead(listed)];
+    });
+  });
+}
+
 /** 저장소별 브랜치 상태의 서명 (HEAD·브랜치 이름·현재·추적 수치). 같으면 그 저장소의 ref 가 그대로라고 본다 */
 function branchSignatures(branches: FolderBranches): Map<string, string> {
   const lines = new Map<string, string[]>(
@@ -1204,7 +1225,12 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
             get().branches,
             partial ? mergeFolderBranches(get().branches, listed) : listed,
           );
-          if (next !== get().branches) patch.branches = next;
+          const { branches: previous, timeline, batchRunning } = get();
+          if (next !== previous) patch.branches = next;
+          if (previous && next !== previous && timeline.opened && !batchRunning) {
+            const committed = hasLocalCommit(previous, listed, timeline.scope);
+            if (committed) patch.timeline = { ...timeline, followTop: true };
+          }
         }
         // 전체 갱신(포커스·주기·수동)에서 브랜치 상태가 달라진 저장소는 포함 branch 를 다시 읽는다. 부분 갱신은
         // 그 앞의 `folderChanged` 가 이미 무효화했다

@@ -87,6 +87,7 @@ import { type DiffOrigin, nearestDiffFile, orderedDiffFiles } from './diff-origi
 import { describeError } from './errors';
 import { createFileTree, type FileTreeStore } from './file-tree';
 import type { TimelineAuthors } from './folder-store';
+import { localHeadAdvanced } from './local-head';
 import { type Notice, notifyHub } from './notify';
 import { readPref, writePref } from './prefs';
 import { dirSpace, type RootSpace } from './root-space';
@@ -2242,9 +2243,18 @@ export function createSessionStore(
             }
             return;
           }
-          case 'refsChanged':
+          case 'refsChanged': {
+            const committed =
+              !s.committing &&
+              localHeadAdvanced(s.refs.head, event.refs.head, () => [
+                s.refs.labels.find((label) => label.isCurrent)?.ahead,
+                event.refs.labels.find((label) => label.isCurrent)?.ahead,
+              ]);
             // 바뀌지 않은 라벨·stash·워크트리 목록은 옛 참조로 둔다 (G3)
-            set({ refs: shareValue(s.refs, event.refs) });
+            set({
+              refs: shareValue(s.refs, event.refs),
+              followTop: s.followTop || committed,
+            });
             // 포함 branch 는 ref 가 바뀌면 낡는다 (CD-03). 작성자 후보(이력 전체)도 새 커밋·fetch 로 바뀔 수 있다 (W26)
             containing.invalidate();
             invalidateAuthors();
@@ -2257,6 +2267,7 @@ export function createSessionStore(
             void reloadFiles();
             scheduleTagReload();
             return;
+          }
           case 'operationStarted':
             if ((event.kind === 'push' || event.kind === 'fetch') && quietDepth > 0) {
               quietOps.add(event.opId);

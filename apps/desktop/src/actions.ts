@@ -301,6 +301,17 @@ export function focusPanel(name: PanelName): void {
   if (!panel) {
     return;
   }
+  // 접힌 상세와 메시지 전용 보기를 먼저 열고, 렌더링 뒤 변경 파일 트리로 이동한다.
+  if (name === 'git-detail') {
+    const target = panel.querySelector('[data-detail-body]') ?? panel;
+    const event = new Event('mgit:focus-detail', { bubbles: true, cancelable: true });
+    if (!target.dispatchEvent(event)) {
+      setTimeout(() => {
+        if (panel.isConnected) focusIn(panel);
+      }, 0);
+      return;
+    }
+  }
   // 편집기를 나눴으면 지금 그룹 안에서 찾는다 (R3)
   const scope = panel.querySelector<HTMLElement>('[data-editor-current="true"]') ?? panel;
   focusIn(scope);

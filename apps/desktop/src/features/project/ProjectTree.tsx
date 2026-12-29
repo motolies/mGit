@@ -147,7 +147,20 @@ function DecorationTail({ deco }: { deco: RowDecoration }) {
   return (
     <>
       {deco.branch != null ? (
-        <span title={deco.branch} className={styles.branch}>
+        <span
+          title={deco.branch}
+          className={styles.branch}
+          style={
+            deco.branchSlot === undefined
+              ? undefined
+              : ({
+                  '--branch-color':
+                    deco.branchSlot === null
+                      ? 'var(--fg)'
+                      : `var(--branch-color-${deco.branchSlot})`,
+                } as CSSProperties)
+          }
+        >
           {deco.branch}
         </span>
       ) : null}

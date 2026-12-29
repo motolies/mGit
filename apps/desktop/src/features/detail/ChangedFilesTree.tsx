@@ -255,7 +255,9 @@ export function ChangedFilesTree({
           role="toolbar"
           aria-label={S.detail.changedFiles}
         >
-          <span>{S.detail.fileCount(files.length)}</span>
+          <span>
+            {viewKind === 'commitDetail' ? S.detail.changedFiles : S.detail.fileCount(files.length)}
+          </span>
           <TreeViewOptions kind={viewKind} />
           <ToolButton
             icon="expandAll"

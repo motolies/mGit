@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{collector, core, core_watching, core_with, wait_for};
-use mgit_core::{CoreConfig, CoreEvent, GraphQuery, GraphRevs, RefKind, SessionId};
+use mgit_core::{CheckoutTarget, CoreConfig, CoreEvent, GraphQuery, GraphRevs, RefKind, SessionId};
 use mgit_testkit::TestRepo;
 
 /// 경로에 빈 저장소를 만든다
@@ -235,6 +235,49 @@ async fn wait_timeline_reloaded(
         |e| matches!(e, CoreEvent::GraphReloaded { session, .. } if *session == fid),
     )
     .await;
+}
+
+/// 화면을 다시 연결한 뒤에도 저장소 범위를 좁히고 풀 때마다 새 화면으로 완료를 보낸다.
+#[tokio::test]
+async fn reconnected_folder_receives_scope_updates() {
+    let (root, a, _b) = two_repos("reconnect-scope");
+    let core = core().await;
+    let (fid, mut old) = open_timeline(&core, &root).await;
+    let (sink, mut rx) = collector();
+    assert_eq!(core.open_folder(&root, sink).await.unwrap().session, fid);
+    for (scope, rows) in [(vec![a.path().canonicalize().unwrap()], 3), (vec![], 5)] {
+        core.folder_timeline_scope_set(fid, &scope).unwrap();
+        wait_timeline_reloaded(&mut rx, fid).await;
+        assert!(!rx.is_closed());
+        assert_eq!(core.folder_timeline_info(fid).unwrap().rows, rows);
+    }
+    assert!(old.try_recv().is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// 단일 저장소 탭에서 체크아웃하면 재연결한 폴더의 감시가 새 화면에 변경을 알린다.
+#[tokio::test]
+async fn reconnected_folder_receives_child_checkout() {
+    let (root, mut a, _b) = two_repos("reconnect-checkout");
+    a.git_ok(["branch", "feature/child"]);
+    let core = core_watching().await;
+    let (old, _old_rx) = collector();
+    let fid = core.open_folder(&root, old).await.unwrap().session;
+    let (sink, mut rx) = collector();
+    assert_eq!(core.open_folder(&root, sink).await.unwrap().session, fid);
+    let (repo_sink, mut repo_rx) = collector();
+    let child = core.open_repo(a.path(), repo_sink).await.unwrap().session;
+    common::wait_finished(&mut repo_rx, child).await;
+    core.checkout(child, CheckoutTarget::Branch("feature/child".into()), false)
+        .await
+        .unwrap();
+    let path = a.path().canonicalize().unwrap();
+    let changed = |e: &CoreEvent| matches!(e, CoreEvent::FolderChanged { session, refs: true, repo: Some(p) } if *session == fid && p == &path);
+    let events = wait_for(&mut rx, Duration::from_secs(5), changed).await;
+    assert!(events.iter().any(changed));
+    let summaries = core.folder_summaries(fid, &[path]).await.unwrap();
+    assert_eq!(summaries[0].branch.as_deref(), Some("feature/child"));
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// HEAD 브랜치를 뺀 범위면 그 저장소의 행을 흐리지 않는다

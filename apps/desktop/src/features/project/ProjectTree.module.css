@@ -167,7 +167,8 @@
 .branch {
   flex: 0 0 auto;
   min-width: 0;
-  color: var(--branch-foreground);
+  color: var(--branch-color, var(--vcs-branch));
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
 }

@@ -30,6 +30,15 @@ export const enRepository: Pick<
     files: (n: number) => `${formatNumber(n)} changed ${plural(n, 'file', 'files')}`,
     loading: 'Loading…',
     // Git 도구 창 오른쪽의 변경 파일 트리와 상세 (CD-01·02·06)
+    detailTab: 'Details',
+    showDetail: 'Show commit details',
+    hideDetail: 'Hide commit details',
+    filesMode: 'Files',
+    splitMode: 'Split',
+    messageMode: 'Message',
+    rangeMode: 'Range',
+    splitUnavailable: 'Increase the height to use split view',
+    resetSplit: 'Double-click to restore 60:40',
     changedFiles: 'Changed files',
     fileCount: (n: number) => `${formatNumber(n)} ${plural(n, 'file', 'files')}`,
     pickCommit: 'Select a commit in the log to see its changed files and details',
@@ -806,10 +815,11 @@ export const enRepository: Pick<
       rows: (n: number) => `${formatNumber(n)} ${plural(n, 'commit', 'commits')}`,
       // 필터(텍스트·branch·작성자·날짜·저장소 범위)가 걸린 결과의 행 수
       matched: (n: number) => `${formatNumber(n)} ${plural(n, 'match', 'matches')}`,
+      matchedMore: (n: number) => `${formatNumber(n)}+ matches`,
       truncated: (n: number) => `Showing latest ${formatNumber(n)} per repository`,
       // 필터가 걸렸을 때의 잘림: 걸러진 결과가 저장소당 상한을 넘었다 (W16 계약)
       truncatedFiltered: (n: number) =>
-        `Over ${formatNumber(n)} matching commits per repository; showing latest ${formatNumber(n)}`,
+        `Showing the latest ${formatNumber(n)} matches per repository`,
       truncatedRepos: (names: string) => `Truncated repositories: ${names}`,
       openInRepo: 'Open in repository tab',
       // 행 우클릭 (LG-09): 그 행의 저장소 하나로 범위를 좁힌다 / 이미 그 저장소만 보고 있으면 범위를 푼다

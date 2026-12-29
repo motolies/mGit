@@ -301,14 +301,19 @@ export function GraphRowView({
       }}
     >
       {columns.repo ? (
-        // 색은 데이터가 준 저장소 색 번호의 레인 토큰 하나만 쓴다 (LF-09). 이름은 구간마다 한 번만 쓰고,
+        // 같은 번호의 그래프 원색과 저장소별 혼합률을 쓴다. 이름은 구간마다 한 번만 쓰고,
         // 어느 행에서든 툴팁으로는 읽을 수 있다. 보조 기술에는 모든 행에서 저장소 이름을 읽힌다
         <GridCell
           className={repo ? `${styles.repo} ${styles.repoTinted}` : styles.repo}
           title={repo?.name}
           aria-label={repo?.name}
           style={
-            repo ? ({ '--repo-color': repositoryColor(repo.color) } as CSSProperties) : undefined
+            repo
+              ? ({
+                  '--repo-color': repositoryColor(repo.color),
+                  '--repo-tint': `var(--repo-tint-${repo.color})`,
+                } as CSSProperties)
+              : undefined
           }
         >
           {repo && showRepoName ? <span className={styles.repoName}>{repo.name}</span> : null}

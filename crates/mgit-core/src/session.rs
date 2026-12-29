@@ -36,7 +36,19 @@ pub(crate) enum Life {
 
 /// 세션 이벤트를 보낼 곳. 승격하거나 탭을 다시 열면 새 채널로 바꾼다. `run_load`·`LineEventSink` 처럼 sink 를
 /// 복제해 쥐고 있는 곳도 이 래퍼를 쥐므로 바꾼 뒤의 이벤트는 모두 새 채널로 간다
-struct SwitchSink(RwLock<Arc<dyn EventSink>>);
+pub(crate) struct SwitchSink(RwLock<Arc<dyn EventSink>>);
+
+impl SwitchSink {
+    /// 세션을 유지한 채 이벤트를 받는 화면만 교체할 수 있게 한다.
+    pub(crate) fn new(sink: Arc<dyn EventSink>) -> Arc<Self> {
+        Arc::new(Self(RwLock::new(sink)))
+    }
+
+    /// 다음 이벤트부터 새 화면이 받는다.
+    pub(crate) fn replace(&self, sink: Arc<dyn EventSink>) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = sink;
+    }
+}
 
 impl EventSink for SwitchSink {
     /// 지금 대상에게 전달한다
@@ -138,7 +150,7 @@ impl RepoSession {
         life: Life,
     ) -> Self {
         let ref_index = RefIndex::new(state.refs.labels.clone());
-        let switch = Arc::new(SwitchSink(RwLock::new(sink)));
+        let switch = SwitchSink::new(sink);
         RepoSession {
             id,
             info,
@@ -182,11 +194,7 @@ impl RepoSession {
 
     /// 이벤트 대상을 바꾼다 (승격). `life` 잠금 구간 안에서 부른다
     pub(crate) fn switch_sink(&self, sink: Arc<dyn EventSink>) {
-        *self
-            .switch
-            .0
-            .write()
-            .unwrap_or_else(PoisonError::into_inner) = sink;
+        self.switch.replace(sink);
     }
 
     /// 그래프 읽기 락. poison 은 무시한다 (데이터는 배치 단위로 일관됨)

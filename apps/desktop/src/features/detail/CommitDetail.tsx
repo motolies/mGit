@@ -74,6 +74,7 @@ export function CommitDetail() {
   };
   return (
     <CommitDetailPane
+      fileCount={d?.files.length}
       files={
         !d ? (
           <DetailFilesMessage>{s.loading ? S.detail.loading : ''}</DetailFilesMessage>

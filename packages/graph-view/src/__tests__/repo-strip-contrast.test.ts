@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import rowCss from '../GraphRow.module.css?raw';
 import { LANE_COLOR_COUNT } from '../palette';
 
-// 저장소 띠의 색은 레인 토큰을 배경(--bg)에 섞은 결과다 (전용 토큰 없음, LF-09).
+// 저장소 전용 색이 없을 때 쓰는 레인 토큰으로 띠 전체의 대비를 확인한다.
 // 그 위에 저장소 이름을 --fg 로 쓰므로, 실제 토큰 값과 실제 CSS 의 섞는 비율로 대비를 계산해 지킨다.
 
 type Rgb = [number, number, number];
@@ -56,9 +56,13 @@ function mixSrgb(a: Rgb, b: Rgb, ratio: number): Rgb {
 
 /** 띠 CSS 가 레인 색을 섞는 비율 (0~1) */
 function stripMixRatio(): number {
-  const m = /color-mix\(in srgb, var\(--repo-color\) (\d+)%, var\(--bg\)\)/.exec(rowCss);
+  const strip = /\.repoTinted\s*\{([^}]*)\}/.exec(rowCss)?.[1] ?? '';
+  const m =
+    /background:\s*color-mix\(in srgb, var\(--repo-color\) var\(--repo-tint, (\d+)%\), var\(--bg\)\)\s*;/.exec(
+      strip,
+    );
   if (!m?.[1]) {
-    throw new Error('GraphRow.module.css 에서 띠 색의 color-mix 를 찾지 못했습니다');
+    throw new Error('저장소 열 전체에 혼합색 배경이 필요합니다');
   }
   return Number(m[1]) / 100;
 }

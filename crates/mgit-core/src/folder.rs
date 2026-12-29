@@ -27,6 +27,7 @@ use crate::folder_timeline::TimelineState;
 use crate::fs_tree::{FsSpace, run_blocking};
 use crate::group::{self, GroupId, GroupMember, GroupMount, GroupView, MemberState};
 use crate::messages;
+use crate::session::SwitchSink;
 
 /// 표준 원격 추적 관계에서 simple 푸시가 이름 때문에 거부되는 경우만 제안한다.
 /// 별도 푸시 설정이나 특수한 fetch 매핑은 기존 Git 동작을 유지한다.
@@ -223,6 +224,7 @@ pub struct FolderSession {
     /// 구간에 바꾸고, 파일 경로 공간·포함 검사는 짧게 읽어 사본을 쓴다
     group: RwLock<GroupState>,
     pub(crate) sink: Arc<dyn EventSink>,
+    switch: Arc<SwitchSink>,
     watches: Mutex<Vec<Box<dyn WatchHandle>>>,
     /// 폴더 루트(비재귀) 감시 (MR-10)
     root_watch: Mutex<Option<Box<dyn WatchHandle>>>,
@@ -245,12 +247,14 @@ impl FolderSession {
         group: GroupState,
         sink: Arc<dyn EventSink>,
     ) -> Self {
+        let switch = SwitchSink::new(sink);
         FolderSession {
             id,
             source,
             repos: RwLock::new(roster),
             group: RwLock::new(group),
-            sink,
+            sink: switch.clone(),
+            switch,
             watches: Mutex::new(Vec::new()),
             root_watch: Mutex::new(None),
             rescan_lock: tokio::sync::Mutex::new(()),
@@ -335,6 +339,12 @@ impl FolderSession {
                 })
             }
         }
+    }
+
+    /// 화면 재연결 시 기존 감시와 타임라인은 유지하고 이벤트 대상만 바꾼다.
+    fn reconnect(&self, sink: Arc<dyn EventSink>) -> FolderOpened {
+        self.switch.replace(sink);
+        self.opened()
     }
 
     /// 이미 열린 세션의 열기 응답. 경로는 스캔이면 루트, 그룹이면 세션 키(`mgit-group:<id>`)다
@@ -677,13 +687,13 @@ impl Core {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let inner = self.inner_arc();
         if let Some(existing) = inner.folders_find(&path) {
-            return Ok(existing.opened());
+            return Ok(existing.reconnect(sink));
         }
         let repos = scan_repos(&path, SCAN_DEPTH);
         let (roster, discovered) = build_roster(&inner, repos.clone()).await;
         // 판별하는 동안 같은 폴더가 먼저 열렸을 수 있다. 확인과 등록 사이에는 await 를 두지 않는다
         if let Some(existing) = inner.folders_find(&path) {
-            return Ok(existing.opened());
+            return Ok(existing.reconnect(sink));
         }
         let id = inner.alloc_session_id();
         let session = Arc::new(FolderSession::new(
@@ -721,7 +731,7 @@ impl Core {
         for _ in 0..GROUP_OPEN_ATTEMPTS {
             let def = inner.group_def(id)?;
             if let Some(existing) = inner.folders_find_group(id) {
-                return Ok(existing.opened());
+                return Ok(existing.reconnect(sink));
             }
             let mounts = group::mounts_of(&def.members);
             let repos = group::present_repos(&mounts);
@@ -738,7 +748,7 @@ impl Core {
                 if now.members != def.members {
                     None
                 } else if let Some(existing) = inner.folders_find_group(id) {
-                    return Ok(existing.opened());
+                    return Ok(existing.reconnect(sink));
                 } else {
                     let session = Arc::new(FolderSession::new(
                         inner.alloc_session_id(),

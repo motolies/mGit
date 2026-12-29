@@ -161,6 +161,37 @@ afterEach(() => {
 });
 
 describe('저장소 화면의 이름 (W27 — W20~W26 의 새 영역)', () => {
+  it('상단 동기화 수는 0이 아닌 방향에만 표시색을 적용한다', async () => {
+    const { store, st } = await mountRepo();
+    const tools = within(screen.getByRole('toolbar', { name: S.toolbar.groupSync }));
+    const refs = st().refs;
+    for (const [ahead, behind] of [
+      [0, 14],
+      [3, 0],
+      [2, 5],
+      [0, 0],
+    ] as const) {
+      act(() =>
+        store.setState({
+          refs: {
+            ...refs,
+            labels: refs.labels.map((label) =>
+              label.isCurrent
+                ? { ...label, upstream: 'origin/main', upstreamGone: false, ahead, behind }
+                : label,
+            ),
+          },
+        }),
+      );
+      expect(tools.getByText(S.status.ahead(ahead)).dataset.direction).toBe(
+        ahead ? 'outgoing' : undefined,
+      );
+      expect(tools.getByText(S.status.behind(behind)).dataset.direction).toBe(
+        behind ? 'incoming' : undefined,
+      );
+    }
+  });
+
   it('Project 도구 창: 트리·⋮ 메뉴(열었을 때 포함)·트리 위 범위 띠의 링크와 ×', async () => {
     const { store } = await mountRepo();
     expect(unnamed()).toEqual([]);

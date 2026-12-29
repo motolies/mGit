@@ -117,7 +117,7 @@ describe('로그 행의 칸 (LG-01)', () => {
     const named = renderRow({ row: graphRow({ repo: 0 }), columns, repoOf, showRepoName: true });
     const strip = named.el.firstElementChild as HTMLElement;
     expect(strip.textContent).toBe('api-gateway');
-    // 색은 데이터가 준 번호의 레인 토큰이다 (LF-09)
+    expect(strip.style.getPropertyValue('--repo-tint')).toBe('var(--repo-tint-3)');
     expect(strip.style.getPropertyValue('--repo-color')).toBe(
       'var(--repo-color-3, var(--graph-lane-3))',
     );

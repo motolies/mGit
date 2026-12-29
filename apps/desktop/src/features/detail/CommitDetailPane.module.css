@@ -1,9 +1,7 @@
-/* 로그 탭 오른쪽 칸 (data-panel=git-detail). min-height: 0 이 없으면 분할이 줄어들지 못한다. 부모(저장소 탭
-   .detail·폴더 탭 칸 자리)는 세로 flex 라 높이를 flex 로 채우고, 자신은 안의 분할(Group, 라이브러리가 인라인
-   height:100% 를 넣는다) 하나만 담으므로 block 이다 — 세로 flex 안의 height:100% 는 WebKit 이 겹마다 하위 트리를 다시
-   배치한다 (bench/README.md "WebKit 배치 실험실") */
+/* 머리글은 보기 모드와 관계없이 항상 표시한다. */
 .pane {
-  display: block;
+  display: flex;
+  flex-direction: column;
   flex: 1 1 0;
   min-height: 0;
   min-width: 0;
@@ -20,6 +18,11 @@
   contain: layout size;
 }
 
+.body {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
 .files,
 .info {
   display: flex;
@@ -31,24 +34,52 @@
 
 .info {
   background: var(--bg);
+  overflow: auto;
 }
 
 /* 위 칸 머리. 로그 머리·브랜치 검색 줄과 높이를 맞춘다 */
 .bar {
+  min-width: 0;
+  margin: 0;
+  border: none;
   display: flex;
   align-items: center;
   box-sizing: border-box;
   height: var(--toolwindow-header-h);
   flex: 0 0 auto;
-  padding: 0 var(--space-5);
+  padding: 0 32px 0 4px;
+  gap: 2px;
   border-bottom: 1px solid var(--border);
   font-size: 12px;
 }
 
-.title {
-  font-weight: 600;
+.bar button {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--fg-muted);
+  border-radius: var(--radius);
+  cursor: pointer;
+  padding: 3px 6px;
+  min-width: 0;
   white-space: nowrap;
-  font-size: var(--font-size-section);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bar button:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.bar button[aria-pressed="true"] {
+  background: var(--bg-selected);
+  color: var(--fg);
+}
+.bar button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.bar button:focus-visible {
+  outline: 2px solid var(--accent);
 }
 
 /* 미선택·읽는 중·오류·파일 없음 안내 */
@@ -66,20 +97,24 @@
   color: var(--danger);
 }
 
-/* 위·아래 칸 사이 이음매 한 줄. 끄는 범위는 라이브러리가 위아래로 넓혀 잡는다 */
+/* 가운데 손잡이와 전체 폭을 드래그할 수 있는 경계선이다. */
 .separator {
-  height: 1px;
-  background: var(--panel-seam);
+  height: 7px;
+  display: grid;
+  place-items: center;
+  background: var(--bg-panel);
   outline: none;
 }
-
-.separator[data-separator="hover"],
-.separator[data-separator="active"],
-.separator:focus-visible {
-  background: var(--accent);
+.separator::after {
+  content: "";
+  width: 36px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--fg-muted);
 }
-
-/* 키보드 포커스는 1px 선이 아니라 3px 띠로 보인다 (W19 ③) */
-.separator:focus-visible {
-  box-shadow: 0 0 0 1px var(--accent);
+.separator[data-separator="disabled"] {
+  display: none;
+}
+.separator:is(:hover, :focus-visible, [data-separator="active"])::after {
+  background: var(--accent);
 }

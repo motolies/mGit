@@ -241,6 +241,30 @@ afterEach(async () => {
 });
 
 describe('폴더 탭의 프로젝트 트리 (PT-01·03)', () => {
+  it('프로젝트와 개요는 브랜치가 바뀐 뒤에도 같은 글자색을 쓴다', async () => {
+    await mount();
+    const store = getFolderStore(FOLDER_ID);
+    if (!store) throw new Error('폴더 스토어 없음');
+    const check = (name: string) => {
+      const color = (el: HTMLElement) => el.style.getPropertyValue('--branch-color');
+      const overview = editor()
+        .getAllByText(name)
+        .find((el) => el.hasAttribute('data-branch-color'));
+      if (!overview) throw new Error(name);
+      expect(color(overview)).toMatch(/^var\(--branch-color-\d+\)$/);
+      expect(color(within(row('web')).getByText(name))).toBe(color(overview));
+    };
+    check('feature/x');
+    act(() =>
+      store.setState({
+        summaries: store
+          .getState()
+          .summaries.map((s) => (s.name === 'web' ? { ...s, branch: 'development' } : s)),
+      }),
+    );
+    check('development');
+  });
+
   it('루트 행 아래에 폴더 전체를 그리고 펼칠 때 그 디렉터리만 읽는다', async () => {
     const { fsListDir } = await mount();
     expect(fsListDir.mock.calls.map((c) => c[1])).toEqual(['']);

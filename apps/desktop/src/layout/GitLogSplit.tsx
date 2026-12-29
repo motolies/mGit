@@ -1,5 +1,13 @@
-import { useElementWidth } from '@mgit/ui';
-import { type FocusEvent, type KeyboardEvent, type ReactNode, useCallback, useState } from 'react';
+import { Icon, S, ToolButton, useElementWidth } from '@mgit/ui';
+import {
+  type FocusEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import { readPref, writePref } from '../store/prefs';
 import styles from './GitLogSplit.module.css';
@@ -38,7 +46,8 @@ const SEPARATOR_PX = 1;
 /** 왼쪽 칸 오른쪽 칸(로그 + 상세)의 최소 폭 */
 const COMMITS_MIN_PX = LOG_MIN_PX + SEPARATOR_PX + DETAIL_MIN_PX;
 
-/** 왼쪽 칸을 펼쳐 둘지 (사용자의 선택, 앱 전역 1벌 — 폴더 탭·저장소 탭 공용). 값은 `{ open }` */
+/** 양쪽 칸을 펼쳐 둘지 (사용자의 선택, 앱 전역 1벌 — 폴더 탭·저장소 탭 공용). 값은 `{ open }` */
+const PREF_DETAIL = 'mgit.gitLogDetail';
 const PREF_BRANCHES = 'mgit.gitLogBranches';
 
 /** Git 도구 창의 폭이 이보다 좁으면 왼쪽 칸을 자동으로 접는다 (WS-06) */
@@ -168,8 +177,44 @@ export function GitLogSplit({
     collapsed,
     collapse,
   );
-  const hideDetail = Boolean(side.compact && !hasSelection);
-  const detailSplit = useSideSplit(GIT_LOG_DETAIL_SPLIT, hideDetail, () => {});
+  const [closed, setClosed] = useState(() => readPref(PREF_DETAIL, { open: true }).open === false);
+  const [override, setOverride] = useState(false);
+  const autoHide = Boolean(side.compact && !hasSelection);
+  const hideDetail = closed || (autoHide && !override);
+  const host = useRef<HTMLDivElement>(null);
+  const restore = useRef<HTMLButtonElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const moveFocus = useRef(false);
+  const collapseDetail = useCallback(() => {
+    setClosed(true);
+    setOverride(false);
+    writePref(PREF_DETAIL, { open: false });
+  }, []);
+  const openDetail = useCallback(() => {
+    setClosed(false);
+    setOverride(true);
+    writePref(PREF_DETAIL, { open: true });
+  }, []);
+  const detailSplit = useSideSplit(GIT_LOG_DETAIL_SPLIT, hideDetail, collapseDetail);
+  useLayoutEffect(() => {
+    if (!autoHide) setOverride(false);
+  }, [autoHide]);
+  useLayoutEffect(() => {
+    const node = host.current;
+    if (!node || !hideDetail) return;
+    const reveal = (event: Event) => {
+      event.preventDefault();
+      openDetail();
+    };
+    node.addEventListener('mgit:focus-detail', reveal);
+    return () => node.removeEventListener('mgit:focus-detail', reveal);
+  }, [hideDetail, openDetail]);
+  useLayoutEffect(() => {
+    if (moveFocus.current) {
+      moveFocus.current = false;
+      (hideDetail ? restore : toggle).current?.focus();
+    }
+  }, [hideDetail]);
   return (
     <div className={styles.timeline} ref={side.measureRef}>
       {toolbar}
@@ -244,12 +289,49 @@ export function GitLogSplit({
                 className={styles.detailSlot}
                 style={{ overflow: 'hidden' }}
               >
-                {!hideDetail && detail}
+                <div
+                  ref={host}
+                  className={styles.detailHost}
+                  inert={hideDetail}
+                  aria-hidden={hideDetail}
+                >
+                  {detail}
+                  <ToolButton
+                    ref={toggle}
+                    className={styles.hide}
+                    icon="chevronRight"
+                    aria-expanded={!hideDetail}
+                    aria-controls={GIT_LOG_DETAIL_SPLIT.sideId}
+                    label={S.detail.hideDetail}
+                    onClick={() => {
+                      moveFocus.current = true;
+                      collapseDetail();
+                    }}
+                  />
+                </div>
               </Panel>
             </Group>
           </Panel>
         </Group>
       </div>
+      {hideDetail && (
+        <button
+          type="button"
+          className={styles.restore}
+          ref={restore}
+          aria-expanded={false}
+          aria-controls={GIT_LOG_DETAIL_SPLIT.sideId}
+          aria-label={S.detail.showDetail}
+          title={S.detail.showDetail}
+          onClick={() => {
+            moveFocus.current = true;
+            openDetail();
+          }}
+        >
+          <Icon name="arrowLeft" />
+          <span>{S.detail.detailTab}</span>
+        </button>
+      )}
       {children}
     </div>
   );

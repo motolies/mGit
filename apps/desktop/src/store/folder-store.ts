@@ -2443,6 +2443,10 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
         try {
           const info = await client.folderTimelineOpen(id);
           const cur = get().timeline;
+          if (disposed || info.generation < cur.generation) return;
+          // 재연결 시 코어에 남은 범위를 복원한다. 여는 중에 사용자가 바꾼 범위는 덮지 않는다.
+          const restoreScope = scopeSeq === 0 && info.finished;
+          if (restoreScope) confirmedScope = scopeOfInfo(info);
           if (info.finished) {
             timelineCache.setTotalRows(info.rows, true);
             timelineCache.invalidateAll();
@@ -2452,6 +2456,7 @@ export function createFolderStore(opened: FolderOpened, client: IpcClient): Fold
             timeline: {
               ...cur,
               info,
+              ...(restoreScope ? { scope: confirmedScope } : {}),
               ...(info.finished
                 ? {
                     loadState: 'complete',

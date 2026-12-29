@@ -605,15 +605,18 @@ describe('상태 글자 (행 수·잘림)', () => {
     ],
   };
 
-  it('필터가 없으면 커밋 수와 "저장소당 최근 N개만", 있으면 일치 수와 "걸러진 결과가 상한을 넘었다"', () => {
-    expect(timelineStatus({ loading: false, totalRows: 10, filtered: false, info: base })).toEqual({
-      text: `${S.folder.timeline.rows(10)} · ${S.folder.timeline.truncated(10000)}`,
-      title: S.folder.timeline.truncatedRepos('api'),
+  it('상한과 저장소는 툴팁에만 표시하고 잘린 필터 결과의 합계에만 +를 붙인다', () => {
+    const t = S.folder.timeline;
+    const input = { loading: false, totalRows: 12500, info: base };
+    expect(timelineStatus({ ...input, filtered: false })).toEqual({
+      text: t.rows(12500),
+      title: `${t.truncated(10000)}\n${t.truncatedRepos('api')}`,
     });
-    expect(timelineStatus({ loading: false, totalRows: 4, filtered: true, info: base }).text).toBe(
-      `${S.folder.timeline.matched(4)} · ${S.folder.timeline.truncatedFiltered(10000)}`,
-    );
-    const none = { ...base, repos: base.repos.map((r) => ({ ...r, truncated: false })) };
+    expect(timelineStatus({ ...input, filtered: true })).toEqual({
+      text: t.matchedMore(12500),
+      title: `${t.truncatedFiltered(10000)}\n${t.truncatedRepos('api')}`,
+    });
+    const none = { ...base, repos: base.repos.map((r) => ({ ...r, inScope: !r.truncated })) };
     expect(timelineStatus({ loading: false, totalRows: 4, filtered: true, info: none })).toEqual({
       text: S.folder.timeline.matched(4),
     });
@@ -622,7 +625,7 @@ describe('상태 글자 (행 수·잘림)', () => {
     );
   });
 
-  it('필터 바가 화면에 보이는 잘림 글자 (필터가 걸린 경우)', async () => {
+  it('검색 결과가 잘리면 건수에 +가 보이고 상한 설명은 툴팁에만 있다', async () => {
     const truncated = (info: TimelineInfo): TimelineInfo => ({
       ...info,
       repos: info.repos.map((r, i) => (i === 0 ? { ...r, truncated: true } : r)),
@@ -631,9 +634,12 @@ describe('상태 글자 (행 수·잘림)', () => {
       folderTimelineInfo: async (s) => truncated(await mock.folderTimelineInfo(s)),
     }));
     await applyText('fix:');
-    expect(logPanel().textContent).toContain(
-      S.folder.timeline.truncatedFiltered(store.getState().timeline.info?.maxPerRepo ?? 0),
-    );
+    const { info, totalRows } = store.getState().timeline;
+    const note = S.folder.timeline.truncatedFiltered(info?.maxPerRepo ?? 0);
+    const status = within(logPanel()).getByText(S.folder.timeline.matchedMore(totalRows));
+    expect(status.textContent).toContain('+');
+    expect(status.title).toContain(note);
+    expect(logPanel().textContent).not.toContain(note);
   });
 });
 

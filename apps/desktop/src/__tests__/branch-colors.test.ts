@@ -1,14 +1,17 @@
 // @vitest-environment node
-// 개요 표 브랜치 색의 칸 배정 (순수 함수): 같은 이름은 같은 칸, 다른 이름은 다른 칸, 한 번 준 칸은 지킨다.
+// 개요 표 브랜치 색의 칸 배정 (순수 함수): 같은 이름은 같은 칸, 기본 브랜치 두 이름은 주황색 공유, 한 번 준 칸은 지킨다.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { RepoSummary } from '@mgit/ipc';
 import { textHash } from '@mgit/ui';
 import { describe, expect, it } from 'vitest';
+import { resolveColor, themeTokens } from '../../../../packages/ui/src/contrast';
+import { repositoryLab } from '../../../../packages/ui/src/repository-colors';
 import {
   assignBranchColors,
   BRANCH_COLOR_COUNT,
+  BRANCH_DISTANCES,
   type BranchColors,
   coloredBranch,
 } from '../store/branch-colors';
@@ -49,8 +52,8 @@ const many = (n: number) => Array.from({ length: n }, (_, i) => `feat/topic-${i}
 /** 선호 칸이 같은(해시가 겹치는) 브랜치 이름 n개. 이름순으로 앞선 것부터 */
 function colliding(n: number): string[] {
   const names = Array.from({ length: 200 }, (_, i) => `feat/c-${String(i).padStart(3, '0')}`);
-  const wanted = textHash(names[0] ?? '') % 6;
-  return names.filter((name) => textHash(name) % 6 === wanted).slice(0, n);
+  const wanted = textHash(names[0] ?? '') % 5;
+  return names.filter((name) => textHash(name) % 5 === wanted).slice(0, n);
 }
 
 describe('색을 받을 브랜치', () => {
@@ -71,6 +74,23 @@ describe('화면의 CSS 와 맞물리는 값', () => {
     expect(tokens.size).toBe(BRANCH_COLOR_COUNT);
   });
 
+  it('거리 표는 두 테마의 브랜치 색 중 더 작은 OKLab 거리를 쓴다', () => {
+    const themes = Object.values(themeTokens(css('packages/ui/src/tokens.css')));
+    const tables = themes.map((tokens) => {
+      const colors = BRANCH_DISTANCES.map((_, i) =>
+        repositoryLab(resolveColor(`--branch-color-${i}`, tokens)),
+      );
+      return colors.map((a) =>
+        colors.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])),
+      );
+    });
+    expect(BRANCH_DISTANCES).toEqual(
+      BRANCH_DISTANCES.map((row, i) =>
+        row.map((_, j) => Math.round(1000 * Math.min(...tables.map((t) => t[i]?.[j] ?? Infinity)))),
+      ),
+    );
+  });
+
   // 대비는 ui 패키지의 contrast-table.test.ts 가 이 식(14%, 불투명)으로 계산한다
   it('앞섬/뒤처짐 칩의 배경은 방향 색 14% 를 배경에 불투명하게 섞는다', () => {
     const dashboard = css('apps/desktop/src/features/folder/Dashboard.module.css');
@@ -81,12 +101,43 @@ describe('화면의 CSS 와 맞물리는 값', () => {
 });
 
 describe('색 칸 배정', () => {
-  it('master 는 0, main 은 1 이고 같은 이름은 칸 하나를 함께 쓴다', () => {
+  it('master와 main은 주황색 한 칸을 공유한다', () => {
     const colors = assignBranchColors(repos('main', 'master', 'master', 'main'), NONE);
     expect(entries(colors)).toEqual([
-      ['main', 1],
+      ['main', 0],
       ['master', 0],
     ]);
+  });
+
+  it('master와 피처 두 개는 두 테마에서 모두 거리가 먼 색을 차례로 고른다', () => {
+    const first = 'feature/example-search';
+    const second = 'feature/example-order';
+    const rows = repos('master', first, first, second);
+    const colors = assignBranchColors(rows, NONE);
+    expect(colors.get(first)).toBe(4);
+    expect(colors.get(second)).toBe(1);
+    const kept = assignBranchColors(
+      rows,
+      new Map([
+        ['master', 0],
+        [first, 6],
+      ]),
+    );
+    expect(kept.get(first)).toBe(6);
+    expect(kept.get(second)).toBe(5);
+  });
+
+  it('주요 브랜치가 뒤늦게 나타나도 빌려준 고정색을 되찾는다', () => {
+    const before = assignBranchColors(repos(...many(8)), NONE);
+    const colors = assignBranchColors(
+      repos('staging', 'main', 'development', 'master', ...many(8)),
+      before,
+    );
+    expect(['master', 'main', 'development', 'staging'].map((name) => colors.get(name))).toEqual([
+      0, 0, 2, 3,
+    ]);
+    expect(colors.size).toBe(9);
+    expect(new Set(colors.values()).size).toBe(8);
   });
 
   it.each([2, 3, 5, 8])('서로 다른 브랜치 %i개는 칸이 겹치지 않는다', (n) => {
@@ -158,7 +209,7 @@ describe('색 칸 배정', () => {
     const list = [...repos('main', ...names), ...repos('feat/topic-9', 'feat/topic-8')];
     const colors = assignBranchColors(list, NONE);
     expect(colors.size).toBe(BRANCH_COLOR_COUNT);
-    expect(colors.get('main')).toBe(1);
+    expect(colors.get('main')).toBe(0);
     expect(colors.has('feat/topic-9')).toBe(true);
     expect(colors.has('feat/topic-8')).toBe(true);
     expect(colors.has('feat/topic-7')).toBe(false);

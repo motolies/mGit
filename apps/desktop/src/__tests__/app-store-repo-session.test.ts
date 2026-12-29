@@ -354,6 +354,28 @@ describe('활성 저장소 전환 차단과 폴더 화면 갱신 (W13, 계획 5.
     expect(ws().activeRepo).toBe(AUTH);
   });
 
+  it('장부에 없는 하위 탭에서 브랜치가 바뀌면 감시 알림 없이도 부모의 해당 저장소를 다시 읽는다', async () => {
+    const { client, store, folder, spies, entry } = await setup();
+    const open = vi.spyOn(client, 'openRepo');
+    const branches = vi.spyOn(client, 'folderBranches');
+    const id = await store.getState().openRepositoryAt(API, folder);
+    const onEvent = open.mock.calls[0]?.[1];
+    const refs = getSessionStore(id ?? -1)?.getState().refs;
+    if (id == null || !onEvent || !refs) throw new Error('하위 탭이 열리지 않음');
+    expect(entry(API)).toBeUndefined();
+    spies.summaries.mockClear();
+    branches.mockClear();
+    onEvent({
+      type: 'refsChanged',
+      session: id,
+      refs: { ...refs, head: { state: 'attached', branch: 'feature/child', oid: 'a'.repeat(40) } },
+    });
+    await vi.waitFor(() => expect(spies.summaries).toHaveBeenCalledWith(folder, [API]), {
+      timeout: 2000,
+    });
+    expect(branches).toHaveBeenCalledWith(folder, [API]);
+  });
+
   it('숨은 세션의 상태 변경이 오면 그 저장소의 폴더 요약·변경을 디바운스 뒤 다시 읽는다', async () => {
     const { spies, folder, entry, use } = await setup();
     await use(API, 1_000);

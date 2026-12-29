@@ -52,6 +52,8 @@ export function RangeDetail() {
     );
   return (
     <CommitDetailPane
+      range
+      fileCount={r.loading ? undefined : r.files.length}
       files={
         r.loading ? (
           <DetailFilesMessage>{S.detail.loading}</DetailFilesMessage>

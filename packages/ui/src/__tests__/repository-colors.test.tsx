@@ -32,6 +32,16 @@ function colors(theme: 'light' | 'dark') {
   };
   return { background: read('--bg'), foreground: read('--fg') };
 }
+/** 예시 저장소 집합에서 가장 비슷한 두 색의 OKLab 거리를 구한다. */
+function minimumDistance(colors: readonly ReturnType<typeof repositoryLab>[]) {
+  let min = Infinity;
+  colors.forEach((a, i) => {
+    colors.slice(i + 1).forEach((b) => {
+      min = Math.min(min, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
+    });
+  });
+  return min;
+}
 function Probe() {
   const palette = useRepositoryPalette();
   return <output data-testid="palette">{palette?.join(',')}</output>;
@@ -43,41 +53,43 @@ afterEach(() => {
 });
 describe('저장소 전용 팔레트', () => {
   it('대비 계산은 실제 저장소 띠의 혼합률과 범위 선택 투명도를 따른다', () => {
-    expect(Number(/var\(--repo-color\) (\d+)%/.exec(rowCss)?.[1]) / 100).toBe(REPOSITORY_TINT);
+    expect(Number(/var\(--repo-tint, (\d+)%\)/.exec(rowCss)?.[1]) / 100).toBe(REPOSITORY_TINT);
     expect(
       Number(
         /\.row\.inRange,\s*\.row\.inRange:hover\s*\{[^}]*opacity:\s*([\d.]+)/.exec(rowCss)?.[1],
       ),
     ).toBe(REPOSITORY_RANGE_OPACITY);
   });
-  it.each([12, 20, 32])('%i개 저장소는 반복 색 없이 실제 표시색의 거리를 확보한다', (count) => {
-    const palette = repositoryPalette(
-      count,
-      repositoryRosterKey(Array.from({ length: count }, (_, i) => `/repo/${i}`)),
-    );
-    for (const theme of ['light', 'dark'] as const) {
-      expect(new Set(palette[theme]).size).toBe(count);
-      const actual = colors(theme);
-      expect(REPOSITORY_THEMES[theme]).toEqual(actual);
-      const labs = palette[theme].map((color) => {
-        const value = rgb(color);
-        const strip = repositoryTint(value, actual.background);
-        expect(repositoryContrast(strip, actual.foreground)).toBeGreaterThanOrEqual(4.5);
-        expect(
-          repositoryRangeContrast(strip, actual.foreground, actual.background),
-        ).toBeGreaterThanOrEqual(4.5);
-        expect(repositoryContrast(value, actual.background)).toBeGreaterThanOrEqual(3);
-        return repositoryLab(strip);
-      });
-      let min = Infinity;
-      labs.forEach((a, i) => {
-        labs.slice(i + 1).forEach((b) => {
-          min = Math.min(min, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
+  it.each([12, 19, 20, 24, 32])(
+    '%i개 저장소는 반복 색 없이 실제 표시색의 거리를 확보한다',
+    (count) => {
+      const palette = repositoryPalette(
+        count,
+        repositoryRosterKey(Array.from({ length: count }, (_, i) => `/repo/${i}`)),
+      );
+      for (const theme of ['light', 'dark'] as const) {
+        expect(new Set(palette[theme]).size).toBe(count);
+        const actual = colors(theme);
+        expect(REPOSITORY_THEMES[theme]).toEqual(actual);
+        expect(new Set(palette.ratios).size).toBeGreaterThan(1);
+        const labs = palette[theme].map((color, i) => {
+          expect(palette.ratios[i]).toBeGreaterThanOrEqual(0.25);
+          expect(palette.ratios[i]).toBeLessThanOrEqual(0.5);
+          const value = rgb(color);
+          const strip = repositoryTint(value, actual.background, palette.ratios[i]);
+          expect(repositoryContrast(strip, actual.foreground)).toBeGreaterThanOrEqual(4.5);
+          expect(
+            repositoryRangeContrast(strip, actual.foreground, actual.background),
+          ).toBeGreaterThanOrEqual(4.5);
+          expect(repositoryContrast(value, actual.background)).toBeGreaterThanOrEqual(3);
+          return repositoryLab(strip);
         });
-      });
-      expect(min).toBeGreaterThan(0.01);
-    }
-  });
+        const graph = palette[theme].map((color) => repositoryLab(rgb(color)));
+        expect(minimumDistance(labs)).toBeGreaterThan(0.02);
+        expect(minimumDistance(graph)).toBeGreaterThan(0.04);
+      }
+    },
+  );
   it.each([7, 12, 16])(
     '%i개 저장소는 파랑·분홍에 치우치지 않고 색상환 전체를 사용한다',
     (count) => {
@@ -93,9 +105,9 @@ describe('저장소 전용 팔레트', () => {
               60 +
               360) %
             360;
-          return Math.floor((hue / 360) * Math.min(count, 8));
+          return Math.floor((hue / 360) * Math.min(count, 12));
         });
-        expect(new Set(bands).size).toBe(Math.min(count, 8));
+        expect(new Set(bands).size).toBe(Math.min(count, 12));
       }
     },
   );
@@ -107,8 +119,8 @@ describe('저장소 전용 팔레트', () => {
     for (const theme of ['light', 'dark'] as const)
       expect(
         new Set(
-          palette[theme].map((color) =>
-            repositoryTint(rgb(color), REPOSITORY_THEMES[theme].background)
+          palette[theme].map((color, i) =>
+            repositoryTint(rgb(color), REPOSITORY_THEMES[theme].background, palette.ratios[i])
               .map(Math.round)
               .join(','),
           ),
@@ -150,6 +162,9 @@ describe('저장소 전용 팔레트', () => {
     expect(document.documentElement.style.getPropertyValue('--repo-color-19')).toBe(
       screen.getByTestId('palette').textContent?.split(',')[19],
     );
+    expect(
+      Number.parseFloat(document.documentElement.style.getPropertyValue('--repo-tint-19')) / 100,
+    ).toBeCloseTo(repositoryPalette(20, 'set-a').ratios[19] ?? 0);
     act(() => {
       document.documentElement.dataset.theme = 'dark';
     });
@@ -164,6 +179,7 @@ describe('저장소 전용 팔레트', () => {
       </RepositoryPaletteProvider>,
     );
     expect(document.documentElement.style.getPropertyValue('--repo-color-19')).toBe('');
+    expect(document.documentElement.style.getPropertyValue('--repo-tint-19')).toBe('');
     expect(document.documentElement.style.getPropertyValue('--repo-color-11')).toBe(
       repositoryPalette(12, 'set-b').dark[11],
     );

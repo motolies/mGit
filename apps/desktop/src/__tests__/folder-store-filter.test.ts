@@ -186,6 +186,17 @@ describe('질의 변경과 잘못된 정규식 (W17)', () => {
 });
 
 describe('저장소 범위 (W17, folderTimelineScopeSet)', () => {
+  it('화면을 다시 연결하면 이미 읽힌 저장소 범위가 복원되고 전체로 풀 수 있다', async () => {
+    const store = await opened(client({ folderTimelineOpen: async () => info([WEB]) }));
+    expect(store.getState().timeline.scope).toEqual([WEB]);
+    await store.getState().setTimelineScope([]);
+    reloaded(store, 2);
+    await tick();
+    expect(store.getState().timeline.scope).toEqual([]);
+    expect(store.getState().timeline.info?.scoped).toBe(false);
+    expect(store.getState().timeline.loadState).toBe('complete');
+  });
+
   it('범위 판정 도우미: 정보의 범위, 선택이 남는지', () => {
     expect(scopeOfInfo(info())).toEqual([]);
     expect(scopeOfInfo(info([WEB]))).toEqual([WEB]);

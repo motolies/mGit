@@ -1309,6 +1309,15 @@ export const ko = {
     files: (n: number) => `변경 파일 ${n}`,
     loading: '불러오는 중…',
     // Git 도구 창 오른쪽의 변경 파일 트리와 상세 (CD-01·02·06)
+    detailTab: '상세',
+    showDetail: '커밋 상세 펼치기',
+    hideDetail: '커밋 상세 접기',
+    filesMode: '파일',
+    splitMode: '분할',
+    messageMode: '메시지',
+    rangeMode: '범위 정보',
+    splitUnavailable: '높이를 늘리면 분할해서 볼 수 있습니다',
+    resetSplit: '더블클릭하여 60:40으로 복원',
     changedFiles: '변경 파일',
     fileCount: (n: number) => `파일 ${n}개`,
     pickCommit: '로그에서 커밋을 선택하면 변경 파일과 상세 정보가 표시됩니다.',
@@ -2107,9 +2116,11 @@ export const ko = {
       rows: (n: number) => `커밋 ${n}개`,
       // 필터(텍스트·branch·작성자·날짜·저장소 범위)가 걸린 결과의 행 수
       matched: (n: number) => `${n}개 일치`,
-      truncated: (n: number) => `저장소당 최근 ${n}개만 표시`,
+      matchedMore: (n: number) => `${formatNumber(n)}+개 일치`,
+      truncated: (n: number) => `저장소당 최근 ${formatNumber(n)}개만 표시`,
       // 필터가 걸렸을 때의 잘림: 걸러진 결과가 저장소당 상한을 넘었다 (W16 계약)
-      truncatedFiltered: (n: number) => `일치하는 커밋이 저장소당 ${n}개를 넘어 최근 ${n}개만 표시`,
+      truncatedFiltered: (n: number) =>
+        `저장소당 일치하는 커밋 중 최근 ${formatNumber(n)}개만 표시`,
       truncatedRepos: (names: string) => `잘린 저장소: ${names}`,
       openInRepo: '저장소 탭으로 열기',
       // 행 우클릭 (LG-09): 그 행의 저장소 하나로 범위를 좁힌다 / 이미 그 저장소만 보고 있으면 범위를 푼다

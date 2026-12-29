@@ -12,8 +12,9 @@ type Lab = readonly [number, number, number];
 export interface RepositoryPalette {
   light: readonly string[];
   dark: readonly string[];
+  ratios: readonly number[];
 }
-// tokens.css 기본 테마와 함께 대비 검사한다. 색은 배경과 30%로 섞어 저장소 띠에 표시한다.
+// tokens.css 기본 테마와 함께 대비 검사한다. 저장소별 혼합률로 배경과 섞어 저장소 띠에 표시한다.
 export const REPOSITORY_THEMES = {
   light: { background: [255, 255, 255] as Rgb, foreground: [28, 31, 38] as Rgb },
   dark: { background: [30, 31, 34] as Rgb, foreground: [223, 225, 229] as Rgb },
@@ -37,10 +38,8 @@ export function repositoryContrast(a: Rgb, b: Rgb): number {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 /** 실제 CSS color-mix의 sRGB 혼합색이다. */
-export function repositoryTint(rgb: Rgb, background: Rgb): Rgb {
-  return rgb.map(
-    (n, i) => n * REPOSITORY_TINT + (background[i] ?? 0) * (1 - REPOSITORY_TINT),
-  ) as unknown as Rgb;
+export function repositoryTint(rgb: Rgb, background: Rgb, ratio = REPOSITORY_TINT): Rgb {
+  return rgb.map((n, i) => n * ratio + (background[i] ?? 0) * (1 - ratio)) as unknown as Rgb;
 }
 /** 범위 선택 행의 85% 합성에서도 저장소 이름 대비를 유지한다. */
 export function repositoryRangeContrast(strip: Rgb, foreground: Rgb, background: Rgb): number {
@@ -95,7 +94,7 @@ export function textHash(text: string): number {
 
 /**
  * 10색 순환 대신 실제 배경의 지각 거리를 넓히는 저장소 전용 팔레트를 만든다.
- * 처음 최대 8색은 색상환 구간을 고르게 쓰고, 처음 128색은 두 테마의 최소 거리를 최대화한다. 큰 집합은 고유한 후보를 이어 사용해 O(N²) UI 지연을 막는다.
+ * 처음 최대 12색은 색상환 구간을 고르게 쓰고, 처음 128색은 두 테마의 배경과 그래프 원색의 최소 거리를 최대화한다. 큰 집합은 고유한 후보를 이어 사용해 O(N²) UI 지연을 막는다.
  * 고유 RGB가 사람에게 항상 구별된다는 뜻은 아니므로 저장소 이름을 항상 함께 표시한다.
  */
 export function repositoryPalette(count: number, roster: string): RepositoryPalette {
@@ -103,7 +102,7 @@ export function repositoryPalette(count: number, roster: string): RepositoryPale
   const key = `${size}:${roster}`;
   const known = cache.get(key);
   if (known) return known;
-  if (size === 0) return { light: [], dark: [] };
+  if (size === 0) return { light: [], dark: [], ratios: [] };
   const seed = textHash(key);
   let randomState = seed;
   // hue와 명도가 같은 수열에 묶이지 않도록 독립된 결정적 난수 표본을 사용한다.
@@ -114,7 +113,13 @@ export function repositoryPalette(count: number, roster: string): RepositoryPale
     return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
   };
   const poolSize = Math.max(512, Math.min(4096, size * 4));
-  const candidates: { light: string; dark: string; hue: number; labs: [Lab, Lab] }[] = [];
+  const candidates: {
+    light: string;
+    dark: string;
+    hue: number;
+    ratio: number;
+    labs: [Lab, Lab, Lab, Lab];
+  }[] = [];
   const usedLight = new Set<string>();
   const usedDark = new Set<string>();
   const usedLightStrip = new Set<string>();
@@ -126,14 +131,15 @@ export function repositoryPalette(count: number, roster: string): RepositoryPale
     i++
   ) {
     const hue = random() * 360;
-    const saturation = 0.5 + 0.45 * random();
-    const light = hsl(hue, saturation, 0.26 + 0.36 * random());
-    const dark = hsl(hue, saturation, 0.52 + 0.32 * random());
+    const saturation = 0.35 + 0.65 * random();
+    const light = hsl(hue, saturation, 0.12 + 0.64 * random());
+    const dark = hsl(hue, saturation, 0.3 + 0.63 * random());
     const lightHex = hex(light);
     const darkHex = hex(dark);
     if (usedLight.has(lightHex) || usedDark.has(darkHex)) continue;
-    const lightStrip = repositoryTint(light, REPOSITORY_THEMES.light.background);
-    const darkStrip = repositoryTint(dark, REPOSITORY_THEMES.dark.background);
+    const ratio = 0.25 + random() * 0.25;
+    const lightStrip = repositoryTint(light, REPOSITORY_THEMES.light.background, ratio);
+    const darkStrip = repositoryTint(dark, REPOSITORY_THEMES.dark.background, ratio);
     const lightStripKey = hex(lightStrip.map(Math.round) as unknown as Rgb);
     const darkStripKey = hex(darkStrip.map(Math.round) as unknown as Rgb);
     if (usedLightStrip.has(lightStripKey) || usedDarkStrip.has(darkStripKey)) continue;
@@ -160,9 +166,15 @@ export function repositoryPalette(count: number, roster: string): RepositoryPale
     usedDarkStrip.add(darkStripKey);
     candidates.push({
       hue,
+      ratio,
       light: lightHex,
       dark: darkHex,
-      labs: [repositoryLab(lightStrip), repositoryLab(darkStrip)],
+      labs: [
+        repositoryLab(lightStrip),
+        repositoryLab(darkStrip),
+        repositoryLab(light),
+        repositoryLab(dark),
+      ],
     });
   }
   if (candidates.length < Math.max(size, poolSize))
@@ -171,7 +183,7 @@ export function repositoryPalette(count: number, roster: string): RepositoryPale
   const used = new Set<number>();
   const nearest = new Float64Array(poolSize).fill(Infinity);
   // 작은 집합은 먼저 색상환 전체를 덮어 명도만 다른 파랑·분홍에 치우치지 않게 한다.
-  const bands = Math.min(size, 8);
+  const bands = Math.min(size, 12);
   const bandOf = (hue: number) => Math.floor((hue / 360) * bands);
   const centered = (hue: number) => {
     const position = ((hue / 360) * bands) % 1;
@@ -197,6 +209,9 @@ export function repositoryPalette(count: number, roster: string): RepositoryPale
         nearest[i] ?? Infinity,
         distance(candidate.labs[0], selected.labs[0]),
         distance(candidate.labs[1], selected.labs[1]),
+        // 원색 거리는 배경 거리의 두 배를 목표로 하므로 거리 제곱에 1/4을 곱한다.
+        distance(candidate.labs[2], selected.labs[2]) * 0.25,
+        distance(candidate.labs[3], selected.labs[3]) * 0.25,
       );
       if (n + 1 < bands && (usedBands.has(bandOf(candidate.hue)) || !centered(candidate.hue)))
         continue;
@@ -210,6 +225,7 @@ export function repositoryPalette(count: number, roster: string): RepositoryPale
   }
   for (let i = 0; chosen.length < size; i++) if (!used.has(i)) chosen.push(i);
   const palette = {
+    ratios: chosen.map((i) => candidates[i]?.ratio ?? REPOSITORY_TINT),
     light: chosen.map((i) => candidates[i]?.light ?? '#444444'),
     dark: chosen.map((i) => candidates[i]?.dark ?? '#bbbbbb'),
   };
@@ -265,16 +281,21 @@ export function RepositoryPaletteProvider({
   const colors = dark ? palette.dark : palette.light;
   useLayoutEffect(() => {
     const style = (scope ?? document.documentElement).style;
-    const previous = colors.map((_, i) => style.getPropertyValue(`--repo-color-${i}`));
+    const previous = new Map<string, string>();
+    const apply = (key: string, value: string) => {
+      previous.set(key, style.getPropertyValue(key));
+      style.setProperty(key, value);
+    };
     colors.forEach((color, i) => {
-      style.setProperty(`--repo-color-${i}`, color);
+      apply(`--repo-color-${i}`, color);
+      apply(`--repo-tint-${i}`, `${(palette.ratios[i] ?? REPOSITORY_TINT) * 100}%`);
     });
-    return () =>
-      colors.forEach((_, i) => {
-        const old = previous[i];
-        if (old) style.setProperty(`--repo-color-${i}`, old);
-        else style.removeProperty(`--repo-color-${i}`);
-      });
-  }, [colors, scope]);
+    return () => {
+      for (const [key, old] of previous) {
+        if (old) style.setProperty(key, old);
+        else style.removeProperty(key);
+      }
+    };
+  }, [colors, palette.ratios, scope]);
   return <Context.Provider value={colors}>{children}</Context.Provider>;
 }

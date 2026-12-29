@@ -160,13 +160,22 @@ function SyncButtons({ onRemotes }: { onRemotes: () => void }) {
   const pushTitle = useCommandTitle('sync.push', S.remote.push);
   const disabled = s.busy || s.op !== null;
   const cur = s.current;
-  const badge = cur
-    ? cur.upstreamGone
-      ? S.sidebar.gone
-      : cur.upstream
-        ? `${S.status.ahead(cur.ahead ?? 0)} ${S.status.behind(cur.behind ?? 0)}`
-        : S.sidebar.noUpstream
-    : '';
+  const ahead = cur?.ahead ?? 0;
+  const behind = cur?.behind ?? 0;
+  const badge = cur ? (
+    cur.upstreamGone ? (
+      S.sidebar.gone
+    ) : cur.upstream ? (
+      <>
+        <span data-direction={ahead > 0 ? 'outgoing' : undefined}>{S.status.ahead(ahead)}</span>{' '}
+        <span data-direction={behind > 0 ? 'incoming' : undefined}>{S.status.behind(behind)}</span>
+      </>
+    ) : (
+      S.sidebar.noUpstream
+    )
+  ) : (
+    ''
+  );
   // push 대상 (RM-04): 기본은 업스트림, ⌄ 메뉴에서 원격을 고를 수 있다
   const upstreamShort = cur?.upstream ? cur.upstream.replace(/^refs\/remotes\//, '') : null;
   const pushLabel = upstreamShort

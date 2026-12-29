@@ -119,10 +119,10 @@ async fn group_runs_folder_features_over_scattered_repos() {
     let core = core().await;
     let mut fx = Scattered::new();
     let (api, web) = (fx.api_path(), fx.web_path());
-    let (id, gid, mut rx) = open_group(&core, "작업", &[api.clone(), web.clone()]).await;
+    let (id, gid, _old_rx) = open_group(&core, "작업", &[api.clone(), web.clone()]).await;
 
     // 열기 응답: 경로는 세션 키, 멤버 순서의 저장소, 그룹 모습
-    let (sink, _rx2) = collector();
+    let (sink, mut rx) = collector();
     let again = core.open_group(&id, sink).await.unwrap();
     assert_eq!(again.session, gid);
     assert_eq!(
@@ -979,12 +979,14 @@ async fn removed_member_stays_defined_but_leaves_the_roster() {
     assert_eq!(members[1].state, MemberState::Missing);
 
     // 다시 열면 같은 세션(줄어든 로스터)이고, 수동 재스캔은 바뀐 것이 없어도 다시 알린다
-    let (sink, _r) = collector();
+    drain(&mut rx);
+    let (sink, mut next_rx) = collector();
     let reopened = core.open_group(&id, sink).await.unwrap();
     assert_eq!(reopened.repos.len(), 1);
     core.folder_rescan(gid).await.unwrap();
+    assert!(drain(&mut rx).is_empty());
     assert!(
-        drain(&mut rx)
+        drain(&mut next_rx)
             .iter()
             .any(|e| matches!(e, CoreEvent::GroupChanged { .. }))
     );

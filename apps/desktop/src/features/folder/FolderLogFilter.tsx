@@ -50,8 +50,7 @@ export function repoOptionsOf(info: TimelineInfo | null): RepoOption[] {
 }
 
 /**
- * 상태 글자 (LG-08): 읽는 중 / 행 수(필터가 걸렸으면 `N개 일치`) + 잘림. 잘림은 저장소당 상한에 걸렸다는 뜻이고, 필터가
- * 걸렸으면 "걸러진 결과가 상한을 넘었다"는 뜻이다 (W16). 툴팁에 잘린 저장소 이름
+ * 상한을 넘긴 필터 결과에만 건수 뒤에 +를 붙인다. 조회 상한과 해당 저장소는 툴팁에 표시한다.
  */
 export function timelineStatus(input: {
   loading: boolean;
@@ -71,8 +70,8 @@ export function timelineStatus(input: {
   const cap = input.info.maxPerRepo;
   const note = input.filtered ? t.truncatedFiltered(cap) : t.truncated(cap);
   return {
-    text: `${count} · ${note}`,
-    title: t.truncatedRepos(truncated.map((r) => r.name).join(', ')),
+    text: input.filtered ? t.matchedMore(input.totalRows) : count,
+    title: `${note}\n${t.truncatedRepos(truncated.map((r) => r.name).join(', '))}`,
   };
 }
 

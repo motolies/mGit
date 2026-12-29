@@ -1955,6 +1955,7 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
           }
           for (const [session, folder] of folders) {
             if (folder.data.path === path) {
+              folder.emit = onEvent;
               return { session, path, repos: data.openFolder };
             }
           }
@@ -2005,6 +2006,7 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
           const info = groupStore.info(id);
           const open = groupSessionOf(id);
           if (open !== null) {
+            folderOf(open).emit = onEvent;
             return {
               session: open,
               path: mockGroupKey(id),

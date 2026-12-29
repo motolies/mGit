@@ -160,13 +160,7 @@
    hover·선택 배경에 물들지 않아 이름 글자(--fg)의 대비가 일정하다 — 섞는 비율을 바꾸면
    기존 레인 폴백과 repository-colors.test의 생성 팔레트 대비를 함께 확인한다 */
 .repoTinted {
-  box-shadow: inset 4px 0 var(--repo-color);
-  padding-inline-start: var(--space-4);
-  background: linear-gradient(
-    to right,
-    color-mix(in srgb, var(--repo-color) 30%, var(--bg)) 6px,
-    var(--bg) 6px
-  );
+  background: color-mix(in srgb, var(--repo-color) var(--repo-tint, 30%), var(--bg));
 }
 
 .repoName {

@@ -137,6 +137,7 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
     name: st.name,
     repos: st.repos,
     summaries: st.summaries,
+    branchColors: st.branchColors,
     changes: st.changes,
     loading: st.loading,
     startAutoRefresh: st.startAutoRefresh,
@@ -223,8 +224,8 @@ export function FolderWorkspace({ commands }: FolderWorkspaceProps) {
     [retainActiveRepo, repos, repoPaths],
   );
   const decorations = useMemo(
-    () => repoDecorations(repos ?? [], summaries ?? []),
-    [repos, summaries],
+    () => repoDecorations(repos ?? [], summaries ?? [], f?.branchColors),
+    [repos, summaries, f?.branchColors],
   );
   const statuses = useMemo(
     () => buildStatusLookupIn(space, repoPaths, changes ?? []),

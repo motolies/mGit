@@ -113,6 +113,7 @@ import {
 import { tabSpace } from './session-space';
 import {
   createSessionStore,
+  headBranchOf,
   type OperationState,
   repoNameOf,
   type SessionDocSlot,
@@ -1038,7 +1039,27 @@ export function createAppStore(deps: AppStoreDeps) {
      * 바뀌면 그 폴더의 요약·변경을 다시 읽는다 — 작업 트리만 바꾸는 쓰기는 `folderChanged` 가 오지 않는다
      */
     const handleEvent = (event: SessionEvent) => {
-      getSessionStore(event.session)?.getState().applyEvent(event);
+      const repo = getSessionStore(event.session)?.getState();
+      // 하위 탭의 브랜치 전환은 폴더 감시가 늦어도 반영한다. 감시 알림과 같은 갱신 큐에서 합친다.
+      if (
+        event.type === 'refsChanged' &&
+        repo &&
+        headBranchOf(repo.refs) !== headBranchOf(event.refs)
+      ) {
+        const tab = get().sessions[event.session];
+        if (tab?.parent != null) {
+          const folder = getFolderStore(tab.parent)?.getState();
+          if (folder?.repos.some((r) => r.path === tab.path)) {
+            folder.applyEvent({
+              type: 'folderChanged',
+              session: tab.parent,
+              repo: tab.path,
+              refs: true,
+            });
+          }
+        }
+      }
+      repo?.applyEvent(event);
       getFolderStore(event.session)?.getState().applyEvent(event);
       if (event.type === 'statusChanged') {
         for (const { folder, repoPath } of foldersUsing(get().repoSessions, event.session)) {

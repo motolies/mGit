@@ -117,9 +117,8 @@ export function CommitDetailView({
   };
 
   return (
-    <div className={styles.view}>
+    <div key={d.oid} className={styles.view}>
       <div className={styles.subject}>{subject}</div>
-      {body ? <pre className={styles.body}>{body}</pre> : null}
       <div className={styles.line}>
         {onCopyHash ? (
           <button
@@ -140,6 +139,7 @@ export function CommitDetailView({
         <span className={styles.email}>&lt;{d.authorEmail}&gt;</span>
         <span className={styles.date}>{authored}</span>
       </div>
+      {body ? <pre className={styles.body}>{body}</pre> : null}
       {committedDiffers ? (
         <div className={styles.lineMuted} title={d.committerEmail}>
           {S.detail.committed(d.committerName, formatCommitDate(d.committerTime, at, S.date))}

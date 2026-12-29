@@ -159,6 +159,18 @@
   padding: 0 4px;
 }
 
+.badge [data-direction] {
+  font-weight: 600;
+}
+
+.badge [data-direction="outgoing"] {
+  color: var(--vcs-outgoing);
+}
+
+.badge [data-direction="incoming"] {
+  color: var(--vcs-incoming);
+}
+
 .progress {
   width: 80px;
   height: 8px;

@@ -189,6 +189,38 @@ afterEach(() => {
   clearSessionRegistry();
 });
 
+describe('로그 상세 보기 전환', () => {
+  it.each(['repo', 'folder'] as const)(
+    '%s: 직접 접으면 커밋을 바꿔도 접힌 채이고 Enter로 트리에 복귀한다',
+    async (kind) => {
+      if (kind === 'repo') await mountRepo();
+      else await mountFolder();
+      focusGrid();
+      await key('Home');
+      const action = (name: string) => screen.getByRole('button', { name });
+      const tree = screen.getByRole('tree', { name: S.detail.changedFiles });
+      fireEvent.click(action(S.detail.messageMode));
+      expect(tree.closest('[inert]')).toBeTruthy();
+      fireEvent.click(action(S.detail.splitMode));
+      expect(screen.getByRole('tree', { name: S.detail.changedFiles })).toBe(tree);
+      fireEvent.click(action(S.detail.messageMode));
+      fireEvent.click(action(S.detail.hideDetail));
+      fireEvent.click(action(S.detail.showDetail));
+      expect(action(S.detail.messageMode).getAttribute('aria-pressed')).toBe('true');
+      fireEvent.click(action(S.detail.hideDetail));
+      focusGrid();
+      await key('ArrowDown');
+      expect(action(S.detail.showDetail)).toBeTruthy();
+      expect(JSON.parse(localStorage.getItem('mgit.gitLogDetail') ?? '{}')).toEqual({
+        open: false,
+      });
+      await key('Enter');
+      await waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('tree'));
+      expect(action(S.detail.splitMode).getAttribute('aria-pressed')).toBe('true');
+    },
+  );
+});
+
 describe('로그의 macOS 처음·끝 이동', () => {
   it.each(['repo', 'folder'] as const)(
     '%s: ⌘↑·⌘↓는 Home·End와 같은 커밋을 선택한다',

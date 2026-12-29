@@ -185,6 +185,7 @@ export function FolderCommitPane({ onNavigate }: FolderCommitPaneProps) {
 
   return (
     <CommitDetailPane
+      fileCount={detail?.files.length}
       focusArea
       files={filesArea()}
       info={

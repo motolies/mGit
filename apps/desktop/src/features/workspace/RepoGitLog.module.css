@@ -26,6 +26,7 @@
   align-items: flex-start;
   gap: var(--space-4);
   padding: var(--space-4) var(--space-5);
+  padding-right: 32px;
   overflow: auto;
   color: var(--fg-muted);
   font-size: 12px;

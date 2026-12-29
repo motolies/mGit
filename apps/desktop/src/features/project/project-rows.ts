@@ -1,5 +1,6 @@
 import type { FoundRepo, OpKind, RepoSummary } from '@mgit/ipc';
 import { formatBytes, formatFileDate, type IconName, S } from '@mgit/ui';
+import { type BranchColors, coloredBranch } from '../../store/branch-colors';
 import type { RowStatus } from './file-status';
 
 /** 행 뒤에 붙는 작은 배지 */
@@ -24,6 +25,8 @@ export interface RepoDecoration {
   bold: boolean;
   /** 브랜치 칸: 브랜치명 또는 분리 HEAD 표기. 요약을 못 읽었으면 null */
   branch: string | null;
+  /** 개요와 공유하는 색 번호. 미배정은 null, 단일 저장소 탭은 생략한다 */
+  branchSlot?: number | null;
   /** 0 이 아닌 ahead·behind 를 숫자 먼저 쓴 것: `3↑`, `54↓` */
   sync: string[];
   badges: ProjectBadge[];
@@ -140,7 +143,16 @@ export function repoDecoration(repo: FoundRepo, summary: RepoSummary | undefined
 export function repoDecorations(
   repos: readonly FoundRepo[],
   summaries: readonly RepoSummary[],
+  colors?: BranchColors,
 ): Map<string, RepoDecoration> {
   const byPath = new Map(summaries.map((s) => [s.path, s]));
-  return new Map(repos.map((repo) => [repo.path, repoDecoration(repo, byPath.get(repo.path))]));
+  return new Map(
+    repos.map((repo) => {
+      const summary = byPath.get(repo.path);
+      const deco = repoDecoration(repo, summary);
+      const name = summary && coloredBranch(summary);
+      if (colors && name != null) deco.branchSlot = colors.get(name) ?? null;
+      return [repo.path, deco];
+    }),
+  );
 }

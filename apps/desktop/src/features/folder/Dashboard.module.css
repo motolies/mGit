@@ -156,25 +156,18 @@
   font-weight: 600;
 }
 
-/* 브랜치 이름: 칸 색(--branch-color)은 작은 점으로 구분. 긴 이름은 잘라 뒤의 열을 밀지 않고, 전체 이름은 툴팁에 있다 */
+/* 브랜치 이름: 칸 색(--branch-color)을 받으면 굵게. 긴 이름은 잘라 뒤의 열을 밀지 않고, 전체 이름은 툴팁에 있다 */
 .branch {
   display: inline-block;
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: bottom;
-  color: var(--branch-foreground);
+  color: var(--branch-color, inherit);
 }
 
-.branch[data-branch-color]::before {
-  content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-inline-end: var(--space-3);
-  vertical-align: 1px;
-  border-radius: 50%;
-  background: var(--branch-color);
+.branch[data-branch-color] {
+  font-weight: 600;
 }
 
 /* 앞섬/뒤처짐: 보낼 것은 늘 1열, 받을 것은 늘 2열이라 한쪽만 있어도 줄끼리 자리가 맞는다 */

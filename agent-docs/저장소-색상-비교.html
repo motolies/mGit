@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>mGit · 저장소 색상 비교</title>
+<style>
+*{box-sizing:border-box}body{--bg:#1e1f22;--fg:#dfe1e5;--sub:#a7afbd;--edge:#3b3e45;--surface:#27292e;--accent:#91bcff;background:var(--bg);color:var(--fg);font:14px/1.55 -apple-system,BlinkMacSystemFont,sans-serif;margin:0}
+body.light{--bg:#fff;--fg:#1c1f26;--sub:#555f70;--edge:#dadfe6;--surface:#f4f6f9;--accent:#215abc}
+main{max-width:1160px;margin:auto;padding:34px 4vw 50px}header,nav,.group,.head,.pair,.metrics{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,nav,.head{justify-content:space-between}strong{font-size:16px}small,p,summary{color:var(--sub)}small{font-size:12px}h1{font-size:clamp(23px,3vw,33px);letter-spacing:-1px;margin:18px 0 4px}p{margin:0 0 20px}button{cursor:pointer;color:inherit;font:inherit;border:1px solid var(--edge);border-radius:7px;background:var(--surface);padding:6px 12px}.group button[aria-pressed=true]{background:#3269ce;color:white;border-color:#3269ce}button:hover{border-color:var(--accent)}nav{padding:15px 0;border-top:1px solid var(--edge)}.group{gap:5px}.group span{margin-right:6px;color:var(--sub)}
+#panels{display:grid;grid-template-columns:1fr 1fr;gap:18px}article{min-width:0;border:1px solid var(--edge);border-radius:12px;overflow:hidden}.info{padding:17px;background:var(--surface)}h2{font-size:18px;margin:0}b{color:var(--accent);font-variant-numeric:tabular-nums}.metrics{margin:15px 0 10px;gap:18px}.metrics b{font-size:16px}.pair{gap:0;margin-top:5px}.pair button{border:0;flex:1;min-width:0;border-radius:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.pair button:first-child{border-radius:5px 0 0 5px}.pair button:last-child{border-radius:0 5px 5px 0}
+.row{display:grid;grid-template-columns:43% 23% 34%;width:100%;border:0;border-radius:0;padding:0;text-align:left;background:var(--bg);align-items:center;height:30px;position:relative;font-size:13px}.row span{padding:0 9px;line-height:30px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row svg{width:100%;height:30px}.row:hover,.row.mark{outline:2px solid var(--accent);outline-offset:-2px;z-index:1}.row.mark:after{content:'✓';position:absolute;right:7px;color:var(--accent)}.row small{font:12px ui-monospace,monospace}.labels{display:grid;grid-template-columns:43% 23% 34%;font-size:12px;color:var(--sub);border-block:1px solid var(--edge);padding:6px 0}.labels span{padding-left:9px}details{padding:15px 0}summary{cursor:pointer}li{margin:6px 0}#delta{margin:0 0 17px;font-size:14px}footer{margin-top:12px;color:var(--sub);font-size:13px}
+@media(max-width:760px){#panels{gap:7px}main{padding:14px 2vw}.info{padding:8px}.row,.labels{grid-template-columns:72% 28%;font-size:11px}.row small,.labels span:last-child{display:none}.row span{padding:0 4px}.pair{display:block}.pair button:first-child,.pair button:last-child{display:block;width:100%;font-size:11px;border-radius:0}.metrics{gap:4px;display:grid}.group{gap:3px}nav button{padding:5px 7px}.head{gap:3px}h2{font-size:15px}.row.mark:after{display:none}}
+</style>
+<main>
+<header><strong>mGit　<small>디자인 미리보기</small></strong><div class="group" id="theme"><button type="button" data-v="dark">다크</button><button type="button" data-v="light">라이트</button></div></header>
+<h1>저장소 색상 비교</h1>
+<p>같은 저장소를 양쪽에서 비교해 보세요. 행을 누르면 두 열에서 함께 강조됩니다.</p>
+<nav><div class="group" id="size"><span>저장소 수</span></div><button type="button" id="shuffle">다른 예시 보기 ↻</button></nav>
+<div id="delta" aria-live="polite"></div>
+<div id="panels"></div>
+<footer>예시 저장소로 만든 모의 로그입니다. 그래프는 색상 비교를 위해 단순화했습니다. 수치는 현재 테마 기준입니다.</footer>
+<details><summary>색상 생성 방식과 수치 읽는 법</summary><ul>
+<li>기존 방식은 mGit 0.3.5의 팔레트 생성 코드를 사용합니다. 처음 8색까지 색상환을 나눠 고르고, 배경에 원색을 30% 섞습니다.</li>
+<li>적용안은 처음 12색까지 색상환을 나누고 채도 35~100%, 명도는 라이트 12~76%, 다크 30~93%에서 후보를 만듭니다. 후보마다 혼합률을 25~50%로 바꿉니다.</li>
+<li>두 테마에서 글자 대비 4.5 이상과 그래프 대비 3 이상을 유지합니다. 적용안은 배경 색 거리와 그래프 색 거리의 절반 중 작은 값을 기준으로 다음 색을 고릅니다.</li>
+<li>최소 거리는 가장 비슷한 두 색의 OKLab 거리입니다. 클수록 두 색의 차이가 큽니다. 사람마다 구분할 수 있는 정도는 다릅니다.</li>
+<li>저장소 수나 예시를 바꾸면 전체 경로 집합이 바뀌어 색상이 다시 배정됩니다. 이 페이지에서 앱 설정은 바뀌지 않습니다.</li></ul></details>
+</main>
+<script>
+'use strict';
+// 후보별 혼합률로 저장소 배경을 계산한다.
+function blend(ratio,c,b){return c.map((v,i)=>ratio*v+(1-ratio)*b[i])}
+
+// tokens.css 기본 테마와 함께 대비 검사한다. 색은 배경과 30%로 섞어 저장소 띠에 표시한다.
+const REPOSITORY_THEMES = {
+  light: { background: [255, 255, 255]       , foreground: [28, 31, 38]        },
+  dark: { background: [30, 31, 34]       , foreground: [223, 225, 229]        },
+};
+const REPOSITORY_TINT = 0.3;
+const REPOSITORY_RANGE_OPACITY = 0.85;
+const cache = new Map                           ();
+
+function linear(channel        )         {
+  const n = channel / 255;
+  return n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+}
+function repositoryContrast(a     , b     )         {
+  const luminance = (rgb     ) =>
+    0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
+  const x = luminance(a);
+  const y = luminance(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+function repositoryTint(rgb     , background     )      {
+  return rgb.map(
+    (n, i) => n * REPOSITORY_TINT + (background[i] ?? 0) * (1 - REPOSITORY_TINT),
+  )                  ;
+}
+function repositoryRangeContrast(strip     , foreground     , background     )         {
+  const mix = (color     ) =>
+    color.map(
+      (n, i) =>
+        n * REPOSITORY_RANGE_OPACITY + (background[i] ?? 0) * (1 - REPOSITORY_RANGE_OPACITY),
+    )                  ;
+  return repositoryContrast(mix(strip), mix(foreground));
+}
+function repositoryLab(rgb     )      {
+  const [r, g, b] = rgb.map(linear)                            ;
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+function distance(a     , b     )         {
+  return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+}
+function hsl(h        , s        , l        )      {
+  const a = s * Math.min(l, 1 - l);
+  const channel = (n        ) => {
+    const k = (n + h / 30) % 12;
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return [channel(0), channel(8), channel(4)];
+}
+function hex(rgb     )         {
+  return `#${rgb.map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+}
+function repositoryRosterKey(paths                   )         {
+  return JSON.stringify([...new Set(paths)].sort());
+}
+function textHash(text        )         {
+  let n = 2166136261;
+  for (const c of text) {
+    n = Math.imul(n ^ (c.codePointAt(0) ?? 0), 16777619);
+  }
+  return n >>> 0;
+}
+function repositoryPalette(count        , roster        )                    {
+  const size = Math.max(0, Math.min(65536, Math.floor(count)));
+  const key = `${size}:${roster}`;
+  const known = cache.get(key);
+  if (known) return known;
+  if (size === 0) return { light: [], dark: [] };
+  const seed = textHash(key);
+  let randomState = seed;
+  // hue와 명도가 같은 수열에 묶이지 않도록 독립된 결정적 난수 표본을 사용한다.
+  const random = () => {
+    randomState = (randomState + 0x6d2b79f5) | 0;
+    let value = Math.imul(randomState ^ (randomState >>> 15), 1 | randomState);
+    value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+  const poolSize = Math.max(512, Math.min(4096, size * 4));
+  const candidates                                                                   = [];
+  const usedLight = new Set        ();
+  const usedDark = new Set        ();
+  const usedLightStrip = new Set        ();
+  const usedDarkStrip = new Set        ();
+  // 최대 후보수만 만들며 각 후보 생성은 저장소 수와 무관한 상수 작업이다.
+  for (
+    let i = 0;
+    candidates.length < Math.max(size, poolSize) && i < Math.max(size, poolSize) * 64;
+    i++
+  ) {
+    const hue = random() * 360;
+    const saturation = 0.5 + 0.45 * random();
+    const light = hsl(hue, saturation, 0.26 + 0.36 * random());
+    const dark = hsl(hue, saturation, 0.52 + 0.32 * random());
+    const lightHex = hex(light);
+    const darkHex = hex(dark);
+    if (usedLight.has(lightHex) || usedDark.has(darkHex)) continue;
+    const lightStrip = repositoryTint(light, REPOSITORY_THEMES.light.background);
+    const darkStrip = repositoryTint(dark, REPOSITORY_THEMES.dark.background);
+    const lightStripKey = hex(lightStrip.map(Math.round)                  );
+    const darkStripKey = hex(darkStrip.map(Math.round)                  );
+    if (usedLightStrip.has(lightStripKey) || usedDarkStrip.has(darkStripKey)) continue;
+    if (
+      repositoryContrast(lightStrip, REPOSITORY_THEMES.light.foreground) < 4.5 ||
+      repositoryContrast(darkStrip, REPOSITORY_THEMES.dark.foreground) < 4.5 ||
+      repositoryRangeContrast(
+        lightStrip,
+        REPOSITORY_THEMES.light.foreground,
+        REPOSITORY_THEMES.light.background,
+      ) < 4.5 ||
+      repositoryRangeContrast(
+        darkStrip,
+        REPOSITORY_THEMES.dark.foreground,
+        REPOSITORY_THEMES.dark.background,
+      ) < 4.5 ||
+      repositoryContrast(light, REPOSITORY_THEMES.light.background) < 3 ||
+      repositoryContrast(dark, REPOSITORY_THEMES.dark.background) < 3
+    )
+      continue;
+    usedLight.add(lightHex);
+    usedDark.add(darkHex);
+    usedLightStrip.add(lightStripKey);
+    usedDarkStrip.add(darkStripKey);
+    candidates.push({
+      hue,
+      light: lightHex,
+      dark: darkHex,
+      labs: [repositoryLab(lightStrip), repositoryLab(darkStrip)],
+    });
+  }
+  if (candidates.length < Math.max(size, poolSize))
+    throw new Error('Repository palette candidate limit exceeded');
+  const chosen           = [];
+  const used = new Set        ();
+  const nearest = new Float64Array(poolSize).fill(Infinity);
+  // 작은 집합은 먼저 색상환 전체를 덮어 명도만 다른 파랑·분홍에 치우치지 않게 한다.
+  const bands = Math.min(size, 8);
+  const bandOf = (hue        ) => Math.floor((hue / 360) * bands);
+  const centered = (hue        ) => {
+    const position = ((hue / 360) * bands) % 1;
+    return position >= 0.2 && position <= 0.8;
+  };
+  const usedBands = new Set        ();
+  let next = seed % poolSize;
+  for (let i = 0; i < poolSize && !centered(candidates[next]?.hue ?? 0); i++)
+    next = (next + 1) % poolSize;
+  for (let n = 0; n < Math.min(size, 128); n++) {
+    chosen.push(next);
+    used.add(next);
+    const selected = candidates[next];
+    if (!selected) break;
+    usedBands.add(bandOf(selected.hue));
+    let best = -1;
+    let bestDistance = -1;
+    for (let i = 0; i < poolSize; i++) {
+      if (used.has(i)) continue;
+      const candidate = candidates[i];
+      if (!candidate) continue;
+      nearest[i] = Math.min(
+        nearest[i] ?? Infinity,
+        distance(candidate.labs[0], selected.labs[0]),
+        distance(candidate.labs[1], selected.labs[1]),
+      );
+      if (n + 1 < bands && (usedBands.has(bandOf(candidate.hue)) || !centered(candidate.hue)))
+        continue;
+      if ((nearest[i] ?? -1) > bestDistance) {
+        best = i;
+        bestDistance = nearest[i] ?? -1;
+      }
+    }
+    if (best < 0) best = candidates.findIndex((_, i) => i < poolSize && !used.has(i));
+    next = best;
+  }
+  for (let i = 0; chosen.length < size; i++) if (!used.has(i)) chosen.push(i);
+  const palette = {
+    light: chosen.map((i) => candidates[i]?.light ?? '#444444'),
+    dark: chosen.map((i) => candidates[i]?.dark ?? '#bbbbbb'),
+  };
+  if (cache.size >= 16) cache.delete(cache.keys().next().value ?? '');
+  cache.set(key, palette);
+  return palette;
+}
+
+function experiment(count        , roster        )                    {
+  const size = Math.max(0, Math.min(65536, Math.floor(count)));
+  const key = `${size}:${roster}`;
+  const known = null;
+  if (known) return known;
+  if (size === 0) return { light: [], dark: [] };
+  const seed = textHash(key);
+  let randomState = seed;
+  // hue와 명도가 같은 수열에 묶이지 않도록 독립된 결정적 난수 표본을 사용한다.
+  const random = () => {
+    randomState = (randomState + 0x6d2b79f5) | 0;
+    let value = Math.imul(randomState ^ (randomState >>> 15), 1 | randomState);
+    value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+  const poolSize = Math.max(512, Math.min(4096, size * 4));
+  const candidates                                                                   = [];
+  const usedLight = new Set        ();
+  const usedDark = new Set        ();
+  const usedLightStrip = new Set        ();
+  const usedDarkStrip = new Set        ();
+  // 최대 후보수만 만들며 각 후보 생성은 저장소 수와 무관한 상수 작업이다.
+  for (
+    let i = 0;
+    candidates.length < Math.max(size, poolSize) && i < Math.max(size, poolSize) * 64;
+    i++
+  ) {
+    const hue = random() * 360;
+    const saturation = 0.35 + 0.65 * random();
+    const light = hsl(hue, saturation, 0.12 + 0.64 * random());
+    const dark = hsl(hue, saturation, 0.30 + 0.63 * random());
+    const lightHex = hex(light);
+    const darkHex = hex(dark);
+    if (usedLight.has(lightHex) || usedDark.has(darkHex)) continue;
+    const ratio = 0.25 + random()*0.25;
+    const lightStrip = blend(ratio, light, REPOSITORY_THEMES.light.background);
+    const darkStrip = blend(ratio, dark, REPOSITORY_THEMES.dark.background);
+    const lightStripKey = hex(lightStrip.map(Math.round)                  );
+    const darkStripKey = hex(darkStrip.map(Math.round)                  );
+    if (usedLightStrip.has(lightStripKey) || usedDarkStrip.has(darkStripKey)) continue;
+    if (
+      repositoryContrast(lightStrip, REPOSITORY_THEMES.light.foreground) < 4.5 ||
+      repositoryContrast(darkStrip, REPOSITORY_THEMES.dark.foreground) < 4.5 ||
+      repositoryRangeContrast(
+        lightStrip,
+        REPOSITORY_THEMES.light.foreground,
+        REPOSITORY_THEMES.light.background,
+      ) < 4.5 ||
+      repositoryRangeContrast(
+        darkStrip,
+        REPOSITORY_THEMES.dark.foreground,
+        REPOSITORY_THEMES.dark.background,
+      ) < 4.5 ||
+      repositoryContrast(light, REPOSITORY_THEMES.light.background) < 3 ||
+      repositoryContrast(dark, REPOSITORY_THEMES.dark.background) < 3
+    )
+      continue;
+    usedLight.add(lightHex);
+    usedDark.add(darkHex);
+    usedLightStrip.add(lightStripKey);
+    usedDarkStrip.add(darkStripKey);
+    candidates.push({
+      hue, ratio,
+      light: lightHex,
+      dark: darkHex,
+      labs: [repositoryLab(lightStrip), repositoryLab(darkStrip),repositoryLab(light),repositoryLab(dark)],
+    });
+  }
+  if (candidates.length < Math.max(size, poolSize))
+    throw new Error('Repository palette candidate limit exceeded');
+  const chosen           = [];
+  const used = new Set        ();
+  const nearest = new Float64Array(poolSize).fill(Infinity);
+  // 작은 집합은 먼저 색상환 전체를 덮어 명도만 다른 파랑·분홍에 치우치지 않게 한다.
+  const bands = Math.min(size, 12);
+  const bandOf = (hue        ) => Math.floor((hue / 360) * bands);
+  const centered = (hue        ) => {
+    const position = ((hue / 360) * bands) % 1;
+    return position >= 0.2 && position <= 0.8;
+  };
+  const usedBands = new Set        ();
+  let next = seed % poolSize;
+  for (let i = 0; i < poolSize && !centered(candidates[next]?.hue ?? 0); i++)
+    next = (next + 1) % poolSize;
+  for (let n = 0; n < Math.min(size, 128); n++) {
+    chosen.push(next);
+    used.add(next);
+    const selected = candidates[next];
+    if (!selected) break;
+    usedBands.add(bandOf(selected.hue));
+    let best = -1;
+    let bestDistance = -1;
+    for (let i = 0; i < poolSize; i++) {
+      if (used.has(i)) continue;
+      const candidate = candidates[i];
+      if (!candidate) continue;
+      nearest[i] = Math.min(
+        nearest[i] ?? Infinity,
+        distance(candidate.labs[0], selected.labs[0]),
+        distance(candidate.labs[1], selected.labs[1]),
+        distance(candidate.labs[2], selected.labs[2])*0.25,
+        distance(candidate.labs[3], selected.labs[3])*0.25,
+      );
+      if (n + 1 < bands && (usedBands.has(bandOf(candidate.hue)) || !centered(candidate.hue)))
+        continue;
+      if ((nearest[i] ?? -1) > bestDistance) {
+        best = i;
+        bestDistance = nearest[i] ?? -1;
+      }
+    }
+    if (best < 0) best = candidates.findIndex((_, i) => i < poolSize && !used.has(i));
+    next = best;
+  }
+  for (let i = 0; chosen.length < size; i++) if (!used.has(i)) chosen.push(i);
+  const palette = { ratios: chosen.map(i=>candidates[i].ratio),
+    light: chosen.map((i) => candidates[i]?.light ?? '#444444'),
+    dark: chosen.map((i) => candidates[i]?.dark ?? '#bbbbbb'),
+  };
+  if (cache.size >= 16) cache.delete(cache.keys().next().value ?? '');
+
+  return palette;
+}
+
+const $=s=>document.querySelector(s),names='platform demo-oms-rs demo-carrier-rs demo-wms-rs demo-settle-rs demo-admin-rs demo-payment demo-api demo-shop demo-stock demo-auth demo-batch demo-search demo-web demo-seller demo-mobile demo-catalog demo-billing demo-invoice demo-order demo-gateway demo-event demo-mail demo-notice demo-common demo-export demo-import demo-portal demo-customer demo-report demo-worker demo-tracking'.split(' ')
+let count=24,theme='dark',trial=1,selected=-1
+// 전체 색 쌍 중 가장 가까운 두 색의 거리와 위치를 찾는다.
+function closest(colors){
+ const labs=colors.map(repositoryLab)
+ let min=Infinity,a,b
+ labs.forEach((x,i)=>{for(let j=0;j<i;j++){const d=distance(x,labs[j]);if(d<min){min=d;a=j;b=i}}})
+ return {d:Math.sqrt(min),a,b}
+}
+// 두 방식에 같은 저장소 순서와 그래프 모양을 적용한다.
+function panel(p,test){
+ const base=REPOSITORY_THEMES[theme].background
+ const raw=p[theme].map(c=>c.slice(1).match(/../g).map(x=>parseInt(x,16)))
+ const ratios=raw.map((_,i)=>p.ratios?.[i]??0.3)
+ const bg=raw.map((c,i)=>blend(ratios[i],c,base))
+ const strip=closest(bg),line=closest(raw)
+ const fill=i=>'rgb('+bg[i].join(' ')+')'
+ const rows=raw.map((_,i)=>{
+ const x=[15,34,53,34][i%4],c=p[theme][i],r=(ratios[i]*100).toFixed(1)+'%'
+ return `<button type="button" class="row" data-id="${i}" title="${names[i]} · ${c} · ${r}"><span style="background:${fill(i)}">${names[i]}</span><svg viewBox="0 0 78 30" aria-hidden="true" preserveAspectRatio="xMidYMid meet"><path d="M${x} 0V30 M${x} 15q18 0 18 -15" fill="none" stroke="${c}" stroke-width="2"/><circle cx="${x}" cy="15" r="4" fill="${c}"/></svg><small>${c}　${r}</small></button>`
+ }).join('')
+ $('#panels').insertAdjacentHTML('beforeend',`<article><div class="info"><div class="head"><h2>${test?'적용안':'기존 방식'}</h2><small>${test?'12구간 · 25~50% 혼합':'8구간 · 30% 혼합'}</small></div>
+ <div class="metrics"><small>배경 최소 거리　<b>${strip.d.toFixed(4)}</b></small><small>그래프 최소 거리　<b>${line.d.toFixed(4)}</b></small></div>
+ <small>가장 비슷한 배경색</small><div class="pair">${[strip.a,strip.b].map(i=>`<button type="button" data-id="${i}" style="background:${fill(i)}">${names[i]}</button>`).join('')}</div></div>
+ <div class="labels"><span>저장소</span><span>그래프</span><span>원색 · 혼합률</span></div>${rows}</article>`)
+ return strip.d
+}
+// 선택한 저장소를 양쪽에 표시한다.
+function mark(){
+ document.querySelectorAll('[data-id]').forEach(el=>{const on=Number(el.dataset.id)===selected;el.classList.toggle('mark',on);el.setAttribute('aria-pressed',String(on))})
+}
+// 테마와 예시 경로에 맞춰 두 팔레트를 다시 계산한다.
+function render(){
+ document.body.className=theme
+ document.querySelectorAll('[data-v]').forEach(el=>{el.setAttribute('aria-pressed',String([theme,String(count)].includes(el.dataset.v)))})
+ const key=repositoryRosterKey(names.slice(0,count).map(n=>'/example/'+trial+'/'+n))
+ $('#panels').innerHTML=''
+ const a=panel(repositoryPalette(count,key),false),b=panel(experiment(count,key),true)
+ const change=100*(b/a-1)
+ $('#delta').innerHTML='예시 '+trial+'　·　적용안의 배경 최소 거리 <b>'+(change>0?'+':'')+change.toFixed(1)+'%</b>　<small>기존 방식 대비</small>'
+ mark()
+}
+$('#size').insertAdjacentHTML('beforeend',[4,8,12,16,20,24,32].map(n=>`<button type="button" data-v="${n}">${n}</button>`).join(''))
+$('#size').onclick=e=>{if(e.target.dataset.v){count=Number(e.target.dataset.v);if(selected>=count)selected=-1;render()}}
+$('#theme').onclick=e=>{if(e.target.dataset.v){theme=e.target.dataset.v;render()}}
+$('#shuffle').onclick=()=>{trial++;render()}
+$('#panels').onclick=e=>{const row=e.target.closest('[data-id]');if(row){const id=Number(row.dataset.id);selected=selected===id?-1:id;mark()}}
+render()
+</script></html>

@@ -37,7 +37,6 @@
   --success: #1f7733;
 
   /* 트리의 브랜치명, 받아올 커밋 수(⇣N), 올릴 커밋 수(⇡N) */
-  --branch-foreground: color-mix(in srgb, var(--fg) 80%, var(--vcs-branch));
   --vcs-branch: #8c5a00;
   --vcs-incoming: #1d5bc9;
   --vcs-outgoing: #1f7733;
@@ -99,16 +98,16 @@
   --graph-lane-8: #868e96;
   --graph-lane-9: #a61e4d;
 
-  /* 개요 표의 브랜치 구분점 (store/branch-colors.ts 가 칸을 준다). 0 은 --vcs-branch 와 같은 값이고,
+  /* 개요 표의 브랜치 이름 (store/branch-colors.ts 가 칸을 준다). 0 은 --vcs-branch 와 같은 값이고,
      --bg·--bg-hover 위 4.5:1 과 서로의 거리를 contrast-table.test.ts 가 지킨다 */
   --branch-color-0: #8c5a00;
   --branch-color-1: #0c7573;
-  --branch-color-2: #7a1aa4;
-  --branch-color-3: #455113;
-  --branch-color-4: #74274c;
-  --branch-color-5: #413dc6;
-  --branch-color-6: #a74660;
-  --branch-color-7: #0d4d71;
+  --branch-color-2: #006018;
+  --branch-color-3: #423900;
+  --branch-color-4: #7a1aa4;
+  --branch-color-5: #0d4d71;
+  --branch-color-6: #a41676;
+  --branch-color-7: #b02b26;
 
   --badge-head-bg: #2f6feb;
   --badge-head-fg: #ffffff;
@@ -158,7 +157,7 @@
   --danger-fg: #1e1f22;
   --success: #5fad65;
 
-  --vcs-branch: #e0a653;
+  --vcs-branch: #ffab24;
   --vcs-incoming: #6b9bfa;
   --vcs-outgoing: #5fad65;
 
@@ -185,14 +184,14 @@
   --graph-lane-8: #adb5bd;
   --graph-lane-9: #f783ac;
 
-  --branch-color-0: #e0a653;
+  --branch-color-0: #ffab24;
   --branch-color-1: #2dd8d3;
-  --branch-color-2: #ba8cd5;
-  --branch-color-3: #b7d34e;
-  --branch-color-4: #fe6cb0;
-  --branch-color-5: #b8c3ff;
-  --branch-color-6: #fca9ba;
-  --branch-color-7: #34acf2;
+  --branch-color-2: #44d966;
+  --branch-color-3: #fff265;
+  --branch-color-4: #ba8cd5;
+  --branch-color-5: #34acf2;
+  --branch-color-6: #ff6bcf;
+  --branch-color-7: #ff6868;
 
   --badge-head-bg: #6ea8fe;
   --badge-head-fg: #0d1117;

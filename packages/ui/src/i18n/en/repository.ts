@@ -611,6 +611,7 @@ export const enRepository: Pick<
     unpin: 'Remove from favorites',
     remove: 'Remove from list',
     folder: 'Folder',
+    moreActions: 'More actions',
     dropHint: 'You can also drop a folder here',
   },
   clone: {
@@ -858,6 +859,14 @@ export const enRepository: Pick<
       unknown: (n: number) => `${formatNumber(n)} with unknown status`,
       showTargets: 'Show list',
       hideTargets: 'Hide list',
+      targetDialog: {
+        title: 'Confirm Pull targets',
+        visible: (n: number) => `Pull visible only (${formatNumber(n)})`,
+        total: (n: number) => `Pull all targets (${formatNumber(n)})`,
+        outside: 'Outside view',
+        history: 'View in task history',
+        expired: 'The folder was closed or this entry was removed.',
+      },
       keepVisible: 'Keep only visible selections',
       // 확인창과 툴팁에 쓰는 대상 표기: 수와 저장소 이름
       targets: (scope: string, names: string) => `${scope}: ${names}`,

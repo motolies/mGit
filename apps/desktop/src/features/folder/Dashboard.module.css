@@ -156,18 +156,25 @@
   font-weight: 600;
 }
 
-/* 브랜치 이름: 칸 색(--branch-color)을 받으면 굵게. 긴 이름은 잘라 뒤의 열을 밀지 않고, 전체 이름은 툴팁에 있다 */
+/* 브랜치 이름: 칸 색(--branch-color)은 작은 점으로 구분. 긴 이름은 잘라 뒤의 열을 밀지 않고, 전체 이름은 툴팁에 있다 */
 .branch {
   display: inline-block;
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: bottom;
-  color: var(--branch-color, inherit);
+  color: var(--branch-foreground);
 }
 
-.branch[data-branch-color] {
-  font-weight: 600;
+.branch[data-branch-color]::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: var(--space-3);
+  vertical-align: 1px;
+  border-radius: 50%;
+  background: var(--branch-color);
 }
 
 /* 앞섬/뒤처짐: 보낼 것은 늘 1열, 받을 것은 늘 2열이라 한쪽만 있어도 줄끼리 자리가 맞는다 */
@@ -222,4 +229,55 @@
 
 .muted {
   color: var(--fg-muted);
+}
+
+/* 최소 창에서도 도구 줄 아래로 표 머리와 네 줄을 유지한다. */
+.pane {
+  container-type: inline-size;
+}
+@container (max-width: 960px) {
+  .header {
+    gap: 2px 5px;
+    padding: 4px 8px;
+  }
+  .title {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .filters {
+    gap: 1px;
+    flex: 1 0 100%;
+  }
+  .filter {
+    padding-inline: 5px;
+  }
+  .branchFilter {
+    flex-basis: 230px;
+  }
+  .header > button {
+    height: 24px;
+    font-size: 12px;
+    padding-inline: 7px;
+  }
+  .table th,
+  .table td {
+    padding: 1px 6px;
+  }
+  .branch {
+    max-width: 130px;
+  }
+  .sync {
+    grid-template-columns: repeat(2, minmax(32px, auto));
+  }
+}
+@media (max-height: 760px) {
+  .header {
+    padding-block: 3px;
+  }
+
+  .scroll {
+    min-height: 116px;
+  }
 }

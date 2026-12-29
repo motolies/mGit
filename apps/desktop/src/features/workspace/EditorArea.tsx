@@ -20,6 +20,7 @@ import {
 } from '../../components/tab-navigation';
 import { isContextMenuKey, openContextMenuAt } from '../../components/tree-keys';
 import { captureFocusReturn } from '../../components/use-modal';
+import { EditorFocus } from '../../layout/EditorFocus';
 import { ToolButton } from '../../layout/ToolButton';
 import { useTabDrag } from '../../layout/use-tab-drag';
 import { useEditorPreferences } from '../../store/editor-preferences';
@@ -29,6 +30,7 @@ import styles from './EditorArea.module.css';
 
 /** 탭 막대가 문서에 대해 알아야 하는 것 */
 export interface EditorTabDoc {
+  kind?: string;
   id: string;
   /** 일반 탭인지. false 면 미리보기 탭 (기울임 글씨) */
   pinned: boolean;
@@ -437,6 +439,7 @@ export function EditorArea<D extends EditorTabDoc>({
       ref={areaRef}
       className={styles.area}
       tabIndex={-1}
+      data-editor-area=""
       data-multirow={multiRowTabs ? 'true' : undefined}
     >
       <div className={styles.tabsRow}>
@@ -533,6 +536,7 @@ export function EditorArea<D extends EditorTabDoc>({
             ) : null}
           </div>
         </ContextMenuArea>
+        {active?.kind === 'conflict' && <EditorFocus key={active.id} />}
         <TabListMenu
           label={S.workspace.editorTabs}
           active={activeId}
@@ -576,15 +580,29 @@ export interface EditorHint {
 
 export interface EditorEmptyStateProps {
   hints: readonly EditorHint[];
+  reviews?: readonly ({ label: string; onClick: () => void } | null)[];
   /** 안내 아래의 링크 (폴더 워크스페이스의 "개요 열기", 저장소 워크스페이스의 "tag 관리 열기") */
   action?: { label: string; onClick: () => void };
 }
 
 /** 열린 문서가 없을 때의 에디터 공간 (ED-07): 단축키 안내 몇 줄과 다시 시작할 링크 */
-export function EditorEmptyState({ hints, action }: EditorEmptyStateProps) {
+export function EditorEmptyState({ hints, action, reviews }: EditorEmptyStateProps) {
   return (
     <div className={styles.empty}>
       <div className={styles.emptyTitle}>{S.workspace.empty.title}</div>
+      {reviews?.map(
+        (review) =>
+          review && (
+            <button
+              key={review.label}
+              type="button"
+              className={styles.link}
+              onClick={review.onClick}
+            >
+              {review.label}
+            </button>
+          ),
+      )}
       <dl className={styles.hints}>
         {hints.map((hint) =>
           hint.shortcut === undefined ? null : (

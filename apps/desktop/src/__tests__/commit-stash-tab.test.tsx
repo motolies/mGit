@@ -317,7 +317,7 @@ describe('충돌 목록이 Stash 탭 뒤에 가려지지 않는다 (계획 10절
     selectTab('stash');
     act(() => useAppStore.getState().setLeftTool('project'));
     await tick();
-    fireEvent.click(bandRow().getByRole('button', { name: S.opBand.resolve }));
+    fireEvent.click(bandRow().getByRole('button', { name: S.opBand.viewConflicts(2) }));
     await tick();
     expect(useAppStore.getState().leftTool).toBe('commit');
     expectConflictsShown(2);

@@ -1,7 +1,6 @@
-import { settingsStorage } from '@mgit/storage';
 import { useElementWidth } from '@mgit/ui';
 import { type FocusEvent, type KeyboardEvent, type ReactNode, useCallback, useState } from 'react';
-import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
+import { Group, Panel, Separator } from 'react-resizable-panels';
 import { readPref, writePref } from '../store/prefs';
 import styles from './GitLogSplit.module.css';
 import { type SideSplit, useSideSplit } from './use-side-split';
@@ -25,9 +24,9 @@ export const GIT_LOG_SPLIT: SideSplit = {
  */
 const GIT_LOG_DETAIL_SPLIT = {
   layoutId: 'git-log-detail',
-  logId: 'gitlog-graph',
-  detailId: 'gitlog-detail',
-  detailDefault: '31.25%',
+  mainId: 'gitlog-graph',
+  sideId: 'gitlog-detail',
+  defaultPercent: 31.25,
 } as const;
 
 /** 왼쪽 칸·로그·상세 칸의 최소 폭 (px). 160 + 360 + 220 이 최소 창(Git 도구 창 924px)에 들어간다 */
@@ -69,6 +68,7 @@ export interface GitLogSide {
   collapsed: boolean;
   /** 폭이 좁아 펼 수 없는지 */
   tooNarrow: boolean;
+  compact?: boolean;
   /** 펼치거나 접고 선택을 저장한다 */
   setOpen: (open: boolean) => void;
 }
@@ -90,6 +90,7 @@ export function useGitLogSide(): GitLogSide {
     measureRef,
     open,
     collapsed: branchesCollapsed(open, width),
+    compact: width > 0 && width < 1100,
     tooNarrow: isTooNarrowForBranches(width),
     setOpen,
   };
@@ -107,6 +108,7 @@ export interface GitLogSplitProps {
   onLogKeyDown?: (e: KeyboardEvent<HTMLDivElement>) => void;
   /** 오른쪽 칸. 자기 영역(`data-panel="git-detail"`)을 스스로 그린다 */
   detail: ReactNode;
+  hasSelection?: boolean;
   /** 분할선의 이름 (보조 기술) */
   resizeBranchesLabel: string;
   resizeDetailLabel: string;
@@ -154,6 +156,7 @@ export function GitLogSplit({
   log,
   onLogKeyDown,
   detail,
+  hasSelection = true,
   resizeBranchesLabel,
   resizeDetailLabel,
   children,
@@ -165,10 +168,8 @@ export function GitLogSplit({
     collapsed,
     collapse,
   );
-  const detailSplit = useDefaultLayout({
-    storage: settingsStorage,
-    id: GIT_LOG_DETAIL_SPLIT.layoutId,
-  });
+  const hideDetail = Boolean(side.compact && !hasSelection);
+  const detailSplit = useSideSplit(GIT_LOG_DETAIL_SPLIT, hideDetail, () => {});
   return (
     <div className={styles.timeline} ref={side.measureRef}>
       {toolbar}
@@ -209,11 +210,12 @@ export function GitLogSplit({
           >
             <Group
               orientation="horizontal"
+              groupRef={detailSplit.groupRef}
               defaultLayout={detailSplit.defaultLayout}
               onLayoutChanged={detailSplit.onLayoutChanged}
             >
               <Panel
-                id={GIT_LOG_DETAIL_SPLIT.logId}
+                id={GIT_LOG_DETAIL_SPLIT.mainId}
                 minSize={`${LOG_MIN_PX}px`}
                 style={{ overflow: 'hidden' }}
               >
@@ -228,15 +230,21 @@ export function GitLogSplit({
                   {log}
                 </div>
               </Panel>
-              <Separator className={styles.separator} aria-label={resizeDetailLabel} />
+              <Separator
+                disabled={hideDetail}
+                className={styles.separator}
+                aria-label={resizeDetailLabel}
+              />
               <Panel
-                id={GIT_LOG_DETAIL_SPLIT.detailId}
-                defaultSize={GIT_LOG_DETAIL_SPLIT.detailDefault}
+                id={GIT_LOG_DETAIL_SPLIT.sideId}
+                collapsible
+                collapsedThreshold="1px"
+                defaultSize={`${GIT_LOG_DETAIL_SPLIT.defaultPercent}%`}
                 minSize={`${DETAIL_MIN_PX}px`}
                 className={styles.detailSlot}
                 style={{ overflow: 'hidden' }}
               >
-                {detail}
+                {!hideDetail && detail}
               </Panel>
             </Group>
           </Panel>

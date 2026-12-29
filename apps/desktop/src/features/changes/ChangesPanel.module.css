@@ -1,6 +1,7 @@
 /* Commit 도구 창의 내용 칸(세로 flex)을 flex 로 채운다. 세로 flex 안의 height:100% 는 WebKit 이 겹마다 하위 트리를
    다시 배치한다 (bench/README.md "WebKit 배치 실험실") */
 .panel {
+  container: changes / size;
   display: flex;
   flex-direction: column;
   flex: 1 1 0;
@@ -19,13 +20,12 @@
   border-bottom: 1px solid var(--panel-seam);
 }
 
-/* 변경 트리는 남는 높이를 받고 스스로 스크롤한다. 칸이 낮아도(W21: Commit 도구 창, 960×600) 트리가 0줄이 되지 않게 몇 줄은
-   남긴다 — 넘치는 만큼은 바깥(Commit 도구 창 내용 칸)이 스크롤한다 */
+/* 변경 목록은 독립적으로 스크롤하며 커밋 입력을 밀어내지 않는다. */
 .lists {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
-  min-height: calc(var(--tree-row-h) * 5);
+  flex: 1 1 0;
+  min-height: calc(var(--tree-row-h) * 2 + 20px);
 }
 
 /* 충돌 띠: 제목과 단추가 한 줄에 들어가지 않으면 단추 묶음이 다음 줄 오른쪽으로, 그래도 넘치면 단추끼리 줄을 바꾼다
@@ -60,4 +60,15 @@
   height: var(--control-h-compact);
   padding: 0 6px;
   font-size: var(--font-size-small);
+}
+
+@container changes (height < 335px) {
+  .conflictBar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 2px 6px;
+  }
+  .conflictBar .actions {
+    flex-wrap: nowrap;
+  }
 }

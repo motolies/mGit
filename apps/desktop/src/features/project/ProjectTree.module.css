@@ -65,6 +65,7 @@
 
 /* 스크롤 영역이자 포커스를 받는 트리. 행은 안쪽 상자에 절대 위치로 놓인다 (가상 스크롤) */
 .tree {
+  container-type: inline-size;
   min-width: 0;
   flex: 1 1 auto;
   min-height: 0;
@@ -166,16 +167,42 @@
 .branch {
   flex: 0 0 auto;
   min-width: 0;
-  color: var(--vcs-branch);
-  font-weight: 600;
-  overflow: visible;
-  text-overflow: clip;
+  color: var(--branch-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sync {
   flex: 0 0 auto;
-  color: var(--vcs-branch);
+  color: var(--vcs-outgoing);
   font-weight: 600;
+}
+
+.sync[data-incoming="true"] {
+  color: var(--vcs-incoming);
+}
+
+/* 저장소 행은 트리의 보이는 폭 안에 동기화 수를 남기고 이름과 경로부터 줄인다. */
+.row[data-repo="true"] {
+  max-width: max(
+    calc(100cqi - 2 * var(--space-2)),
+    calc(170px + var(--depth) * var(--tree-indent))
+  );
+}
+.row[data-repo="true"] :is(.nameBold, .detail, .branch, .changed, .badge[data-tone="kind"]) {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.row[data-repo="true"] .nameBold {
+  min-width: 5ch;
+}
+.row[data-repo="true"] .branch {
+  flex-shrink: 2;
+}
+.row[data-repo="true"] .detail {
+  flex-shrink: 4;
 }
 
 .badge {
@@ -184,7 +211,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   color: var(--fg-muted);
-  font-size: 11px;
+  font-size: var(--font-size-small);
   line-height: 14px;
 }
 
@@ -234,7 +261,7 @@
   width: var(--icon-size);
   text-align: center;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--font-size-small);
   font-weight: 600;
 }
 
@@ -321,4 +348,11 @@
 .row[aria-selected="true"] .more,
 .row[aria-selected="true"] .link {
   color: var(--fg);
+}
+
+/* 폭이 좁을 때는 저장소 이름과 동기화 수를 우선한다. 전체 경로와 브랜치는 이름의 툴팁에 남는다. */
+@container (max-width: 250px) {
+  .row[data-repo="true"] :is(.branch, .changed, .badge[data-tone="kind"]) {
+    display: none;
+  }
 }

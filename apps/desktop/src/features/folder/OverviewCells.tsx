@@ -6,7 +6,7 @@ import { lacksUpstream } from '../../store/folder-store';
 import styles from './Dashboard.module.css';
 
 /**
- * 개요 표의 브랜치 칸. 같은 브랜치는 같은 색 글자다 — 이름이 늘 함께 있어 색만으로 구분하지 않는다. 색 칸이 모자라 색을 받지
+ * 개요 표의 브랜치 칸. 같은 브랜치는 같은 색 점으로 표시한다 — 이름이 늘 함께 있어 색만으로 구분하지 않는다. 색 칸이 모자라 색을 받지
  * 못한 브랜치는 본문색, 분리 HEAD 는 브랜치가 아니므로 흐린 글자, 오류 줄은 줄의 위험색을 그대로 쓴다
  */
 export function BranchCell({ summary, colors }: { summary: RepoSummary; colors: BranchColors }) {

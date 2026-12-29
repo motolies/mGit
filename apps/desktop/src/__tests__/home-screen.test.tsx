@@ -109,3 +109,22 @@ it('같은 경로의 폴더 탭과 저장소 탭이 함께 있으면 항목과 �
   fireEvent.click(screen.getByTitle('/work/api'));
   expect(select).toHaveBeenCalledExactlyOnceWith(7);
 });
+
+it('첫 화면은 빈 목록 대신 열기에 초점을 주고 추가 작업을 Esc로 닫는다', () => {
+  useAppStore.setState({
+    recent: [],
+    groups: [],
+    loadRecent: async () => {},
+    loadGroups: async () => {},
+  });
+  render(<HomeScreen />);
+  expect(screen.queryByRole('region')).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: S.home.chooseDirectory }));
+  const extra = screen.getByRole('button', { name: S.home.moreActions });
+  fireEvent.click(extra);
+  const dialog = screen.getByRole('dialog', { name: S.home.moreActions });
+  expect(within(dialog).getAllByRole('button')).toHaveLength(5);
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(extra);
+});

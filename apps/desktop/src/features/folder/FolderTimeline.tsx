@@ -725,6 +725,7 @@ export function FolderTimeline() {
       resizeBranchesLabel={t.resizeBranches}
       resizeDetailLabel={t.resizeDetail}
       onLogKeyDown={onLogKeyDown}
+      hasSelection={tl.selected != null}
       detail={<FolderCommitPane onNavigate={navigate} />}
       toolbar={
         <BranchToolbar

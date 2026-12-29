@@ -122,7 +122,7 @@ function chipsOf(name: string) {
 }
 
 describe('개요 표의 브랜치 색', () => {
-  it('같은 브랜치는 같은 칸, 다른 브랜치는 다른 칸이고 그 칸의 토큰을 글자색으로 쓴다', async () => {
+  it('같은 브랜치는 같은 칸, 다른 브랜치는 다른 칸이고 그 칸의 토큰을 표시색으로 쓴다', async () => {
     await mount();
     expect(slotOf('a-even')).toBe('0');
     expect(slotOf('b-ahead')).toBe('0');

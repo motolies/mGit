@@ -57,7 +57,7 @@ export interface FolderCommitTreeProps {
    * 저장소 줄)은 맨 위로, `follow`(편집기가 보는 파일의 줄)는 보이게만 스크롤한다. `follow` 는 트리에 키보드 포커스가
    * 있으면 선택을 옮기지 않는다
    */
-  reveal?: { index: number; seq: number; follow: boolean } | null;
+  reveal?: { index: number; seq: number; follow: boolean; focus?: boolean } | null;
   onRevealed?: (seq: number) => void;
   /** 굵게 보일 줄 (편집기에 열린 파일) */
   openId?: string | null;
@@ -303,6 +303,7 @@ export function FolderCommitTree({
     }
     const tree = treeRef.current;
     if (!reveal?.follow) {
+      if (reveal?.focus) tree?.focus({ preventScroll: true });
       setSelectedId(row.id);
       virtualizer.scrollToIndex(revealIndex, { align: 'start' });
     } else if (tree === null || tree.ownerDocument.activeElement !== tree) {
@@ -507,6 +508,7 @@ export function FolderCommitTree({
       }}
       items={menu}
     >
+      {commands && !label && <div className={styles.stageHint}>{S.commitTool.stageHint}</div>}
       <div
         ref={treeRef}
         className={styles.tree}

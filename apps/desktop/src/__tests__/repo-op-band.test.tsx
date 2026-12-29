@@ -213,7 +213,9 @@ describe('저장소 탭의 작업 진행 띠 (WS-18)', () => {
     expect(row.getByText(S.status.op.merge)).toBeTruthy();
     expect(row.getByRole('button', { name: S.opBand.conflicts(2) })).toBeTruthy();
     expect(row.getByText(S.op.conflicts(2))).toBeTruthy();
-    expect(row.getByRole('button', { name: S.opBand.resolve }).title).toBe(S.opBand.resolveMany(2));
+    expect(row.getByRole('button', { name: S.opBand.viewConflicts(2) }).title).toBe(
+      S.opBand.resolveMany(2),
+    );
     const cont = row.getByRole('button', { name: S.op.continueLabel }) as HTMLButtonElement;
     expect(cont.disabled).toBe(true);
     expect(cont.parentElement?.title).toBe(S.opBand.continueBlocked(2));
@@ -315,6 +317,20 @@ describe('저장소 탭의 작업 진행 띠 (WS-18)', () => {
     expect(abort).toHaveBeenCalledWith(id);
   });
 
+  it('충돌 목록에서 Enter로 첫 파일을 열고 다음 충돌로 이동한다', async () => {
+    const { st } = await mountRepo('conflict');
+    fireEvent.click(screen.getByRole('button', { name: S.opBand.viewConflicts(2) }));
+    await tick();
+    const tree = screen.getByRole('tree', { name: S.commitTool.tree });
+    expect(document.activeElement).toBe(tree);
+    fireEvent.keyDown(tree, { key: 'Enter' });
+    await tick();
+    expect(st().conflict?.path).toContain('CardForm.tsx');
+    fireEvent.click(screen.getByRole('button', { name: S.opBand.nextFile }));
+    await tick();
+    expect(st().conflict?.path).toBe(PAY);
+  });
+
   it('충돌 수·충돌 해결: 충돌 파일이 여럿이면 Commit 도구 창(최대화를 풀고 그 영역으로 포커스), 하나면 그 파일의 충돌 탭', async () => {
     const { st, store, ws } = await mountRepo('conflict', {
       leftTool: 'project',
@@ -329,7 +345,10 @@ describe('저장소 탭의 작업 진행 띠 (WS-18)', () => {
     expect(leftTool()).toBe('commit');
     expect(useAppStore.getState().dock.maximized).toBe(false);
     expect(document.activeElement?.closest('[data-panel="commit"]')).not.toBeNull();
-    // 충돌 목록이 Commit 도구 창 맨 위에 있다
+    // 상태 목록의 순서가 아닌 변경 트리 순서로 첫 충돌을 고른다.
+    expect(document.activeElement?.querySelector('[aria-selected=true]')?.textContent).toContain(
+      'CardForm.tsx',
+    );
     expect(within(area('commit') as HTMLElement).getByText(S.changes.conflicts(2))).toBeTruthy();
     // 충돌 파일 하나: 충돌 탭이 열린다 (Commit 도구 창은 건드리지 않는다)
     act(() => useAppStore.getState().setLeftTool('project'));

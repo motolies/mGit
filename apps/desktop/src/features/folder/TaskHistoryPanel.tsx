@@ -3,7 +3,7 @@
 
 import type { AutoFetchedRepo, RepoResult } from '@mgit/ipc';
 import { Button, formatTime, S } from '@mgit/ui';
-import { memo, type ReactNode, useCallback, useRef, useState } from 'react';
+import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { getFolderStore, type TaskEntry, useAppStore, useFolder } from '../../store';
 import {
   type BatchClonePreset,
@@ -163,6 +163,7 @@ const TaskRow = memo(function TaskRow({
   entry,
   running,
   initiallyOpen = false,
+  reveal,
   onRetry,
   onRetryClone,
   onPopBatch,
@@ -170,11 +171,22 @@ const TaskRow = memo(function TaskRow({
   entry: TaskEntry;
   running: boolean;
   initiallyOpen?: boolean;
+  reveal: ReturnType<typeof useAppStore.getState>['historyFocus'];
   onRetry: (plan: RetryPlan) => void;
   onRetryClone: (preset: BatchClonePreset) => void;
   onPopBatch: (batch: string) => void;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (!reveal) return;
+    setOpen(true);
+    const item = row.current;
+    (item?.querySelector<HTMLButtonElement>('button[aria-expanded]') ?? item)?.focus();
+    item?.scrollIntoView?.({ block: 'nearest' });
+    if (useAppStore.getState().historyFocus === reveal)
+      useAppStore.setState({ historyFocus: null });
+  }, [reveal]);
   const plan = retryPlan(entry);
   // 여러 저장소 clone 줄: 실패·취소된 대상으로 clone 창을 다시 연다 (같은 상위 폴더·옵션)
   const clonePreset = cloneRetryPreset(entry);
@@ -201,6 +213,8 @@ const TaskRow = memo(function TaskRow({
   );
   return (
     <li
+      ref={row}
+      tabIndex={-1}
       className={styles.row}
       data-kind={entry.kind}
       data-failed={taskFailed(entry) ? 'true' : 'false'}
@@ -263,6 +277,7 @@ const NO_HISTORY: readonly TaskEntry[] = [];
  * 아니면 그리지 않는다. 줄 수는 상한(`TASK_HISTORY_CAPACITY`)으로 묶여 있어 가상 스크롤 없이 모두 그린다
  */
 export function TaskHistoryPanel() {
+  const focus = useAppStore((s) => s.historyFocus);
   const entries = useFolder((f) => f.taskHistory) ?? NO_HISTORY;
   const clear = useFolder((f) => f.clearTaskHistory);
   const folderId = useFolder((f) => f.id);
@@ -321,6 +336,7 @@ export function TaskHistoryPanel() {
             <TaskRow
               key={entry.id}
               entry={entry}
+              reveal={focus?.folderId === folderId && focus.taskId === entry.id ? focus : null}
               running={flows.running}
               // 맨 위(가장 최근)의 일괄 명령 줄은 펼쳐서 시작한다 — 실행하면 이 탭이 열려 출력이 바로 보인다
               initiallyOpen={index === 0 && isCommandEntry(entry)}

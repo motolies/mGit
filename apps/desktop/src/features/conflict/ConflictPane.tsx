@@ -1,12 +1,13 @@
 import type { ConflictDoc, ConflictPayload, SessionId } from '@mgit/ipc';
 import { MergeEditor, type MergeEditorHandle } from '@mgit/merge-editor';
 import { Button, ConfirmDialog, formatDateTime, isElement, S, shortHash } from '@mgit/ui';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { registerCommand } from '../../command-registry';
 import { EditorZoomControls, useEditorZoom } from '../../components/EditorZoom';
 import { useCommandTitle } from '../../components/use-command-shortcut';
 import { type SessionState, useAppStore, useSession, useSessionOf } from '../../store';
 import { conflictDraftKey } from '../../store/workspace-store';
+import { conflictPaths } from '../workspace/op-band';
 import styles from './ConflictPane.module.css';
 import { LinePickDialog } from './LinePickDialog';
 import type { BlockPick } from './line-pick';
@@ -16,6 +17,8 @@ import { OriginsPanel } from './OriginsPanel';
 function pickConflict(st: SessionState) {
   return {
     conflict: st.conflict,
+    entries: st.status?.entries,
+    openConflict: st.openConflict,
     loading: st.conflictLoading,
     close: st.closeConflict,
     save: st.saveConflict,
@@ -157,7 +160,9 @@ function ConflictPaneBody({
   s,
   docMode = false,
   onJump,
+  onNext,
 }: {
+  onNext?: (path: string) => void;
   s: ConflictSlice;
   docMode?: boolean;
   onJump?: (oid: string) => void;
@@ -179,6 +184,7 @@ function ConflictPaneBody({
     blocks: Map<number, BlockPick>;
   }>({ doc: null, epoch: 0, blocks: new Map() });
   const path = s.conflict?.path ?? null;
+  const files = useMemo(() => conflictPaths(s.entries ?? []), [s.entries]);
   const merge = useRef<MergeEditorHandle>(null);
   const previousTitle = useCommandTitle('diff.previousHunk', S.conflict.prev);
   const nextTitle = useCommandTitle('diff.nextHunk', S.conflict.next);
@@ -221,6 +227,7 @@ function ConflictPaneBody({
     return <div className={styles.empty}>{s.loading ? S.conflict.loading : ''}</div>;
   }
   const { payload } = s.conflict;
+  const next = files[files.indexOf(s.conflict.path) + 1] ?? files[0];
   const doc = payload.doc;
   // 같은 충돌의 초안만 쓴다 (rebase 다음 단계의 같은 경로는 다른 충돌이다). 탭의 초안 표시와 같은 열쇠
   const draftKey = conflictDraftKey(payload.file);
@@ -243,6 +250,16 @@ function ConflictPaneBody({
           {path}
         </span>
         <span className={styles.kind}>{S.conflict.kind[payload.file.kind]}</span>
+        {next && next !== path && (
+          <Button
+            size="compact"
+            title={next}
+            disabled={s.busy || s.loading}
+            onClick={() => void (onNext ?? s.openConflict)(next)}
+          >
+            {S.opBand.nextFile}
+          </Button>
+        )}
         {path && s.rerere.resolvedPaths.includes(path) ? (
           <>
             <span className={styles.kind} title={S.assist.rerereResolved}>
@@ -367,9 +384,18 @@ export function ConflictPane() {
 export function SessionConflictPane({
   sessionId,
   onJump,
+  onNext,
 }: {
+  onNext?: (path: string) => void;
   sessionId: SessionId;
   onJump: (oid: string) => void;
 }) {
-  return <ConflictPaneBody s={useSessionOf(sessionId, pickConflict)} docMode onJump={onJump} />;
+  return (
+    <ConflictPaneBody
+      s={useSessionOf(sessionId, pickConflict)}
+      docMode
+      onJump={onJump}
+      onNext={onNext}
+    />
+  );
 }

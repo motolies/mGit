@@ -1,5 +1,5 @@
 import type { GroupListItem, RecentEntry } from '@mgit/ipc';
-import { Button, formatDateTime, Icon, S, textInputProps } from '@mgit/ui';
+import { Button, formatDateTime, Icon, Popover, S, textInputProps } from '@mgit/ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDialogs } from '../../components/use-dialogs';
 import { useAppStore } from '../../store';
@@ -40,10 +40,22 @@ export function HomeScreen() {
   const sessions = useAppStore((s) => s.sessions);
   const returnToWorkspace = useAppStore((s) => s.returnToWorkspace);
   const canReturn = useAppStore((s) => s.sessionOrder.length > 0);
+  const hasHistory = recent.length > 0 || groups.length > 0;
   const searchRef = useRef<HTMLInputElement>(null);
+  const openRef = useRef<HTMLButtonElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const firstAction = useRef<HTMLButtonElement>(null);
+  const [more, setMore] = useState(false);
+
+  /** 추가 작업을 닫고 다음 대화상자가 돌아올 위치를 여는 단추로 맞춘다. */
+  const runExtra = (action: () => unknown) => {
+    setMore(false);
+    moreRef.current?.focus();
+    void action();
+  };
 
   useEffect(() => {
-    searchRef.current?.focus();
+    (searchRef.current ?? openRef.current)?.focus();
   }, []);
 
   useEffect(() => {
@@ -80,7 +92,7 @@ export function HomeScreen() {
           },
           { title: S.home.recent, entries: filtered.filter((r) => !r.pinned), empty: S.home.empty },
         ];
-  const showGroups = kind === 'all' || kind === 'group';
+  const showGroups = (kind === 'all' && groups.length > 0) || kind === 'group';
 
   /** clone 흐름 (공용 흐름 함수) */
   const clone = () => cloneFlow(dialogs, { pickDirectory, cloneRepository });
@@ -120,43 +132,82 @@ export function HomeScreen() {
   };
 
   return (
-    <div className={styles.home}>
-      <div className={styles.recentHeader}>
+    <div className={styles.home} data-first={!hasHistory}>
+      <div className={styles.heading}>
         <h1 className={styles.recentTitle}>{S.home.title}</h1>
         {canReturn ? <Button onClick={returnToWorkspace}>{S.home.back}</Button> : null}
       </div>
       <div className={styles.actions}>
-        <Button disabled={isOpening} onClick={() => void openFiles()}>
-          {S.standaloneFiles.open}
-        </Button>
-        <Button variant="primary" disabled={isOpening} onClick={() => void openRepository()}>
+        <Button
+          ref={openRef}
+          data-home-search={hasHistory ? undefined : ''}
+          variant="primary"
+          disabled={isOpening}
+          onClick={() => void openRepository()}
+        >
+          <Icon name="folder" />
           {S.home.chooseDirectory}
         </Button>
         <Button
           disabled={isOpening || (cloneOp !== null && !cloneOp.done)}
           onClick={() => void clone()}
         >
+          <Icon name="remote" />
           {S.home.clone}
         </Button>
-        <Button
-          disabled={isOpening || (cloneOp !== null && !cloneOp.done)}
-          onClick={() => void cloneMany()}
-        >
-          {S.home.cloneMany}
-        </Button>
         <Button disabled={isOpening} onClick={() => void init()}>
+          <Icon name="add" />
           {S.home.init}
         </Button>
-        <Button disabled={isOpening} onClick={() => void scanFolder()}>
-          {S.home.scan}
+        <Button
+          ref={moreRef}
+          aria-haspopup="dialog"
+          aria-expanded={more}
+          disabled={isOpening}
+          onClick={() => setMore(!more)}
+        >
+          {S.home.moreActions}
+          <Icon name="chevronDown" />
         </Button>
-        <Button disabled={isOpening} onClick={() => setAppDialog('remoteRepos')}>
-          {S.home.browseRemote}
-        </Button>
-        <Button disabled={isOpening} onClick={() => setGroupDialog({ mode: 'create' })}>
-          {S.group.create}
-        </Button>
+        <Popover
+          open={more}
+          anchor={moreRef.current}
+          label={S.home.moreActions}
+          initialFocus={firstAction}
+          className={styles.extra}
+          onClose={(reason) => {
+            setMore(false);
+            if (reason === 'escape') moreRef.current?.focus();
+          }}
+        >
+          <Button
+            ref={firstAction}
+            disabled={isOpening}
+            onClick={() => runExtra(() => openFiles())}
+          >
+            {S.standaloneFiles.open}
+          </Button>
+          <Button
+            disabled={isOpening || (cloneOp !== null && !cloneOp.done)}
+            onClick={() => runExtra(cloneMany)}
+          >
+            {S.home.cloneMany}
+          </Button>
+          <Button disabled={isOpening} onClick={() => runExtra(() => scanFolder())}>
+            {S.home.scan}
+          </Button>
+          <Button disabled={isOpening} onClick={() => runExtra(() => setAppDialog('remoteRepos'))}>
+            {S.home.browseRemote}
+          </Button>
+          <Button
+            disabled={isOpening}
+            onClick={() => runExtra(() => setGroupDialog({ mode: 'create' }))}
+          >
+            {S.group.create}
+          </Button>
+        </Popover>
       </div>
+      <div className={styles.hint}>{S.home.dropHint}</div>
       {cloneOp && !cloneOp.done ? (
         <div className={styles.clone}>
           <span>{S.clone.running(cloneOp.label)}</span>
@@ -165,169 +216,172 @@ export function HomeScreen() {
           <Button onClick={() => void cancelClone()}>{S.toolbar.cancel}</Button>
         </div>
       ) : null}
-      <div className={styles.recentHeader}>
-        <select
-          aria-label={S.home.kindFilter}
-          value={kind}
-          onChange={(e) => setKind(e.target.value as typeof kind)}
-        >
-          <option value="all">{S.home.all}</option>
-          <option value="folder">{S.home.folder}</option>
-          <option value="repo">{S.home.repo}</option>
-          <option value="group">{S.group.kind}</option>
-        </select>
-        <input
-          {...textInputProps}
-          ref={searchRef}
-          data-home-search
-          aria-label={S.home.search}
-          className={styles.search}
-          placeholder={S.home.search}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-      {showGroups ? (
-        <section aria-label={S.group.section}>
-          <h2 className={styles.recentTitle}>
-            {S.group.section} <span className={styles.count}>{shownGroups.length}</span>
-          </h2>
-          {shownGroups.length === 0 ? (
-            <div className={styles.empty}>{query ? S.home.noMatches : S.group.empty}</div>
-          ) : (
-            <ul className={styles.list}>
-              {shownGroups.map((g) => {
-                const key = groupKey(g.id);
-                const lost = g.members.filter((m) => m.state !== 'present').length;
-                return (
-                  <li key={g.id} className={styles.item}>
-                    <button
-                      type="button"
-                      disabled={isOpening}
-                      className={styles.entry}
-                      onClick={() => openGroup(g)}
-                      title={g.members.map((m) => `${m.alias} — ${m.path}`).join('\n')}
-                    >
-                      <span className={styles.name}>
-                        <span aria-hidden="true" className={styles.typeIcon}>
-                          {GROUP_GLYPH}
+      {hasHistory && (
+        <>
+          <div className={styles.recentHeader}>
+            <select
+              aria-label={S.home.kindFilter}
+              value={kind}
+              onChange={(e) => setKind(e.target.value as typeof kind)}
+            >
+              <option value="all">{S.home.all}</option>
+              <option value="folder">{S.home.folder}</option>
+              <option value="repo">{S.home.repo}</option>
+              <option value="group">{S.group.kind}</option>
+            </select>
+            <input
+              {...textInputProps}
+              ref={searchRef}
+              data-home-search
+              aria-label={S.home.search}
+              className={styles.search}
+              placeholder={S.home.search}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          {showGroups ? (
+            <section aria-label={S.group.section}>
+              <h2 className={styles.recentTitle}>
+                {S.group.section} <span className={styles.count}>{shownGroups.length}</span>
+              </h2>
+              {shownGroups.length === 0 ? (
+                <div className={styles.empty}>{query ? S.home.noMatches : S.group.empty}</div>
+              ) : (
+                <ul className={styles.list}>
+                  {shownGroups.map((g) => {
+                    const key = groupKey(g.id);
+                    const lost = g.members.filter((m) => m.state !== 'present').length;
+                    return (
+                      <li key={g.id} className={styles.item}>
+                        <button
+                          type="button"
+                          disabled={isOpening}
+                          className={styles.entry}
+                          onClick={() => openGroup(g)}
+                          title={g.members.map((m) => `${m.alias} — ${m.path}`).join('\n')}
+                        >
+                          <span className={styles.name}>
+                            <span aria-hidden="true" className={styles.typeIcon}>
+                              {GROUP_GLYPH}
+                            </span>
+                            <span className={styles.entryName}>{g.name}</span>
+                            <span className={styles.badges}>
+                              <span className={styles.kind}>{S.group.kind}</span>
+                              {lost > 0 ? (
+                                <span className={styles.kind}>{S.group.state.missing}</span>
+                              ) : null}
+                              {Object.values(sessions).some((session) => session.path === key) ? (
+                                <span className={styles.opened}>{S.home.opened}</span>
+                              ) : null}
+                            </span>
+                          </span>
+                          <span className={styles.path}>
+                            {S.group.memberCount(g.members.length)} ·{' '}
+                            {g.members.map((m) => m.alias).join(', ')}
+                          </span>
+                          <span className={styles.time}>
+                            {g.lastOpenedAt
+                              ? formatDateTime(Math.floor((g.lastOpenedAt ?? 0) / 1000))
+                              : ''}
+                          </span>
+                        </button>
+                        <span className={styles.itemActions}>
+                          <button
+                            type="button"
+                            className={styles.small}
+                            onClick={() => void updateGroup(g.id, { pinned: !g.pinned })}
+                            aria-label={`${g.pinned ? S.home.unpin : S.home.pin}: ${g.name}`}
+                            aria-pressed={g.pinned}
+                            title={g.pinned ? S.home.unpin : S.home.pin}
+                          >
+                            {g.pinned ? '★' : '☆'}
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.small}
+                            onClick={() => setGroupDialog({ mode: 'edit', id: g.id })}
+                            aria-label={S.group.editNamed(g.name)}
+                            title={S.group.edit}
+                          >
+                            ✎
+                          </button>
                         </span>
-                        <span className={styles.entryName}>{g.name}</span>
-                        <span className={styles.badges}>
-                          <span className={styles.kind}>{S.group.kind}</span>
-                          {lost > 0 ? (
-                            <span className={styles.kind}>{S.group.state.missing}</span>
-                          ) : null}
-                          {Object.values(sessions).some((session) => session.path === key) ? (
-                            <span className={styles.opened}>{S.home.opened}</span>
-                          ) : null}
-                        </span>
-                      </span>
-                      <span className={styles.path}>
-                        {S.group.memberCount(g.members.length)} ·{' '}
-                        {g.members.map((m) => m.alias).join(', ')}
-                      </span>
-                      <span className={styles.time}>
-                        {g.lastOpenedAt
-                          ? formatDateTime(Math.floor((g.lastOpenedAt ?? 0) / 1000))
-                          : ''}
-                      </span>
-                    </button>
-                    <span className={styles.itemActions}>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          ) : null}
+          {sections.map((section) => (
+            <section key={section.title} aria-label={section.title}>
+              <h2 className={styles.recentTitle}>
+                {section.title} <span className={styles.count}>{section.entries.length}</span>
+              </h2>
+              {section.entries.length === 0 ? (
+                <div className={styles.empty}>
+                  {query || kind !== 'all' ? S.home.noMatches : section.empty}
+                </div>
+              ) : (
+                <ul className={styles.list}>
+                  {section.entries.map((r) => (
+                    <li key={r.path} className={styles.item}>
                       <button
                         type="button"
-                        className={styles.small}
-                        onClick={() => void updateGroup(g.id, { pinned: !g.pinned })}
-                        aria-label={`${g.pinned ? S.home.unpin : S.home.pin}: ${g.name}`}
-                        aria-pressed={g.pinned}
-                        title={g.pinned ? S.home.unpin : S.home.pin}
+                        disabled={isOpening}
+                        className={styles.entry}
+                        onClick={() => void open(r)}
+                        title={r.path}
                       >
-                        {g.pinned ? '★' : '☆'}
-                      </button>
-                      <button
-                        type="button"
-                        className={styles.small}
-                        onClick={() => setGroupDialog({ mode: 'edit', id: g.id })}
-                        aria-label={S.group.editNamed(g.name)}
-                        title={S.group.edit}
-                      >
-                        ✎
-                      </button>
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-      ) : null}
-      {sections.map((section) => (
-        <section key={section.title} aria-label={section.title}>
-          <h2 className={styles.recentTitle}>
-            {section.title} <span className={styles.count}>{section.entries.length}</span>
-          </h2>
-          {section.entries.length === 0 ? (
-            <div className={styles.empty}>
-              {query || kind !== 'all' ? S.home.noMatches : section.empty}
-            </div>
-          ) : (
-            <ul className={styles.list}>
-              {section.entries.map((r) => (
-                <li key={r.path} className={styles.item}>
-                  <button
-                    type="button"
-                    disabled={isOpening}
-                    className={styles.entry}
-                    onClick={() => void open(r)}
-                    title={r.path}
-                  >
-                    <span className={styles.name}>
-                      <span aria-hidden="true" className={styles.typeIcon}>
-                        {r.kind === 'folder' ? <Icon name="folder" /> : null}
-                      </span>
-                      <span className={styles.entryName}>{r.name}</span>
-                      <span className={styles.badges}>
-                        <span className={styles.kind}>
-                          {r.kind === 'folder' ? S.home.folder : S.home.repo}
+                        <span className={styles.name}>
+                          <span aria-hidden="true" className={styles.typeIcon}>
+                            {r.kind === 'folder' ? <Icon name="folder" /> : null}
+                          </span>
+                          <span className={styles.entryName}>{r.name}</span>
+                          <span className={styles.badges}>
+                            <span className={styles.kind}>
+                              {r.kind === 'folder' ? S.home.folder : S.home.repo}
+                            </span>
+                            {Object.values(sessions).some((session) => session.path === r.path) ? (
+                              <span className={styles.opened}>{S.home.opened}</span>
+                            ) : null}
+                          </span>
                         </span>
-                        {Object.values(sessions).some((session) => session.path === r.path) ? (
-                          <span className={styles.opened}>{S.home.opened}</span>
-                        ) : null}
+                        <span className={styles.path}>{r.path}</span>
+                        <span className={styles.time}>
+                          {formatDateTime(Math.floor((r.lastOpenedAt ?? 0) / 1000))}
+                        </span>
+                      </button>
+                      <span className={styles.itemActions}>
+                        <button
+                          type="button"
+                          className={styles.small}
+                          onClick={() => void pinRecent(r.path, !r.pinned)}
+                          aria-label={`${r.pinned ? S.home.unpin : S.home.pin}: ${r.name}`}
+                          aria-pressed={r.pinned}
+                          title={r.pinned ? S.home.unpin : S.home.pin}
+                        >
+                          {r.pinned ? '★' : '☆'}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.small}
+                          onClick={() => void removeRecent(r.path)}
+                          aria-label={`${S.home.remove}: ${r.name}`}
+                          title={S.home.remove}
+                        >
+                          ×
+                        </button>
                       </span>
-                    </span>
-                    <span className={styles.path}>{r.path}</span>
-                    <span className={styles.time}>
-                      {formatDateTime(Math.floor((r.lastOpenedAt ?? 0) / 1000))}
-                    </span>
-                  </button>
-                  <span className={styles.itemActions}>
-                    <button
-                      type="button"
-                      className={styles.small}
-                      onClick={() => void pinRecent(r.path, !r.pinned)}
-                      aria-label={`${r.pinned ? S.home.unpin : S.home.pin}: ${r.name}`}
-                      aria-pressed={r.pinned}
-                      title={r.pinned ? S.home.unpin : S.home.pin}
-                    >
-                      {r.pinned ? '★' : '☆'}
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.small}
-                      onClick={() => void removeRecent(r.path)}
-                      aria-label={`${S.home.remove}: ${r.name}`}
-                      title={S.home.remove}
-                    >
-                      ×
-                    </button>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      ))}
-      <div className={styles.hint}>{S.home.dropHint}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ))}
+        </>
+      )}
       {dialogs.element}
     </div>
   );

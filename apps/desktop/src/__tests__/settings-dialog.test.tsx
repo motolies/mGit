@@ -231,7 +231,7 @@ describe('설정 대화상자 (⌘,)', () => {
       openSettings('ko');
       render(<SettingsDialog />);
       await tick();
-      // 숫자 칸은 포맷터 줄 길이·편집기 글자 크기·터미널 글자 크기 순이다
+      // 숫자 칸은 화면 및 언어의 편집기·터미널 글자 크기와 편집기의 포맷터 줄 길이 순이다
       expect(
         (screen.getAllByRole('spinbutton') as HTMLInputElement[]).map((input) => [
           input.min,
@@ -240,9 +240,9 @@ describe('설정 대화상자 (⌘,)', () => {
           input.value,
         ]),
       ).toEqual([
+        ['8', '32', '1', '12'],
+        ['8', '32', '1', '12'],
         ['40', '1000', '1', String(original.printWidth)],
-        ['8', '32', '1', '12'],
-        ['8', '32', '1', '12'],
       ]);
       fireEvent.change(spin(S.settings.editorFontSize), { target: { value: '16' } });
       fireEvent.change(spin(S.settings.terminalFontSize), { target: { value: '14' } });
@@ -332,8 +332,9 @@ describe('설정 대화상자 (⌘,)', () => {
     ]);
     expect(within(dialog).getByLabelText('언어 (Language)')).toBe(language);
     expect(within(dialog).getByLabelText(S.settings.theme)).toBe(selects[1]);
-    expect(within(dialog).getByLabelText(S.external.editor)).toBe(selects[2]);
-    expect(within(dialog).getByLabelText(S.external.terminal)).toBe(selects[3]);
+    const tools = within(screen.getByRole('group', { name: S.settings.toolsGroup }));
+    expect(tools.getByLabelText(S.external.editor)).toBe(selects[3]);
+    expect(tools.getByLabelText(S.external.terminal)).toBe(selects[4]);
     expect(within(dialog).getByLabelText(S.external.customEditor)).toBeTruthy();
     expect(within(dialog).getByLabelText(S.external.customTerminal)).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: '저장' })).toBeTruthy();
@@ -372,8 +373,9 @@ describe('설정 대화상자 (⌘,)', () => {
     openSettings('ko');
     render(<SettingsDialog />);
     await tick();
-    const { dialog, selects } = languageSelect();
-    const [editor, terminal] = [selects[2], selects[3]] as HTMLSelectElement[];
+    const { dialog } = languageSelect();
+    const editor = within(dialog).getByLabelText(S.external.editor) as HTMLSelectElement;
+    const terminal = within(dialog).getByLabelText(S.external.terminal) as HTMLSelectElement;
     // 편집기의 자동 설명(code → idea)을 터미널에 쓰지 않는다
     expect(editor?.options[0]?.textContent).toBe(S.external.autoEditor);
     expect(terminal?.options[0]?.textContent).not.toBe(S.external.autoEditor);
@@ -505,13 +507,13 @@ describe('설정 대화상자의 테마', () => {
 });
 
 describe('설정 대화상자의 자동 fetch 간격', () => {
-  it('외부 앱 필드 뒤 맨 아래에 있고, 끔·5·10·15·30·60분 중 저장된 값이 골라져 있다', async () => {
+  it('자동 작업 그룹에 있고, 끔·5·10·15·30·60분 중 저장된 값이 골라져 있다', async () => {
     openSettings('ko', 10);
     render(<SettingsDialog />);
     await tick();
-    const { selects } = languageSelect();
+    const group = screen.getByRole('group', { name: S.settings.automationGroup });
     const select = autoFetchSelect();
-    expect(selects.indexOf(select)).toBe(4);
+    expect(within(group).getByLabelText(S.settings.autoFetch)).toBe(select);
     expect(select.value).toBe('10');
     expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
       ['0', '끔'],
@@ -638,13 +640,13 @@ describe('설정 대화상자의 코드 글꼴', () => {
   /** 코드 글꼴 select */
   const codeFontSelect = () => screen.getByLabelText(S.settings.codeFont) as HTMLSelectElement;
 
-  it('자동 fetch 간격 뒤에 있고 내장·시스템·설치 글꼴을 보이며 처음 값은 내장 글꼴이다', async () => {
+  it('화면 및 언어 그룹에 있고 내장·시스템·설치 글꼴을 보이며 처음 값은 내장 글꼴이다', async () => {
     openSettings('ko');
     render(<SettingsDialog />);
     await tick();
-    const { selects } = languageSelect();
+    const group = screen.getByRole('group', { name: S.settings.appearanceGroup });
     const select = codeFontSelect();
-    expect(selects.indexOf(select)).toBe(5);
+    expect(within(group).getByLabelText(S.settings.codeFont)).toBe(select);
     expect(select.value).toBe('builtin');
     expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
       ['builtin', S.settings.codeFontBuiltin],

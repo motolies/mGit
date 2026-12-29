@@ -16,6 +16,7 @@ export function ConflictDoc({ doc }: { doc: ConflictTarget }) {
   const sessionId = useAppStore((s) =>
     folder === null ? null : (s.repoSessions[folder]?.[doc.repoPath]?.session ?? null),
   );
+  const openConflict = useAppStore((s) => s.openRepoConflict);
   const revealRow = useFolder((st) => st.revealTimelineCommit);
   const logShown = useAppStore((s) => s.dock.tool === 'git' && s.dock.gitTab === 'log');
   const toggleDock = useAppStore((s) => s.toggleDock);
@@ -36,7 +37,13 @@ export function ConflictDoc({ doc }: { doc: ConflictTarget }) {
     <div className={styles.doc}>
       <DocError sessionId={sessionId} repoName={doc.repoName} />
       <div className={styles.pane}>
-        <SessionConflictPane sessionId={sessionId} onJump={jump} />
+        <SessionConflictPane
+          sessionId={sessionId}
+          onJump={jump}
+          onNext={(path) => {
+            if (folder !== null) void openConflict(folder, doc.repoPath, path);
+          }}
+        />
       </div>
     </div>
   );

@@ -6,6 +6,9 @@
 }
 
 .toolbar {
+  flex-wrap: wrap;
+  max-height: 40%;
+  overflow: auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -14,6 +17,11 @@
   background: var(--bg-panel);
   font-size: 12px;
   flex: 0 0 auto;
+}
+
+.remaining,
+.toggle {
+  white-space: nowrap;
 }
 
 .remaining {

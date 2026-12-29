@@ -158,7 +158,7 @@ export function OpRowView({
             {...describe}
             {...at('resolve')}
           >
-            {S.opBand.resolve}
+            {conflicts > 1 ? S.opBand.viewConflicts(conflicts) : S.opBand.resolve}
           </Button>
         ) : null}
         {/* 꺼진 단추는 툴팁이 뜨지 않는 웹뷰가 있어 사유는 감싼 칸에 단다 */}

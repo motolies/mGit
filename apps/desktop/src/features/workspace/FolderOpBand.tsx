@@ -57,6 +57,7 @@ export function FolderOpBand() {
     revealCommitRepo: w.revealCommitRepo,
   }));
   const actions = useRepoSessionActions();
+  const setDockMaximized = useAppStore((s) => s.setDockMaximized);
   const setLeftTool = useAppStore((s) => s.setLeftTool);
   const notice = useAppStore((s) => s.notice);
   const [results, setResults] = useState<Readonly<Record<string, RowResult>>>({});
@@ -121,17 +122,19 @@ export function FolderOpBand() {
 
   /**
    * 충돌 해결: 충돌 파일이 하나면 그 파일의 머지 편집기 탭, 여럿이면(또는 아직 모르면) Commit 도구 창을 열어 그 저장소를
-   * 펼치고 그 저장소 줄까지 스크롤한다 (W19)
+   * 펼치고 첫 충돌 파일까지 스크롤한다. 파일 목록을 모르면 저장소 줄을 고른다.
    */
   const resolve = (row: OpBandRow) => {
-    const target = conflictResolveTarget(conflictPathsOf(f.changes, row.repoPath));
+    const paths = conflictPathsOf(f.changes, row.repoPath);
+    const target = conflictResolveTarget(paths);
     if (target.kind === 'file') {
       actions.openConflict(row.repoPath, target.path);
       return;
     }
+    setDockMaximized(false);
     setLeftTool('commit');
     ws.setCollapsed(withRepoExpanded(ws.collapsed, row.repoPath));
-    ws.revealCommitRepo(row.repoPath);
+    ws.revealCommitRepo(row.repoPath, paths[0]);
   };
 
   /** 줄의 상태: 실행 중 > 실패 > 다시 충돌 > 요약 실패 (없으면 충돌 수 안내) */

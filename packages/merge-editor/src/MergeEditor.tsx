@@ -459,10 +459,20 @@ export function MergeEditor({
           onClick={() => views.current.result && gotoConflict(views.current.result, 1)}
         />
         <span className={styles.sep} />
-        <Button size="compact" onClick={() => pickAll('ours')} disabled={textMode}>
+        <Button
+          size="compact"
+          title={labels.ours}
+          onClick={() => pickAll('ours')}
+          disabled={textMode}
+        >
           {S.conflict.allOurs}
         </Button>
-        <Button size="compact" onClick={() => pickAll('theirs')} disabled={textMode}>
+        <Button
+          size="compact"
+          title={labels.theirs}
+          onClick={() => pickAll('theirs')}
+          disabled={textMode}
+        >
           {S.conflict.allTheirs}
         </Button>
         {autoCount > 0 ? (

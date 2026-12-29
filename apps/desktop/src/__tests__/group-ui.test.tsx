@@ -62,6 +62,7 @@ describe('홈의 그룹 묶음', () => {
     expect(updateGroup).toHaveBeenCalledWith(GROUP.id, { pinned: true });
     fireEvent.click(within(section).getByRole('button', { name: S.group.editNamed('Work') }));
     expect(setGroupDialog).toHaveBeenCalledWith({ mode: 'edit', id: GROUP.id });
+    fireEvent.click(screen.getByRole('button', { name: S.home.moreActions }));
     fireEvent.click(screen.getByRole('button', { name: S.group.create }));
     expect(setGroupDialog).toHaveBeenCalledWith({ mode: 'create' });
     // 종류 필터 "그룹" 은 최근 목록 묶음을 숨긴다

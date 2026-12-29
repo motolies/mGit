@@ -68,10 +68,11 @@ const CONTRAST_PAIRS: readonly Pair[] = [
   ...STATUS.flatMap((t) => on(t, PLAIN, 'text', '파일 상태 이름·문자 (hover 행 포함)')),
   // 저장소 행의 브랜치·업스트림, 브랜치 트리의 ⇣N·⇡N
   ...on('--vcs-branch', PLAIN, 'text', '저장소 행의 브랜치·동기 표시'),
+  ...on('mix(--fg 80%, --vcs-branch)', PLAIN, 'text', '프로젝트 트리와 개요의 브랜치 이름'),
   ...on('--vcs-incoming', PLAIN, 'text', '브랜치 트리 ⇣N'),
   ...on('--vcs-outgoing', PLAIN, 'text', '브랜치 트리 ⇡N'),
-  // 개요 표: 브랜치 이름 글자(줄 hover 포함)와 앞섬/뒤처짐 칩의 글자
-  ...BRANCH_COLORS.flatMap((t) => on(t, ['--bg', '--bg-hover'], 'text', '개요 표의 브랜치 이름')),
+  // 개요 표: 브랜치 구분점(줄 hover 포함)와 앞섬/뒤처짐 칩의 글자
+  ...BRANCH_COLORS.flatMap((t) => on(t, ['--bg', '--bg-hover'], 'text', '개요 표의 브랜치 구분점')),
   ...['--vcs-outgoing', '--vcs-incoming'].flatMap((t) =>
     on(t, [chipBg(t)], 'text', '개요 표의 앞섬·뒤처짐 칩'),
   ),

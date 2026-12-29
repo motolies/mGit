@@ -7,10 +7,13 @@
   gap: 6px;
   z-index: 50;
   max-width: 360px;
+  max-height: 55vh;
+  overflow-y: auto;
 }
 
 /* 토스트 하나를 감싼 알림 칸 (오류는 role=alert). 모양은 안의 단추가 맡는다 */
 .item {
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
 }
@@ -49,4 +52,14 @@
   color: var(--fg-muted);
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+.history {
+  color: var(--accent-text);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  cursor: pointer;
+  font: inherit;
+  padding: 5px 10px;
 }

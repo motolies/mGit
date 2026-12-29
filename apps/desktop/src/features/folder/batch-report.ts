@@ -202,12 +202,30 @@ export function useBatchReport(): (result: BatchResult | null) => void {
   const folderId = useFolder((st) => st.id);
   return useCallback(
     (result: BatchResult | null) => {
+      const folder = folderId === null ? undefined : getFolderStore(folderId)?.getState();
+      // 결과가 같은 실행만 연결한다. 합성 결과나 이미 삭제된 기록은 다른 줄을 열지 않는다.
+      const entry = folder?.taskHistory.find((row) =>
+        result ? row.result === result : !!folder.error && row.error === folder.error,
+      );
+      const dirty = result ? dirtySkippedCount(result) : 0;
+      const summary = result
+        ? [batchSummary(result), dirty ? S.folder.batch.dirtyHint(dirty) : null]
+            .filter(Boolean)
+            .join('\n')
+        : S.folder.history.notRun;
+      const task = entry && folder ? { folderId: folder.id, taskId: entry.id, summary } : undefined;
       if (result) {
-        notice(batchNotice(result));
+        notice({ ...batchNotice(result), task, persistent: result.failed > 0 });
         return;
       }
-      const reason = folderId === null ? null : getFolderStore(folderId)?.getState().error;
-      notice({ kind: 'error', title: S.folder.timeline.batchFailed, message: reason ?? undefined });
+      const reason = folder?.error;
+      notice({
+        kind: 'error',
+        title: S.folder.timeline.batchFailed,
+        message: reason ?? undefined,
+        task,
+        persistent: true,
+      });
     },
     [folderId, notice],
   );

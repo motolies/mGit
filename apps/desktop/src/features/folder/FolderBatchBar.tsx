@@ -21,8 +21,10 @@ import {
 import { selectedRepoPathsIn } from '../../store/folder-store';
 import { branchNameField, normalizeBranchName } from '../branch/branch-name';
 import { revsAfterDelete, revsAfterRename, sameRevs } from '../branches/folder-branch-tree';
+import { BatchCommands, useBatchWidth } from './BatchCommands';
 import { draftBlockedRepos, hasPendingDraft } from './batch-drafts';
 import { useBatchReport } from './batch-report';
+import { batchScope, scopeForRows } from './batch-scope';
 import {
   popBatchStash,
   type StashFlowDeps,
@@ -496,7 +498,10 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
       [];
     const blocked = draftBlockedRepos(
       op,
-      targetRepos(repos, paths),
+      targetRepos(
+        (folderId === null ? undefined : getFolderStore(folderId)?.getState().repos) ?? repos,
+        paths,
+      ),
       (path) => summaries.find((s) => s.path === path)?.branch,
     );
     if (blocked.length > 0) {
@@ -549,7 +554,67 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
    * pull: 코어가 폴더 설정의 방식(기본 ff-only)으로 하고 변경·진행 중 작업·업스트림 없는 저장소는 건너뛴다. 대상에 편집기
    * 초안이 있으면 실행하지 않는다 (`run`)
    */
-  const pull = (paths: readonly string[] = selectedNow()) => run({ kind: 'pull' }, paths);
+  const pull = async (paths?: readonly string[]): Promise<BatchResult | null> => {
+    if (running || folderId === null || preparingRef.current) return null;
+    // 메뉴와 작업 기록에서 넘긴 명시 경로를 개요 필터로 확장하지 않는다.
+    if (paths) return paths.length ? run({ kind: 'pull' }, paths) : null;
+    const store = getFolderStore(folderId);
+    if (!store || !folderReady()) return null;
+    const read = () => batchScope(store.getState(), store.getState().selectedRepos());
+    let current = read();
+    if (!current.targets.length) return null;
+    if (
+      !current.outside.length ||
+      (store.getState().filter === 'all' && !store.getState().branchFilter.query.trim())
+    )
+      return run({ kind: 'pull' }, current.selected);
+    const copy = S.folder.batch.targetDialog;
+    preparingRef.current = true;
+    setPreparing(true);
+    try {
+      while (current.targets.length) {
+        const offscreen = new Set(current.outside);
+        const spec = {
+          title: copy.title,
+          message: current.summary,
+          items: current.targets.map((path) =>
+            offscreen.has(path) ? `[${copy.outside}] ${path}` : path,
+          ),
+          expandableItems: true,
+        };
+        const choice = current.visible.length
+          ? await dialogs.confirmChoice({
+              ...spec,
+              confirmLabel: copy.visible(current.visible.length),
+              secondaryLabel: copy.total(current.targets.length),
+            })
+          : (await dialogs.confirm({
+                ...spec,
+                confirmLabel: copy.total(current.targets.length),
+                danger: true,
+              }))
+            ? 'secondary'
+            : 'cancel';
+        if (choice === 'cancel' || !folderReady() || getFolderStore(folderId) !== store)
+          return null;
+        const next = read();
+        // 확인 중에 필터·선택·저장소 목록이 바뀌면 새 대상을 다시 확인한다.
+        if (
+          sameRepos(next.selected, current.selected) &&
+          sameRepos(next.targets, current.targets) &&
+          sameRepos(next.visible, current.visible)
+        ) {
+          const confirmed = choice === 'confirm' ? current.visible : current.targets;
+          return confirmed.length ? run({ kind: 'pull' }, confirmed) : null;
+        }
+        current = next;
+      }
+      return null;
+    } finally {
+      preparingRef.current = false;
+      setPreparing(false);
+    }
+  };
 
   /**
    * branch 업데이트 (BR-09): 로컬 branch `name` 을 저장소마다 업스트림으로 fast-forward 한다 (checkout 하지 않은 branch 도).
@@ -745,6 +810,7 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
       }),
       plan.publishes,
       plan.incoming,
+      live ? batchScope(live, paths).hidden.length : 0,
     );
     const request = v ? pushRequest(plan, v) : null;
     if (request && request.paths.length > 0) {
@@ -1299,20 +1365,15 @@ function HiddenTargets({ selected, visible }: OverviewSelection) {
   if (!f) return null;
   // 첫 요약이 오기 전에는 모든 저장소가 미확인으로 보이므로 그리지 않는다. 읽기에 실패했으면 안내한다.
   if (f.refreshedAt === null && f.error === null) return null;
-  const targets = selected.length ? selected : f.repos.map((r) => r.path);
-  const shown = new Set(visible);
-  const outside = targets.filter((path) => !shown.has(path));
-  if (outside.length === 0) return null;
-  const summaries = new Map(f.summaries.map((s) => [s.path, s]));
-  const unknown = new Set(
-    targets.filter((path) => {
-      const row = summaries.get(path);
-      return !row || row.error != null || (!row.detached && !row.branch);
-    }),
-  );
-  const hidden = outside.filter((path) => summaries.has(path));
-  const kept = selected.filter((path) => shown.has(path));
+  const {
+    outside,
+    hidden,
+    unknown,
+    rows: summaries,
+    visible: kept,
+  } = scopeForRows(f, selected, visible);
   const t = S.folder.batch;
+  if (outside.length === 0) return unknown.size ? <span>{t.unknown(unknown.size)}</span> : null;
   return (
     <>
       {hidden.length > 0 && <span>{t.hidden(hidden.length)}</span>}
@@ -1358,6 +1419,7 @@ export function FolderBatchBar({ overview }: { overview?: OverviewSelection }) {
     cancelling: st.batchCancelling,
     cancelBatch: st.cancelBatch,
   }));
+  const { measure, compact } = useBatchWidth();
   const flows = useFolderBatchFlows(useBatchReport());
   const target = useBatchScope();
   if (!f) {
@@ -1367,7 +1429,7 @@ export function FolderBatchBar({ overview }: { overview?: OverviewSelection }) {
 
   return (
     <div className={styles.batch}>
-      <div className={styles.batchRow}>
+      <div ref={measure} className={styles.batchRow}>
         <span className={styles.scope}>{target.scope}</span>
         {overview && <HiddenTargets {...overview} />}
         {target.count > 0 ? <Button onClick={() => f.setSelected([])}>{t.none}</Button> : null}
@@ -1382,26 +1444,18 @@ export function FolderBatchBar({ overview }: { overview?: OverviewSelection }) {
           {t.push}
         </Button>
         <span className={styles.sep} />
-        <Button disabled={flows.running} onClick={() => void flows.createBranch()}>
-          {t.branch}
-        </Button>
-        <Button disabled={flows.running} onClick={() => void flows.checkout()}>
-          {t.checkout}
-        </Button>
-        <Button disabled={flows.running} onClick={() => void flows.worktree()}>
-          {t.worktree}
-        </Button>
-        <span className={styles.sep} />
-        <Button disabled={flows.running} onClick={() => void flows.stashSave()}>
-          {t.stashSave}
-        </Button>
-        <Button disabled={flows.running} onClick={() => void flows.stashPop()}>
-          {t.stashPop}
-        </Button>
-        <span className={styles.sep} />
-        <Button disabled={flows.running} onClick={() => void flows.runCommand()}>
-          {S.folder.command.button}
-        </Button>
+        <BatchCommands
+          compact={compact}
+          disabled={flows.running}
+          commands={[
+            [t.branch, () => flows.createBranch()],
+            [t.checkout, () => flows.checkout()],
+            [t.worktree, () => flows.worktree()],
+            [t.stashSave, () => flows.stashSave()],
+            [t.stashPop, () => flows.stashPop()],
+            [S.folder.command.button, () => flows.runCommand()],
+          ]}
+        />
         {f.progress ? (
           <>
             <span className={styles.progress}>

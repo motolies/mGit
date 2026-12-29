@@ -75,7 +75,7 @@ import {
   resolveLanguage,
   saveLanguagePreference,
 } from './language';
-import { type Notice, notifyHub, type ToastKind } from './notify';
+import { type Notice, notifyHub, type TaskLink, type ToastKind } from './notify';
 import { readPref, writePref } from './prefs';
 import { watchRecentFiles } from './recent-files';
 import {
@@ -159,6 +159,8 @@ export { describeError } from './errors';
 
 /** 토스트 하나 (UX-09) */
 export interface Toast {
+  task?: TaskLink;
+  persistent?: boolean;
   id: number;
   kind: ToastKind;
   title: string;
@@ -493,6 +495,8 @@ export interface AppStore extends WindowState {
   settingsPage: 'general' | 'shortcuts';
   /** 앱 내 토스트 (UX-09) */
   toasts: Toast[];
+  historyFocus: TaskLink | null;
+  openTask(task: TaskLink): boolean;
   /** 단축키 재지정 (UX-04): 동작 id → 단축키 (null 이면 해제) */
   shortcutOverrides: Record<string, string | null>;
   shortcutsOpen: boolean;
@@ -2113,6 +2117,25 @@ export function createAppStore(deps: AppStoreDeps) {
       cliTool: null,
       update: null,
       toasts: [],
+      historyFocus: null,
+      openTask(task) {
+        const { folderId, taskId } = task;
+        const state = get();
+        if (!state.sessions[folderId]) return false;
+        const windowId = owner(state, folderId);
+        // 닫힌 보조 창의 기록을 현재 창에서 열지 않는다.
+        if (windowId !== state.focusedWindow && !state.backgroundWindows[windowId]) return false;
+        if (
+          !getFolderStore(folderId)
+            ?.getState()
+            .taskHistory.some((t) => t.id === taskId)
+        )
+          return false;
+        get().setActiveSession(folderId);
+        setDock(dockShown(get().dock, 'git', 'history'));
+        set({ historyFocus: { ...task } });
+        return true;
+      },
       shortcutOverrides: readPref<Record<string, string | null>>(PREF_SHORTCUTS, {}),
       shortcutsOpen: false,
       appDialog: null,
@@ -2160,9 +2183,15 @@ export function createAppStore(deps: AppStoreDeps) {
           kind: notice.kind,
           title: notice.title,
           message: notice.message,
+          ...(notice.task ? { task: notice.task } : {}),
+          ...(notice.persistent ? { persistent: true } : {}),
         };
-        set({ toasts: [...get().toasts.slice(-4), toast] });
-        setTimeout(() => get().dismissToast(id), TOAST_MS);
+        // 사용자가 아직 읽지 않은 일괄 오류는 이후의 짧은 알림이 밀어내지 않는다.
+        const previous = get().toasts;
+        set({
+          toasts: [...previous.filter((t, i) => t.persistent || i >= previous.length - 4), toast],
+        });
+        if (!notice.persistent) setTimeout(() => get().dismissToast(id), TOAST_MS);
         if (!notice.os || typeof document === 'undefined') return;
         const owner = focusedDocument();
         if (owner.hidden || !owner.hasFocus()) {

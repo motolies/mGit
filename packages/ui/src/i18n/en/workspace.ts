@@ -360,6 +360,9 @@ export const enWorkspace: Pick<
       `${formatNumber(n)} ${plural(n, 'command', 'commands')} failed since you last viewed the console`,
   },
   dock: {
+    moreCommands: 'More',
+    expandEditor: 'Expand editor',
+    restoreLog: 'Restore log',
     requests: {
       targets: (n) => `Repositories to query: ${n}`,
       limit: 'Up to 50 recently updated open requests per remote project',
@@ -877,6 +880,8 @@ export const enWorkspace: Pick<
       `${formatNumber(n)} ${plural(n, 'repository', 'repositories')} in progress — scroll to see all`,
     resolve: 'Resolve conflicts',
     resolveOne: 'Open the conflicted file in a merge editor tab',
+    viewConflicts: (n: number) => `View ${n} conflicted files`,
+    nextFile: 'Next conflicted file',
     resolveMany: (n: number) =>
       `Show ${formatNumber(n)} conflicted ${plural(n, 'file', 'files')} in the Commit tool window`,
     conflicts: (n: number) => `${formatNumber(n)} ${plural(n, 'conflict', 'conflicts')}`,
@@ -929,6 +934,10 @@ export const enWorkspace: Pick<
     confirm: 'Close',
   },
   commitTool: {
+    stageHint: 'Check to stage',
+    options: 'Body and options',
+    review: (n: number) => `Review changes (${n})`,
+    reviewStaged: (n: number) => `Review staged changes (${n})`,
     title: 'Commit',
     tree: 'Changed files (check = stage)',
     tools: 'Change tools',

@@ -9,7 +9,7 @@
   box-sizing: border-box;
   height: 100%;
   min-height: 0;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2) var(--space-4);
   overflow-y: auto;
 }
 
@@ -152,6 +152,9 @@
 
 /* 단추 한 줄: 폭이 모자라면 글자가 말줄임으로 줄어든다 (전체 이름은 툴팁) */
 .actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--bg-panel);
   display: flex;
   align-items: center;
   flex: 0 0 auto;

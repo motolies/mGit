@@ -951,7 +951,7 @@ export interface WorkspaceState extends EditorTabs {
    * 알리면(`ackCommitReveal`) 빈다. 트리가 아직 없거나 변경 목록에 그 줄이 아직 없으면 생길 때까지 남는다. 파일 요청은
    * 세션 문서가 아닌 탭으로 떠나면 사라진다
    */
-  commitReveal: { repoPath: string; path: string | null; seq: number } | null;
+  commitReveal: { repoPath: string; path: string | null; seq: number; focus?: boolean } | null;
   /**
    * 활성 저장소의 절대 경로 (WS-07). 프로젝트 트리에서 저장소(나 그 안의 항목)를 고르거나, 에디터 탭이
    * 활성화되면(그 문서의 저장소) 바뀐다. 저장소 밖의 항목·저장소 없는 문서(개요)는 바꾸지 않는다. 없으면 null.
@@ -1025,8 +1025,8 @@ export interface WorkspaceState extends EditorTabs {
   clearCommitRepoMessages(repoPaths: readonly string[]): void;
   setCommitAmend(on: boolean): void;
   setCommitCollapsed(ids: readonly string[]): void;
-  /** Commit 도구 창 변경 트리를 그 저장소 줄까지 스크롤하게 한다 (펼치는 것은 부르는 쪽이 `setCommitCollapsed` 로) */
-  revealCommitRepo(repoPath: string): void;
+  /** 커밋 트리의 충돌 파일에 초점을 옮긴다. 경로가 없으면 저장소 줄까지 스크롤한다. */
+  revealCommitRepo(repoPath: string, path?: string): void;
   /** 트리가 `seq` 의 요청대로 스크롤했다 (그 뒤에 온 새 요청은 남긴다) */
   ackCommitReveal(seq: number): void;
   /** Commit 도구 창 변경 트리의 스크롤 위치를 기억한다 (도구 창을 다시 띄웠을 때 돌아갈 자리, 구독 상태 밖) */
@@ -1505,9 +1505,16 @@ export function createWorkspaceStore(rootKind: RootKind, deps: WorkspaceDeps = {
       set({ commitCollapsed: [...ids] });
     },
 
-    revealCommitRepo(repoPath) {
+    revealCommitRepo(repoPath, path) {
       commitRevealSeq += 1;
-      set({ commitReveal: { repoPath, path: null, seq: commitRevealSeq } });
+      set({
+        commitReveal: {
+          repoPath,
+          path: path ?? null,
+          seq: commitRevealSeq,
+          ...(path ? { focus: true } : {}),
+        },
+      });
     },
 
     ackCommitReveal(seq) {

@@ -152,7 +152,7 @@
 }
 
 .badge {
-  font-size: 11px;
+  font-size: var(--font-size-small);
   color: var(--fg-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -192,4 +192,17 @@
   flex: 0 0 auto;
   height: var(--space-6);
   border-inline-start: 1px solid var(--border);
+}
+
+.syncScope {
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+/* 자주 쓰는 동기화 단추는 동작을 가리킬 때만 배경과 경계를 강조한다. */
+.divider + .sync > button:not(:hover, :focus-visible),
+.sync > .split:not(:hover, :focus-within) > :is(button, select) {
+  background-color: transparent;
+  border-color: transparent;
 }

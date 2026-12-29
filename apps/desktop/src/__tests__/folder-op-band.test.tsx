@@ -313,23 +313,33 @@ describe('작업 진행 띠 (WS-10)', () => {
     }
   });
 
-  it('충돌 해결(여럿)은 Commit 도구 창을 열어 그 저장소 줄을 고르고 그 줄까지 스크롤하게 한다 (W19)', async () => {
+  it('충돌 해결(여럿)은 Commit 도구 창을 열어 첫 충돌 파일을 고르고 그 줄까지 스크롤하게 한다 (W19)', async () => {
     const { ws } = await mountFolder(1, 'project');
-    await click(within(bandRow('billing-service')).getByRole('button', { name: S.opBand.resolve }));
+    await click(
+      within(bandRow('billing-service')).getByRole('button', { name: S.opBand.viewConflicts(2) }),
+    );
     expect(useAppStore.getState().leftTool).toBe('commit');
-    // 트리가 요청대로 그 저장소 줄을 고르고 알렸다 (요청이 비었다)
-    expect(crow('billing-service').getAttribute('aria-selected')).toBe('true');
+    // 트리가 요청대로 첫 충돌 파일을 고르고 알렸다 (요청이 비었다)
+    expect(document.activeElement).toBe(screen.getByRole('tree', { name: S.commitTool.tree }));
+    expect(document.activeElement?.querySelector('[aria-selected=true]')?.textContent).toContain(
+      'U',
+    );
     expect(ws()?.commitReveal).toBeNull();
   });
 
-  it('루트 줄("모든 저장소")을 접어 둔 채 충돌 해결을 눌러도 루트가 펼쳐지고 그 저장소 줄을 고른다', async () => {
+  it('루트 줄("모든 저장소")을 접어 둔 채 충돌 해결을 눌러도 루트가 펼쳐지고 첫 충돌 파일을 고른다', async () => {
     const { ws } = await mountFolder(1, 'commit');
     act(() => ws()?.setCommitCollapsed(['root']));
     expect(crow(S.commitTool.root).getAttribute('aria-expanded')).toBe('false');
     expect(() => crow('billing-service')).toThrow();
-    await click(within(bandRow('billing-service')).getByRole('button', { name: S.opBand.resolve }));
+    await click(
+      within(bandRow('billing-service')).getByRole('button', { name: S.opBand.viewConflicts(2) }),
+    );
     expect(crow(S.commitTool.root).getAttribute('aria-expanded')).toBe('true');
-    expect(crow('billing-service').getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(screen.getByRole('tree', { name: S.commitTool.tree }));
+    expect(document.activeElement?.querySelector('[aria-selected=true]')?.textContent).toContain(
+      'U',
+    );
     expect(ws()?.commitReveal).toBeNull();
   });
 

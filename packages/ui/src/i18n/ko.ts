@@ -387,6 +387,9 @@ export const ko = {
   },
   // 아래 도구 창 슬롯 (WS-02·03)
   dock: {
+    moreCommands: '더보기',
+    expandEditor: '편집기 넓게 보기',
+    restoreLog: '로그 복원',
     requests: {
       targets: (n: number) => `조회 대상 ${n}개`,
       limit: '원격 프로젝트별 최근 갱신된 열린 요청 최대 50개',
@@ -965,6 +968,8 @@ export const ko = {
     more: (n: number) => `진행 중인 저장소 ${n}개 — 스크롤해서 모두 볼 수 있습니다.`,
     resolve: '충돌 해결',
     resolveOne: '충돌 파일을 병합 편집기 탭으로 엽니다',
+    viewConflicts: (n: number) => `충돌 파일 ${n}개 보기`,
+    nextFile: '다음 충돌 파일',
     resolveMany: (n: number) => `충돌 파일 ${n}개를 커밋 도구 창에 표시합니다.`,
     conflicts: (n: number) => `충돌 ${n}`,
     continueBlocked: (n: number) => `충돌 파일 ${n}개를 먼저 해결해야 계속 진행할 수 있습니다.`,
@@ -1020,6 +1025,10 @@ export const ko = {
   },
   // Commit 도구 창 (W14, WS-05·22). 폴더 모드: 체크 = stage (git index 를 그대로 비춘다)
   commitTool: {
+    stageHint: '체크하면 스테이징',
+    options: '본문 및 옵션',
+    review: (n: number) => `변경 파일 ${n}개 검토`,
+    reviewStaged: (n: number) => `스테이징된 파일 ${n}개 검토`,
     title: '커밋',
     tree: '변경 파일 (체크하면 스테이징)',
     tools: '변경 도구',
@@ -1902,6 +1911,7 @@ export const ko = {
     unpin: '즐겨찾기 해제',
     remove: '목록에서 제거',
     folder: '폴더',
+    moreActions: '추가 작업',
     dropHint: '폴더를 여기에 끌어다 놓아도 됩니다.',
   },
   clone: {
@@ -2149,6 +2159,14 @@ export const ko = {
       unknown: (n: number) => `상태 미확인 ${n}개`,
       showTargets: '목록 보기',
       hideTargets: '목록 닫기',
+      targetDialog: {
+        title: 'Pull 대상 확인',
+        visible: (n: number) => `보이는 ${n}개만 Pull`,
+        total: (n: number) => `대상 ${n}개 모두 Pull`,
+        outside: '표 밖',
+        history: '작업 기록에서 보기',
+        expired: '폴더가 닫혔거나 작업 기록이 삭제되었습니다.',
+      },
       keepVisible: '보이는 선택만 남기기',
       // 확인창과 툴팁에 쓰는 대상 표기: 수와 저장소 이름
       targets: (scope: string, names: string) => `${scope}: ${names}`,
@@ -2432,13 +2450,13 @@ export const ko = {
     remaining: (n: number) => (n === 0 ? '남은 충돌 없음' : `남은 충돌 ${n}`),
     prev: '이전',
     next: '다음',
-    allOurs: '왼쪽 내용 모두 사용 (ours)',
-    allTheirs: '오른쪽 내용 모두 사용 (theirs)',
+    allOurs: '왼쪽 전체 적용',
+    allTheirs: '오른쪽 전체 적용',
     // 충돌 블록 위 버튼 줄 (CF-08): 양쪽을 다 넣기(ours 먼저·theirs 먼저), 고른 것을 미해결로 되돌리기
     pickBoth: '둘 다',
     pickBothReversed: '둘 다 (반대 순서)',
     pickUndo: '되돌리기',
-    hideBase: '기준 내용 숨기기',
+    hideBase: '기준 숨기기',
     markersLeft: (lines: readonly number[]) =>
       `충돌 마커가 남아 있습니다 (${lines.slice(0, 5).join(', ')}줄)`,
     save: '저장 후 스테이징',
@@ -2630,6 +2648,11 @@ export const ko = {
     restartFailed: '앱을 다시 시작하지 못했습니다',
   },
   settings: {
+    appearanceGroup: '화면 및 언어',
+    editorGroup: '편집기',
+    toolsGroup: '외부 도구',
+    automationGroup: '자동 작업',
+    environmentGroup: '시스템 환경',
     gitEnvironment: 'Git 실행 환경',
     gitVersion: '버전',
     gitPath: '실행 경로',
@@ -2977,7 +3000,7 @@ export const ko = {
       theirsOnly: '오른쪽만 변경 (theirs)',
       whitespaceOnly: '공백만 다름',
       adjacent: '겹치지 않는 변경',
-      real: '진짜 충돌',
+      real: '직접 해결 필요',
     },
     autoApply: (n: number) => `자동 결합 ${n}`,
     linePick: '줄 고르기',

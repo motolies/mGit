@@ -15,6 +15,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBody } from '../App';
 import { defaultShortcut } from '../command-keymap';
+import { Toasts } from '../components/Toasts';
 import { commandSourceOf } from '../features/workspace/editor-hints';
 import { Toolbar } from '../layout/Toolbar';
 import { getFolderStore, getWorkspaceStore, useAppStore } from '../store';
@@ -248,6 +249,109 @@ describe('개요 필터와 일괄 대상', () => {
   const search = () =>
     area('editor').getByRole<HTMLInputElement>('textbox', { name: S.folder.branchFilter });
   const button = (name: string) => area('editor').getByRole<HTMLButtonElement>('button', { name });
+
+  it('개요 밖의 대상은 먼저 확인하고 보이는 저장소만 명시 경로로 넘긴다', async () => {
+    const { folderBatch } = await mount();
+    fireEvent.click(button(S.folder.filter.ahead));
+    fireEvent.click(button(t.pull));
+    expect(folderBatch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: S.folder.batch.targetDialog.visible(1) }));
+    await tick();
+    expect(folderBatch).toHaveBeenCalledWith(FOLDER_ID, { kind: 'pull' }, [pathOf('api')]);
+  });
+
+  it('확인 중 선택이 모두 숨겨지면 다시 묻고 취소 때 빈 경로로 실행하지 않는다', async () => {
+    const { folderBatch } = await mount();
+    fireEvent.click(button(S.folder.filter.ahead));
+    fireEvent.click(toolbarButton(S.remote.pull, [t.allRepos(3), t.hidden(2)].join(' · ')));
+    act(() =>
+      getFolderStore(FOLDER_ID)
+        ?.getState()
+        .setSelected([pathOf('auth')]),
+    );
+    fireEvent.click(screen.getByRole('button', { name: S.folder.batch.targetDialog.visible(1) }));
+    await tick();
+    expect(folderBatch).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: S.folder.batch.targetDialog.total(1) })).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: S.folder.batch.targetDialog.visible(0) }),
+    ).toBeNull();
+    fireEvent.click(
+      within(document.querySelector('dialog[open]') as HTMLElement).getByRole('button', {
+        name: S.confirm.cancel,
+      }),
+    );
+    await tick();
+    expect(folderBatch).not.toHaveBeenCalled();
+  });
+
+  it('검색 결과가 비어도 전체 실행을 명시적으로 확인하면 확인한 경로들만 넘긴다', async () => {
+    const { folderBatch } = await mount();
+    fireEvent.change(search(), { target: { value: 'no-match' } });
+    fireEvent.click(button(t.pull));
+    expect(folderBatch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: S.folder.batch.targetDialog.total(3) }));
+    await tick();
+    expect(folderBatch).toHaveBeenCalledWith(FOLDER_ID, { kind: 'pull' }, NAMES.map(pathOf));
+  });
+
+  it('실패 알림은 기록을 열어 해당 줄에 초점을 두고 삭제된 기록은 열지 않는다', async () => {
+    await mount({
+      folderBatch: async () => ({
+        ...RESULT,
+        failed: 1,
+        results: [
+          { name: 'api', path: pathOf('api'), ok: false, skipped: null, message: 'failed' },
+        ],
+      }),
+    });
+    render(<Toasts />);
+    fireEvent.click(button(t.fetch));
+    await tick();
+    const toast = useAppStore.getState().toasts.at(-1);
+    expect(toast?.persistent).toBe(true);
+    expect(screen.getByRole('alert').textContent).not.toContain('api: failed');
+    expect(toast?.task).toMatchObject({ folderId: FOLDER_ID, taskId: 1 });
+    fireEvent.click(screen.getByRole('button', { name: S.folder.batch.targetDialog.history }));
+    await tick();
+    expect(document.activeElement?.getAttribute('aria-controls')).toBe('task-history-1');
+    expect(useAppStore.getState().toasts).toHaveLength(0);
+    act(() => getFolderStore(FOLDER_ID)?.getState().clearTaskHistory());
+    expect(useAppStore.getState().openTask({ folderId: FOLDER_ID, taskId: 1 })).toBe(false);
+  });
+
+  it('표에 보이는 오류 저장소도 상단과 개요에 같은 미확인 수를 표시한다', async () => {
+    await mount({
+      folderSummaries: async () =>
+        SUMMARIES.map((r, index) => (index === 0 ? { ...r, error: 'status failed' } : r)),
+    });
+    expect(area('editor').getByText(t.unknown(1))).toBeTruthy();
+    expect(toolbarButton(S.remote.pull, [t.allRepos(3), t.unknown(1)].join(' · '))).toBeTruthy();
+  });
+
+  it('닫힌 보조 창의 실행 알림은 현재 창을 전환하지 않고, 알림이 쌓여도 최근 알림을 노출한다', async () => {
+    await mount();
+    render(<Toasts />);
+    const stack = screen.getByRole('status', { name: S.notify.region });
+    Object.defineProperty(stack, 'scrollHeight', { value: 920 });
+    act(() => {
+      for (let i = 0; i < 7; i++)
+        useAppStore.getState().notice({ kind: 'error', persistent: true, title: String(i) });
+    });
+    expect(stack.scrollTop).toBe(920);
+    expect(within(stack).getAllByRole('alert')).toHaveLength(7);
+    fireEvent.click(button(t.fetch));
+    await tick();
+    const windows = useAppStore.getState().rootWindows;
+    const dock = useAppStore.getState().dock;
+    try {
+      act(() => useAppStore.setState({ rootWindows: { [FOLDER_ID]: 'closed' } }));
+      expect(useAppStore.getState().openTask({ folderId: FOLDER_ID, taskId: 1 })).toBe(false);
+      expect(useAppStore.getState().dock).toBe(dock);
+    } finally {
+      act(() => useAppStore.setState({ rootWindows: windows }));
+    }
+  });
 
   it('선택이 없으면 필터 밖도 대상이며 검색은 추가 조회 없이 Esc로 해제된다', async () => {
     const folderSummaries = vi.fn(async () => SUMMARIES);

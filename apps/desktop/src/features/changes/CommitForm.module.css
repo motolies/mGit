@@ -4,7 +4,9 @@
   gap: 6px;
   padding: 8px 10px;
   border-top: 1px solid var(--border);
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-height: 76px;
+  max-height: 64%;
 }
 
 .summary,
@@ -25,7 +27,7 @@
 }
 
 .guide {
-  font-size: 11px;
+  font-size: var(--font-size-small);
   color: var(--fg-muted);
   text-align: right;
 }
@@ -54,7 +56,7 @@
 }
 
 .hint {
-  font-size: 11px;
+  font-size: var(--font-size-small);
   color: var(--fg-muted);
 }
 
@@ -73,7 +75,7 @@
   border-radius: var(--radius);
   background: var(--bg-panel);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--font-size-small);
   white-space: pre-wrap;
 }
 
@@ -83,7 +85,7 @@
   background: var(--bg);
   color: var(--fg-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--font-size-small);
   padding: 2px 6px;
   align-self: flex-start;
 }
@@ -130,7 +132,7 @@
 .secretsSnippet {
   color: var(--fg-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--font-size-small);
 }
 
 .secretsActions {
@@ -145,5 +147,56 @@
   color: var(--accent-text);
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--font-size-small);
+}
+
+.summary,
+.actions {
+  flex: none;
+}
+.actions {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.toggle {
+  display: none;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  font: inherit;
+  font-size: var(--font-size-small);
+  color: var(--accent-text);
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.details,
+.feedback {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  overflow-y: auto;
+}
+.details > *,
+.feedback > * {
+  flex-shrink: 0;
+}
+.feedback {
+  flex-shrink: 0;
+  max-block-size: min(110px, 20cqh);
+}
+@container changes (height < 450px) {
+  .form {
+    padding: 4px 8px;
+    gap: 3px;
+    min-height: 65px;
+  }
+  .toggle {
+    display: block;
+  }
+  .details[data-expanded="false"] {
+    display: none;
+  }
 }

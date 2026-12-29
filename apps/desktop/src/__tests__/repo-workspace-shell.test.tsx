@@ -174,6 +174,14 @@ describe('저장소 탭의 화면 틀 (WS-15, W21)', () => {
     expect(inArea('editor').queryByRole('tab')).toBeNull();
   });
 
+  it.each([true, false])('빈 화면에서 선택한 범위의 diff를 연다 (스테이징 %s)', async (staged) => {
+    const { st } = await mountRepo();
+    const name = staged ? S.commitTool.reviewStaged(4) : S.commitTool.review(6);
+    fireEvent.click(inArea('editor').getByRole('button', { name }));
+    await tick();
+    expect(st().selectedFile?.staged).toBe(staged);
+  });
+
   it('빈 에디터 공간의 "tag 관리 열기" 링크는 팔레트(view.tagsDoc)처럼 태그 문서를 고정 탭으로 연다', async () => {
     const { ws } = await mountRepo();
     fireEvent.click(inArea('editor').getByRole('button', { name: S.tag.doc.open }));

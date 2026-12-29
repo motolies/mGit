@@ -18,6 +18,7 @@ interface Spec {
   rows: Row[];
   publishes: boolean;
   incoming: boolean;
+  hidden: number;
   resolve: (result: Values | null) => void;
 }
 
@@ -25,8 +26,8 @@ interface Spec {
 export function usePushDialog() {
   const [spec, set] = useState<Spec | null>(null);
   return {
-    open: (rows: Row[], publishes: boolean, incoming: boolean) =>
-      new Promise<Values | null>((resolve) => set({ rows, publishes, incoming, resolve })),
+    open: (rows: Row[], publishes: boolean, incoming: boolean, hidden: number) =>
+      new Promise<Values | null>((resolve) => set({ rows, publishes, incoming, hidden, resolve })),
     element: spec ? (
       <FolderPushDialog
         {...spec}
@@ -69,7 +70,7 @@ function fullLabel(row: Row, remote: string) {
 }
 
 /** 긴 이름은 행을 늘리지 않고, 포커스한 행의 전체 경로를 표 아래 한 줄에서 확인한다. */
-function FolderPushDialog({ rows, publishes, incoming, resolve }: Spec) {
+function FolderPushDialog({ rows, publishes, incoming, hidden, resolve }: Spec) {
   const { ref, dialogProps } = useNativeDialog(true, () => resolve(null));
   const id = useId();
   const t = S.folder.batch;
@@ -112,7 +113,10 @@ function FolderPushDialog({ rows, publishes, incoming, resolve }: Spec) {
       >
         <header>
           <h2 id={id}>{t.pushTitle}</h2>
-          <span aria-live="polite">{t.pushCount(selected.length, rows.length)}</span>
+          <span aria-live="polite">
+            {t.pushCount(selected.length, rows.length)}
+            {hidden > 0 ? ` · ${t.hidden(hidden)}` : null}
+          </span>
           {enabled.length > 1 && (
             <>
               <button type="button" onClick={() => all(true)}>

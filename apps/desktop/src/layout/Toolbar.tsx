@@ -5,7 +5,8 @@ import { type DropdownItem, DropdownMenu } from '../components/DropdownMenu';
 import { useRovingToolbar } from '../components/roving';
 import { useCommandTitle } from '../components/use-command-shortcut';
 import { useBatchReport } from '../features/folder/batch-report';
-import { useBatchScope, useFolderBatchFlows } from '../features/folder/FolderBatchBar';
+import { useSyncScope } from '../features/folder/batch-scope';
+import { useFolderBatchFlows } from '../features/folder/FolderBatchBar';
 import { RemotesDialog } from '../features/remote/RemotesDialog';
 import { usePlainFolder } from '../features/workspace/plain-folder';
 import { useActiveTab, useAppStore, useFolder, useIsRepoTab, useSession } from '../store';
@@ -247,7 +248,8 @@ function SyncButtons({ onRemotes }: { onRemotes: () => void }) {
 
 /**
  * 폴더 탭의 Fetch·Pull·Push (WS-09, 결정 10번): 저장소 탭의 버튼과 같은 자리·모양이다. 대상은 프로젝트 트리에서
- * 고른 저장소, 없으면 전체 — 툴팁과 접근성 이름에 대상 수를 쓴다. Fetch 는 바로, Pull 은 폴더 설정의 방식(기본
+ * 고른 저장소, 없으면 전체다. 대상·숨김·미확인 수를 버튼 옆과 접근성 이름에 표시한다. Fetch는 즉시 실행하며,
+ * Pull은 필터 밖 대상이 있으면 범위를 확인한다. 폴더 설정의 방식(기본
  * ff-only)과 코어의 건너뛰기 규칙 그대로, Push 는 항상 대상 확인창을 거친다. 일괄 작업이 도는 동안 진행을 보이고
  * 버튼을 막는다. 진행 옆 × 는 저장소 탭의 작업 표시와 같이 일괄 작업을 취소한다 (요청하면 끝날 때까지 꺼진다). 결과는
  * 토스트로 알린다 (개요 탭을 열지 않아도 보인다)
@@ -261,14 +263,17 @@ function FolderSyncButtons() {
   }));
   const flows = useFolderBatchFlows(useBatchReport());
   // 단추 이름에 대상 수("선택 N개")가 들어가므로 이 칸만 트리 선택을 구독한다
-  const target = useBatchScope();
-  if (!f) {
+  const target = useSyncScope();
+  if (!f || !target) {
     return null;
   }
   const t = S.folder.batch;
-  const label = (op: string) => t.withScope(op, target.scope);
+  const label = (op: string) => t.withScope(op, target.summary);
   return (
     <ActionGroup label={S.toolbar.groupSync} divided>
+      <span className={styles.syncScope} title={target.summary}>
+        {target.summary}
+      </span>
       <Button
         disabled={flows.running}
         onClick={() => void flows.fetch()}
@@ -342,7 +347,7 @@ export function Toolbar() {
       <ActionGroup label={S.toolbar.groupWorkspace}>
         {/* 시작 화면을 연다 — 고르는 창을 바로 띄우는 ⌘O 와 다른 동작이라 단축키를 붙이지 않는다 */}
         <Button
-          variant="primary"
+          variant={repoTab || folderTab ? 'secondary' : 'primary'}
           title={S.toolbar.openRepo}
           onClick={() => void openRepository()}
           disabled={isOpening}

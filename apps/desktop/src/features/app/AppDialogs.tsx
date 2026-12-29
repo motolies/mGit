@@ -244,148 +244,169 @@ function SettingsForm({
   const { apps } = initial;
   const mac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform ?? '');
   const editorPrefs = getEditorPreferences();
-  const fields: readonly PromptField[] = [
+  const groups: { title: string; fields: PromptField[] }[] = [
     {
-      key: 'printWidth',
-      label: S.fileEditor.printWidth,
-      initial: String(editorPrefs.printWidth),
-      required: true,
-    },
-    {
-      key: 'formatOnSave',
-      label: S.fileEditor.formatOnSave,
-      type: 'checkbox',
-      initial: editorPrefs.formatOnSave,
-    },
-    {
-      key: 'autoCloseBrackets',
-      label: S.fileEditor.autoCloseBrackets,
-      type: 'checkbox',
-      initial: editorPrefs.autoCloseBrackets,
-    },
-    {
-      key: 'scrollPastEnd',
-      label: S.fileEditor.scrollPastEnd,
-      type: 'checkbox',
-      initial: editorPrefs.scrollPastEnd,
-    },
-    {
-      key: 'currentBlame',
-      label: S.fileEditor.currentBlame,
-      type: 'checkbox',
-      initial: editorPrefs.currentBlame,
-    },
-    {
-      key: 'allBlame',
-      label: S.fileEditor.allBlame,
-      type: 'checkbox',
-      initial: editorPrefs.allBlame,
-    },
-    {
-      key: 'changeMarkers',
-      label: S.fileEditor.changeMarkers,
-      type: 'checkbox',
-      initial: editorPrefs.changeMarkers,
-    },
-    {
-      key: 'multiRowTabs',
-      label: S.fileEditor.multiRowTabs,
-      type: 'checkbox',
-      initial: editorPrefs.multiRowTabs,
-    },
-    {
-      key: 'language',
-      label: S.settings.language,
-      type: 'select',
-      initial: initialLanguage,
-      options: [
-        { value: 'en', label: S.settings.languageEn },
-        { value: 'ko', label: S.settings.languageKo },
-        { value: 'system', label: S.settings.languageSystem },
-      ],
-    },
-    {
-      key: 'theme',
-      label: S.settings.theme,
-      type: 'select',
-      initial: initialTheme,
-      options: [
-        { value: 'system', label: S.settings.themeSystem },
-        { value: 'light', label: S.settings.themeLight },
-        { value: 'dark', label: S.settings.themeDark },
-      ],
-    },
-    {
-      key: 'editor',
-      label: S.external.editor,
-      type: 'select',
-      initial: apps.editor,
-      options: [
-        { value: '', label: S.external.autoEditor },
-        { value: 'vscode', label: S.external.vscode },
-        { value: 'idea', label: S.external.idea },
-        { value: 'custom', label: S.external.custom },
-      ],
-    },
-    { key: 'editorCustom', label: S.external.customEditor, initial: apps.editorCustom },
-    {
-      key: 'terminal',
-      label: S.external.terminal,
-      type: 'select',
-      initial: apps.terminal,
-      options: [
-        // 자동은 macOS 에서 앱 안의 터미널, 그 밖에서 OS 기본 터미널이다 (commands_app.rs `uses_builtin_terminal`)
+      title: S.settings.appearanceGroup,
+      fields: [
         {
-          value: '',
-          label: S.external.autoTerminal(mac ? S.external.builtinTerminal : S.external.wt),
+          key: 'language',
+          label: S.settings.language,
+          type: 'select',
+          initial: initialLanguage,
+          options: [
+            { value: 'en', label: S.settings.languageEn },
+            { value: 'ko', label: S.settings.languageKo },
+            { value: 'system', label: S.settings.languageSystem },
+          ],
         },
-        ...(mac
-          ? [
-              { value: 'terminal', label: S.external.terminalApp },
-              { value: 'iterm', label: S.external.iterm },
-            ]
-          : [{ value: 'wt', label: S.external.wt }]),
-        { value: 'custom', label: S.external.custom },
+        {
+          key: 'theme',
+          label: S.settings.theme,
+          type: 'select',
+          initial: initialTheme,
+          options: [
+            { value: 'system', label: S.settings.themeSystem },
+            { value: 'light', label: S.settings.themeLight },
+            { value: 'dark', label: S.settings.themeDark },
+          ],
+        },
+        {
+          key: 'codeFont',
+          label: S.settings.codeFont,
+          type: 'select',
+          initial: initial.codeFont,
+          options: codeFontOptions(initial.codeFont, initial.codeFonts),
+        },
+        {
+          key: 'editorFontSize',
+          label: S.settings.editorFontSize,
+          initial: String(editorPrefs.fontSize),
+          required: true,
+        },
+        {
+          key: 'terminalFontSize',
+          label: S.settings.terminalFontSize,
+          initial: String(getTerminalFontSize()),
+          required: true,
+        },
       ],
     },
-    { key: 'terminalCustom', label: S.external.customTerminal, initial: apps.terminalCustom },
     {
-      key: 'autoFetch',
-      label: S.settings.autoFetch,
-      type: 'select',
-      initial: String(initial.autoFetch),
-      options: autoFetchOptions(initial.autoFetch),
+      title: S.settings.editorGroup,
+      fields: [
+        {
+          key: 'printWidth',
+          label: S.fileEditor.printWidth,
+          initial: String(editorPrefs.printWidth),
+          required: true,
+        },
+        {
+          key: 'formatOnSave',
+          label: S.fileEditor.formatOnSave,
+          type: 'checkbox',
+          initial: editorPrefs.formatOnSave,
+        },
+        {
+          key: 'autoCloseBrackets',
+          label: S.fileEditor.autoCloseBrackets,
+          type: 'checkbox',
+          initial: editorPrefs.autoCloseBrackets,
+        },
+        {
+          key: 'scrollPastEnd',
+          label: S.fileEditor.scrollPastEnd,
+          type: 'checkbox',
+          initial: editorPrefs.scrollPastEnd,
+        },
+        {
+          key: 'currentBlame',
+          label: S.fileEditor.currentBlame,
+          type: 'checkbox',
+          initial: editorPrefs.currentBlame,
+        },
+        {
+          key: 'allBlame',
+          label: S.fileEditor.allBlame,
+          type: 'checkbox',
+          initial: editorPrefs.allBlame,
+        },
+        {
+          key: 'changeMarkers',
+          label: S.fileEditor.changeMarkers,
+          type: 'checkbox',
+          initial: editorPrefs.changeMarkers,
+        },
+        {
+          key: 'multiRowTabs',
+          label: S.fileEditor.multiRowTabs,
+          type: 'checkbox',
+          initial: editorPrefs.multiRowTabs,
+        },
+      ],
     },
-    ...(initial.autoUpdate === null
-      ? []
-      : [
-          {
-            key: 'autoUpdate',
-            label: S.settings.autoUpdate,
-            type: 'checkbox' as const,
-            initial: initial.autoUpdate,
-          },
-        ]),
     {
-      key: 'codeFont',
-      label: S.settings.codeFont,
-      type: 'select',
-      initial: initial.codeFont,
-      options: codeFontOptions(initial.codeFont, initial.codeFonts),
+      title: S.settings.toolsGroup,
+      fields: [
+        {
+          key: 'editor',
+          label: S.external.editor,
+          type: 'select',
+          initial: apps.editor,
+          options: [
+            { value: '', label: S.external.autoEditor },
+            { value: 'vscode', label: S.external.vscode },
+            { value: 'idea', label: S.external.idea },
+            { value: 'custom', label: S.external.custom },
+          ],
+        },
+        { key: 'editorCustom', label: S.external.customEditor, initial: apps.editorCustom },
+        {
+          key: 'terminal',
+          label: S.external.terminal,
+          type: 'select',
+          initial: apps.terminal,
+          options: [
+            // 자동은 macOS 에서 앱 안의 터미널, 그 밖에서 OS 기본 터미널이다 (commands_app.rs `uses_builtin_terminal`)
+            {
+              value: '',
+              label: S.external.autoTerminal(mac ? S.external.builtinTerminal : S.external.wt),
+            },
+            ...(mac
+              ? [
+                  { value: 'terminal', label: S.external.terminalApp },
+                  { value: 'iterm', label: S.external.iterm },
+                ]
+              : [{ value: 'wt', label: S.external.wt }]),
+            { value: 'custom', label: S.external.custom },
+          ],
+        },
+        { key: 'terminalCustom', label: S.external.customTerminal, initial: apps.terminalCustom },
+      ],
     },
     {
-      key: 'editorFontSize',
-      label: S.settings.editorFontSize,
-      initial: String(editorPrefs.fontSize),
-      required: true,
-    },
-    {
-      key: 'terminalFontSize',
-      label: S.settings.terminalFontSize,
-      initial: String(getTerminalFontSize()),
-      required: true,
+      title: S.settings.automationGroup,
+      fields: [
+        {
+          key: 'autoFetch',
+          label: S.settings.autoFetch,
+          type: 'select',
+          initial: String(initial.autoFetch),
+          options: autoFetchOptions(initial.autoFetch),
+        },
+        ...(initial.autoUpdate === null
+          ? []
+          : [
+              {
+                key: 'autoUpdate',
+                label: S.settings.autoUpdate,
+                type: 'checkbox' as const,
+                initial: initial.autoUpdate,
+              },
+            ]),
+      ],
     },
   ];
+  const fields = groups.flatMap((group) => group.fields);
   const [values, setValues] = useState<Record<string, string | boolean>>(() =>
     Object.fromEntries(fields.map((field) => [field.key, field.initial ?? ''])),
   );
@@ -509,46 +530,64 @@ function SettingsForm({
           {hasTerminals ? (
             <p className={styles.hint}>{S.settings.languageRestartsTerminals}</p>
           ) : null}
-          {fields.map((field) => (
-            <label key={field.key} className={styles.field} htmlFor={`${generalId}-${field.key}`}>
-              <span>{field.label}</span>
-              {field.type === 'checkbox' ? (
-                <input
-                  id={`${generalId}-${field.key}`}
-                  type="checkbox"
-                  checked={values[field.key] === true}
-                  onChange={(event) => setValues({ ...values, [field.key]: event.target.checked })}
-                />
-              ) : field.type === 'select' ? (
-                <select
-                  id={`${generalId}-${field.key}`}
-                  value={String(values[field.key] ?? '')}
-                  onChange={(event) => setValues({ ...values, [field.key]: event.target.value })}
+          {groups.map((group) => (
+            <fieldset className={styles.settingsGroup} key={group.title}>
+              <legend>{group.title}</legend>
+              {group.fields.map((field) => (
+                <label
+                  key={field.key}
+                  className={styles.field}
+                  htmlFor={`${generalId}-${field.key}`}
                 >
-                  {field.options?.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  {...(NUMBER_FIELDS[field.key] ? {} : textInputProps)}
-                  id={`${generalId}-${field.key}`}
-                  type={NUMBER_FIELDS[field.key] ? 'number' : 'text'}
-                  min={NUMBER_FIELDS[field.key]?.min}
-                  max={NUMBER_FIELDS[field.key]?.max}
-                  step={NUMBER_FIELDS[field.key] ? 1 : undefined}
-                  required={field.required}
-                  disabled={customDisabled(field.key, values)}
-                  value={String(values[field.key] ?? '')}
-                  onChange={(event) => setValues({ ...values, [field.key]: event.target.value })}
-                />
-              )}
-            </label>
+                  <span>{field.label}</span>
+                  {field.type === 'checkbox' ? (
+                    <input
+                      id={`${generalId}-${field.key}`}
+                      type="checkbox"
+                      checked={values[field.key] === true}
+                      onChange={(event) =>
+                        setValues({ ...values, [field.key]: event.target.checked })
+                      }
+                    />
+                  ) : field.type === 'select' ? (
+                    <select
+                      id={`${generalId}-${field.key}`}
+                      value={String(values[field.key] ?? '')}
+                      onChange={(event) =>
+                        setValues({ ...values, [field.key]: event.target.value })
+                      }
+                    >
+                      {field.options?.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      {...(NUMBER_FIELDS[field.key] ? {} : textInputProps)}
+                      id={`${generalId}-${field.key}`}
+                      type={NUMBER_FIELDS[field.key] ? 'number' : 'text'}
+                      min={NUMBER_FIELDS[field.key]?.min}
+                      max={NUMBER_FIELDS[field.key]?.max}
+                      step={NUMBER_FIELDS[field.key] ? 1 : undefined}
+                      required={field.required}
+                      disabled={customDisabled(field.key, values)}
+                      value={String(values[field.key] ?? '')}
+                      onChange={(event) =>
+                        setValues({ ...values, [field.key]: event.target.value })
+                      }
+                    />
+                  )}
+                </label>
+              ))}
+            </fieldset>
           ))}
-          <GitEnvironmentField />
-          <CliToolField />
+          <fieldset className={styles.settingsGroup}>
+            <legend>{S.settings.environmentGroup}</legend>
+            <GitEnvironmentField />
+            <CliToolField />
+          </fieldset>
         </div>
         <div
           role="tabpanel"

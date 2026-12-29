@@ -80,6 +80,7 @@ function RepoDetailPane() {
  */
 export function RepoGitLog() {
   const side = useGitLogSide();
+  const hasSelection = useSession((st) => st.range !== null || st.selectedCommit !== null);
   const branches = useRepoBranchTree(side);
   const t = S.workspace.repoLog;
   // 그래프·상세는 브랜치 트리의 상태와 무관하다. 같은 요소를 넘겨, 브랜치 쪽이 바뀌어(작업 실행 중 등) 이 컴포넌트가 다시
@@ -92,6 +93,7 @@ export function RepoGitLog() {
       toolbar={<BranchToolbar {...branches.toolbar} />}
       branches={<BranchTree key={branches.key} {...branches.tree} />}
       log={log}
+      hasSelection={hasSelection}
       detail={detail}
       resizeBranchesLabel={t.resizeSide}
       resizeDetailLabel={t.resizeDetail}

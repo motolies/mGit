@@ -17,6 +17,7 @@ import type {
 import { S } from '@mgit/ui';
 import { opLabel, type SessionState } from '../../store';
 import { sessionBusy } from '../../store/repo-sessions';
+import { buildPathTree, type PathTreeNode } from '../changes/path-tree';
 import { opBadgeText } from '../project/project-rows';
 
 /** 띠가 한 번에 보이는 줄 수. 더 많으면 띠 안에서 스크롤한다 (화면 틀을 밀어내지 않게) */
@@ -236,12 +237,23 @@ export function opRunResult(
   return after.lastOutcome === 'conflicts' ? { kind: 'conflicts' } : { kind: 'done' };
 }
 
-/** 변경 목록에서 충돌 파일 경로들 (저장소 기준 상대 경로, 목록 순서) — 저장소 탭은 세션의 상태 목록을 그대로 넘긴다 */
+/** 변경 목록에서 충돌 파일 경로들 (저장소 기준 상대 경로, 변경 트리 순서) — 저장소 탭은 세션의 상태 목록을 그대로 넘긴다 */
 export function conflictPaths(entries: readonly StatusEntry[]): string[] {
-  return entries.filter((e) => e.conflict !== null && e.conflict !== undefined).map((e) => e.path);
+  const conflicts = entries.filter((e) => e.conflict != null);
+  if (conflicts.length < 2) return conflicts.map((entry) => entry.path);
+  const paths: string[] = [];
+  /** 접힌 디렉터리까지 트리의 정렬 순서로 방문한다. */
+  function visit(nodes: readonly PathTreeNode<StatusEntry>[]) {
+    for (const node of nodes) {
+      if (node.item) paths.push(node.item.path);
+      else visit(node.children);
+    }
+  }
+  visit(buildPathTree(conflicts));
+  return paths;
 }
 
-/** 폴더 변경 목록에서 그 저장소의 충돌 파일 경로들 (저장소 기준 상대 경로, 목록 순서) */
+/** 폴더 변경 목록에서 그 저장소의 충돌 파일 경로들 (저장소 기준 상대 경로, 변경 트리 순서) */
 export function conflictPathsOf(changes: readonly RepoChanges[], repoPath: string): string[] {
   return conflictPaths(changes.find((rc) => rc.path === repoPath)?.entries ?? []);
 }

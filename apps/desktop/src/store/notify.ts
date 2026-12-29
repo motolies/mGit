@@ -1,6 +1,14 @@
 /** 토스트 종류 */
 export type ToastKind = 'info' | 'success' | 'error';
 
+/** 폴더 세션에 속한 실행 기록 한 건 */
+export interface TaskLink {
+  folderId: number;
+  taskId: number;
+  /** 상세 내역을 기록에서 확인할 수 있을 때 알림에 표시할 짧은 요약 */
+  summary?: string;
+}
+
 /** 앱 내 토스트 + (창이 뒤에 있으면) OS 알림 요청 (UX-09) */
 export interface Notice {
   kind: ToastKind;
@@ -8,6 +16,8 @@ export interface Notice {
   message?: string;
   /** 창이 포커스를 잃었으면 OS 알림도 보낸다 */
   os?: boolean;
+  task?: TaskLink;
+  persistent?: boolean;
 }
 
 type Handler = (notice: Notice) => void;

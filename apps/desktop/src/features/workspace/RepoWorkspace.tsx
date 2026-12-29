@@ -1,4 +1,5 @@
 import type { RepoChanges, RepoKind } from '@mgit/ipc';
+import { S } from '@mgit/ui';
 import { useCallback, useEffect, useMemo } from 'react';
 import { LEFT_TOOL_PANEL } from '../../actions';
 import { useCopyText } from '../../clipboard';
@@ -17,6 +18,7 @@ import {
 import { fileEditors } from '../../store/file-editor-store';
 import { FocusTier, onFocusRefresh } from '../../store/focus-refresh';
 import { baseName, innermostRepo, joinRoot, relativeTo, rootToRepo } from '../../store/fs-path';
+import { entryInArea } from '../../store/session-store';
 import { useEditorMarks } from '../../store/use-file-editors';
 import { fileViewDoc, focusedEditorDoc } from '../../store/workspace-store';
 import { ChangesPanel } from '../changes/ChangesPanel';
@@ -83,6 +85,7 @@ function pickRepo(st: SessionState) {
     op: st.op,
     nestedRepos: st.nestedRepos,
     reloadFiles: st.reloadFiles,
+    openFile: st.openFile,
     openComparePicker: st.openComparePicker,
     jumpToCommit: st.jumpToCommit,
   };
@@ -234,6 +237,16 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
   );
   const hints = commands.hints;
   const emptyAction = commands.tagsDoc;
+  /** 빈 편집기에서 선택한 변경 범위의 첫 파일을 연다. */
+  const review = (staged: boolean) => {
+    const files = s.entries.filter((entry) => entryInArea(entry, staged));
+    const first = files[0];
+    if (!first) return null;
+    return {
+      label: staged ? S.commitTool.reviewStaged(files.length) : S.commitTool.review(files.length),
+      onClick: () => void s.openFile(first.path, staged),
+    };
+  };
   const fileActions = useRepoFileActions();
 
   if (!ws || !tree || tabId === null) {
@@ -470,7 +483,13 @@ export function RepoWorkspace({ commands }: RepoWorkspaceProps) {
             tooltipOf={docTooltip}
             renderDoc={renderDoc}
             tabMenu={editorFileMenu}
-            empty={<EditorEmptyState hints={hints} action={emptyAction} />}
+            empty={
+              <EditorEmptyState
+                hints={hints}
+                action={emptyAction}
+                reviews={[review(true), review(false)]}
+              />
+            }
           />
         }
       />

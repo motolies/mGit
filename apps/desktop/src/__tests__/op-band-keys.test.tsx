@@ -231,7 +231,7 @@ describe('작업 진행 띠의 키보드 (W27 — 폴더 띠 여러 줄)', () =>
     render(<FolderBand rows={[{ name: 'api', kind: 'rebase', conflicts: 2, blocked: '상한' }]} />);
     act(() => button(0, /충돌 2/).focus());
     press('ArrowRight');
-    expect(active()).toBe(button(0, S.opBand.resolve));
+    expect(active()).toBe(button(0, S.opBand.viewConflicts(2)));
     press('ArrowRight');
     expect(active()).toBe(button(0, /충돌 2/));
   });

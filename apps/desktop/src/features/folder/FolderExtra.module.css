@@ -93,3 +93,23 @@
 .saveError {
   color: var(--danger);
 }
+
+.commands {
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+}
+
+@media (max-height: 760px) {
+  .batch {
+    padding: 4px 8px;
+  }
+  .batchRow {
+    gap: 4px;
+  }
+  .batchRow button {
+    height: 24px;
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+}

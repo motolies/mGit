@@ -146,9 +146,13 @@ function DecorationTail({ deco }: { deco: RowDecoration }) {
   const changed = deco.changed ?? 0;
   return (
     <>
-      {deco.branch != null ? <span className={styles.branch}>{deco.branch}</span> : null}
+      {deco.branch != null ? (
+        <span title={deco.branch} className={styles.branch}>
+          {deco.branch}
+        </span>
+      ) : null}
       {(deco.sync ?? []).map((text) => (
-        <span key={text} className={styles.sync}>
+        <span key={text} className={styles.sync} data-incoming={text.includes('↓')}>
           {text}
         </span>
       ))}
@@ -691,6 +695,7 @@ export function ProjectTree({
                   }
                   data-kind={row.kind === 'entry' ? row.entryKind : row.kind}
                   data-inert={inert ? 'true' : undefined}
+                  data-repo={deco?.branch && inline?.id !== row.id ? 'true' : undefined}
                   data-status={deco?.status?.tone}
                   style={
                     {

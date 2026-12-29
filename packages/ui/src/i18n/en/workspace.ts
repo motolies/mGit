@@ -681,6 +681,11 @@ export const enWorkspace: Pick<
     edit: 'Edit',
     preview: 'Preview',
     split: 'Split',
+    folderMode: 'Markdown view mode',
+    inheritMode: (mode: string) => `Inherit from parent (${mode})`,
+    resetModes: (count: number) => `Reset subfolder settings (${count})`,
+    confirmResetModes: (count: number) =>
+      `Remove ${count} Markdown view ${count === 1 ? 'setting' : 'settings'} from subfolders of the path below so they inherit this folder’s view mode?`,
     viewMode: 'View mode',
     resize: 'Resize split',
     tooLarge: 'Automatic preview is skipped for documents over 5,000 lines or 128 Ki characters.',

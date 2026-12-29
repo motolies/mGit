@@ -1,6 +1,7 @@
 import type { GraphRangeCache, SessionId } from '@mgit/ipc';
 import { fileEditors } from './file-editor-store';
 import { fileSessionSpace } from './file-sessions';
+import { forgetMarkdownMode } from './markdown-tab-modes';
 import type { SessionStore } from './session-store';
 import type { WorkspaceStore } from './workspace-store';
 
@@ -140,6 +141,7 @@ export function registerWorkspace(id: SessionId, store: WorkspaceStore): void {
         (now.split?.docs.some((item) => item.id === id) ?? false);
       for (const doc of [...before.docs, ...(before.split?.docs ?? [])]) {
         if (doc.kind !== 'file' || open(doc.id)) continue;
+        forgetMarkdownMode(id, doc.path);
         // 찾기 창 미리보기가 잡은 문서는 그쪽이 놓을 때 놓는다
         const shared = fileEditors.get(id, doc.path);
         if (!shared || !fileEditors.isHeld(shared)) fileEditors.release(id, doc.path);
@@ -157,6 +159,7 @@ export function getWorkspaceStore(id: SessionId): WorkspaceStore | undefined {
 export function disposeWorkspace(id: SessionId): void {
   workspaceWatches.get(id)?.();
   workspaceWatches.delete(id);
+  forgetMarkdownMode(id);
   workspaces.delete(id);
 }
 

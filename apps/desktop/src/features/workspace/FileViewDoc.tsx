@@ -222,6 +222,9 @@ export function FileViewDoc({
         repoTools={repoTools}
         repoPath={doc.repoPath}
         source={{ client, session, path: doc.path }}
+        absolutePath={
+          key === null ? undefined : (tabSpace(session, key)?.toAbs(doc.path) ?? undefined)
+        }
         plainTextOnly={tab?.kind === 'files'}
         refreshEpoch={explicitRefresh}
         onEncoding={chooseEncoding}

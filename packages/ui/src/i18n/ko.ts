@@ -764,6 +764,11 @@ export const ko = {
     edit: '편집',
     preview: '미리보기',
     split: '분할',
+    folderMode: '마크다운 보기 방식',
+    inheritMode: (mode: string) => `상위 폴더 따르기 (${mode})`,
+    resetModes: (count: number) => `하위 폴더 설정 초기화 (${count}개)`,
+    confirmResetModes: (count: number) =>
+      `아래 경로의 하위 폴더에 지정한 마크다운 보기 설정 ${count}개를 지우고 이 폴더의 보기 방식을 따르도록 할까요?`,
     viewMode: '보기 방식',
     resize: '분할 크기 조절',
     tooLarge: '5,000줄 또는 128Ki 문자를 초과하여 자동 미리보기를 생략했습니다.',

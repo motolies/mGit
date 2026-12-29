@@ -1,3 +1,4 @@
+import { isMarkdownPath } from '@mgit/diff-view';
 import type {
   FsOperationDecision,
   FsOperationPlan,
@@ -27,6 +28,12 @@ import { ToolButton } from '../../layout/ToolButton';
 import { getFolderStore, useAppStore } from '../../store';
 import { FocusTier, onFocusRefresh } from '../../store/focus-refresh';
 import { baseName, childPath, isWithin, parentDir } from '../../store/fs-path';
+import {
+  getFolderMode,
+  resetDescendantModes,
+  setFolderMode,
+} from '../../store/markdown-folder-modes';
+import { selectMarkdownMode } from '../../store/markdown-tab-modes';
 import { dirSpace, type RootSpace } from '../../store/root-space';
 import { useWorkWindow } from '../../work-context';
 import { openFind, registerFindOrigin } from '../find/find-origin';
@@ -161,6 +168,7 @@ export function ManagedProjectTree({
     plan: FsOperationPlan;
     resolve: (decisions: FsOperationDecision[] | null) => void;
   } | null>(null);
+  const [resetModes, setResetModes] = useState<{ dir: string; count: number } | null>(null);
   const [trash, setTrash] = useState<string[] | null>(null);
   const [focusSeq, setFocusSeq] = useState(0);
   const trashFocus = useRef(false);
@@ -310,14 +318,16 @@ export function ManagedProjectTree({
    * 거부하므로 화면에서 먼저 막는다 (MR-13)
    */
   const writableDir = (dir: string) => dir !== '' || space.toAbs('') !== null;
+  const rowTargets = (row: RootRow | EntryRow) =>
+    menuTargets(
+      row.id,
+      props.selection ?? {},
+      rows.map((entry) => entry.id),
+    );
   const targets = (row?: RootRow | EntryRow) =>
     normalizeProjectPaths(
       row
-        ? menuTargets(
-            row.id,
-            props.selection ?? {},
-            rows.map((entry) => entry.id),
-          )
+        ? rowTargets(row)
         : props.selection
           ? Object.keys(props.selection)
           : props.selected
@@ -487,7 +497,10 @@ export function ManagedProjectTree({
     ) {
       setEdit(null);
       props.onSelect(path);
-      if (edit.kind === 'createFile') props.onOpenFile(path, 'pinned');
+      if (edit.kind === 'createFile') {
+        if (isMarkdownPath(path)) selectMarkdownMode(session, path, 'edit');
+        props.onOpenFile(path, 'pinned');
+      }
       if (edit.kind === 'createDirectory') toggle(path);
     }
   };
@@ -545,7 +558,8 @@ export function ManagedProjectTree({
 
   /** 메뉴 대상은 선택된 행 전체를 보존하며 배경은 항상 루트를 사용한다. */
   const menu = (row: RootRow | EntryRow): MenuItem[] => {
-    const paths = targets(row);
+    const selectedRows = rowTargets(row);
+    const paths = normalizeProjectPaths(selectedRows);
     const protectedTarget = protectedSelection(paths);
     const editable = row.kind === 'entry' && (row.entryKind === 'file' || row.entryKind === 'dir');
     const readOnlyTop = !writableDir(directory(row));
@@ -580,6 +594,32 @@ export function ManagedProjectTree({
         onSelect: () => setTimeout(() => openFind(session, findStart(row, true)), 0),
       },
     ];
+    if (
+      (row.kind === 'root' || row.entryKind === 'dir') &&
+      selectedRows.length === 1 &&
+      selectedRows[0] === row.id
+    ) {
+      const dir = space.toAbs(directory(row));
+      if (dir !== null) {
+        const { own, inherited, descendants } = getFolderMode(dir);
+        const m = S.markdown;
+        group.push({
+          label: m.folderMode,
+          children: [
+            ...([null, 'edit', 'preview', 'split'] as const).map((mode) => ({
+              label: `${own === mode ? '✓ ' : ''}${mode === null ? m.inheritMode(m[inherited]) : m[mode]}`,
+              onSelect: () => setFolderMode(dir, mode),
+            })),
+            {
+              label: m.resetModes(descendants),
+              separator: true,
+              disabled: descendants === 0,
+              onSelect: () => setResetModes({ dir, count: descendants }),
+            },
+          ],
+        });
+      }
+    }
     if (editable)
       group.push(
         {
@@ -1017,6 +1057,20 @@ export function ManagedProjectTree({
           }}
         />
       ) : null}
+      {resetModes && (
+        <ConfirmDialog
+          open
+          title={S.markdown.resetModes(resetModes.count)}
+          message={S.markdown.confirmResetModes(resetModes.count)}
+          items={[resetModes.dir]}
+          danger
+          onCancel={() => setResetModes(null)}
+          onConfirm={() => {
+            resetDescendantModes(resetModes.dir);
+            setResetModes(null);
+          }}
+        />
+      )}
       <ConfirmDialog
         open={trash !== null}
         title={t.trash}

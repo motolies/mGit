@@ -9,6 +9,11 @@ import { editorContextItems } from '../features/workspace/editor/editor-context'
 import { FileEditor } from '../features/workspace/FileEditor';
 import { type EditorFile, fileEditors } from '../store/file-editor-store';
 
+import { setFolderMode } from '../store/markdown-folder-modes';
+import { selectMarkdownMode } from '../store/markdown-tab-modes';
+import { disposeWorkspace, registerWorkspace } from '../store/session-registry';
+import { createWorkspaceStore, fileViewDoc } from '../store/workspace-store';
+
 // 원문이 viewer 면 크게 보기처럼 body 에 모달을 그린다
 vi.mock('../features/workspace/markdown/MermaidBlock', () => ({
   MermaidBlock: ({ source }: { source: string }) =>
@@ -29,14 +34,16 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanup();
+  disposeWorkspace(session);
+  setFolderMode(dir(), null);
   await fileEditors.discard(session);
   fileEditors.releaseSession(session);
   vi.useRealTimers();
 });
 
 /** 자동 저장 가능한 실제 공유 문서를 만들고 화면의 현재 경로를 별도로 전달한다. */
-async function fixture() {
-  let disk = '# Original\n';
+async function fixture(initial = '# Original\n') {
+  let disk = initial;
   let revision = 1;
   const read = vi.fn(
     async (): Promise<FsEditableFile> => ({
@@ -63,7 +70,11 @@ async function fixture() {
   );
   const client = { ...createNullClient(), fsReadEditableFile: read, fsSaveFile: save };
   const doc = (await fileEditors.open(client, session, 'readme.md')) as EditorFile;
-  const props = { doc, source: { client, session, path: 'readme.md' } };
+  const props = {
+    doc,
+    absolutePath: `${dir()}/readme.md`,
+    source: { client, session, path: 'readme.md' },
+  };
   const view = render(<FileEditor {...props} />);
   return {
     ...view,
@@ -110,6 +121,67 @@ const settle = () =>
   act(async () => {
     vi.advanceTimersByTime(50);
   });
+
+const dir = () => `/workspace/docs-${session}`;
+
+describe('마크다운 폴더 설정', () => {
+  it('첫 화면과 설정 변경은 상속하고 직접 선택은 실제 탭 닫기까지 유지한다', async () => {
+    const workspace = createWorkspaceStore('folder');
+    registerWorkspace(session, workspace);
+    const file = fileViewDoc({
+      path: 'readme.md',
+      name: 'readme.md',
+      repoPath: null,
+      repoName: null,
+    });
+    workspace.getState().openDoc(file, 'pinned');
+    setFolderMode(dir(), 'preview');
+    const { props, unmount } = await fixture();
+    expect(pressed(S.markdown.preview)).toBe('true');
+    expect(screen.getByRole('heading', { name: 'Original' })).toBeTruthy();
+    act(() => setFolderMode(dir(), 'split'));
+    expect(pressed(S.markdown.split)).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.edit }));
+    act(() => setFolderMode(dir(), 'preview'));
+    expect(pressed(S.markdown.edit)).toBe('true');
+    unmount();
+    workspace.getState().splitDoc(file.id, 'main');
+    expect(workspace.getState().split?.docs.some((doc) => doc.id === file.id)).toBe(true);
+    workspace.getState().closeDocByKey(file.id, 'side');
+    const again = render(<FileEditor {...props} />);
+    expect(pressed(S.markdown.edit)).toBe('true');
+    again.unmount();
+    workspace.getState().closeDoc(file.id);
+    await fixture();
+    expect(pressed(S.markdown.preview)).toBe('true');
+  });
+
+  it('비활성 탭도 수정 중 설정이 바뀌면 저장 후에 보기를 유지한다', async () => {
+    const { doc, props, unmount } = await fixture();
+    edit(doc, '# 수정');
+    unmount();
+    setFolderMode(dir(), 'preview');
+    await fileEditors.save(doc);
+    expect(doc.dirty).toBe(false);
+    render(<FileEditor {...props} />);
+    expect(pressed(S.markdown.edit)).toBe('true');
+  });
+
+  it('새 파일은 편집으로 열고 사용자가 다시 전환할 수 있다', async () => {
+    setFolderMode(dir(), 'preview');
+    selectMarkdownMode(session, 'readme.md', 'edit');
+    await fixture();
+    expect(pressed(S.markdown.edit)).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    expect(pressed(S.markdown.split)).toBe('true');
+  });
+
+  it('미리보기 한도를 넘는 파일은 원문을 먼저 보여 준다', async () => {
+    setFolderMode(dir(), 'preview');
+    await fixture('x'.repeat(128 * 1024 + 1));
+    expect(pressed(S.markdown.edit)).toBe('true');
+  });
+});
 
 describe('미리보기 동기화', () => {
   it('분할 보기에만 항목이 있고, 큰 문서에서는 꺼진다', async () => {

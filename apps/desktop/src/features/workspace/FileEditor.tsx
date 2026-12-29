@@ -44,6 +44,7 @@ import {
   useEditorPreferences,
 } from '../../store/editor-preferences';
 import { type EditorFile, fileEditors } from '../../store/file-editor-store';
+import { selectMarkdownMode, useMarkdownTabMode } from '../../store/markdown-tab-modes';
 import { getFolderStore, getSessionStore } from '../../store/session-registry';
 import { useEditorDoc, useEditorImageEpoch } from '../../store/use-file-editors';
 import { openFileComparison } from '../history/comparison';
@@ -180,7 +181,7 @@ function extensions(
         if (
           doc.composing ||
           previewKind(doc.path) === 'svg' ||
-          markdownViewState(doc.fileKey).mode !== 'split'
+          view.dom.parentElement?.dataset.markdownMode !== 'split'
         )
           return false;
         const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
@@ -218,6 +219,7 @@ function DocMarkdownPreview({
 /** 탭이 사라져도 남는 EditorState를 표시하며 디스크 충돌은 명시적 확인 후 해결한다. */
 export function FileEditor({
   doc,
+  absolutePath,
   plainTextOnly = false,
   repoTools,
   repoPath,
@@ -227,6 +229,7 @@ export function FileEditor({
   onOpenPath,
 }: {
   doc: EditorFile;
+  absolutePath?: string;
   plainTextOnly?: boolean;
   repoPath?: string | null;
   source?: PreviewSource;
@@ -528,7 +531,11 @@ export function FileEditor({
   /** 미리보기를 줄 수 있는 문서의 종류 (없으면 null). Markdown 문법에 기대는 일은 `markdownVisible` 로 가른다 */
   const preview = plainTextOnly ? null : previewKind(source?.path ?? doc.path);
   const viewState = markdownViewState(doc.fileKey);
-  const [mode, setMode] = useState(viewState.mode);
+  const highlighting = canHighlight(doc.state.doc.lines, doc.state.doc.length);
+  const markdownSource = preview === 'markdown' ? source : undefined;
+  const markdownMode = useMarkdownTabMode(markdownSource, absolutePath, highlighting);
+  const [svgMode, setSvgMode] = useState(viewState.mode);
+  const mode = markdownSource ? markdownMode : svgMode;
   const [ratio, setRatio] = useState(viewState.ratio);
   const [horizontal, setHorizontal] = useState(false);
   const body = useRef<HTMLDivElement>(null);
@@ -544,9 +551,12 @@ export function FileEditor({
       doc.scrollTop = view.scrollDOM.scrollTop;
       doc.scrollLeft = view.scrollDOM.scrollLeft;
     }
-    viewState.mode = next;
+    if (markdownSource) selectMarkdownMode(markdownSource.session, markdownSource.path, next);
+    else {
+      viewState.mode = next;
+      setSvgMode(next);
+    }
     if (!doc.composing) setPreviewText(doc.state.doc.toString());
-    setMode(next);
   };
   /** 미리보기를 커서 줄로 한 번 옮긴다. 아직 그리지 않은 초안이 있으면 먼저 그려 줄이 어긋나지 않게 한다 (조합 중은 제외) */
   const syncPreview = () => {
@@ -597,11 +607,15 @@ export function FileEditor({
     host.current?.ownerDocument.defaultView?.requestAnimationFrame(() => viewRef.current?.focus());
   };
   useEffect(() => {
-    setMode(viewState.mode);
+    setSvgMode(viewState.mode);
     setRatio(viewState.ratio);
     setWrap(doc.wrap);
     setPreviewText(doc.state.doc.toString());
   }, [doc, viewState]);
+  // 폴더 설정을 바꿔 미리보기가 나타날 때도 숨겨진 동안 바뀐 원문을 즉시 그린다.
+  useLayoutEffect(() => {
+    if (previewVisible && !doc.composing) setPreviewText(doc.state.doc.toString());
+  }, [doc, previewVisible]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: sequence는 초안 변경, composing은 IME 완료 신호다.
   useEffect(() => {
     if (!previewVisible || doc.composing) return;
@@ -632,7 +646,7 @@ export function FileEditor({
     restorePendingRef.current();
     view?.requestMeasure();
   }, [doc, mode, horizontal, ratio]);
-  const highlighting = canHighlight(doc.state.doc.lines, doc.state.doc.length);
+
   /** 도구 모음의 찾기가 미리보기 안의 찾기인지: 미리보기만 보이고 그 안에 원문이 그려져 있을 때 */
   const previewOnlyFind = markdownVisible && mode === 'preview' && highlighting;
 
@@ -944,6 +958,7 @@ export function FileEditor({
         <div
           className={styles.editor}
           ref={host}
+          data-markdown-mode={markdownSource ? mode : undefined}
           data-testid="file-editor"
           hidden={previewVisible && mode === 'preview'}
           style={previewVisible && mode === 'split' ? { flex: `0 0 ${ratio}%` } : undefined}

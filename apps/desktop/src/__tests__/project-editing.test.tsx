@@ -1,6 +1,6 @@
 import type { FsOperationRequest } from '@mgit/ipc';
 import { S } from '@mgit/ui';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { executeCommand } from '../command-registry';
@@ -12,6 +12,8 @@ import {
 import { projectEditStrings } from '../features/project/project-edit-strings';
 import { filterProjectTree } from '../features/project/project-filter';
 import { flattenProjectTree } from '../features/project/project-tree-model';
+import { getFolderMode, setFolderMode } from '../store/markdown-folder-modes';
+import { forgetMarkdownMode, useMarkdownTabMode } from '../store/markdown-tab-modes';
 import { groupSpace } from '../store/root-space';
 import { installDialogStub, tick } from './dialog-stub';
 
@@ -336,5 +338,88 @@ describe('압축 폴더의 파일 작업', () => {
       sources: [{ kind: 'session', session: 1, path: 'src/main/java' }],
       destination: { session: 1, path: 'src/main/readMe.md' },
     });
+  });
+});
+
+describe('폴더별 마크다운 보기 방식', () => {
+  const m = S.markdown;
+  /** 키보드로 보기 방식 하위 메뉴를 연다. */
+  async function openModes(label: string) {
+    fireEvent.contextMenu(screen.getByText(label));
+    fireEvent.keyDown(await screen.findByText(m.folderMode), { key: 'ArrowRight' });
+    await tick();
+  }
+
+  it('압축 행에서는 마지막 폴더에만 지정한다', async () => {
+    mountCompact();
+    await openModes('src/main/java');
+    expect(screen.getByText(`✓ ${m.inheritMode(m.edit)}`)).toBeTruthy();
+    expect(screen.getByText(m.resetModes(0)).hasAttribute('aria-disabled')).toBe(true);
+    fireEvent.click(screen.getByText(m.preview));
+    await tick();
+    expect(getFolderMode('/w/src/main/java').own).toBe('preview');
+    expect(getFolderMode('/w/src/main').own).toBeNull();
+    setFolderMode('/w/src/main/java', null);
+  });
+
+  it('루트에서 경로와 하위 설정 개수를 확인한 뒤 예외만 초기화한다', async () => {
+    mount();
+    setFolderMode('/w', 'split');
+    setFolderMode('/w/docs', 'preview');
+    await openModes('project');
+    expect(screen.getByText(`✓ ${m.split}`)).toBeTruthy();
+    fireEvent.click(screen.getByText(m.resetModes(1)));
+    await tick();
+    expect(screen.getByRole('dialog').textContent).toContain('/w');
+    expect(getFolderMode('/w/docs').own).toBe('preview');
+    fireEvent.click(screen.getByRole('button', { name: S.confirm.ok }));
+    await tick();
+    expect(getFolderMode('/w/docs')).toMatchObject({ own: null, inherited: 'split' });
+    setFolderMode('/w', null);
+  });
+
+  it('새 마크다운 파일은 폴더 기본값이 미리보기여도 편집으로 연다', async () => {
+    const props = mount();
+    setFolderMode('/w', 'preview');
+    const t = projectEditStrings();
+    fireEvent.click(screen.getByRole('button', { name: t.newFile }));
+    await tick();
+    const input = screen.getByRole('textbox', { name: t.name });
+    fireEvent.change(input, { target: { value: 'new.md' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await tick();
+    expect(props.onOpenFile).toHaveBeenCalledWith('new.md', 'pinned');
+    const hook = renderHook(() =>
+      useMarkdownTabMode({ session: 1, path: 'new.md' }, '/w/new.md', true),
+    );
+    expect(hook.result.current).toBe('edit');
+    hook.unmount();
+    forgetMarkdownMode(1, 'new.md');
+    setFolderMode('/w', null);
+  });
+
+  it('상하위 폴더 다중 선택을 파일 작업용으로 합쳐도 보기 방식 메뉴는 숨긴다', async () => {
+    mount({
+      rows: filterProjectTree({ dirs: {}, files: ['src/main/a.ts'], changed: null }, []).rows,
+      selected: 'src',
+      selection: { src: true, 'src/main': true },
+    });
+    fireEvent.contextMenu(screen.getByText('src'));
+    await screen.findByRole('menu');
+    expect(screen.queryByText(m.folderMode)).toBeNull();
+  });
+
+  it('가상 그룹 최상위에는 보기 방식 메뉴가 없다', async () => {
+    mount({ space: groupSpace({ id: 'g1', members: [] }) });
+    fireEvent.contextMenu(screen.getByText('project'));
+    await screen.findByRole('menu');
+    expect(screen.queryByText(m.folderMode)).toBeNull();
+  });
+
+  it('파일에는 보기 방식 메뉴가 없다', async () => {
+    mount();
+    fireEvent.contextMenu(screen.getByText('readme.md'));
+    await screen.findByRole('menu');
+    expect(screen.queryByText(m.folderMode)).toBeNull();
   });
 });

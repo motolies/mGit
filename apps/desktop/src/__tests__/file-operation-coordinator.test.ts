@@ -16,6 +16,7 @@ import {
 import { flattenProjectTree } from '../features/project/project-tree-model';
 import { useFileCloseStore } from '../store/file-editor-close';
 import { type EditorFile, fileEditors } from '../store/file-editor-store';
+import { getFolderMode, setFolderMode } from '../store/markdown-folder-modes';
 import { createWorkspaceStore, fileViewDoc } from '../store/workspace-store';
 
 const sessions = vi.hoisted(() => vi.fn());
@@ -323,4 +324,39 @@ describe('삭제 후 선택', () => {
     );
     expect(selectionAfterTrash(nested, 'dir', { dir: true }, ['dir']).selected).toBe('c.ts');
   });
+});
+
+it('성공한 폴더 이동과 삭제에만 하위 보기 설정을 반영한다', async () => {
+  const { client, plan } = setup();
+  sessions.mockReturnValue([]);
+  setFolderMode('/w/docs', 'preview');
+  setFolderMode('/w/docs/draft', 'edit');
+  const directory = { source: '/w/docs', destination: '/w/manual', directory: true, error: null };
+  for (const status of ['failed', 'committed'] as const) {
+    client.fsExecuteOperation.mockResolvedValueOnce({
+      id: plan.id,
+      items: [{ ...directory, status }],
+    });
+    await executeFileOperation(
+      client,
+      { ...plan, kind: status === 'failed' ? 'move' : 'copy' },
+      [],
+    );
+    expect(getFolderMode('/w/docs').own).toBe('preview');
+    expect(getFolderMode('/w/manual').own).toBeNull();
+  }
+  client.fsExecuteOperation.mockResolvedValueOnce({
+    id: plan.id,
+    items: [{ ...directory, status: 'committed' }],
+  });
+  await executeFileOperation(client, plan, []);
+  expect(getFolderMode('/w/docs').own).toBeNull();
+  expect(getFolderMode('/w/manual').own).toBe('preview');
+  expect(getFolderMode('/w/manual/draft').own).toBe('edit');
+  client.fsExecuteOperation.mockResolvedValueOnce({
+    id: plan.id,
+    items: [{ ...directory, source: '/w/manual', destination: null, status: 'committed' }],
+  });
+  await executeFileOperation(client, { ...plan, kind: 'trash' }, []);
+  expect(getFolderMode('/w/manual')).toMatchObject({ own: null, descendants: 0 });
 });

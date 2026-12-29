@@ -3,6 +3,7 @@ import { S } from '@mgit/ui';
 import { guardFileEditorClose } from '../../store/file-editor-close';
 import { type EditorFile, type EditorSource, fileEditors } from '../../store/file-editor-store';
 import { baseName, innermostRepo, isWithin } from '../../store/fs-path';
+import { remapFolderModes } from '../../store/markdown-folder-modes';
 import { remapGroupFileDocs, remapTreePaths } from '../../store/path-remap';
 import type { RootSpace } from '../../store/root-space';
 import { fileWorkspaceSessions, getSessionStore } from '../../store/session-registry';
@@ -146,6 +147,9 @@ async function applyResults(
       ? `${match.destination}${absolute.slice(match.source.length)}`
       : absolute;
   };
+  if ((moves || plan.kind === 'trash') && successes.some((item) => item.directory)) {
+    remapFolderModes(mapped);
+  }
   for (const doc of docs) {
     const old = [...doc.sources.values()];
     const first = old.find((source) => spaces.has(source.session));

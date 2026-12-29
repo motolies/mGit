@@ -1,5 +1,7 @@
 import { isMarkdownPath } from '@mgit/diff-view';
-export type MarkdownMode = 'edit' | 'preview' | 'split';
+import type { MarkdownMode } from '../../../store/markdown-folder-modes';
+
+export type { MarkdownMode };
 export interface MarkdownViewState {
   mode: MarkdownMode;
   ratio: number;
@@ -7,7 +9,7 @@ export interface MarkdownViewState {
 }
 const views = new Map<string, MarkdownViewState>();
 
-/** 탭이 닫혀도 실행 중 파일별 보기 설정과 스크롤을 보관한다. */
+/** 탭이 닫혀도 실행 중 파일별 분할 비율·스크롤과 SVG 보기 방식을 보관한다. */
 export function markdownViewState(fileKey: string): MarkdownViewState {
   let state = views.get(fileKey);
   if (!state) {

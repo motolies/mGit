@@ -17,6 +17,9 @@ export function DiffFindBar({
   current,
   total,
   truncated,
+  searching = false,
+  error = null,
+  regex,
   contextOnly,
   onStep,
   onClose,
@@ -30,6 +33,12 @@ export function DiffFindBar({
   current: number;
   total: number;
   truncated: boolean;
+  /** 아직 다 찾지 않았는지 (큰 파일). 그동안에는 "결과 없음" 대신 찾는 중임을 보인다 */
+  searching?: boolean;
+  /** 찾지 못한 까닭 (잘못된 정규식 등). 있으면 개수 자리에 이 글을 보인다 */
+  error?: string | null;
+  /** 정규식 켜기/끄기. 주지 않으면 단추가 없다 (diff·미리보기는 글자 그대로만 찾는다) */
+  regex?: { on: boolean; onToggle: () => void };
   /** 변경 주변만 보고 있어 접힌 줄은 찾지 않는지 */
   contextOnly: boolean;
   onStep: (direction: 1 | -1) => void;
@@ -38,7 +47,12 @@ export function DiffFindBar({
 }) {
   const none = state.text !== '' && total === 0;
   const noneText = contextOnly ? S.diff.findNoneInContext : S.diff.findNone;
-  const status = state.text === '' ? '' : none ? noneText : S.diff.findPosition(current, total);
+  const found = none ? noneText : S.diff.findPosition(current, total);
+  const status =
+    state.text === ''
+      ? ''
+      : (error ??
+        (!searching ? found : none ? S.diff.findSearching : `${found} ${S.diff.findSearching}`));
   const [announced, setAnnounced] = useState('');
   useEffect(() => {
     const timer = setTimeout(() => setAnnounced(status), ANNOUNCE_DELAY_MS);
@@ -52,6 +66,7 @@ export function DiffFindBar({
         type="text"
         className={styles.input}
         aria-label={S.diff.findQuery}
+        aria-invalid={error !== null || undefined}
         placeholder={S.diff.findQuery}
         value={state.text}
         onChange={(e) => onChange({ text: e.target.value })}
@@ -61,10 +76,21 @@ export function DiffFindBar({
           onStep(e.shiftKey ? -1 : 1);
         }}
       />
-      <span className={styles.count} aria-hidden="true">
-        {none ? noneText : S.search.count(current - 1, total)}
-        {truncated ? ` ${S.search.truncated}` : ''}
-      </span>
+      {error === null ? (
+        <span className={styles.count} aria-hidden="true">
+          {none
+            ? searching
+              ? S.diff.findSearching
+              : noneText
+            : S.search.count(current - 1, total)}
+          {searching && !none ? ` ${S.diff.findSearching}` : ''}
+          {truncated ? ` ${S.search.truncated}` : ''}
+        </span>
+      ) : (
+        <span className={styles.error} aria-hidden="true" title={error}>
+          {error}
+        </span>
+      )}
       <span role="status" className={styles.srOnly}>
         {announced}
       </span>
@@ -89,6 +115,9 @@ export function DiffFindBar({
         pressed={state.caseSensitive}
         onClick={() => onChange({ caseSensitive: !state.caseSensitive })}
       />
+      {regex ? (
+        <ToolButton icon="regex" label={S.find.regex} pressed={regex.on} onClick={regex.onToggle} />
+      ) : null}
       <ToolButton
         icon="close"
         label={S.search.close}

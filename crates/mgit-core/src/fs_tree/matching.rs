@@ -48,20 +48,35 @@ pub struct TextSpan {
 }
 
 impl SearchPattern {
-    /// Rust 정규식으로 만든다. 정규식이 아니면 글자 그대로 찾도록 이스케이프한다
-    pub(super) fn build(&self) -> Result<regex::Regex, CoreError> {
+    /// 정규식 원문. 정규식이 아니면 글자 그대로 찾도록 이스케이프한다
+    fn source(&self) -> String {
         let body = if self.regex {
             self.text.clone()
         } else {
             regex::escape(&self.text)
         };
         // 양쪽 반 경계: 기호로 시작·끝나는 검색어(`C++`)도 이웃 글자만 보고 판단한다
-        let pattern = if self.whole_word {
+        if self.whole_word {
             format!(r"\b{{start-half}}(?:{body})\b{{end-half}}")
         } else {
             body
-        };
-        regex::RegexBuilder::new(&pattern)
+        }
+    }
+
+    /// Rust 정규식으로 만든다
+    pub(super) fn build(&self) -> Result<regex::Regex, CoreError> {
+        regex::RegexBuilder::new(&self.source())
+            .case_insensitive(!self.case_sensitive)
+            .size_limit(1024 * 1024)
+            .build()
+            .map_err(|e| CoreError::Invalid(e.to_string()))
+    }
+
+    /// 디코드하지 않은 UTF-8 바이트에서 찾는 정규식. 글자열용(`build`)을 먼저 만들어 같은 것을 거부한다 — 바이트용만
+    /// 받는 문법(`(?-u:\xFF)`)이 글자 중간에서 맞는 일이 없다
+    pub(super) fn build_bytes(&self) -> Result<regex::bytes::Regex, CoreError> {
+        self.build()?;
+        regex::bytes::RegexBuilder::new(&self.source())
             .case_insensitive(!self.case_sensitive)
             .size_limit(1024 * 1024)
             .build()

@@ -18,6 +18,7 @@ mod commands_fs_operations;
 mod commands_group;
 mod commands_history;
 mod commands_hosting;
+mod commands_large_file;
 mod commands_lfs;
 mod commands_modules;
 mod commands_pr;
@@ -358,6 +359,11 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             commands_fs::fs_file_stamps,
             commands_fs::fs_save_file,
             commands_fs::fs_normalize_line_endings,
+            commands_large_file::fs_large_open,
+            commands_large_file::fs_large_lines,
+            commands_large_file::fs_large_find,
+            commands_large_file::fs_large_find_cancel,
+            commands_large_file::fs_large_close,
             commands_submodule::submodule_pointer_log,
             commands_submodule::submodule_add,
             commands_submodule::submodule_adopt,

@@ -410,6 +410,11 @@ export function createNullClient(): IpcClient {
     fsReadEditableFile: noSession,
     // 표지를 모르면(null) 편집기는 예전처럼 원문을 다시 읽는다
     fsFileStamps: async (_session, paths) => paths.map(() => null),
+    fsLargeOpen: noSession,
+    fsLargeLines: async () => ({ kind: 'closed' }),
+    fsLargeFind: async () => ({ kind: 'closed' }),
+    fsLargeFindCancel: async () => {},
+    fsLargeClose: async () => {},
     fsSaveFile: noSession,
     fsNormalizeLineEndings: noSession,
     fsPrepareOperation: noSession,

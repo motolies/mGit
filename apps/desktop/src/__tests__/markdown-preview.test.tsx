@@ -468,6 +468,7 @@ describe('미리보기에서 찾기', () => {
     expect(count()).toBe('0 / 1');
     type('foo');
     expect(count()).toBe('0 / 2');
+    expect(screen.queryByRole('button', { name: S.find.regex })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: S.find.matchCase }));
     expect(count()).toBe('0 / 1');
   });

@@ -107,7 +107,7 @@ function inScope(path: string, { scope, recursive }: SearchFilter): boolean {
 }
 
 /** 찾을 것을 JS 정규식으로 만든다 (코어는 Rust 정규식 — 목 전용 흉내) */
-function mockMatcher(pattern: SearchPattern): RegExp {
+export function mockMatcher(pattern: SearchPattern): RegExp {
   const body = pattern.regex ? pattern.text : pattern.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const source = pattern.wholeWord ? `(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])` : body;
   return new RegExp(source, pattern.caseSensitive ? 'gu' : 'giu');

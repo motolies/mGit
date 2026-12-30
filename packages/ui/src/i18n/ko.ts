@@ -936,6 +936,14 @@ export const ko = {
     retry: '다시 시도',
     bom: 'UTF-8 BOM',
     noHighlight: '큰 파일이라 구문 강조를 하지 않습니다.',
+    // 1 MiB 를 넘는 텍스트의 읽기 전용 뷰어
+    large: {
+      notice: '큰 파일이라 읽기 전용으로 보입니다.',
+      indexing: (percent: number) => `읽는 중 ${percent}%`,
+      findBar: '파일에서 찾기',
+      rest: (size: string) => `… +${size}`,
+      restTitle: '줄이 너무 길어 앞부분만 보입니다.',
+    },
     // 저장소 안 파일의 진입 버튼 (ED-04, W13)
     history: '이력',
     blame: '줄별 수정 이력',
@@ -1217,6 +1225,7 @@ export const ko = {
     findBar: 'diff에서 찾기',
     findQuery: '찾을 내용',
     findNone: '결과 없음',
+    findSearching: '찾는 중…',
     findNoneInContext: '결과 없음 (변경 주변만)',
     findPosition: (current: number, total: number) =>
       current === 0

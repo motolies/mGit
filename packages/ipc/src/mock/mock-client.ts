@@ -53,6 +53,7 @@ import { mockDiffDocument } from './mock-diff-document';
 import { createMockFileOperations } from './mock-file-operations';
 import { compileMockFilter, filterMockGraph, mockAuthors } from './mock-filter';
 import {
+  createMockLargeFiles,
   MOCK_FS_IMAGE_MAX_BYTES,
   MOCK_FS_IMAGE_VIEW_MAX_BYTES,
   type MockFs,
@@ -75,6 +76,7 @@ import {
 import { pick } from './mock-l10n';
 import { applyMockPullPush } from './mock-pull-push';
 import {
+  mockMatcher,
   mockReplacePreview,
   mockReplaceText,
   mockWorkspaceFiles,
@@ -452,6 +454,7 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
   let nextOpId = 1;
   let startupTaken = false;
   const interval = opts.progressIntervalMs ?? 40;
+  const largeFiles = createMockLargeFiles(interval);
   const timelineDelay = opts.timelineDelayMs ?? storedNumber(TIMELINE_DELAY_KEY);
   /** 지금 호스팅 조절값 (주지 않았으면 부를 때마다 저장한 값을 본다) */
   const hostingMode = (): MockHostingMode =>
@@ -2480,9 +2483,45 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
               return null;
             }
             if (!at.present) return null;
-            const file = scene.fs.readEditable(at.root, at.path);
-            return file.kind === 'text' ? file.revision : null;
+            return scene.fs.stamp(at.root, at.path);
           });
+        },
+        // 읽기 전용 대용량 파일 뷰어 (`mock-fs.ts` 의 `createMockLargeFiles`)
+        async fsLargeOpen(session, path, encoding, onProgress) {
+          countMockCall('fsLargeOpen');
+          const at = fsTarget(session, path);
+          return at.present
+            ? largeFiles.open(scene.fs.largeSource(at.root, at.path), encoding, onProgress)
+            : { kind: 'missing' };
+        },
+        async fsLargeLines(handle, start, count) {
+          countMockCall('fsLargeLines');
+          return largeFiles.lines(handle, start, count);
+        },
+        async fsLargeFind(handle, request, pattern, onHits) {
+          countMockCall('fsLargeFind');
+          // 코어처럼 닫힌 핸들 → 빈 검색어 → 잘못된 정규식 차례로 본다. 거부의 글도 여러 줄이고 까닭은 마지막 줄이다
+          const compile = () => {
+            if (pattern.text === '') return null;
+            try {
+              return mockMatcher(pattern);
+            } catch (cause) {
+              const why = cause instanceof Error ? cause.message : String(cause);
+              throw new IpcClientError({
+                kind: 'internal',
+                message: `regex parse error:\n    ${pattern.text}\nerror: ${why}`,
+              });
+            }
+          };
+          return largeFiles.find(handle, request, compile, onHits);
+        },
+        async fsLargeFindCancel(handle, request) {
+          countMockCall('fsLargeFindCancel');
+          largeFiles.cancel(handle, request);
+        },
+        async fsLargeClose(handle) {
+          countMockCall('fsLargeClose');
+          largeFiles.close(handle);
         },
         async fsSaveFile(session, path, expectedRevision, text) {
           countMockCall('fsSaveFile');

@@ -851,6 +851,13 @@ export const enWorkspace: Pick<
     retry: 'Retry',
     bom: 'UTF-8 BOM',
     noHighlight: 'Syntax highlighting is off for large files',
+    large: {
+      notice: 'Large file, shown read-only.',
+      indexing: (percent: number) => `Reading ${percent}%`,
+      findBar: 'Find in file',
+      rest: (size: string) => `… +${size}`,
+      restTitle: 'The line is too long, so only the beginning is shown',
+    },
     history: 'History',
     blame: 'Blame',
     historyTip: (repo: string, path: string) => `${repo}: commit history of ${path}`,
@@ -1120,6 +1127,7 @@ export const enWorkspace: Pick<
     findBar: 'Find in diff',
     findQuery: 'Text to find',
     findNone: 'No results',
+    findSearching: 'Searching…',
     findNoneInContext: 'No results (changes only)',
     findPosition: (current: number, total: number) =>
       current === 0

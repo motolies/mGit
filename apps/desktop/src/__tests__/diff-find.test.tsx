@@ -251,6 +251,8 @@ describe('찾기', () => {
     press(body(), 'f', mod);
     type('foo');
     const toggle = screen.getByRole('button', { name: S.find.matchCase });
+    // 정규식은 큰 파일 보기의 찾기 줄에만 있다
+    expect(screen.queryByRole('button', { name: S.find.regex })).toBeNull();
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-pressed')).toBe('true');

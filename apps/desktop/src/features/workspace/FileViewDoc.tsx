@@ -1,4 +1,4 @@
-import type { FsEncoding, FsFile, FsLineEnding, SessionId } from '@mgit/ipc';
+import type { FsEncoding, FsFile, FsLineEnding, LargeFileOpen, SessionId } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { describeError, useActiveTab, useAppStore, useFileTree } from '../../store';
@@ -23,7 +23,9 @@ import {
 } from './ExternalOpenBar';
 import { FileEditor } from './FileEditor';
 import { FileLoading, FileView, type FileViewRepoTools } from './FileView';
-import { useFileImage } from './image/use-file-image';
+import { mayBeImage, useFileImage } from './image/use-file-image';
+import { LargeFileInfo, LargeFileView } from './large/LargeFileView';
+import { useLargeFile } from './large/use-large-file';
 import { type MixedLineEndingsFile, MixedLineEndingsView } from './MixedLineEndingsView';
 
 export type { FileViewRepoTools } from './FileView';
@@ -32,6 +34,13 @@ export type { FileViewRepoTools } from './FileView';
 const ImageView = lazy(() =>
   import('./image/ImageView').then((module) => ({ default: module.ImageView })),
 );
+
+/** 대용량 뷰어로 열지 못한 결과를 파일 보기의 안내로 바꾼다. 읽지 못하는 인코딩은 "UTF-8 아님" 과 같다 */
+function largeUnavailable(
+  result: Exclude<LargeFileOpen, { kind: 'opened' }>,
+): Exclude<FsFile, { kind: 'text' }> {
+  return result.kind === 'unsupportedEncoding' ? { kind: 'notUtf8', size: result.size } : result;
+}
 
 /**
  * 저장 뒤 파일 감시가 Git 상태를 다시 읽기까지 기다리는 시간 (G1). 감시는 알림 감시가 안 되면 2초 폴링으로 바꾸므로 그 주기
@@ -214,6 +223,30 @@ export function FileViewDoc({
     file: current && !('fileKey' in current) ? current : null,
     refresh: explicitRefresh,
   });
+  // 1 MiB 를 넘는 파일은 읽기 전용 대용량 뷰어로 연다 (이미지 확장자는 이미지로만 읽어 본다)
+  const oversize =
+    current &&
+    !('fileKey' in current) &&
+    current.kind === 'tooLarge' &&
+    !mayBeImage(doc.path, current)
+      ? current
+      : null;
+  const large = useLargeFile({
+    client,
+    session,
+    path: doc.path,
+    encoding: session === undefined ? null : fileEditors.encodingChoice(session, doc.path),
+    enabled: oversize !== null && error === null,
+    refresh: explicitRefresh,
+  });
+  const opened = large.result?.kind === 'opened' ? large.result : null;
+  // 보는 동안 상한 아래로 줄었으면 편집기로 다시 연다
+  const shrunk = oversize !== null && opened !== null && opened.size <= oversize.limit;
+  const stamp = opened?.stamp;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: stamp 는 다시 연 파일이 또 바뀐 신호다.
+  useEffect(() => {
+    if (shrunk) setAttempt((value) => value + 1);
+  }, [shrunk, stamp]);
   if (current && 'fileKey' in current)
     return session === undefined ? null : (
       <FileEditor
@@ -283,7 +316,40 @@ export function FileViewDoc({
       />
     );
   }
-  const unavailable = !error && current ? current : null;
+  const viewKey = `${session}:${doc.path}`;
+  if (!error && oversize && opened) {
+    return (
+      <FileView
+        path={displayPath}
+        repoTools={repoTools}
+        banner={
+          <ExternalOpenBar
+            message={S.fileView.large.notice}
+            actions={absolute !== null ? externalOpenActions('tooLarge') : []}
+            onOpen={onOpen}
+          />
+        }
+        encoding={
+          <>
+            {encodingMenu(opened.encoding, opened.guessed)}
+            <LargeFileInfo source={large.source} size={opened.size} bom={opened.bom} />
+          </>
+        }
+        content={
+          <LargeFileView key={viewKey} client={client} source={large.source} viewKey={viewKey} />
+        }
+        load={{ state: 'loaded', file: oversize }}
+        onRetry={() => setAttempt((value) => value + 1)}
+      />
+    );
+  }
+  // 뷰어로 열지 못했으면 그 까닭의 안내를, 여는 요청이 실패했으면 "너무 큼" 안내를 그대로 보인다
+  const unavailable =
+    !error && current
+      ? oversize && large.result && large.result.kind !== 'opened'
+        ? largeUnavailable(large.result)
+        : current
+      : null;
   // 어느 인코딩으로도 읽지 못한 파일은 인코딩을 골라 열 수 있다. 고른 인코딩이 바이너리로 끝났으면 되돌릴 수 있게 둔다
   const pickable = unavailable?.kind === 'notUtf8' || (unavailable?.kind === 'binary' && chosen);
   // 이미지로 읽어 본 결과. 이미지가 아니거나 읽지 못했으면 원래 결과의 안내 그대로다
@@ -293,7 +359,6 @@ export function FileViewDoc({
       ? image
       : unavailable;
   const actions = shown && absolute !== null ? externalOpenActions(shown.kind) : [];
-  const viewKey = `${session}:${doc.path}`;
   const content = picture ? (
     <Suspense fallback={<FileLoading />}>
       <ImageView
@@ -310,7 +375,9 @@ export function FileViewDoc({
       />
     </Suspense>
   ) : null;
-  const reading = unavailable !== null && image === undefined;
+  const reading =
+    unavailable !== null &&
+    (image === undefined || (oversize !== null && large.result === undefined));
   const banner =
     shown && !picture && !reading && absolute !== null ? (
       <ExternalOpenBar

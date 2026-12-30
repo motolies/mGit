@@ -14,7 +14,7 @@
 
 use std::borrow::Cow;
 
-use encoding_rs::Encoding;
+use encoding_rs::{DecoderResult, Encoding};
 
 /// 텍스트 파일 인코딩. 화면이 고를 수 있는 것은 이 목록이다
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,6 +69,46 @@ impl FsEncoding {
             .decode_without_bom_handling(bytes)
             .0
             .into_owned()
+    }
+
+    /// 줄 하나를 글자로 바꾼다 (대용량 뷰어). 바꿀 수 없는 바이트는 U+FFFD 이고, 바꿀 것이 없으면 복사하지 않는다
+    pub(super) fn decode_line(self, bytes: &[u8]) -> Cow<'_, str> {
+        self.standard().decode_without_bom_handling(bytes).0
+    }
+
+    /// 앞부분만 읽은 바이트가 이 인코딩으로 오류 없이 읽히는지. `partial` 이면 끝에서 잘린 글자는 오류로 보지 않는다
+    fn accepts_prefix(self, bytes: &[u8], partial: bool) -> bool {
+        let mut decoder = self.standard().new_decoder_without_bom_handling();
+        let Some(capacity) = decoder.max_utf8_buffer_length_without_replacement(bytes.len()) else {
+            return false;
+        };
+        let mut text = String::with_capacity(capacity);
+        let (result, _) = decoder.decode_to_string_without_replacement(bytes, &mut text, !partial);
+        matches!(result, DecoderResult::InputEmpty)
+    }
+
+    /// `bytes` 를 글자 중간에서 끊지 않고 `max` 바이트 이하로 자를 위치. ASCII 호환 다바이트는 뒤에서부터 글자 경계를 알 수
+    /// 없어 앞에서부터 디코드해 보고, 덜 끝난 글자가 남으면 한 바이트씩 물린다 (가장 긴 글자가 4바이트라 세 번까지)
+    pub(super) fn cut_at_char(self, bytes: &[u8], max: usize) -> usize {
+        if bytes.len() <= max {
+            return bytes.len();
+        }
+        (max.saturating_sub(3)..=max)
+            .rev()
+            .find(|&end| !self.ends_inside_char(&bytes[..end]))
+            .unwrap_or(max)
+    }
+
+    /// 바이트가 글자 중간에서 끝나는지: 이어질 것이 있다고 디코드한 뒤 끝을 알렸을 때 오류가 나면 덜 끝난 글자가 있었다
+    fn ends_inside_char(self, bytes: &[u8]) -> bool {
+        let mut decoder = self.standard().new_decoder_without_bom_handling();
+        let Some(capacity) = decoder.max_utf8_buffer_length(bytes.len()) else {
+            return false;
+        };
+        let mut text = String::with_capacity(capacity);
+        let _ = decoder.decode_to_string(bytes, &mut text, false);
+        text.clear();
+        decoder.decode_to_string(&[], &mut text, true).2
     }
 
     /// 글자열을 이 인코딩의 바이트로 쓴다. 쓸 수 없는 글자가 있으면 그 첫 글자를 돌려준다. UTF-16 은 표준 인코더가 없어
@@ -156,6 +196,23 @@ pub(crate) fn decode(bytes: &[u8], choice: Option<FsEncoding>) -> Option<Decoded
             .decode_strict(bytes)
             .map(|text| decoded(bytes, text, encoding, true))
     })
+}
+
+/// 파일 앞부분만으로 (인코딩, 추정 여부)를 정한다 (대용량 뷰어). 차례는 `decode` 와 같고, 뒤가 더 있으면(`partial`) 끝에서
+/// 잘린 글자를 허용한다. 아무것도 맞지 않으면 None
+pub(super) fn detect_prefix(bytes: &[u8], partial: bool) -> Option<(FsEncoding, bool)> {
+    if let Some(encoding) = sniff_bom(bytes) {
+        return encoding
+            .accepts_prefix(bytes, partial)
+            .then_some((encoding, false));
+    }
+    if FsEncoding::Utf8.accepts_prefix(bytes, partial) {
+        return Some((FsEncoding::Utf8, false));
+    }
+    GUESSES
+        .into_iter()
+        .find(|encoding| encoding.accepts_prefix(bytes, partial))
+        .map(|encoding| (encoding, true))
 }
 
 /// 오류 없이 디코드한 글자열의 결과. 다시 써서 원본과 같은지 본다 (UTF-8 은 늘 같다)

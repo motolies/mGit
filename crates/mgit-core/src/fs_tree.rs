@@ -56,6 +56,8 @@ mod edit;
 mod encoding;
 pub use encoding::FsEncoding;
 mod image;
+mod large;
+pub use large::*;
 mod operations;
 pub use operations::*;
 mod space;
@@ -550,34 +552,48 @@ enum RawFile {
     Other(FsFile),
 }
 
-/// 4단계 원문 바이트 읽기 (FS-06·07): 정규 파일만 연다. 연 핸들이 정규 파일이 아니면 "지원 안 함", 확인한 그
-/// 파일이 아니면(장치·inode 가 다르면) 거부한다. 크기가 상한을 넘으면 읽지 않고, 아니면 상한+1
-/// 바이트까지만 읽는다 (그사이 커졌을 수 있다). 편집 조회(`edit`)는 이 바이트를 인코딩 규칙으로 디코드한다
-fn read_target_bytes(target: &Target, request: &str) -> Result<RawFile, CoreError> {
+/// 열지 않은 까닭 (정상 사용 중에 만나는 상태)
+enum NotOpened {
+    /// 정규 파일이 아니다
+    Kind(FsEntryKind),
+    State(FsState),
+}
+
+/// 4단계 열기 (FS-06): 확인한 정규 파일을 링크를 따라가지 않고 열어 (파일, 크기)를 돌려준다. 연 핸들이 확인한 그 파일이
+/// 아니면 거부한다. 파일 보기·편집 조회와 대용량 뷰어(`large`)가 함께 쓴다
+fn open_target(
+    target: &Target,
+    request: &str,
+) -> Result<Result<(File, u64), NotOpened>, CoreError> {
     let kind = kind_of(target.meta.file_type());
     if kind != FsEntryKind::File {
-        return Ok(RawFile::Other(FsFile::Unsupported { kind }));
+        return Ok(Err(NotOpened::Kind(kind)));
     }
     let file = match open_no_follow(&target.path) {
         Ok(file) => file,
         // 확인 뒤 끝 구성요소가 링크로 바뀌었다: 대상을 읽지 않는다
-        Err(e) if is_link_refusal(&e) => {
-            return Ok(RawFile::Other(FsFile::Unsupported {
-                kind: FsEntryKind::Symlink,
-            }));
-        }
-        Err(e) => return fs_state(e).map(|state| RawFile::Other(state.into())),
+        Err(e) if is_link_refusal(&e) => return Ok(Err(NotOpened::Kind(FsEntryKind::Symlink))),
+        Err(e) => return fs_state(e).map(|state| Err(NotOpened::State(state))),
     };
     let opened = file.metadata()?;
     if !opened.is_file() {
-        return Ok(RawFile::Other(FsFile::Unsupported {
-            kind: kind_of(opened.file_type()),
-        }));
+        return Ok(Err(NotOpened::Kind(kind_of(opened.file_type()))));
     }
     if !same_file(&target.meta, &opened) {
         return Err(rejected(request, CHANGED_REASON));
     }
-    let stat_size = opened.len();
+    Ok(Ok((file, opened.len())))
+}
+
+/// 4단계 원문 바이트 읽기 (FS-06·07): 정규 파일만 연다. 연 핸들이 정규 파일이 아니면 "지원 안 함", 확인한 그
+/// 파일이 아니면(장치·inode 가 다르면) 거부한다. 크기가 상한을 넘으면 읽지 않고, 아니면 상한+1
+/// 바이트까지만 읽는다 (그사이 커졌을 수 있다). 편집 조회(`edit`)는 이 바이트를 인코딩 규칙으로 디코드한다
+fn read_target_bytes(target: &Target, request: &str) -> Result<RawFile, CoreError> {
+    let (file, stat_size) = match open_target(target, request)? {
+        Ok(opened) => opened,
+        Err(NotOpened::Kind(kind)) => return Ok(RawFile::Other(FsFile::Unsupported { kind })),
+        Err(NotOpened::State(state)) => return Ok(RawFile::Other(state.into())),
+    };
     Ok(match read_limited(&file, stat_size)? {
         Ok(bytes) => RawFile::Bytes { bytes, stat_size },
         Err(large) => RawFile::Other(large),

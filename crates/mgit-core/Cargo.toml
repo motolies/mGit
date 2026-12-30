@@ -30,6 +30,8 @@ base64 = "0.22"
 quick-xml = "0.42"
 # 파일 편집의 UTF-8 이외 인코딩 (R2): 표준(WHATWG) 인코딩 표. 라이선스는 THIRD-PARTY-NOTICES.md
 encoding_rs = "0.8"
+# 대용량 파일 뷰어의 줄 나누기 (`\n` 찾기)
+memchr = "2"
 tempfile.workspace = true
 specta = { version = "=2.0.0-rc.26", features = ["derive"] }
 

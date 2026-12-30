@@ -451,7 +451,7 @@ fn revision(target: &Target, bytes: &[u8]) -> String {
 }
 
 /// 원문 없이 메타데이터만 묶은 표지 (`fs_file_stamps`). `revision` 에서 원문 대신 크기를 넣은 것이다
-fn stamp(target: &Target) -> String {
+pub(super) fn stamp(target: &Target) -> String {
     let mut hash = Sha256::new();
     hash.update(target.path.as_os_str().as_encoded_bytes());
     hash.update(target.meta.len().to_le_bytes());

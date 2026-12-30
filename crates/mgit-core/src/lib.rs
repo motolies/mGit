@@ -125,6 +125,10 @@ pub use fs_tree::{
     FsOperationRequest, FsOperationResult, FsOperations, FsOutcomeStatus, FsRecoveryWarning,
     FsSource, FsTrash,
 };
+pub use fs_tree::{
+    LARGE_HIT_LIMIT, LARGE_INDEX_STRIDE, LARGE_LINE_MAX_BYTES, LARGE_LINES_MAX, LARGE_OPEN_MAX,
+    LargeFileOpen, LargeFindResult, LargeHit, LargeIndexProgress, LargeLine, LargeLines,
+};
 pub use group::{
     GROUP_KEY_PREFIX, GROUP_NAME_MAX_CHARS, GROUPS_SETTING_KEY, GroupDef, GroupId, GroupMember,
     GroupMount, GroupPathCheck, GroupSummary, GroupUpdate, GroupView, MemberState, PathIssue,

@@ -11,12 +11,19 @@ import { IpcClientError } from '../client';
 import type {
   FsDirListing,
   FsEditableFile,
+  FsEncoding,
   FsEntry,
   FsEntryKind,
   FsFile,
   FsImage,
   FsLineEnding,
   FsSaveResult,
+  LargeFileOpen,
+  LargeFindResult,
+  LargeHit,
+  LargeIndexProgress,
+  LargeLine,
+  LargeLines,
 } from '../types';
 import { MOCK_ALPHA_PNG, MOCK_ICON_PNG, MOCK_PATTERN_BMP } from './mock-images';
 import { pick } from './mock-l10n';
@@ -53,7 +60,22 @@ interface MockFile {
   size: number;
   read(): FsFile;
   image?: Extract<FsImage, { kind: 'image' }>;
+  /** 대용량 뷰어로 열 때의 줄. 1 MiB 를 넘는데 없으면 바이너리로 본다 */
+  large?: MockLargeText;
 }
+
+/** 큰 텍스트의 줄. 전체를 메모리에 두지 않고 줄 번호(0부터)로 계산한다 */
+interface MockLargeText {
+  lines: number;
+  lineAt(line: number): string;
+  /** 가장 긴 줄의 바이트 수 (줄 끝 제외) */
+  maxLineBytes: number;
+}
+
+/** 대용량 뷰어가 열 대상: 텍스트면 줄과 표지, 아니면 열기 결과 그대로 */
+export type MockLargeSource =
+  | { kind: 'text'; size: number; stamp: string; text: MockLargeText }
+  | Exclude<LargeFileOpen, { kind: 'opened' }>;
 
 /** 링크·FIFO·소켓 등 (내용 없음) */
 interface MockSpecial {
@@ -96,6 +118,10 @@ export interface MockFs {
   read(root: string, path: string): FsFile;
   readImage(root: string, path: string, limit: number): FsImage;
   readEditable(root: string, path: string): FsEditableFile;
+  /** 대용량 뷰어로 열 대상 */
+  largeSource(root: string, path: string): MockLargeSource;
+  /** 주기 검사 표지 (텍스트로 읽을 수 있는 파일만, 그 밖은 null) */
+  stamp(root: string, path: string): string | null;
   save(root: string, path: string, expectedRevision: string, text: string): FsSaveResult;
   /** 파일 작업 목에 필요한 변경 계약이다. */
   kind(root: string, path: string): FsEntryKind | null;
@@ -327,6 +353,60 @@ function stateFile(
   return { kind: 'file', mtimeMs: mtimeOf(path), size, read };
 }
 
+/** 1 MiB 를 넘어 대용량 뷰어로만 보는 텍스트 파일 노드. `size` 는 줄 끝(LF)을 넣은 바이트 수다 */
+function largeFile(path: string, size: number, large: MockLargeText): MockFile {
+  return { ...stateFile(path, size, 'tooLarge'), large };
+}
+
+/** 큰 로그 표본의 줄 수 */
+export const MOCK_SERVER_LOG_LINES = 600_000;
+/** 큰 로그에서 한 줄이 16 KiB 를 넘는 줄 (0부터) */
+export const MOCK_SERVER_LOG_LONG_LINE = 300_000;
+/** 큰 로그에서 한글이 든 줄의 간격: 500, 1,500, 2,500 … (0부터) */
+const KOREAN_LINE_EVERY = 1_000;
+const KOREAN_LINE_AT = 500;
+
+/** 큰 로그의 줄. 종류(보통·한글·긴 줄)마다 바이트 수가 같아 파일 크기를 줄을 만들지 않고 센다 */
+function serverLogLine(line: number): string {
+  const digits = (n: number, width: number) => String(n).padStart(width, '0');
+  const time = `2026-12-30T${digits(Math.floor(line / 36_000) % 24, 2)}:${digits(Math.floor(line / 600) % 60, 2)}:${digits(Math.floor(line / 10) % 60, 2)}.${digits((line % 10) * 100, 3)}Z`;
+  const id = digits(line + 1, 7);
+  if (line === MOCK_SERVER_LOG_LONG_LINE)
+    return `${time} DEBUG request ${id} payload=${'0123456789abcdef'.repeat(2_500)} payload-end`;
+  if (line % KOREAN_LINE_EVERY === KOREAN_LINE_AT)
+    return `${time} WARN  request ${id} 주문 결제가 지연되어 다시 시도합니다`;
+  return `${time} INFO  request ${id} GET /api/orders/${digits((line * 7) % 100_000, 5)} 200 ok`;
+}
+
+/** 600,000줄 로그 표본 */
+function serverLog(path: string): MockFile {
+  const bytes = (line: number) => utf8Length(serverLogLine(line)) + 1;
+  const korean = MOCK_SERVER_LOG_LINES / KOREAN_LINE_EVERY;
+  const size =
+    bytes(MOCK_SERVER_LOG_LONG_LINE) +
+    korean * bytes(KOREAN_LINE_AT) +
+    (MOCK_SERVER_LOG_LINES - korean - 1) * bytes(0);
+  return largeFile(path, size, {
+    lines: MOCK_SERVER_LOG_LINES,
+    lineAt: serverLogLine,
+    maxLineBytes: bytes(MOCK_SERVER_LOG_LONG_LINE) - 1,
+  });
+}
+
+/** 소스맵 표본: 거의 전부가 한 줄(`mappings`)이다 */
+function sourceMap(path: string, size: number): MockFile {
+  const head = ['{', '"version":3,', '"file":"app.js",', '"sources":["../src/main.ts"],'];
+  const used = head.reduce((sum, line) => sum + line.length + 1, 0);
+  const wrap = '"mappings":""}'.length + 1;
+  const long = size - used - wrap;
+  const mappings = 'AAAA,SAASA,GAAG;'.repeat(Math.ceil(long / 16)).slice(0, long);
+  return largeFile(path, size, {
+    lines: head.length + 1,
+    lineAt: (line) => head[line] ?? `"mappings":"${mappings}"}`,
+    maxLineBytes: long + wrap - 1,
+  });
+}
+
 /** 1×1 PNG */
 const PIXEL_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -524,7 +604,8 @@ function repoShowcase(): [string, MockNode][] {
   return [
     ['public/images/logo.png', imageFile('public/images/logo.png')],
     ...imageSamples('public/images'),
-    ['dist/app.js.map', stateFile('dist/app.js.map', 3_482_113, 'tooLarge')],
+    ['dist/app.js.map', sourceMap('dist/app.js.map', 3_482_113)],
+    ['logs/server.log', serverLog('logs/server.log')],
     ['legacy/주문내역-euc-kr.csv', stateFile('legacy/주문내역-euc-kr.csv', 2_816, 'notUtf8')],
     ['config/current.json', special('config/current.json', 'symlink')],
     ['config/production.json', textFile('config/production.json')],
@@ -571,6 +652,8 @@ function folderSamples(): [string, MockNode][] {
     ['samples/logo.png', imageFile('samples/logo.png')],
     ...imageSamples('samples'),
     ['samples/heap-dump.hprof', stateFile('samples/heap-dump.hprof', 48_234_496, 'tooLarge')],
+    // `logs/` 는 항목 수를 재는 디렉터리라 큰 로그는 여기 둔다
+    ['samples/server.log', serverLog('samples/server.log')],
     ['samples/legacy-euc-kr.csv', stateFile('samples/legacy-euc-kr.csv', 2_816, 'notUtf8')],
     ['samples/current', special('samples/current', 'symlink')],
     ['samples/vanished.log', stateFile('samples/vanished.log', 40_960, 'vanished')],
@@ -687,6 +770,15 @@ export function createMockFs(layout: MockFsLayout): MockFs {
 
   let nextRevision = 0;
   const revisions = new WeakMap<MockNode, string>();
+  /** 노드의 revision (처음 물을 때 매긴다) */
+  const revisionOf = (node: MockNode): string => {
+    let revision = revisions.get(node);
+    if (!revision) {
+      revision = `mock-${++nextRevision}`;
+      revisions.set(node, revision);
+    }
+    return revision;
+  };
   /** 실제 트리를 공유하는 저장소·폴더는 같은 노드 revision과 경로 키를 사용한다. */
   const editable = (root: string, path: string): FsEditableFile => {
     const node = walk(rootOf(root), parseRel(path), path);
@@ -695,11 +787,7 @@ export function createMockFs(layout: MockFsLayout): MockFs {
     const file = node.read();
     if (file.kind !== 'text') return file;
     if (file.text.includes('\0')) return { kind: 'binary', size: file.size };
-    let revision = revisions.get(node);
-    if (!revision) {
-      revision = `mock-${++nextRevision}`;
-      revisions.set(node, revision);
-    }
+    const revision = revisionOf(node);
     // 코어처럼 줄 끝이 섞인 파일도 원문·revision·줄 끝 수를 준다 (읽기 전용 보기와 줄 끝 통일의 비교 기준)
     const counts = mockLineEndingCounts(file.text);
     if (counts.cr > 0 || (counts.lf > 0 && counts.crlf > 0))
@@ -842,6 +930,35 @@ export function createMockFs(layout: MockFsLayout): MockFs {
       return node.image ?? { kind: 'unsupported' };
     },
     readEditable: editable,
+    largeSource(root, path) {
+      const node = walk(rootOf(root), parseRel(path), path);
+      if (typeof node === 'string') return { kind: node };
+      if (node.kind !== 'file') return { kind: 'unsupported', fileKind: node.kind };
+      const { size } = node;
+      if (node.large) return { kind: 'text', size, stamp: revisionOf(node), text: node.large };
+      const file = node.read();
+      if (file.kind === 'missing' || file.kind === 'denied') return { kind: file.kind };
+      if (file.kind === 'notUtf8') return { kind: 'unsupportedEncoding', size };
+      if (file.kind !== 'text') return { kind: 'binary', size };
+      // 작은 텍스트도 열 수 있다 (코어와 같다). 끝 개행 뒤의 빈 줄은 세지 않는다
+      const lines = file.text.replace(/^\ufeff/, '').split('\n');
+      if (lines.at(-1) === '') lines.pop();
+      return {
+        kind: 'text',
+        size,
+        stamp: revisionOf(node),
+        text: {
+          lines: lines.length,
+          lineAt: (line) => (lines[line] ?? '').replace(/\r$/, ''),
+          maxLineBytes: lines.reduce((max, line) => Math.max(max, utf8Length(line)), 0),
+        },
+      };
+    },
+    stamp(root, path) {
+      const node = walk(rootOf(root), parseRel(path), path);
+      if (typeof node === 'string' || node.kind !== 'file') return null;
+      return node.large || node.read().kind === 'text' ? revisionOf(node) : null;
+    },
     save(root, path, expectedRevision, text) {
       const current = editable(root, path);
       if (
@@ -879,5 +996,162 @@ export function createMockFs(layout: MockFsLayout): MockFs {
         map.delete(name);
       }
     },
+  };
+}
+
+// ── 대용량 뷰어 (코어 `fs_tree/large.rs`) ─────────────────────────────────────────
+
+/** 한 줄에서 보내는 최대 바이트 (코어 `LARGE_LINE_MAX_BYTES`) */
+const LARGE_LINE_MAX_BYTES = 16 * 1024;
+/** 줄 조회 한 번의 최대 줄 수 (코어 `LARGE_LINES_MAX`) */
+const LARGE_LINES_MAX = 500;
+/** 찾기가 모으는 일치 수 상한 (코어 `LARGE_HIT_LIMIT`) */
+const LARGE_HIT_LIMIT = 100_000;
+/** 동시에 열어 두는 핸들 수 상한 (코어 `LARGE_OPEN_MAX`) */
+const LARGE_OPEN_MAX = 32;
+/** 색인 진행을 나눠 보내는 횟수 */
+const INDEX_STEPS = 5;
+/** 찾기가 이만큼 볼 때마다 일치를 보내고 다른 일에 양보한다 (줄) */
+const FIND_CHUNK_LINES = 20_000;
+
+/** 보낼 줄: 16 KiB 를 넘으면 글자 경계에서 자르고 남은 바이트 수를 싣는다 */
+function largeLineOf(text: string): LargeLine {
+  const bytes = utf8Length(text);
+  if (bytes <= LARGE_LINE_MAX_BYTES) return { text, restBytes: 0 };
+  let sent = 0;
+  let end = 0;
+  for (const ch of text) {
+    const next = sent + utf8Length(ch);
+    if (next > LARGE_LINE_MAX_BYTES) break;
+    sent = next;
+    end += ch.length;
+  }
+  return { text: text.slice(0, end), restBytes: bytes - sent };
+}
+
+/** 연 핸들: 색인이 센 줄 수와 진행 중인 찾기 */
+interface MockLargeHandle {
+  text: MockLargeText;
+  indexed: number;
+  finds: Map<string, { cancelled: boolean }>;
+}
+
+/** 대용량 뷰어 목 API. 경로 확인은 호출자가 마치고 연 대상을 준다 */
+export interface MockLargeFiles {
+  open(
+    source: MockLargeSource,
+    encoding: FsEncoding | null,
+    onProgress: (progress: LargeIndexProgress) => void,
+  ): LargeFileOpen;
+  lines(handle: number, start: number, count: number): LargeLines;
+  find(
+    handle: number,
+    request: string,
+    /** 찾을 정규식을 만든다. 잘못된 정규식이면 던진다. 빈 검색어면 null */
+    compile: () => RegExp | null,
+    onHits: (hits: LargeHit[]) => void,
+  ): Promise<LargeFindResult>;
+  cancel(handle: number, request: string): void;
+  close(handle: number): void;
+}
+
+/** 대용량 뷰어 목을 만든다. 색인 진행은 `intervalMs` 마다 나눠 온다 */
+export function createMockLargeFiles(intervalMs: number): MockLargeFiles {
+  const handles = new Map<number, MockLargeHandle>();
+  let nextHandle = 0;
+  const close = (id: number): void => {
+    for (const find of handles.get(id)?.finds.values() ?? []) find.cancelled = true;
+    handles.delete(id);
+  };
+  return {
+    open(source, encoding, onProgress) {
+      if (source.kind !== 'text') return source;
+      const { size, stamp, text } = source;
+      if (encoding === 'utf16Le' || encoding === 'utf16Be')
+        return { kind: 'unsupportedEncoding', size };
+      const id = ++nextHandle;
+      const file: MockLargeHandle = { text, indexed: 0, finds: new Map() };
+      handles.set(id, file);
+      const oldest = handles.keys().next().value;
+      if (handles.size > LARGE_OPEN_MAX && oldest !== undefined) close(oldest);
+      let step = 0;
+      const advance = () => {
+        if (!handles.has(id)) return;
+        step += 1;
+        const done = step === INDEX_STEPS;
+        file.indexed = done ? text.lines : Math.floor((text.lines * step) / INDEX_STEPS);
+        onProgress({
+          lines: file.indexed,
+          bytes: done ? size : Math.floor((size * step) / INDEX_STEPS),
+          maxLineBytes: text.maxLineBytes,
+          done,
+        });
+        if (!done) setTimeout(advance, intervalMs);
+      };
+      // 코어처럼 첫 진행은 여는 응답보다 먼저 닿을 수 있다
+      advance();
+      return {
+        kind: 'opened',
+        handle: id,
+        size,
+        encoding: encoding ?? 'utf8',
+        guessed: false,
+        bom: false,
+        stamp,
+      };
+    },
+    lines(handle, start, count) {
+      const file = handles.get(handle);
+      if (!file) return { kind: 'closed' };
+      const end = Math.min(start + Math.min(count, LARGE_LINES_MAX), file.indexed);
+      const lines: LargeLine[] = [];
+      for (let line = start; line < end; line += 1) lines.push(largeLineOf(file.text.lineAt(line)));
+      return { kind: 'lines', start, lines };
+    },
+    async find(handle, request, compile, onHits) {
+      const file = handles.get(handle);
+      if (!file) return { kind: 'closed' };
+      const match = compile();
+      if (!match) return { kind: 'done', total: 0, truncated: false };
+      const earlier = file.finds.get(request);
+      if (earlier) earlier.cancelled = true;
+      const find = { cancelled: false };
+      file.finds.set(request, find);
+      let total = 0;
+      let truncated = false;
+      let batch: LargeHit[] = [];
+      for (let line = 0; line < file.text.lines && !truncated; line += 1) {
+        const full = file.text.lineAt(line);
+        let sent: number | null = null;
+        const hit: LargeHit = { line, spans: [], hidden: 0 };
+        for (const found of full.matchAll(match)) {
+          if (found[0] === '') continue;
+          if (total === LARGE_HIT_LIMIT) {
+            truncated = true;
+            break;
+          }
+          total += 1;
+          sent ??= largeLineOf(full).text.length;
+          const end = found.index + found[0].length;
+          if (end <= sent) hit.spans.push({ start: found.index, end });
+          else hit.hidden += 1;
+        }
+        if (hit.spans.length > 0 || hit.hidden > 0) batch.push(hit);
+        if ((line + 1) % FIND_CHUNK_LINES === 0) {
+          if (batch.length > 0) onHits(batch);
+          batch = [];
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          if (find.cancelled) return { kind: 'cancelled' };
+        }
+      }
+      if (batch.length > 0) onHits(batch);
+      if (file.finds.get(request) === find) file.finds.delete(request);
+      return { kind: 'done', total, truncated };
+    },
+    cancel(handle, request) {
+      const find = handles.get(handle)?.finds.get(request);
+      if (find) find.cancelled = true;
+    },
+    close,
   };
 }

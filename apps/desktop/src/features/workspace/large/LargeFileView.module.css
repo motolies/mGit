@@ -1,0 +1,78 @@
+/* 찾기 줄·줄 이동 줄·본문을 세로로 놓는다. 본문의 줄 모양은 `FileView.module.css` 를 쓴다 */
+.frame {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 줄 이동: 모양은 찾기 줄(`DiffFindBar`)과 맞춘다 */
+.goto {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel);
+  font-size: 12px;
+}
+
+.goto input {
+  box-sizing: border-box;
+  width: 14ch;
+  height: var(--control-h-compact);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  padding: 0 8px;
+}
+
+/* 배율 스크롤에서는 WebKit 의 고무줄 효과가 위치 계산과 어긋난다 */
+.scroller {
+  overscroll-behavior: none;
+}
+
+/* 끝 근처에서 여분으로 그린 줄이 상자 밖으로 나가 스크롤 높이를 늘리지 않게 한다. hidden 은 스크롤 칸이 되어 줄 번호의
+   sticky 가 풀리므로 clip 을 쓴다 */
+.scaledInner {
+  overflow-y: clip;
+}
+
+/* 찾기의 일치. 색은 diff 찾기와 같다 */
+.match {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--fg);
+}
+
+.current {
+  background: var(--accent-fill);
+  color: var(--accent-fg);
+  box-shadow:
+    inset 0 1px 0 var(--fg),
+    inset 0 -1px 0 var(--fg);
+}
+
+/* 보내지 않은 뒤쪽이 있는 줄의 끝 */
+.rest {
+  margin-left: 1ch;
+  color: var(--fg-muted);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.rest.current {
+  color: var(--accent-fg);
+}
+
+/* 머리줄의 진행·크기 */
+.info {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-left: var(--space-4);
+  font-variant-numeric: tabular-nums;
+}

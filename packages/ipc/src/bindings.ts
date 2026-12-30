@@ -724,6 +724,16 @@ export const commands = {
 	 *  `encoding`(없으면 UTF-8)으로 읽고 같은 인코딩으로 다시 쓴다 (R2)
 	 */
 	fsNormalizeLineEndings: (session: number, path: string, expectedRevision: string, lineEnding: FsLineEndingDto, encoding: FsEncodingDto | null) => __TAURI_INVOKE<FsSaveResultDto>("fs_normalize_line_endings", { session, path, expectedRevision, lineEnding, encoding }),
+	/**  큰 텍스트 파일을 연다. 색인 진행은 `on_event` 로 온다 */
+	fsLargeOpen: (session: number, path: string, encoding: FsEncodingDto | null, onEvent: Channel<LargeIndexProgressDto>) => __TAURI_INVOKE<LargeFileOpenDto>("fs_large_open", { session, path, encoding, onEvent }),
+	/**  줄 구간을 읽는다 */
+	fsLargeLines: (handle: number, start: number, count: number) => __TAURI_INVOKE<LargeLines>("fs_large_lines", { handle, start, count }),
+	/**  파일 전체에서 찾는다. 일치 묶음은 `on_event` 로 온다. 같은 요청 식별자의 앞 찾기는 취소한다 */
+	fsLargeFind: (handle: number, request: string, pattern: SearchPattern, onEvent: Channel<LargeHit[]>) => __TAURI_INVOKE<LargeFindResult>("fs_large_find", { handle, request, pattern, onEvent }),
+	/**  진행 중 찾기를 취소한다 */
+	fsLargeFindCancel: (handle: number, request: string) => __TAURI_INVOKE<void>("fs_large_find_cancel", { handle, request }),
+	/**  핸들을 닫는다. 그 핸들의 찾기도 취소한다 */
+	fsLargeClose: (handle: number) => __TAURI_INVOKE<null>("fs_large_close", { handle }),
 	/**  포인터 변경 사이의 commit (SUB-04) */
 	submodulePointerLog: (session: number, path: string, old: string | null, newOid: string) => __TAURI_INVOKE<SubmodulePointerLogDto>("submodule_pointer_log", { session, path, old, newOid }),
 	/**  서브모듈 추가 (SUB-05) */
@@ -2768,6 +2778,50 @@ export type KeptResolutionDto = {
 	time: number | null,
 	matchesCurrent: boolean,
 };
+
+/**  열기 결과 (wire) */
+export type LargeFileOpenDto = { kind: "opened"; handle: number; size: number; encoding: FsEncodingDto; guessed: boolean; bom: boolean; stamp: string } | { kind: "binary"; size: number } | { kind: "unsupportedEncoding"; size: number } | { kind: "unsupported"; fileKind: FsEntryKindDto } | { kind: "missing" } | { kind: "denied" };
+
+/**  찾기 결과 */
+export type LargeFindResult = 
+/**  끝까지 찾았거나 상한에서 멈췄다. `total` 은 일치 수 (`spans` 와 `hidden` 의 합) */
+{ kind: "done"; total: number; truncated: boolean } | { kind: "cancelled" } | { kind: "closed" };
+
+/**  일치가 있는 줄 하나 */
+export type LargeHit = {
+	/**  줄 번호 (0부터) */
+	line: number,
+	/**  보내는 줄 글자(`LargeLine::text`) 안의 일치 위치 (UTF-16 단위) */
+	spans: TextSpan[],
+	/**  잘린 뒤쪽(`rest_bytes`)에 있어 위치를 싣지 않은 일치 수 */
+	hidden: number,
+};
+
+/**  색인 진행 (wire). 끝나면 `done` 이 참인 것을 한 번 보낸다 */
+export type LargeIndexProgressDto = {
+	/**  지금까지 센 줄 수 */
+	lines: number,
+	/**  지금까지 읽은 바이트 */
+	bytes: number,
+	/**  지금까지 본 가장 긴 줄의 바이트 수 (줄 끝 제외). 가로 스크롤 폭의 어림 */
+	maxLineBytes: number,
+	done: boolean,
+};
+
+/**  줄 하나 */
+export type LargeLine = {
+	/**  줄 끝(`\n`·`\r\n`)을 뗀 글자. 읽을 수 없는 바이트는 U+FFFD */
+	text: string,
+	/**  `LARGE_LINE_MAX_BYTES` 에서 잘려 보내지 않은 바이트 수 (자르지 않았으면 0, `u32::MAX` 에서 멈춘다) */
+	restBytes: number,
+};
+
+/**  줄 조회 결과 */
+export type LargeLines = 
+/**  `start`(0부터)에서 이어지는 줄. 색인이 아직 거기까지 가지 않았거나 파일 끝이면 요청보다 적거나 비어 있다 */
+{ kind: "lines"; start: number; lines: LargeLine[] } | 
+/**  핸들이 닫혔다 (상한으로 밀려났거나 이미 닫음). 화면이 다시 연다 */
+{ kind: "closed" };
 
 /**  LFS 파일 */
 export type LfsFileDto = {

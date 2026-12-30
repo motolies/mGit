@@ -30,6 +30,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 찾지 못한 까닭 (잘못된 정규식 등). 길면 줄이고 툴팁으로 다 보인다 */
+.error {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
 /* 보조 기술에만 읽히는 개수 (이동할 때마다 알린다) */
 .srOnly {
   position: absolute;

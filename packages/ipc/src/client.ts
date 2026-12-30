@@ -80,6 +80,11 @@ import type {
   IpcError,
   IsolatedMerge,
   KeptResolution,
+  LargeFileOpen,
+  LargeFindResult,
+  LargeHit,
+  LargeIndexProgress,
+  LargeLines,
   LfsStatus,
   LineSelection,
   LocalTag,
@@ -129,6 +134,7 @@ import type {
   ResolutionReview,
   RuleResult,
   SearchFields,
+  SearchPattern,
   SearchResult,
   SecretHit,
   SecretIgnore,
@@ -955,6 +961,38 @@ export interface IpcClient {
    * 표지가 지난번과 같으면 다시 읽지 않는다 (N6)
    */
   fsFileStamps(session: SessionId, paths: string[]): Promise<(string | null)[]>;
+
+  // 읽기 전용 대용량 파일 뷰어 (1 MiB 를 넘는 텍스트). 파일을 통째로 읽지 않는다 — 열면 핸들을 받고 줄 구간만 조회한다.
+  // 경로 규칙은 파일 보기와 같다. 줄 번호는 0부터, 줄 수는 `\n` 의 수(끝 개행 뒤의 빈 줄은 세지 않는다)
+  /**
+   * 큰 텍스트 파일을 연다. 경로 확인·바이너리 판별·인코딩 결정까지 하고 돌아오고, 줄 색인은 뒤에서 만들어 `onProgress` 로
+   * 알린다 (묶어서, 끝에 `done`). `encoding` 을 주면 그 인코딩으로만 읽는다. UTF-16 은 `unsupportedEncoding`.
+   * 결과: `opened`(핸들·크기·인코딩·표지) / `binary` / `unsupportedEncoding` / `unsupported` / `missing` / `denied`
+   */
+  fsLargeOpen(
+    session: SessionId,
+    path: string,
+    encoding: FsEncoding | null,
+    onProgress: (progress: LargeIndexProgress) => void,
+  ): Promise<LargeFileOpen>;
+  /**
+   * `start` 에서 `count` 줄(한 번에 500줄까지)을 읽는다. 색인이 아직 거기까지 가지 않았거나 파일 끝이면 적게 온다.
+   * 한 줄은 16 KiB 까지만 오고 나머지는 `restBytes`. 핸들이 닫혔으면 `closed` (동시에 32개까지 — 넘으면 오래된 것이 닫힌다)
+   */
+  fsLargeLines(handle: number, start: number, count: number): Promise<LargeLines>;
+  /**
+   * 파일 전체에서 찾는다 (한 줄 안의 일치만). 일치가 있는 줄을 차례대로 묶어 `onHits` 로 보내고, 일치 100,000개에서 멈춘다
+   * (`truncated`). 같은 `request` 로 다시 부르면 앞 찾기는 취소된다 (`cancelled`)
+   */
+  fsLargeFind(
+    handle: number,
+    request: string,
+    pattern: SearchPattern,
+    onHits: (hits: LargeHit[]) => void,
+  ): Promise<LargeFindResult>;
+  fsLargeFindCancel(handle: number, request: string): Promise<void>;
+  /** 핸들을 닫는다 (색인·찾기 중단). 없는 핸들이면 아무 일도 없다 */
+  fsLargeClose(handle: number): Promise<void>;
   /**
    * 현재 revision과 같을 때만 작업 파일을 원자 교체한다. 원문은 `encoding`(없으면 UTF-8)으로 다시 써서 저장하고, 그
    * 인코딩으로 쓸 수 없는 글자가 있으면 쓰지 않고 `failed` 다 (R2)
@@ -1612,6 +1650,15 @@ export function createTauriClient(): IpcClient {
     fsReadEditableFile: (session, path, encoding) =>
       call(() => commands.fsReadEditableFile(session, path, encoding ?? null)),
     fsFileStamps: (session, paths) => call(() => commands.fsFileStamps(session, paths)),
+    fsLargeOpen: (session, path, encoding, onProgress) =>
+      call(() =>
+        commands.fsLargeOpen(session, path, encoding, channelOf('fsLargeOpen', onProgress)),
+      ),
+    fsLargeLines: (handle, start, count) => call(() => commands.fsLargeLines(handle, start, count)),
+    fsLargeFind: (handle, request, pattern, onHits) =>
+      call(() => commands.fsLargeFind(handle, request, pattern, channelOf('fsLargeFind', onHits))),
+    fsLargeFindCancel: (handle, request) => commands.fsLargeFindCancel(handle, request),
+    fsLargeClose: (handle) => voidCall(() => commands.fsLargeClose(handle)),
     fsSaveFile: (session, path, expectedRevision, text, encoding) =>
       call(() => commands.fsSaveFile(session, path, expectedRevision, text, encoding ?? null)),
     fsNormalizeLineEndings: (session, path, expectedRevision, lineEnding, encoding) =>

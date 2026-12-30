@@ -103,8 +103,52 @@ function fakeRemote(master, state = {}) {
   return { url: 'https://github.com/owner/repo.git', master, fail: undefined, ...state };
 }
 
+/** 정리 명령의 원격 호출을 릴리스 목록과 태그 Map 으로 처리한다. fail 에 적은 단계는 반영하기 전에 한 번 실패한다. */
+function pruneCommand(remote, program, args) {
+  const failBefore = (step) => {
+    if (remote.fail !== step) return;
+    remote.fail = undefined;
+    throw new Error(`${step} failed`);
+  };
+  if (program === 'git') {
+    if (args[0] === 'remote') return remote.url;
+    if (args[0] === 'ls-remote') {
+      assert.deepEqual(args, ['ls-remote', '--tags', 'origin']);
+      return [...remote.tags]
+        .flatMap(([tag, object]) => [
+          `${object}\trefs/tags/${tag}`,
+          `${'c'.repeat(40)}\trefs/tags/${tag}^{}`,
+        ])
+        .join('\n');
+    }
+    assert.deepEqual(args.slice(0, 3), ['push', 'origin', '--delete']);
+    assert.ok(args.length > 3);
+    failBefore('push');
+    for (const ref of args.slice(3)) {
+      assert.match(ref, /^refs\/tags\//);
+      assert.ok(remote.tags.delete(ref.slice('refs/tags/'.length)), `missing remote ${ref}`);
+    }
+    return '';
+  }
+  assert.equal(program, 'gh');
+  if (args[0] === 'auth') return '';
+  assert.equal(args[0], 'release');
+  assert.equal(args[args.indexOf('--repo') + 1], 'owner/repo');
+  if (args[1] === 'list') {
+    assert.equal(args[args.indexOf('--limit') + 1], '1000');
+    return JSON.stringify(remote.releases);
+  }
+  assert.deepEqual(args, ['release', 'delete', args[2], '--repo', 'owner/repo', '--yes']);
+  failBefore(`delete ${args[2]}`);
+  const index = remote.releases.findIndex((release) => release.tagName === args[2]);
+  assert.ok(index >= 0, `missing release ${args[2]}`);
+  remote.releases.splice(index, 1);
+  return '';
+}
+
 /** 원격을 읽고 바꾸는 git·gh·curl 호출을 가짜 저장소 상태로 처리한다. */
 function remoteCommand(root, remote, program, args) {
+  if (remote.releases) return pruneCommand(remote, program, args);
   const tag = 'v1.2.3';
   const failAfter = (step) => {
     if (remote.fail !== step) return;
@@ -1169,4 +1213,257 @@ test('origin URLs resolve to owner/repo without exposing credentials', () => {
     () => githubRepository('https://secret-marker@example.com/owner/repo.git'),
     (error) => !error.message.includes('secret-marker'),
   );
+});
+
+/** 가짜 GitHub 릴리스 하나. 초안은 게시 시각이 없다. */
+function listed(tagName, state = {}) {
+  const publishedAt = state.isDraft ? null : '2026-01-02T03:04:05Z';
+  return { tagName, isDraft: false, isLatest: false, publishedAt, ...state };
+}
+
+/** 버전마다 릴리스·원격 태그·로컬 태그·게시 기록 있는 폴더를 갖춘 상태를 만든다. 마지막 버전이 최신이다. */
+function prunable(tags) {
+  const root = fixture();
+  for (const tag of tags) {
+    git(root, 'tag', '-a', tag, '-m', tag);
+    addFolder(root, tag, true);
+  }
+  const remote = fakeRemote(undefined, {
+    releases: tags.map((tag) => listed(tag, { isLatest: tag === tags.at(-1) })).reverse(),
+    tags: new Map(tags.map((tag, index) => [tag, String(index).repeat(40).slice(0, 40)])),
+  });
+  return { root, remote };
+}
+
+/** 로컬 릴리스 폴더를 만든다. */
+function addFolder(root, name, recorded) {
+  const folder = path.join(root, 'release', name);
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, recorded ? 'published.json' : 'manifest.json'), '{}');
+}
+
+/** 정리를 한 번 실행해 결과(또는 오류)와 쓰기 호출의 순서를 돌려준다. 서명 키·플랫폼은 없다. */
+function prune(root, remote, ...flags) {
+  const ctx = context(root, { remote, identity: { status: 'missing' } });
+  ctx.platform = 'linux';
+  let result;
+  let error;
+  try {
+    result = main(['prune', ...flags], ctx);
+  } catch (caught) {
+    error = caught;
+  }
+  const steps = ctx.calls.flatMap(({ program, args }) => {
+    if (program === 'gh' && args[1] === 'delete') return [`delete ${args[2]}`];
+    if (program === 'git' && args[0] === 'push') return ['push'];
+    if (program === 'git' && args[0] === 'tag' && args[1] !== '--list') return ['tag -d'];
+    return [];
+  });
+  return { result, error, steps };
+}
+
+/** 정리 대상이 될 수 있는 네 가지의 현재 이름 목록 */
+function pruneState(root, remote) {
+  return {
+    releases: remote.releases.map((release) => release.tagName).sort(),
+    remoteTags: [...remote.tags.keys()].sort(),
+    localTags: git(root, 'tag', '--list').split('\n').sort(),
+    folders: fs.readdirSync(path.join(root, 'release')).sort(),
+  };
+}
+
+const SEVEN = ['v0.3.5', 'v0.3.6', 'v0.3.7', 'v0.3.8', 'v0.3.9', 'v0.3.10', 'v0.3.11'];
+const KEPT = SEVEN.slice(2);
+
+test('prune keeps the five newest releases by version and removes the rest in order', () => {
+  const { root, remote } = prunable(SEVEN);
+  const objects = SEVEN.slice(0, 2).map((tag) => ({ tag, object: remote.tags.get(tag) }));
+  const commit = git(root, 'rev-parse', 'HEAD');
+  const before = pruneState(root, remote);
+
+  const planned = prune(root, remote, '--dry-run');
+  assert.ifError(planned.error);
+  assert.deepEqual(planned.steps, []);
+  assert.deepEqual(pruneState(root, remote), before);
+
+  // 작업 트리가 더럽고 HEAD 의 태그가 버전과 맞지 않아도 동작한다
+  fs.writeFileSync(path.join(root, 'untracked.txt'), 'dirty');
+  const { result, error, steps } = prune(root, remote);
+  assert.ifError(error);
+  assert.deepEqual(steps, ['delete v0.3.5', 'delete v0.3.6', 'push', 'tag -d']);
+  assert.deepEqual(result, {
+    action: 'prune',
+    keep: 5,
+    dryRun: false,
+    repository: 'owner/repo',
+    kept: KEPT,
+    releases: ['v0.3.5', 'v0.3.6'],
+    remoteTags: objects,
+    localTags: [
+      { tag: 'v0.3.5', commit },
+      { tag: 'v0.3.6', commit },
+    ],
+    folders: ['release/v0.3.5', 'release/v0.3.6'],
+    skipped: [],
+  });
+  assert.deepEqual({ ...planned.result, dryRun: false }, result);
+  const left = [...KEPT].sort();
+  assert.deepEqual(pruneState(root, remote), {
+    releases: left,
+    remoteTags: left,
+    localTags: left,
+    folders: left,
+  });
+});
+
+test('prune --keep changes how many published releases stay', () => {
+  const { root, remote } = prunable(SEVEN);
+  const { result, error } = prune(root, remote, '--keep', '2');
+  assert.ifError(error);
+  assert.deepEqual(result.kept, ['v0.3.10', 'v0.3.11']);
+  assert.deepEqual(pruneState(root, remote).releases, ['v0.3.10', 'v0.3.11']);
+});
+
+test('prune writes nothing when fewer than keep releases are published', () => {
+  const { root, remote } = prunable(KEPT.slice(1));
+  // 초안은 게시된 릴리스 수에 넣지 않는다
+  remote.releases.push(listed('v0.3.1', { isDraft: true }));
+  git(root, 'tag', 'v0.3.0');
+  const before = pruneState(root, remote);
+  const { result, error, steps } = prune(root, remote);
+  assert.ifError(error);
+  assert.deepEqual(steps, []);
+  for (const key of ['releases', 'remoteTags', 'localTags', 'folders', 'skipped'])
+    assert.deepEqual(result[key], []);
+  assert.deepEqual(pruneState(root, remote), before);
+});
+
+test('prune with exactly keep releases removes only leftovers below them', () => {
+  const { root, remote } = prunable(KEPT);
+  const clean = prune(root, remote);
+  assert.ifError(clean.error);
+  assert.deepEqual(clean.steps, []);
+
+  const before = pruneState(root, remote);
+  remote.tags.set('v0.3.6', 'e'.repeat(40));
+  git(root, 'tag', 'v0.3.6');
+  addFolder(root, 'v0.3.6', true);
+  const { result, error, steps } = prune(root, remote);
+  assert.ifError(error);
+  assert.deepEqual(steps, ['push', 'tag -d']);
+  assert.deepEqual(result.kept, KEPT);
+  assert.deepEqual(result.folders, ['release/v0.3.6']);
+  assert.deepEqual(pruneState(root, remote), before);
+});
+
+test('prune removes old drafts, untagged releases and unreleased tags but keeps newer drafts', () => {
+  const { root, remote } = prunable(SEVEN);
+  remote.tags.delete('v0.3.5');
+  remote.releases.push(listed('v0.3.4', { isDraft: true }), listed('v0.4.0', { isDraft: true }));
+  git(root, 'tag', 'v0.2.9');
+  git(root, 'tag', 'v0.4.0');
+  const { result, error, steps } = prune(root, remote);
+  assert.ifError(error);
+  assert.deepEqual(steps, ['delete v0.3.4', 'delete v0.3.5', 'delete v0.3.6', 'push', 'tag -d']);
+  assert.deepEqual(
+    result.remoteTags.map(({ tag }) => tag),
+    ['v0.3.6'],
+  );
+  assert.deepEqual(
+    result.localTags.map(({ tag }) => tag),
+    ['v0.2.9', 'v0.3.5', 'v0.3.6'],
+  );
+  assert.deepEqual(result.kept, KEPT);
+  const state = pruneState(root, remote);
+  assert.deepEqual(state.releases, [...KEPT, 'v0.4.0'].sort());
+  assert.deepEqual(state.localTags, [...KEPT, 'v0.4.0'].sort());
+});
+
+test('prune does not push when no old tag is on the remote', () => {
+  const { root, remote } = prunable(SEVEN);
+  for (const tag of SEVEN.slice(0, 2)) remote.tags.delete(tag);
+  const { error, steps } = prune(root, remote);
+  assert.ifError(error);
+  assert.deepEqual(steps, ['delete v0.3.5', 'delete v0.3.6', 'tag -d']);
+});
+
+test('prune leaves unrecorded folders and names that are not versions', () => {
+  const { root, remote } = prunable(SEVEN);
+  fs.unlinkSync(path.join(root, 'release/v0.3.5/published.json'));
+  addFolder(root, 'tmp', true);
+  addFolder(root, 'v1', true);
+  for (const tag of ['nightly', 'v1']) {
+    git(root, 'tag', tag);
+    remote.tags.set(tag, 'e'.repeat(40));
+    remote.releases.push(listed(tag));
+  }
+  const { result, error } = prune(root, remote);
+  assert.ifError(error);
+  assert.deepEqual(result.folders, ['release/v0.3.6']);
+  assert.deepEqual(result.skipped, ['release/v0.3.5']);
+  assert.doesNotMatch(JSON.stringify(result), /nightly|"v1"|release\/(tmp|v1)"/);
+  const names = [...KEPT, 'nightly', 'v1'].sort();
+  assert.deepEqual(pruneState(root, remote), {
+    releases: names,
+    remoteTags: names,
+    localTags: names,
+    folders: [...KEPT, 'tmp', 'v0.3.5', 'v1'].sort(),
+  });
+});
+
+test('prune stops before any write when the latest release would not be kept', () => {
+  const { root, remote } = prunable(SEVEN);
+  for (const release of remote.releases) release.isLatest = release.tagName === 'v0.3.5';
+  const before = pruneState(root, remote);
+  const { error, steps } = prune(root, remote);
+  assert.match(error.message, /latest release v0\.3\.5/);
+  assert.deepEqual(steps, []);
+  assert.deepEqual(pruneState(root, remote), before);
+});
+
+// 릴리스를 다 지운 뒤 실패하면 게시된 릴리스가 정확히 keep 개여도 남은 태그·폴더를 이어서 지운다.
+for (const [step, failedSteps, remaining] of [
+  ['delete v0.3.6', ['delete v0.3.5', 'delete v0.3.6'], ['delete v0.3.6', 'push', 'tag -d']],
+  ['push', ['delete v0.3.5', 'delete v0.3.6', 'push'], ['push', 'tag -d']],
+])
+  test(`prune resumes after a failure at ${step}`, () => {
+    const { root, remote } = prunable(SEVEN);
+    remote.fail = step;
+    const failed = prune(root, remote);
+    assert.match(failed.error.message, new RegExp(`${step} failed`));
+    assert.deepEqual(failed.steps, failedSteps);
+    const resumed = prune(root, remote);
+    assert.ifError(resumed.error);
+    assert.deepEqual(resumed.steps, remaining);
+    assert.deepEqual(resumed.result.folders, ['release/v0.3.5', 'release/v0.3.6']);
+    const left = [...KEPT].sort();
+    assert.deepEqual(pruneState(root, remote), {
+      releases: left,
+      remoteTags: left,
+      localTags: left,
+      folders: left,
+    });
+  });
+
+test('--keep accepts only positive integers and only with prune', () => {
+  const { root, remote } = prunable(SEVEN);
+  for (const flags of [
+    ['--keep', '0'],
+    ['--keep', '-1'],
+    ['--keep', 'abc'],
+    ['--keep', '1.5'],
+    ['--keep'],
+    ['--keep', '--dry-run'],
+    ['--keep', '3', '--keep', '2'],
+    ['3'],
+  ]) {
+    const { error, steps } = prune(root, remote, ...flags);
+    assert.match(error.message, /^Usage:/);
+    assert.deepEqual(steps, []);
+  }
+  for (const action of ['check', 'tag', 'macos', 'publish', 'all']) {
+    const ctx = context(root, { remote });
+    assert.throws(() => main([action, '--keep', '3'], ctx), /^Error: Usage:/);
+    assert.deepEqual(ctx.calls, []);
+  }
 });

@@ -21,6 +21,10 @@ const MASTER = 'refs/heads/master';
 const SIGNING_NAME = 'motolies';
 /** 게시를 끝까지 확인한 뒤 릴리스 폴더에 남기는 기록 */
 const PUBLISH_RECORD = 'published.json';
+/** 정리 뒤 남길 게시된 릴리스의 기본 개수 */
+const KEEP_RELEASES = 5;
+/** 정리 명령이 다루는 릴리스·태그·폴더 이름 */
+const RELEASE_TAG = /^v\d+\.\d+\.\d+$/;
 /** 설치된 앱이 업데이트를 찾는 GitHub Releases 주소 */
 const RELEASES_URL = 'https://github.com/motolies/mGit/releases';
 /** 최신 릴리스에서 앱이 읽는 업데이트 안내 파일 */
@@ -923,7 +927,128 @@ function publishRelease(ctx, info) {
   return { ...result, url: release.url, record: `${relative}/${PUBLISH_RECORD}` };
 }
 
-/** 릴리스 준비·검사·로컬 태그·macOS 패키징·GitHub 게시의 공통 진입점이다. */
+/** 릴리스 태그를 버전 숫자 순으로 비교한다. 문자열 순서로는 v0.3.10 이 v0.3.9 보다 앞선다. */
+function compareTags(a, b) {
+  const [left, right] = [a, b].map((tag) => tag.slice(1).split('.').map(Number));
+  return left[0] - right[0] || left[1] - right[1] || left[2] - right[2];
+}
+
+/** 원격 태그 이름과 그 객체. annotated tag 가 가리키는 커밋을 따로 적은 `^{}` 줄은 뺀다. */
+function readRemoteTags(ctx) {
+  return ctx
+    .run('git', ['ls-remote', '--tags', 'origin'], { cwd: ctx.root })
+    .split(/\r?\n/)
+    .filter((line) => line && !line.endsWith('^{}'))
+    .map((line) => {
+      const [object, ref] = line.split('\t');
+      return { tag: ref.replace(/^refs\/tags\//, ''), object };
+    });
+}
+
+/** `release/` 바로 아래의 폴더 이름. 아직 만든 릴리스가 없으면 빈 목록이다. */
+function releaseFolderNames(root) {
+  const directory = path.join(root, 'release');
+  if (!fs.existsSync(directory)) return [];
+  return fs
+    .readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name);
+}
+
+/**
+ * 게시된 릴리스를 최신 keep 개만 남기고, 그보다 낮은 버전의 릴리스·원격 태그·로컬 태그·로컬 폴더를 지운다.
+ * 지울 것을 모두 읽어 정한 뒤에만 쓰며, 매번 상태를 새로 읽으므로 진행 기록 파일을 남기지 않는다.
+ * 버전 형식이 아닌 이름은 다루지 않고, 게시 기록이 없는 폴더는 남기고 결과의 skipped 로 알린다.
+ */
+function pruneReleases(ctx, { keep, dryRun }) {
+  const { root, run } = ctx;
+  const git = (...args) => run('git', args, { cwd: root });
+  const repository = githubRepository(git('remote', 'get-url', 'origin'));
+  run('gh', ['auth', 'status', '--active', '--hostname', 'github.com'], { cwd: root });
+  const releases = JSON.parse(
+    run(
+      'gh',
+      [
+        'release',
+        'list',
+        '--repo',
+        repository,
+        '--limit',
+        '1000',
+        '--json',
+        'tagName,isDraft,isLatest,publishedAt',
+      ],
+      { cwd: root },
+    ),
+  );
+  const remoteTags = readRemoteTags(ctx);
+  const localTags = git('tag', '--list').split(/\r?\n/);
+  const folders = releaseFolderNames(root);
+
+  const published = releases
+    .filter((release) => !release.isDraft && RELEASE_TAG.test(release.tagName))
+    .map((release) => release.tagName)
+    .sort(compareTags);
+  const kept = published.slice(-keep);
+  // dry-run 이면 할 일, 아니면 이번 실행에서 한 일이다
+  const result = {
+    action: 'prune',
+    keep,
+    dryRun,
+    repository,
+    kept,
+    releases: [],
+    remoteTags: [],
+    localTags: [],
+    folders: [],
+    skipped: [],
+  };
+  // 정확히 keep 개면 계속한다. 릴리스만 지우고 실패한 실행의 남은 태그·폴더를 이어서 지워야 한다
+  if (published.length < keep) return result;
+
+  const latest = releases.find((release) => release.isLatest);
+  if (latest && !kept.includes(latest.tagName))
+    throw new Error(`The latest release ${latest.tagName} is not among the releases to keep.`);
+  const old = (tag) => RELEASE_TAG.test(tag) && compareTags(tag, kept[0]) < 0;
+  result.releases = releases
+    .map((release) => release.tagName)
+    .filter(old)
+    .sort(compareTags);
+  result.remoteTags = remoteTags
+    .filter(({ tag }) => old(tag))
+    .sort((a, b) => compareTags(a.tag, b.tag));
+  result.localTags = localTags
+    .filter(old)
+    .sort(compareTags)
+    .map((tag) => ({ tag, commit: git('rev-list', '-n', '1', `refs/tags/${tag}`) }));
+  for (const tag of folders.filter(old).sort(compareTags)) {
+    const recorded = fs.existsSync(path.join(root, 'release', tag, PUBLISH_RECORD));
+    result[recorded ? 'folders' : 'skipped'].push(`release/${tag}`);
+  }
+  if (dryRun) return result;
+
+  for (const tag of result.releases)
+    run('gh', ['release', 'delete', tag, '--repo', repository, '--yes'], { cwd: root });
+  if (result.remoteTags.length)
+    git('push', 'origin', '--delete', ...result.remoteTags.map(({ tag }) => `refs/tags/${tag}`));
+  if (result.localTags.length) git('tag', '-d', ...result.localTags.map(({ tag }) => tag));
+  for (const folder of result.folders)
+    fs.rmSync(path.join(root, folder), { recursive: true, force: true });
+  return result;
+}
+
+/** `--keep N` 을 인자에서 떼어 낸다. 값이 1 이상의 정수가 아니면 keep 은 NaN 이다. */
+function takeKeep(args) {
+  const index = args.indexOf('--keep');
+  if (index < 0) return { keep: undefined, others: args };
+  const value = args[index + 1] ?? '';
+  return {
+    keep: /^[1-9]\d*$/.test(value) ? Number(value) : Number.NaN,
+    others: args.toSpliced(index, 2),
+  };
+}
+
+/** 릴리스 준비·검사·로컬 태그·macOS 패키징·GitHub 게시·옛 릴리스 정리의 공통 진입점이다. */
 export function main(args, options = {}) {
   const ctx = {
     root: ROOT,
@@ -937,17 +1062,21 @@ export function main(args, options = {}) {
   };
   const dryRun = args.includes('--dry-run');
   const keepArtifacts = args.includes('--keep-artifacts');
-  const values = args.filter((value) => value !== '--dry-run' && value !== '--keep-artifacts');
+  const { keep, others } = takeKeep(args);
+  const values = others.filter((value) => value !== '--dry-run' && value !== '--keep-artifacts');
   const [action, versionArg, ...rest] = values;
   if (
-    !['prepare', 'check', 'tag', 'macos', 'publish', 'all'].includes(action) ||
+    !['prepare', 'check', 'tag', 'macos', 'publish', 'prune', 'all'].includes(action) ||
     rest.length ||
+    (keep !== undefined && (action !== 'prune' || Number.isNaN(keep))) ||
     (!['prepare', 'all'].includes(action) && versionArg !== undefined)
   )
     throw new Error(
-      'Usage: release.mjs prepare X.Y.Z|check|tag|macos|publish|all [X.Y.Z] [--dry-run] [--keep-artifacts]',
+      'Usage: release.mjs prepare X.Y.Z|check|tag|macos|publish|prune [--keep N]|all [X.Y.Z] [--dry-run] [--keep-artifacts]',
     );
   checkReleaseEnvironment(ctx.root, ctx.env);
+  // 지난 릴리스만 다루므로 깨끗한 작업 트리나 HEAD 의 태그가 필요 없다
+  if (action === 'prune') return pruneReleases(ctx, { keep: keep ?? KEEP_RELEASES, dryRun });
   if (action === 'all') return releaseAll(ctx, versionArg, dryRun, keepArtifacts);
   if (action === 'prepare') {
     const updates = versionUpdates(ctx.root, versionArg);

@@ -155,9 +155,19 @@ export async function retryFailed(
       await flows.renameBranch(op.from, targets, { to: op.to });
       return;
     case 'deleteBranch':
-      await flows.deleteBranch(op.name, candidatesOf(targets, op.name, summaryOf), {
-        checkAll: true,
-      });
+      // 요약의 업스트림은 현재 브랜치의 것이라, 지울 수 있는 저장소(현재 브랜치가 아닌 곳)에서는 모르는 값으로 둔다
+      await flows.deleteBranch(
+        op.name,
+        candidatesOf(targets, op.name, summaryOf).map((repo) => {
+          const summary = summaryOf(repo.path);
+          return {
+            ...repo,
+            color: summary?.color,
+            upstream: repo.current ? summary?.upstream : undefined,
+          };
+        }),
+        { checkAll: true },
+      );
       return;
     case 'merge':
       await flows.integrateBranch('merge', startPointOf(op.reference), targets, {

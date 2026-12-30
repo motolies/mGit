@@ -825,8 +825,14 @@ describe('브랜치 우클릭 메뉴 (BT-07)', () => {
       name: (name) => name.startsWith(S.branches.deletion.together),
     }) as HTMLInputElement;
     expect(check.checked).toBe(false);
-    expect(opened.textContent).toContain('docs');
-    expect(opened.textContent).toContain(S.branches.deletion.excluded);
+    expect(opened.textContent).toContain('origin/hotfix');
+    // 로그 범위 밖이거나 제외된 저장소도 사유와 함께 행으로 보인다
+    const rows = within(opened).getAllByRole('row').slice(1);
+    expect(rows.map((r) => within(r).getAllByRole('cell')[1]?.textContent)).toEqual([
+      'api',
+      'docs',
+    ]);
+    expect(rows[1]?.textContent).toContain(S.branches.deletion.excluded);
     act(() => fireEvent.click(check));
     act(() => fireEvent.submit(opened.querySelector('form') as HTMLFormElement));
     await tick();
@@ -2033,7 +2039,23 @@ describe('멀티 레포 로컬 브랜치 삭제', () => {
       [true, false],
       [false, true],
     ]);
-    expect(opened.textContent).toContain(S.folder.localDeletion.current);
+    // 브랜치 트리의 업스트림·색이 표까지 온다
+    const copy = S.folder.localDeletion;
+    const cells = within(opened)
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) =>
+        within(r)
+          .getAllByRole('cell')
+          .slice(1)
+          .map((cell) => cell.textContent),
+      );
+    expect(cells).toEqual([
+      ['api', '—', copy.noUpstream],
+      ['web', '—', copy.noUpstream],
+      ['docs', 'origin/main', copy.current],
+    ]);
+    expect(opened.querySelectorAll('[style*="--repo-color"]')).toHaveLength(3);
     expect(opened.textContent).toContain(S.folder.localDeletion.message);
     fireEvent.click(boxes[1] as HTMLInputElement);
     submit();
@@ -2047,11 +2069,13 @@ describe('멀티 레포 로컬 브랜치 삭제', () => {
   it('빈 선택과 현재 브랜치만 있는 경우는 실행하지 않는다', async () => {
     const { batch } = await setup();
     const opened = await openDelete('feature/login');
-    expect(within(opened).getByRole<HTMLInputElement>('checkbox').disabled).toBe(true);
+    // 저장소가 하나면 체크 칸 없이 사유만 보인다
+    expect(within(opened).queryByRole('checkbox')).toBeNull();
+    expect(opened.textContent).toContain(S.folder.localDeletion.current);
     expect(opened.textContent).toContain(S.folder.localDeletion.noneEligible);
     expect(
       within(opened).getByRole<HTMLButtonElement>('button', {
-        name: S.folder.localDeletion.confirm,
+        name: S.dialog.delete,
       }).disabled,
     ).toBe(true);
     submit();
@@ -2166,7 +2190,8 @@ describe('멀티 레포 로컬 브랜치 삭제', () => {
       const { batch } = await setup(deletions);
       const confirm = await deleteUntilForce();
       const copy = S.folder.localDeletion;
-      expect(confirm.textContent).toContain(copy.forceTitle('hotfix'));
+      expect(confirm.textContent).toContain(copy.forceTitle);
+      expect(confirm.textContent).toContain('hotfix');
       expect(confirm.textContent).toContain(copy.forceMessage(1));
       expect(within(confirm).getByText('docs')).toBeTruthy();
       expect(toasts()).toEqual([]);
@@ -2183,6 +2208,43 @@ describe('멀티 레포 로컬 브랜치 삭제', () => {
         [pathOf('docs')],
       );
       expect(toasts()).toEqual([['success', 'delete hotfix', S.folder.batch.result(2, 0, 0)]]);
+    });
+
+    it('여러 저장소가 남으면 고른 저장소만 강제 삭제하고 나머지는 실패로 남긴다', async () => {
+      const kept = (name: string) => ({
+        path: pathOf(name),
+        name,
+        ok: false,
+        skipped: null,
+        message: 'not fully merged',
+        notMerged: OID,
+      });
+      const { batch } = await setup(async (session, op, repos) =>
+        op.kind === 'forceDeleteBranch'
+          ? deletions(session, op, repos)
+          : {
+              label: 'delete hotfix',
+              results: [kept('api'), kept('docs')],
+              succeeded: 0,
+              skipped: 0,
+              failed: 2,
+            },
+      );
+      const confirm = await deleteUntilForce();
+      fireEvent.click(within(confirm).getAllByRole('checkbox')[0] as HTMLElement);
+      submit();
+      await tick();
+      expect(batch).toHaveBeenLastCalledWith(
+        FOLDER_ID,
+        {
+          kind: 'forceDeleteBranch',
+          name: 'hotfix',
+          targets: [{ path: pathOf('docs'), oid: OID }],
+        },
+        [pathOf('docs')],
+      );
+      expect(toasts()[0]?.[2]).toContain(S.folder.batch.result(1, 0, 1));
+      expect(toasts()[0]?.[2]).toContain('api');
     });
 
     it('취소하면 강제 삭제하지 않고 안전 삭제 결과를 알린다', async () => {
@@ -2203,7 +2265,7 @@ describe('멀티 레포 로컬 브랜치 삭제', () => {
     for (const box of within(opened).getAllByRole('checkbox')) fireEvent.click(box);
     expect(
       within(opened).getByRole<HTMLButtonElement>('button', {
-        name: S.folder.localDeletion.confirm,
+        name: S.dialog.delete,
       }).disabled,
     ).toBe(true);
     submit();
@@ -2212,6 +2274,18 @@ describe('멀티 레포 로컬 브랜치 삭제', () => {
     fireEvent.click(within(opened).getByRole('button', { name: S.confirm.cancel }));
     await tick();
     expect(batch).not.toHaveBeenCalled();
+  });
+
+  it('폴더에서 고른 저장소가 있으면 그 저장소만 체크해 연다', async () => {
+    const { store } = await setup();
+    act(() => store.getState().toggleSelect(pathOf('docs')));
+    expect(store.getState().selectedRepos()).toEqual([pathOf('docs')]);
+    const opened = await openDelete('hotfix');
+    expect(
+      within(opened)
+        .getAllByRole<HTMLInputElement>('checkbox')
+        .map((box) => box.checked),
+    ).toEqual([false, true]);
   });
 
   it('폴더에서 제외한 저장소는 체크를 끄고 사유를 표시한다', async () => {

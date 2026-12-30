@@ -440,16 +440,25 @@ export const enWorkspace: Pick<
   },
   branches: {
     deletion: {
-      title: (name: string) => `Delete remote branch ${name}?`,
-      scope: (n: number) =>
-        `Applies to all ${n} repositories containing this branch, regardless of the current log filter.`,
+      title: 'Delete remote branch',
+      // 삭제 창의 표: 열 제목, 저장소마다의 처리, 고른 행의 수
+      repoColumn: 'Repository',
+      remoteColumn: 'Remote',
+      localColumn: 'Local',
+      localBranchColumn: 'Local branch',
+      statusColumn: 'Status',
+      willDelete: 'Delete',
+      willKeep: 'Keep',
+      namedAction: (name: string, action: string) => `${name}: ${action}`,
+      noLocal: 'No local branch',
+      selected: (n: number, total: number) => `${n} of ${total} selected`,
+      noneSelected: 'Nothing selected.',
       together: 'Also delete local branches tracking this remote branch',
-      localCandidates: (n: number) => `${n} local branches can be deleted`,
+      localCandidates: (n: number) =>
+        `${formatNumber(n)} ${plural(n, 'local branch', 'local branches')} can be deleted`,
       noLocals: 'No local branches can be deleted together.',
       excluded: 'Excluded (folder settings)',
       checkedOut: (path: string) => `Keep: checked out (${path})`,
-      remoteTarget: (repo: string, branch: string) => `${repo} · Remote ${branch}`,
-      localTarget: (repo: string, branch: string) => `${repo} · Local ${branch}`,
       forceTitle: 'Force-delete the remaining local branches?',
       forceMessage:
         'The remote branches in these repositories have been deleted or confirmed absent. Only the unmerged local branches below will be force-deleted. Cancel to keep them.',

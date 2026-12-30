@@ -5,13 +5,13 @@ import { describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   inspect: vi.fn(),
   refresh: vi.fn(),
-  prompt: vi.fn(),
-  confirm: vi.fn(),
+  review: vi.fn(),
+  force: vi.fn(),
   notice: vi.fn(),
   runBatch: vi.fn(),
 }));
-vi.mock('../components/use-dialogs', () => ({
-  useDialogs: () => ({ prompt: h.prompt, confirm: h.confirm, element: null }),
+vi.mock('../features/branches/BranchDeleteDialog', () => ({
+  useBranchDeleteDialog: () => ({ review: h.review, force: h.force, element: null }),
 }));
 vi.mock('../store', () => ({
   describeError: (error: unknown) => String(error),
@@ -20,6 +20,7 @@ vi.mock('../store', () => ({
   getFolderStore: () => ({
     getState: () => ({
       batchRunning: false,
+      summaries: [{ path: '/r', color: 4 }],
       inspectRemoteBranchDeletion: h.inspect,
       runBatch: h.runBatch,
       refresh: h.refresh,
@@ -36,7 +37,7 @@ describe('원격 삭제 흐름 중복 실행 방지', () => {
     h.inspect.mockReset();
     h.notice.mockReset();
     h.refresh.mockRejectedValue(new Error('refresh failed'));
-    h.prompt.mockResolvedValue(null);
+    h.review.mockResolvedValue(null);
     let resolve!: (targets: BranchDeleteTarget[]) => void;
     const targets: BranchDeleteTarget[] = [
       {
@@ -73,6 +74,9 @@ describe('원격 삭제 흐름 중복 실행 방지', () => {
       await first;
     });
     expect(result.current.running).toBe(false);
+    // 창의 행은 폴더 요약의 저장소 색을 쓴다
+    const { colorOf } = h.review.mock.calls[0]?.[0] ?? {};
+    expect([colorOf('/r'), colorOf('/unknown')]).toEqual([4, undefined]);
     expect(h.notice).toHaveBeenCalledWith(
       expect.objectContaining({ message: expect.stringContaining('refresh failed') }),
     );

@@ -1,0 +1,186 @@
+/* 저장소 표에서 골라 확인하는 창: 푸시 창(FolderPushDialog)과 같은 골격. 내용만큼 자라고 창보다 커지면 표만 스크롤한다 */
+.dialog {
+  width: min(760px, 100vw - 48px);
+  max-width: none;
+  max-height: calc(100vh - 48px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 12px var(--font-ui);
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 35%);
+}
+
+.dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  max-height: calc(100vh - 52px);
+  box-sizing: border-box;
+}
+
+.dialog form > * {
+  flex: none;
+}
+
+/* 저장소 색 사각형 (LF-09): 로그의 띠·레인과 같은 색 번호 */
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background: var(--repo-color);
+}
+
+.dialog header,
+.dialog footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dialog h2 {
+  margin: 0 auto 0 0;
+  font-size: var(--font-size-title);
+}
+
+.dialog header span {
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dialog header button {
+  background: none;
+  color: var(--accent-text);
+  border: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dialog footer {
+  justify-content: flex-end;
+}
+
+.dialog footer span[role] {
+  margin-right: auto;
+  color: var(--fg-muted);
+}
+
+.about {
+  display: grid;
+  gap: 6px;
+}
+
+.subtitle,
+.message {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.subtitle {
+  font-family: var(--font-mono);
+}
+
+.message {
+  color: var(--fg-muted);
+}
+
+/* 키보드로 옮긴 행이 고정된 머리줄에 가리지 않게 그 높이만큼 띄운다 */
+.dialog .scroll {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  scroll-padding-top: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.dialog table {
+  table-layout: fixed;
+  width: 100%;
+  border-spacing: 0;
+}
+
+.dialog th,
+.dialog td {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 8px;
+  height: 32px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.dialog th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-group);
+  z-index: 1;
+}
+
+.dialog tr:last-child td {
+  border-bottom: none;
+}
+
+/* 칸 전체가 체크의 이름표다 */
+.dialog td label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 31px;
+  cursor: inherit;
+}
+
+.dialog tr[data-checked="true"] {
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+}
+
+.dialog tr[data-disabled="false"]:has(input):hover {
+  background: var(--bg-hover);
+  cursor: pointer;
+}
+
+/* 지우지 않는 행 (체크를 풀었거나 제외·오류) */
+.dialog tbody tr[data-checked="false"] {
+  color: var(--fg-muted);
+}
+
+.dialog tr[data-disabled="true"] .swatch {
+  opacity: 0.45;
+}
+
+.dialog .repo {
+  font-weight: 600;
+}
+
+/* 사유 열(오류·체크아웃 경로)은 자르지 않고 줄을 바꿔 다 보인다 */
+.dialog .wrap,
+.dialog .wrap label {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.dialog .wrap {
+  padding-block: 4px;
+}
+
+/* 위험한 확인 단추: 공용 ConfirmDialog 와 같은 토큰. 강조 단추의 hover 가 채움을 파랗게 되돌리지 않게 한다 */
+.dialog .danger,
+.dialog .danger:hover:not(:disabled) {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--danger-fg);
+}
+
+.danger:focus-visible {
+  outline-offset: 2px;
+}

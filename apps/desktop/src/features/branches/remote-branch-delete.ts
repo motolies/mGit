@@ -1,10 +1,10 @@
 import type { BatchResult, BranchDeleteTarget, BranchDeletionResult, RepoResult } from '@mgit/ipc';
 import { S } from '@mgit/ui';
-import type { useDialogs } from '../../components/use-dialogs';
 import { repoNameOf } from '../../store';
+import type { BranchDeleteDialogs } from './BranchDeleteDialog';
 
 export interface BranchDeleteFlow {
-  dialogs: Pick<ReturnType<typeof useDialogs>, 'prompt' | 'confirm'>;
+  dialogs: BranchDeleteDialogs;
   inspect(): Promise<BranchDeleteTarget[]>;
   execute(targets: BranchDeleteTarget[], deleteLocal: boolean): Promise<BatchResult | null>;
   force(targets: BranchDeleteTarget[]): Promise<BatchResult | null>;
@@ -102,7 +102,10 @@ export function mergeDeletionRetry(initial: BatchResult, retried: BatchResult): 
   return { ...initial, results, skipped, failed, succeeded: results.length - skipped - failed };
 }
 
-/** 전체 대상을 한 번 확인하고 미병합 로컬만 최대 한 번 더 확인한다. */
+/**
+ * 전체 대상을 한 번 확인하고 미병합 로컬만 최대 한 번 더 확인한다.
+ * 체크를 푼 저장소만 실행에서 뺀다. 제외·오류 대상은 그대로 넘겨 결과에 건너뜀으로 남긴다
+ */
 export async function runRemoteBranchDeleteFlow(
   remote: string,
   name: string,
@@ -120,56 +123,17 @@ export async function runRemoteBranchDeleteFlow(
         ),
       ].join('\n'),
     );
-  const localCount = eligible.reduce(
-    (sum, target) => sum + target.locals.filter((local) => !local.checkedOut).length,
-    0,
+  const choice = await flow.dialogs.review({ remote, name, targets });
+  if (!choice) return null;
+  const chosen = targets.filter(
+    (target) => target.excluded || target.error || choice.paths.includes(target.path),
   );
-  const items = targets.flatMap((target) => {
-    const repo = repoNameOf(target.path);
-    const reason = target.excluded ? t.excluded : target.error;
-    return [
-      `${t.remoteTarget(repo, `${target.remote}/${target.name}`)}${reason ? ` — ${reason}` : ''}`,
-      ...target.locals.map(
-        (local) =>
-          `${t.localTarget(repo, local.name)}${local.checkedOut ? ` — ${t.checkedOut(local.checkedOut)}` : ''}`,
-      ),
-    ];
-  });
-  const values = await flow.dialogs.prompt({
-    title: t.title(`${remote}/${name}`),
-    message: t.scope(targets.length),
-    items,
-    expandableItems: true,
-    fields: [
-      {
-        key: 'deleteLocal',
-        type: 'checkbox',
-        label: t.together,
-        initial: false,
-        disabled: localCount === 0,
-        note: localCount ? t.localCandidates(localCount) : t.noLocals,
-      },
-    ],
-    danger: true,
-    confirmLabel: S.dialog.delete,
-  });
-  if (!values) return null;
-  const result = await flow.execute(targets, values.deleteLocal === true);
-  if (!result) return null;
-  if (values.deleteLocal !== true) return result;
-  const pending = forceDeletionTargets(targets, result);
+  const result = await flow.execute(chosen, choice.deleteLocal);
+  if (!result || !choice.deleteLocal) return result;
+  const pending = forceDeletionTargets(chosen, result);
   if (!pending.length) return result;
-  const force = await flow.dialogs.confirm({
-    title: t.forceTitle,
-    message: t.forceMessage,
-    items: pending.flatMap((target) =>
-      target.locals.map((local) => t.localTarget(repoNameOf(target.path), local.name)),
-    ),
-    expandableItems: true,
-    danger: true,
-    confirmLabel: t.forceConfirm,
-  });
-  if (!force) return result;
-  const retried = await flow.force(pending);
+  const forced = await flow.dialogs.force({ targets: pending });
+  if (!forced?.length) return result;
+  const retried = await flow.force(forced);
   return retried ? mergeDeletionRetry(result, retried) : result;
 }

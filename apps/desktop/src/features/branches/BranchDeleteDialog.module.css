@@ -1,0 +1,18 @@
+/* 표 아래의 "로컬 브랜치도 함께 삭제" 줄. 창과 표의 모양은 RepoTableDialog 가 갖는다 */
+.together {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.together label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.together span,
+.together label:has(input:disabled) {
+  color: var(--fg-muted);
+}

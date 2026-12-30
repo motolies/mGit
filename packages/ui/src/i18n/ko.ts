@@ -481,16 +481,24 @@ export const ko = {
   // 브랜치 트리와 세로 툴바 (BT-01~07·12). 폴더 탭과 저장소 탭이 함께 쓴다
   branches: {
     deletion: {
-      title: (name: string) => `${name} 원격 브랜치를 삭제할까요?`,
-      scope: (n: number) =>
-        `현재 로그 필터와 관계없이 이 브랜치가 있는 저장소 ${n}개에 적용합니다.`,
+      title: '원격 브랜치 삭제',
+      // 삭제 창의 표: 열 제목, 저장소마다의 처리, 고른 행의 수
+      repoColumn: '저장소',
+      remoteColumn: '원격',
+      localColumn: '로컬',
+      localBranchColumn: '로컬 브랜치',
+      statusColumn: '상태',
+      willDelete: '삭제',
+      willKeep: '유지',
+      namedAction: (name: string, action: string) => `${name}: ${action}`,
+      noLocal: '로컬 없음',
+      selected: (n: number, total: number) => `${total}개 중 ${n}개 선택`,
+      noneSelected: '선택한 항목이 없습니다.',
       together: '이 원격을 추적하는 로컬 브랜치도 함께 삭제',
       localCandidates: (n: number) => `삭제 가능한 로컬 브랜치 ${n}개`,
       noLocals: '함께 삭제할 수 있는 로컬 브랜치가 없습니다.',
       excluded: '제외됨 (폴더 설정)',
       checkedOut: (path: string) => `보존: 사용 중 (${path})`,
-      remoteTarget: (repo: string, branch: string) => `${repo} · 원격 ${branch}`,
-      localTarget: (repo: string, branch: string) => `${repo} · 로컬 ${branch}`,
       forceTitle: '남은 로컬 브랜치를 강제로 삭제할까요?',
       forceMessage:
         '아래 저장소의 원격 브랜치는 이미 삭제되었거나 없음을 확인했습니다. 병합되지 않은 로컬 브랜치만 강제로 삭제합니다. 취소하면 로컬을 보존합니다.',
@@ -1988,16 +1996,21 @@ export const ko = {
   folder: {
     localDeletion: {
       menu: '로컬 브랜치 삭제…',
-      title: (name: string) => `로컬 브랜치 삭제: ${name}`,
-      message:
-        '선택한 저장소의 로컬 브랜치를 삭제합니다. 원격 브랜치는 유지합니다. 다른 워크트리에서 사용 중인 브랜치는 삭제하지 않습니다. 병합되지 않은 브랜치는 한 번 더 확인한 뒤 강제로 삭제할 수 있습니다. 저장소별 결과를 표시합니다.',
+      title: '로컬 브랜치 삭제',
+      // 실행하지 못했을 때의 알림 제목
+      failedTitle: (name: string) => `로컬 브랜치 삭제: ${name}`,
+      message: '원격 브랜치는 유지합니다. 병합되지 않은 브랜치는 한 번 더 확인합니다.',
+      upstreamColumn: '업스트림',
+      unpushed: (n: number) => `푸시하지 않은 커밋 ${formatNumber(n)}개`,
+      noUpstream: '업스트림 없음',
+      upstreamGone: '업스트림이 사라짐',
       current: '현재 사용 중인 브랜치입니다.',
       noneEligible: '삭제할 수 있는 저장소가 없습니다. 각 저장소의 사유를 확인하세요.',
-      confirm: '선택한 로컬 브랜치 삭제',
-      forceTitle: (name: string) => `병합되지 않은 브랜치를 강제로 삭제할까요? ${name}`,
+      forceTitle: '병합되지 않은 브랜치를 강제로 삭제할까요?',
+      notMerged: '병합되지 않음',
       forceMessage: (count: number) =>
         `아래 저장소 ${count}개의 브랜치에는 병합되지 않은 커밋이 있어 삭제하지 않았습니다. 강제로 삭제하면 지우기 전에 저장소마다 백업을 만들고, 앱의 백업 묶음에서 30일 동안 되살릴 수 있습니다. 확인한 뒤 브랜치가 바뀐 저장소는 삭제하지 않습니다.`,
-      forceConfirm: '모두 강제 삭제',
+      forceConfirm: '강제 삭제',
     },
     integration: {
       pendingEditor: '저장하지 않은 편집 내용 또는 저장 중인 파일이 있습니다.',

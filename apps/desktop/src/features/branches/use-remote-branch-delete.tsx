@@ -1,15 +1,14 @@
 import type { BranchDeleteTarget, SessionId } from '@mgit/ipc';
 import { S } from '@mgit/ui';
 import { useCallback, useRef, useState } from 'react';
-import { useDialogs } from '../../components/use-dialogs';
 import { describeError, getFolderStore, getSessionStore, useAppStore } from '../../store';
 import { batchNotice } from '../folder/batch-report';
+import { useBranchDeleteDialog } from './BranchDeleteDialog';
 import { runRemoteBranchDeleteFlow, singleDeletionResult } from './remote-branch-delete';
 
 /** 확인창과 사전조회 동안에도 중복 실행을 막고 진입 당시 세션을 고정한다. */
 export function useRemoteBranchDelete(kind: 'repo' | 'folder', session: SessionId | null) {
-  const dialogs = useDialogs();
-  const { confirm, prompt } = dialogs;
+  const { review, force, element } = useBranchDeleteDialog();
   const guard = useRef(false);
   const [running, setRunning] = useState(false);
   const execute = useCallback(
@@ -21,9 +20,15 @@ export function useRemoteBranchDelete(kind: 'repo' | 'folder', session: SessionI
       guard.current = true;
       setRunning(true);
       const app = useAppStore.getState();
+      /** 폴더 탭의 행은 로그와 같은 저장소 색을 쓴다. 저장소 탭에는 색이 없다. */
+      const colorOf = (path: string) =>
+        folder?.getState().summaries.find((repo) => repo.path === path)?.color;
       try {
         const result = await runRemoteBranchDeleteFlow(remote, name, {
-          dialogs: { confirm, prompt },
+          dialogs: {
+            review: (request) => review({ ...request, colorOf }),
+            force: (request) => force({ ...request, colorOf }),
+          },
           inspect: async () => {
             if (folder) return folder.getState().inspectRemoteBranchDeletion(remote, name);
             const target = await repo?.getState().inspectRemoteBranchDeletion(remote, name);
@@ -73,7 +78,7 @@ export function useRemoteBranchDelete(kind: 'repo' | 'folder', session: SessionI
         }
       }
     },
-    [kind, session, confirm, prompt],
+    [kind, session, review, force],
   );
-  return { execute, running, element: dialogs.element };
+  return { execute, running, element };
 }

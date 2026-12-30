@@ -35,6 +35,7 @@ import {
 import styles from './FolderExtra.module.css';
 import { usePushDialog } from './FolderPushDialog';
 import { commandDangers, formatGitCommand, parseGitCommand } from './git-command';
+import { type LocalDeleteCandidate, useLocalBranchDeleteDialog } from './LocalBranchDeleteDialog';
 import { mergeForcedDeletion, notMergedTips } from './local-branch-delete';
 import { resolveRejectedPush } from './push-rejected-flow';
 import { readRecentCommands, recordRecentCommand } from './recent-commands';
@@ -454,6 +455,7 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
   const openFolderAt = useAppStore((s) => s.openFolderAt);
   const dialogs = useDialogs();
   const pushDialog = usePushDialog();
+  const deletion = useLocalBranchDeleteDialog();
   const t = S.folder.batch;
   const repos = f?.repos ?? [];
   const running = (f?.running ?? false) || preparing;
@@ -1104,25 +1106,21 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
   };
 
   /**
-   * 안전 삭제가 병합되지 않아 남긴 저장소를 한 번 더 묻고, 확인하면 그 저장소들만 강제 삭제해 결과를 합친다. 코어는 확인한
+   * 안전 삭제가 병합되지 않아 남긴 저장소를 한 번 더 묻고, 그중 고른 저장소만 강제 삭제해 결과를 합친다. 코어는 확인한
    * 커밋 그대로인 브랜치만 백업 뒤 지운다. 남은 저장소가 없거나, 취소했거나, 그사이 다른 일괄 작업·탭 전환이 있었으면 안전
    * 삭제 결과를 그대로 돌려준다
    */
-  const forceUnmerged = async (name: string, first: BatchResult): Promise<BatchResult> => {
+  const forceUnmerged = async (
+    name: string,
+    first: BatchResult,
+    colorOf: (path: string) => number | undefined,
+  ): Promise<BatchResult> => {
     const pending = notMergedTips(first);
     if (pending.length === 0) return first;
-    const copy = S.folder.localDeletion;
-    const confirmed = await dialogs.confirm({
-      title: copy.forceTitle(name),
-      message: copy.forceMessage(pending.length),
-      items: pending.map((tip) => tip.name),
-      expandableItems: true,
-      danger: true,
-      confirmLabel: copy.forceConfirm,
-    });
+    const chosen = await deletion.force({ name, tips: pending, colorOf });
     const live = folderId === null ? undefined : getFolderStore(folderId)?.getState();
     if (
-      !confirmed ||
+      !chosen?.length ||
       !live ||
       live.batchRunning ||
       useAppStore.getState().activeSessionId !== folderId
@@ -1132,9 +1130,9 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
       {
         kind: 'forceDeleteBranch',
         name,
-        targets: pending.map(({ path, oid }) => ({ path, oid })),
+        targets: chosen.map(({ path, oid }) => ({ path, oid })),
       },
-      pending.map((tip) => tip.path),
+      chosen.map((tip) => tip.path),
     );
     return forced ? mergeForcedDeletion(first, forced) : first;
   };
@@ -1145,7 +1143,7 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
    */
   const deleteBranch = async (
     name: string,
-    candidates: readonly CheckoutCandidate[],
+    candidates: readonly LocalDeleteCandidate[],
     preset: BatchPresets['checklist'] = {},
   ) => {
     if (folderId === null || running || preparingRef.current || candidates.length === 0)
@@ -1158,47 +1156,35 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
       ...repo,
       reason: excluded.includes(repo.name) ? t.excluded : repo.current ? copy.current : null,
     }));
-    const eligible = rows.filter((repo) => repo.reason === null);
     // 처음에 체크해 둘 저장소: 누른 지금 고른 저장소
     const picked = selectedNow();
     preparingRef.current = true;
     setPreparing(true);
     try {
-      const values = await dialogs.prompt({
-        title: copy.title(name),
-        message: copy.message,
-        danger: true,
-        fields: rows.map((repo) => ({
-          key: integrationRepoKey(repo.path),
-          label: repo.name,
-          type: 'checkbox' as const,
-          initial:
-            repo.reason === null &&
-            (preset.checkAll || picked.length === 0 || picked.includes(repo.path)),
-          disabled: repo.reason !== null,
-          note: [repo.path, repo.reason].filter(Boolean).join(' · '),
-          group: t.repoGroup(rows.length),
-        })),
-        validate: requireChecked(
-          eligible.map((repo) => integrationRepoKey(repo.path)),
-          eligible.length === 0 ? copy.noneEligible : t.noneChecked,
-        ),
-        confirmLabel: copy.confirm,
+      const paths = await deletion.pick({
+        name,
+        repos: rows,
+        initial: rows
+          .filter((repo) => preset.checkAll || picked.length === 0 || picked.includes(repo.path))
+          .map((repo) => repo.path),
       });
       const current = getFolderStore(folderId)?.getState();
       if (
-        !values ||
+        !paths ||
         !current ||
         current.batchRunning ||
         useAppStore.getState().activeSessionId !== folderId
       )
         return null;
-      const paths = eligible
-        .filter((repo) => bool(values, integrationRepoKey(repo.path)))
-        .map((repo) => repo.path);
       if (paths.length === 0) return null;
       const first = await current.runBatch({ kind: 'deleteBranch', name }, paths);
-      const result = first ? await forceUnmerged(name, first) : first;
+      const result = first
+        ? await forceUnmerged(
+            name,
+            first,
+            (path) => candidates.find((repo) => repo.path === path)?.color,
+          )
+        : first;
       report?.(result);
       // 지운 저장소가 있으면 로그 범위를 맞춘다(다시 읽기 포함, 다시 실행에서도). 없으면 다시 읽기만 한다
       if (result?.succeeded) {
@@ -1208,7 +1194,7 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
       }
       return result;
     } catch (error) {
-      notice({ kind: 'error', title: copy.title(name), message: describeError(error) });
+      notice({ kind: 'error', title: copy.failedTitle(name), message: describeError(error) });
       return null;
     } finally {
       preparingRef.current = false;
@@ -1306,6 +1292,7 @@ export function useFolderBatchFlows(report?: (result: BatchResult | null) => voi
         <>
           {dialogs.element}
           {pushDialog.element}
+          {deletion.element}
         </>
       ),
     },

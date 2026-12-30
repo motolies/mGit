@@ -495,6 +495,10 @@ export function FolderTimeline() {
           path: repo.path,
           name: repoNameIn(branchRepos, repo.path),
           current: repo.current,
+          color: repo.color,
+          upstream: repo.upstream ?? null,
+          ahead: repo.ahead,
+          gone: repo.gone,
         })),
       );
     },

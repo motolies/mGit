@@ -679,16 +679,21 @@ export const enRepository: Pick<
   folder: {
     localDeletion: {
       menu: 'Delete local branch…',
-      title: (name: string) => `Delete local branch: ${name}`,
-      message:
-        'Delete the local branch in the selected repositories. Remote branches are kept. Branches used by another worktree are protected. Unmerged branches can be force-deleted after one more confirmation. Results are reported for each repository.',
+      title: 'Delete local branch',
+      // 실행하지 못했을 때의 알림 제목
+      failedTitle: (name: string) => `Delete local branch: ${name}`,
+      message: 'Remote branches are kept. Unmerged branches are confirmed once more.',
+      upstreamColumn: 'Upstream',
+      unpushed: (n: number) => `${formatNumber(n)} unpushed ${plural(n, 'commit', 'commits')}`,
+      noUpstream: 'No upstream',
+      upstreamGone: 'Upstream is gone',
       current: 'This is the current branch.',
       noneEligible: 'No repositories can be selected. Check the reason shown for each repository.',
-      confirm: 'Delete selected local branches',
-      forceTitle: (name: string) => `Force delete unmerged branch? ${name}`,
+      forceTitle: 'Force delete unmerged branch?',
+      notMerged: 'Not merged',
       forceMessage: (count: number) =>
         `The branch in the ${count} ${count === 1 ? 'repository' : 'repositories'} below has unmerged commits, so it was not deleted. Force deleting backs up the branch in each repository first; you can restore it from the app's Backups group for 30 days. Repositories whose branch changed after this confirmation are left alone.`,
-      forceConfirm: 'Force delete all',
+      forceConfirm: 'Force delete',
     },
     integration: {
       pendingEditor: 'There are unsaved edits or a file save in progress.',

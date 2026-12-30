@@ -1999,7 +1999,8 @@ export const ko = {
       title: '로컬 브랜치 삭제',
       // 실행하지 못했을 때의 알림 제목
       failedTitle: (name: string) => `로컬 브랜치 삭제: ${name}`,
-      message: '원격 브랜치는 유지합니다. 병합되지 않은 브랜치는 한 번 더 확인합니다.',
+      message:
+        '원격 브랜치는 유지합니다. 다른 워크트리에서 사용 중인 브랜치는 삭제하지 않습니다. 병합되지 않은 브랜치는 한 번 더 확인합니다.',
       upstreamColumn: '업스트림',
       unpushed: (n: number) => `푸시하지 않은 커밋 ${formatNumber(n)}개`,
       noUpstream: '업스트림 없음',

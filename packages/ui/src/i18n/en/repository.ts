@@ -682,7 +682,8 @@ export const enRepository: Pick<
       title: 'Delete local branch',
       // 실행하지 못했을 때의 알림 제목
       failedTitle: (name: string) => `Delete local branch: ${name}`,
-      message: 'Remote branches are kept. Unmerged branches are confirmed once more.',
+      message:
+        'Remote branches are kept. Branches checked out in another worktree are not deleted. Unmerged branches are confirmed once more.',
       upstreamColumn: 'Upstream',
       unpushed: (n: number) => `${formatNumber(n)} unpushed ${plural(n, 'commit', 'commits')}`,
       noUpstream: 'No upstream',

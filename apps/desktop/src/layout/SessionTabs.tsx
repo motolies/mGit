@@ -473,11 +473,6 @@ export function SessionTabs() {
           {rootCell ? null : <KindIcon meta={meta} />}
           <span className={styles.name}>{rootCell ? rootCellText(meta) : meta.name}</span>
           {hint ? <span className={styles.hint}>{hint}</span> : null}
-          {childCount > 0 && !selected ? (
-            <span aria-hidden="true" className={styles.count}>
-              {childCount}
-            </span>
-          ) : null}
         </button>
         {rootCell ? null : isPinned ? (
           <span className={styles.pin} data-tab-action>

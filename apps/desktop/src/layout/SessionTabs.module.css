@@ -129,7 +129,7 @@
   min-width: 0;
 }
 
-/* 이름이 겹칠 때의 상위 경로, 하위 탭 개수, └ */
+/* 이름이 겹칠 때의 상위 경로와 하위 탭 표시(└) */
 .hint {
   flex: 0 10 auto;
   overflow: hidden;
@@ -137,7 +137,6 @@
   font-weight: 400;
 }
 
-.count,
 .mark {
   flex: 0 0 auto;
   font-weight: 400;

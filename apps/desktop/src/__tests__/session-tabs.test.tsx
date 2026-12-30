@@ -77,8 +77,7 @@ describe('상단 탭과 하위 탭 줄', () => {
     expect(document.querySelector<HTMLElement>('[data-viewed="true"]')?.dataset.sessionTab).toBe(
       '5',
     );
-    // 하위 탭이 있는 비활성 상단 탭에는 개수가 보인다
-    expect(tabOf(top(), 'nexkr').textContent).toContain('3');
+    expect(tabOf(top(), 'nexkr').textContent).toBe('nexkr');
   });
 
   it('탭이 없으면 그리지 않고, 하나면 보이고, 시작 화면에서는 선택 없이 윗줄만 보인다', () => {

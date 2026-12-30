@@ -1,5 +1,6 @@
 import { Button, Icon, S } from '@mgit/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CopyCode } from './CopyCode';
 import styles from './MermaidBlock.module.css';
 import { MermaidViewer } from './MermaidViewer';
 import { type MermaidTheme, renderMermaid } from './mermaid-renderer';
@@ -56,8 +57,8 @@ export function MermaidBlock({
   const close = useCallback(() => setViewing(false), []);
   return (
     <div className={styles.block} {...lines}>
-      {current?.error ? null : (
-        <div className={styles.tools}>
+      <div className={styles.tools}>
+        {current?.error ? null : (
           <Button
             ref={openButton}
             size="compact"
@@ -67,8 +68,9 @@ export function MermaidBlock({
             <Icon name="maximize" />
             {S.markdown.openDiagram}
           </Button>
-        </div>
-      )}
+        )}
+        {source && <CopyCode key={source} source={source} />}
+      </div>
       {current?.url ? (
         // biome-ignore lint/a11y/noStaticElementInteractions: 더블클릭은 보조 조작이고 같은 일을 단추로 할 수 있다.
         <div className={styles.scroll} onDoubleClick={open}>

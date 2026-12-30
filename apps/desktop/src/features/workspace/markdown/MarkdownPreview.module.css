@@ -51,6 +51,23 @@
   background: var(--bg-panel);
   border-radius: 5px;
 }
+/* 코드만 가로로 움직이고 복사 단추는 오른쪽 위에 남는다. */
+.codeBlock {
+  display: flex;
+  align-items: flex-start;
+  margin-block: 12px;
+  padding-right: 6px;
+  background: var(--bg-panel);
+  border-radius: 5px;
+}
+.codeBlock > pre {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.codeBlock > button {
+  margin-top: 10px;
+}
 .preview code {
   font-family: var(--font-mono);
   font-size: 12px;

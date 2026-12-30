@@ -41,6 +41,7 @@ import { useAppStore } from '../../store';
 import {
   getEditorPreferences,
   setBlameWidth,
+  setEditorPreferences,
   useEditorPreferences,
 } from '../../store/editor-preferences';
 import { type EditorFile, fileEditors } from '../../store/file-editor-store';
@@ -79,6 +80,7 @@ import {
   type PreviewSource,
 } from './markdown/MarkdownPreview';
 import { type MarkdownMode, markdownViewState, previewKind } from './markdown/preview-state';
+import { useScrollSync } from './markdown/use-scroll-sync';
 
 /** SVG 를 미리 볼 때만 불러온다 (편집기 초기 묶음에 넣지 않는다) */
 const SvgPreview = lazy(() =>
@@ -545,6 +547,13 @@ export function FileEditor({
   const previewVisible = preview !== null && mode !== 'edit' && !!source;
   /** 원문 줄·글자를 지닌 Markdown 미리보기가 보이는지 (줄 맞춤과 미리보기 안의 찾기가 있다) */
   const markdownVisible = previewVisible && preview === 'markdown';
+  const scrollSync = useScrollSync({
+    doc,
+    viewRef,
+    previewControls,
+    previewText,
+    enabled: markdownVisible && mode === 'split' && highlighting && prefs.markdownScrollSync,
+  });
   const switchMode = (next: MarkdownMode) => {
     const view = viewRef.current;
     if (view && !host.current?.hidden) {
@@ -563,6 +572,7 @@ export function FileEditor({
     const view = viewRef.current;
     if (!view) return;
     if (!doc.composing) flushSync(() => setPreviewText(doc.state.doc.toString()));
+    scrollSync.current?.reset();
     previewControls.current?.revealLine(
       view.state.doc.lineAt(view.state.selection.main.head).number,
     );
@@ -594,6 +604,7 @@ export function FileEditor({
       flushSync(() => switchMode('split'));
       previewControls.current?.revealLine(line);
     }
+    scrollSync.current?.reset();
     syncState(view);
     const target = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
     // 보여 달라는 위치가 되돌릴 자리보다 먼저다
@@ -660,7 +671,10 @@ export function FileEditor({
         // 구조 변경 중에는 늦은 입력이 이동 전 경로의 초안을 되살리지 못하게 한다.
         if (doc.mutationLocked && transactions.some((transaction) => transaction.docChanged))
           return;
+        const head = current.state.selection.main.head;
         current.update(transactions);
+        if (current.hasFocus && head !== current.state.selection.main.head)
+          scrollSync.current?.cursor();
         fileEditors.update(doc, current.state);
       },
     });
@@ -682,7 +696,7 @@ export function FileEditor({
       viewRef.current = null;
       view.destroy();
     };
-  }, [doc]);
+  }, [doc, scrollSync]);
 
   // 다른 화면에서 같은 파일을 편집하거나 원문을 다시 읽으면 공유 상태로 맞춘다.
   useLayoutEffect(() => {
@@ -896,6 +910,20 @@ export function FileEditor({
                 ))}
               </ToolGroup>
             ) : null}
+            {markdownVisible && mode === 'split' ? (
+              <ToolButton
+                icon="scrollSync"
+                label={S.markdown.scrollSync}
+                pressed={prefs.markdownScrollSync}
+                disabled={!highlighting}
+                onClick={() =>
+                  setEditorPreferences({
+                    ...getEditorPreferences(),
+                    markdownScrollSync: !prefs.markdownScrollSync,
+                  })
+                }
+              />
+            ) : null}
           </ToolGroup>
         </div>
         {repoTools ? (
@@ -1017,6 +1045,7 @@ export function FileEditor({
                 refreshKey={String(refreshEpoch)}
                 onOpenPath={onOpenPath}
                 onRevealSource={revealSource}
+                scrollPastEnd={prefs.scrollPastEnd}
                 controls={previewControls}
               />
             )}

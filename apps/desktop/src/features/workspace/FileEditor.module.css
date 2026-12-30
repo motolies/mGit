@@ -78,12 +78,35 @@
   display: flex;
 }
 .separator {
-  flex: 0 0 6px;
+  position: relative;
+  flex: 0 0 8px;
   padding: 0;
   border: 0;
-  background: var(--panel-seam);
+  background: transparent;
   cursor: col-resize;
   touch-action: none;
+}
+.separator::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 1px;
+  background: var(--border);
+}
+.body[data-direction="vertical"] .separator::before {
+  inset: 50% 0 auto;
+  width: auto;
+  height: 1px;
+}
+.separator:is(:hover, :active)::before {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  transform: scaleX(2);
+}
+.body[data-direction="vertical"] .separator:is(:hover, :active)::before {
+  transform: scaleY(2);
+}
+.separator:active::before {
+  background: var(--accent);
 }
 .separator:focus-visible {
   outline: 2px solid var(--accent);

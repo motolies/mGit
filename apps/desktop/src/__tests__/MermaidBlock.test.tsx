@@ -22,6 +22,32 @@ const openButton = () => screen.getByRole('button', { name: S.markdown.openDiagr
 /** 열린 크게 보기 화면의 그림 주소 (닫혔으면 null) */
 const viewing = () => document.querySelector('dialog[open] img')?.getAttribute('src') ?? null;
 
+it('원문을 펼치지 않아도 Mermaid 코드를 복사하고 렌더링 실패 시에도 새 원문을 복사한다', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  try {
+    const source = 'flowchart LR\n  A --> B';
+    vi.mocked(renderMermaid).mockResolvedValueOnce('data:image/svg+xml,chart');
+    const view = render(<MermaidBlock source={source} theme="light" />);
+    await screen.findByRole('img');
+    expect(view.container.querySelector('details')?.open).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.copyCode }));
+    await screen.findByRole('button', { name: S.markdown.codeCopied });
+    expect(writeText).toHaveBeenLastCalledWith(source);
+    expect(viewing()).toBeNull();
+    vi.mocked(renderMermaid).mockRejectedValueOnce(new Error('invalid diagram'));
+    view.rerender(<MermaidBlock source="broken" theme="light" />);
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.copyCode }));
+    await screen.findByRole('button', { name: S.markdown.codeCopied });
+    expect(writeText).toHaveBeenLastCalledWith('broken');
+  } finally {
+    if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
+
 it('discards stale source and theme renders and displays only an image', async () => {
   const finish: Array<(value: string) => void> = [];
   vi.mocked(renderMermaid).mockImplementation(() => new Promise((resolve) => finish.push(resolve)));

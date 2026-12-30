@@ -32,6 +32,7 @@ import { selectionCopyItems } from '../../../components/TextContextMenu';
 import { FocusTier, onFocusRefresh } from '../../../store/focus-refresh';
 import { DiffFindBar } from '../../diff/DiffFindBar';
 import { canHighlight, countLines } from '../FileView';
+import { CopyCode } from './CopyCode';
 import { remarkLocalLinks } from './local-links';
 import styles from './MarkdownPreview.module.css';
 import { MermaidBlock } from './MermaidBlock';
@@ -56,6 +57,7 @@ export interface PreviewSource {
 export interface PreviewControls {
   /** 원문 줄(1부터)이 세로 가운데에 오게 한 번 스크롤한다 */
   revealLine(line: number): void;
+  scrollArea(): { host: HTMLElement; body: HTMLElement; release(): void } | null;
   /** 미리보기 안의 찾기 줄을 열고 칸에 포커스를 준다 (큰 문서라 본문을 생략했으면 아무 일도 하지 않는다) */
   openFind(): void;
 }
@@ -165,24 +167,27 @@ function CodeBlock({
   }, [source, language]);
   const spans = result?.source === source && result.language === language ? result.spans : null;
   return (
-    <pre {...lines}>
-      <code>
-        {spans
-          ? spans.map((line, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: 파싱 결과의 줄과 조각은 위치로 식별한다.
-              <span key={index}>
-                {index ? '\n' : ''}
-                {line.map((span, i) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: 같은 줄의 토큰 위치다.
-                  <span key={i} className={span.cls || undefined}>
-                    {span.text}
-                  </span>
-                ))}
-              </span>
-            ))
-          : source}
-      </code>
-    </pre>
+    <div className={styles.codeBlock}>
+      <pre {...lines}>
+        <code>
+          {spans
+            ? spans.map((line, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: 파싱 결과의 줄과 조각은 위치로 식별한다.
+                <span key={index}>
+                  {index ? '\n' : ''}
+                  {line.map((span, i) => (
+                    // biome-ignore lint/suspicious/noArrayIndexKey: 같은 줄의 토큰 위치다.
+                    <span key={i} className={span.cls || undefined}>
+                      {span.text}
+                    </span>
+                  ))}
+                </span>
+              ))
+            : source}
+        </code>
+      </pre>
+      {source && <CopyCode key={source} source={source} />}
+    </div>
   );
 }
 
@@ -371,6 +376,7 @@ export function MarkdownPreview({
   viewState,
   refreshKey,
   checkKey = 0,
+  scrollPastEnd = false,
   zoomPercent = 100,
   onOpenPath,
   onRevealSource,
@@ -381,6 +387,7 @@ export function MarkdownPreview({
   viewState: MarkdownViewState;
   refreshKey: string;
   checkKey?: number;
+  scrollPastEnd?: boolean;
   zoomPercent?: number;
   /** 로컬 파일 링크를 누르면 루트 기준 경로로 부른다. 주지 않으면 로컬 링크는 글자로만 보인다 */
   onOpenPath?: (path: string) => void;
@@ -416,6 +423,28 @@ export function MarkdownPreview({
       }),
     [],
   );
+  // 큰 문서는 본문을 그리지 않는다 (안내 문구만). 그 안에서는 찾을 것이 없다
+  const readable = useMemo(() => canHighlight(countLines(text), text.length), [text]);
+  const extraSpace = scrollPastEnd && readable && !!text.trim();
+  // 확대된 본문 밖의 여백으로 두어 찾기와 줄 맞춤의 본문 높이에서 제외한다.
+  useLayoutEffect(() => {
+    const section = host.current;
+    const win = section?.ownerDocument.defaultView;
+    if (!section || !win || !extraSpace) return;
+    const resize = () => {
+      const style = win.getComputedStyle(section);
+      const line = ((Number.parseFloat(style.lineHeight) || 23) * zoomPercent) / 100;
+      const before = Number.parseFloat(style.paddingTop) || 0;
+      section.style.paddingBottom = `${Math.max(20, section.clientHeight - line - before)}px`;
+    };
+    resize();
+    const observer = new (win.ResizeObserver ?? ResizeObserver)(resize);
+    observer.observe(section, { box: 'border-box' });
+    return () => {
+      observer.disconnect();
+      section.style.removeProperty('padding-bottom');
+    };
+  }, [extraSpace, zoomPercent]);
   useLayoutEffect(() => {
     restoreTarget.current = viewState.scrollTop;
     const restore = () => {
@@ -452,8 +481,6 @@ export function MarkdownPreview({
     }),
     [centerOn],
   );
-  // 큰 문서는 본문을 그리지 않는다 (안내 문구만). 그 안에서는 찾을 것이 없다
-  const readable = useMemo(() => canHighlight(countLines(text), text.length), [text]);
   const finder = usePreviewFind({
     frame,
     host,
@@ -468,6 +495,16 @@ export function MarkdownPreview({
   useImperativeHandle(
     controls,
     () => ({
+      scrollArea() {
+        if (!host.current || !content.current) return null;
+        return {
+          host: host.current,
+          body: content.current,
+          release: () => {
+            restoreTarget.current = null;
+          },
+        };
+      },
       revealLine(line) {
         const body = content.current;
         if (!body) return;

@@ -707,6 +707,9 @@ export const enWorkspace: Pick<
     imagePath: 'Image path is outside the root or unsupported',
     localLink: 'Link is outside the root or unsupported',
     // 분할 보기의 편집기 우클릭 메뉴: 미리보기를 커서 줄로 한 번 스크롤한다
+    copyCode: 'Copy code',
+    codeCopied: 'Code copied',
+    scrollSync: 'Sync scrolling',
     syncPreview: 'Sync preview to current line',
     // 미리보기 우클릭 메뉴: 편집기를 누른 자리의 원문 줄로 옮긴다 (미리보기 전용 보기에서는 분할로 바꾼다)
     revealSource: 'Go to this line in editor',

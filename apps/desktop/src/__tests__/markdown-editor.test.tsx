@@ -184,6 +184,52 @@ describe('마크다운 폴더 설정', () => {
 });
 
 describe('미리보기 동기화', () => {
+  it('직접 스크롤한 쪽을 따라가고 반대편의 커서와 포커스는 바꾸지 않는다', async () => {
+    const { container } = await fixture('가\n나\n다\n라');
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    const { view } = syncItem(container);
+    const preview = previewRegion();
+    const editor = view.scrollDOM;
+    const block = within(preview).getByText(/가/);
+    block.getBoundingClientRect = () => ({ top: 0, height: 3000 }) as DOMRect;
+    for (const pane of [editor, preview])
+      Object.defineProperty(pane, 'clientHeight', { value: 200 });
+    await settle();
+    const second = view.lineBlockAt(view.state.doc.line(2).from);
+    const pad = view.documentPadding.top;
+    fireEvent.wheel(editor, { deltaY: 20 });
+    editor.scrollTop = pad + second.top;
+    fireEvent.scroll(editor);
+    await settle();
+    expect(preview.scrollTop).toBeCloseTo(750);
+    preview.focus();
+    const selection = view.state.selection;
+    fireEvent.wheel(preview, { deltaY: 375 });
+    preview.scrollTop = 1125;
+    fireEvent.scroll(preview);
+    await settle();
+    expect(editor.scrollTop).toBeCloseTo(pad + second.top + second.height / 2);
+    expect(view.state.selection).toBe(selection);
+    expect(document.activeElement).toBe(preview);
+    fireEvent.scroll(editor);
+    await settle();
+    expect(preview.scrollTop).toBe(1125);
+  });
+
+  it('분할에서만 자동 동기화를 켜고 끄며 다시 분할할 때도 기억한다', async () => {
+    await fixture();
+    const toggle = () => screen.queryByRole('button', { name: S.markdown.scrollSync });
+    expect(toggle()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    expect(pressed(S.markdown.scrollSync)).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.scrollSync }));
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.preview }));
+    expect(toggle()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.split }));
+    expect(pressed(S.markdown.scrollSync)).toBe('false');
+    fireEvent.click(screen.getByRole('button', { name: S.markdown.scrollSync }));
+  });
+
   it('분할 보기에만 항목이 있고, 큰 문서에서는 꺼진다', async () => {
     const { container, doc } = await fixture();
     expect(syncItem(container).item).toBeUndefined();
@@ -201,7 +247,10 @@ describe('미리보기 동기화', () => {
     edit(doc, text);
     expect(screen.queryByRole('heading', { name: '새 제목' })).toBeNull();
     const region = screen.getByRole('region', { name: S.markdown.preview });
-    Object.defineProperty(region, 'scrollHeight', { value: 1000 });
+    // 실제 스크롤 높이는 본문 1000px과 마지막 줄 아래 여백을 합친 값이다.
+    Object.defineProperty(region, 'scrollHeight', {
+      get: () => 1000 + (Number.parseFloat(region.style.paddingBottom) || 0),
+    });
     Object.defineProperty(region, 'clientHeight', { value: 200 });
     const rects = vi
       .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
@@ -479,7 +528,10 @@ describe('미리보기에서 편집기로 이동', () => {
     fireEvent.click(screen.getByRole('button', { name: S.markdown.preview }));
     expect(screen.getByTestId('file-editor').hidden).toBe(true);
     const region = previewRegion();
-    Object.defineProperty(region, 'scrollHeight', { value: 1000 });
+    // 실제 스크롤 높이는 본문 1000px과 마지막 줄 아래 여백을 합친 값이다.
+    Object.defineProperty(region, 'scrollHeight', {
+      get: () => 1000 + (Number.parseFloat(region.style.paddingBottom) || 0),
+    });
     Object.defineProperty(region, 'clientHeight', { value: 200 });
     const target = within(region).getByText('셋째 문단');
     const rects = vi

@@ -85,6 +85,8 @@ export const ICON_GLYPHS = {
   edit: 'edit',
   preview: 'open-preview',
   splitView: 'split-horizontal',
+  copy: 'copy',
+  scrollSync: 'link',
   wordWrap: 'word-wrap',
   history: 'history',
   swap: 'arrow-swap',

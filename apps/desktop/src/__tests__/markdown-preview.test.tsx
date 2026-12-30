@@ -42,6 +42,20 @@ function fixture(text: string, path = 'docs/readme.md') {
   return { client, props, ...render(<MarkdownPreview {...props} />) };
 }
 
+it('마지막 줄 아래 여백은 미리보기 높이와 배율을 따르고 설정을 끄면 사라진다', () => {
+  const { props, rerender } = fixture('마지막 문단');
+  const region = screen.getByRole('region', { name: S.markdown.preview });
+  Object.defineProperty(region, 'clientHeight', { value: 500 });
+  region.style.lineHeight = '24px';
+  region.style.paddingTop = '20px';
+  rerender(<MarkdownPreview {...props} scrollPastEnd />);
+  expect(region.style.paddingBottom).toBe('456px');
+  rerender(<MarkdownPreview {...props} scrollPastEnd zoomPercent={150} />);
+  expect(region.style.paddingBottom).toBe('444px');
+  rerender(<MarkdownPreview {...props} scrollPastEnd={false} />);
+  expect(region.style.paddingBottom).toBe('');
+});
+
 describe('Markdown paths and view state', () => {
   it('resolves Unicode, spaces and parent paths only inside the selected root', () => {
     expect(localFilePath('docs/guide/readme.md', '../이미지%20폴더/a.png')).toBe(
@@ -73,6 +87,47 @@ describe('Markdown paths and view state', () => {
 });
 
 describe('Markdown preview', () => {
+  it('각 블록의 코드만 들여쓰기와 줄바꿈을 보존해 복사한다', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    try {
+      const sql = 'SELECT 1\n  FROM t;  ';
+      const sh = 'echo "$HOME"\n\n  pwd';
+      const { container } = fixture(
+        [
+          '~~~sql',
+          sql,
+          '~~~',
+          '',
+          '~~~sh',
+          sh,
+          '~~~',
+          '',
+          '~~~',
+          'plain',
+          '~~~',
+          '',
+          '`inline`',
+          '',
+          '~~~mermaid',
+          'graph LR',
+          '~~~',
+        ].join('\n'),
+      );
+      await waitFor(() => expect(container.querySelector('.tok-keyword')).toBeTruthy());
+      const buttons = screen.getAllByRole('button', { name: S.markdown.copyCode });
+      expect(buttons).toHaveLength(3);
+      for (const [index, button] of buttons.entries()) {
+        fireEvent.click(button);
+        expect(writeText).toHaveBeenLastCalledWith([sql, sh, 'plain'][index]);
+        await waitFor(() => expect(button.getAttribute('aria-label')).toBe(S.markdown.codeCopied));
+      }
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
   it('renders GFM, SQL on first load, Mermaid and safe text without executing HTML', async () => {
     const { container } = fixture(
       '# Heading\n\n~~gone~~ **strong**\n\n- [x] done\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n```sql\nSELECT \'value\'; -- comment\n```\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n<script>alert(1)</script>\n<div onclick="boom()">unsafe</div>',

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { scrollMap } from '../features/workspace/markdown/scroll-map';
 import { previewLineTop, sourceLineAt } from '../features/workspace/markdown/source-lines';
 
 describe('previewLineTop', () => {
@@ -116,5 +117,25 @@ describe('sourceLineAt', () => {
     // 요소 밖의 글자 위치는 쓰지 않는다
     const other = element('<p data-line="9" data-end-line="9">밖\n글</p>');
     expect(sourceLineAt(paragraph, caretAt(other, '글'))).toBe(3);
+  });
+});
+
+describe('분할 스크롤 위치', () => {
+  it('큰 다이어그램의 줄 내부 진행률을 유지하고 다음 문단으로 이어진다', () => {
+    const map = scrollMap([
+      { start: 3, end: 22, top: 60, height: 3000 },
+      { start: 24, end: 24, top: 3080, height: 20 },
+    ]);
+    for (const line of [3, 3.5, 8, 13, 18, 22.75, 23, 24]) {
+      expect(map.lineAt(map.topAt(line))).toBeCloseTo(line);
+    }
+    expect(map.topAt(13)).toBe(1560);
+    expect(map.visible(4, 1500, 2100)).toBe(true);
+    expect(map.visible(24, 1500, 2100)).toBe(false);
+  });
+  it('한 줄 그림 안에서도 양방향으로 움직인다', () => {
+    const map = scrollMap([{ start: 1, end: 1, top: 0, height: 2000 }]);
+    expect(map.lineAt(500)).toBe(1.25);
+    expect(map.topAt(1.75)).toBe(1500);
   });
 });

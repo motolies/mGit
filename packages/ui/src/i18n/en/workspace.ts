@@ -955,6 +955,7 @@ export const enWorkspace: Pick<
   commitTool: {
     stageHint: 'Check to stage',
     options: 'Body and options',
+    commitOptions: 'Options',
     review: (n: number) => `Review changes (${n})`,
     reviewStaged: (n: number) => `Review staged changes (${n})`,
     title: 'Commit',

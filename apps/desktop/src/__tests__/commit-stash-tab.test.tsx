@@ -224,6 +224,23 @@ afterEach(() => {
 });
 
 describe('Commit 도구 창의 탭 (WS-22)', () => {
+  it('폴더와 별도로 저장한 분할 위치를 복원하고 아래 칸에 요약과 본문을 둔다', async () => {
+    localStorage.setItem(
+      'react-resizable-panels:commit-tool',
+      JSON.stringify({ 'commit-changes': 70, 'commit-message': 30 }),
+    );
+    localStorage.setItem(
+      'react-resizable-panels:repo-commit-tool',
+      JSON.stringify({ 'commit-changes': 42, 'commit-message': 58 }),
+    );
+    await mountRepo();
+    expect(commit().getByRole('separator', { name: S.commitTool.resize })).toBeTruthy();
+    const message = document.getElementById('commit-message') as HTMLElement;
+    expect(message.style.flexGrow).toBe('58');
+    expect(within(message).getByPlaceholderText(S.commit.summary)).toBeTruthy();
+    expect(within(message).getByPlaceholderText(S.commit.body)).toBeTruthy();
+  });
+
   it('머리에 탭 둘(변경 | Stash 개수). 기본은 변경 탭 — 옛 변경 사항 그대로. Stash 를 누르면 Stash 패널과 + 저장 단추', async () => {
     await mountRepo();
     const list = commit().getByRole('tablist', { name: S.commitTool.title });

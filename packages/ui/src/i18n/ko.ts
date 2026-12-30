@@ -1046,6 +1046,7 @@ export const ko = {
   commitTool: {
     stageHint: '체크하면 스테이징',
     options: '본문 및 옵션',
+    commitOptions: '옵션',
     review: (n: number) => `변경 파일 ${n}개 검토`,
     reviewStaged: (n: number) => `스테이징된 파일 ${n}개 검토`,
     title: '커밋',

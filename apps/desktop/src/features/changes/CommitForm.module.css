@@ -3,10 +3,9 @@
   flex-direction: column;
   gap: 6px;
   padding: 8px 10px;
-  border-top: 1px solid var(--border);
-  flex: 0 1 auto;
-  min-height: 76px;
-  max-height: 64%;
+  container: commit-form / size;
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 .summary,
@@ -19,7 +18,7 @@
   font: inherit;
   font-size: 12px;
   padding: 4px 8px;
-  resize: vertical;
+  resize: none;
 }
 
 .summary[data-too-long="true"] {
@@ -41,6 +40,19 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+/* 접은 뒤에도 같은 폭으로 줄바꿈을 측정하되 입력 영역과 탭 순서에서는 제외한다. */
+.options[data-folded="true"] {
+  position: absolute;
+  inset: auto 0 0;
+  visibility: hidden;
+}
+.popupOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
 }
 
 .option {
@@ -158,9 +170,10 @@
   display: flex;
   gap: 4px;
   align-items: center;
+  margin-top: auto;
 }
 .toggle {
-  display: none;
+  min-width: 0;
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
@@ -185,18 +198,37 @@
 }
 .feedback {
   flex-shrink: 0;
-  max-block-size: min(110px, 20cqh);
+  max-block-size: min(110px, 24cqh);
+}
+/* 분할선으로 확보한 여유 공간은 본문에만 배분한다. */
+.details {
+  position: relative;
+  flex: 1 1 0;
+}
+.details > .body {
+  flex: 1 1 0;
+  min-height: 40px;
 }
 @container changes (height < 450px) {
   .form {
     padding: 4px 8px;
     gap: 3px;
-    min-height: 65px;
   }
-  .toggle {
-    display: block;
+}
+@container commit-form (height < 180px) {
+  .options {
+    row-gap: 2px;
   }
-  .details[data-expanded="false"] {
-    display: none;
+  .details {
+    gap: 2px;
   }
+  .details > .body {
+    min-height: 30px;
+  }
+  .feedback {
+    max-block-size: min(24cqh, max(15px, 100cqh - 70px));
+  }
+}
+.details[data-expanded="false"] {
+  display: none;
 }

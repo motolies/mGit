@@ -1,7 +1,13 @@
 import { settingsStorage } from '@mgit/storage';
 import { S } from '@mgit/ui';
-import type { ReactNode } from 'react';
-import { Group, Panel, Separator, useDefaultLayout } from 'react-resizable-panels';
+import type { ReactNode, Ref } from 'react';
+import {
+  Group,
+  Panel,
+  type PanelImperativeHandle,
+  Separator,
+  useDefaultLayout,
+} from 'react-resizable-panels';
 import styles from './CommitToolSplit.module.css';
 
 /** 변경 목록 | 커밋 영역 세로 분할의 저장 id (앱 전역 1벌). localStorage 키는 `react-resizable-panels:commit-tool` */
@@ -25,25 +31,26 @@ export interface CommitToolSplitProps {
   changes: ReactNode;
   /** 아래 칸: 커밋 영역 */
   commit: ReactNode;
+  /** 단일 저장소는 본문 및 옵션 단추로도 아래 칸을 펼친다. */
+  repoPanel?: {
+    ref: Ref<PanelImperativeHandle | null>;
+    onResize: (height: number) => void;
+  };
 }
 
-/**
- * Commit 도구 창 내용의 세로 분할 (W19): 위 = 변경 목록, 아래 = 커밋 영역. 분할선을 끌어 높이를 바꾸고 크기는 앱 전역
- * 1벌로 저장된다. 커밋 영역은 정한 최소 높이 아래로 줄지 않아 단추가 늘 보인다. 폴더 모드만 쓴다 — 저장소 1개 모드의
- * 커밋 입력(`CommitForm`, 1400×900 에서 193px 고정 높이)은 `ChangesPanel` 안에 붙어 있고 이 분할의 기본 크기(33%)·
- * 최소 크기(123px)보다 커서 싣지 않았다 (W21·W23 판단)
- */
-export function CommitToolSplit({ changes, commit }: CommitToolSplitProps) {
+/** 단일 저장소는 요약과 본문이 분리돼 있어 폴더와 다른 초기 높이와 저장 키를 쓴다. */
+export function CommitToolSplit({ changes, commit, repoPanel }: CommitToolSplitProps) {
+  const repo = !!repoPanel;
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     storage: settingsStorage,
-    id: COMMIT_SPLIT_LAYOUT_ID,
+    id: repo ? 'repo-commit-tool' : COMMIT_SPLIT_LAYOUT_ID,
   });
   return (
     <Group orientation="vertical" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
       <Panel
         id={COMMIT_CHANGES_PANEL_ID}
-        defaultSize={COMMIT_CHANGES_DEFAULT}
-        minSize={COMMIT_CHANGES_MIN}
+        defaultSize={repo ? '46%' : COMMIT_CHANGES_DEFAULT}
+        minSize={repo ? '64px' : COMMIT_CHANGES_MIN}
         style={{ overflow: 'hidden' }}
       >
         <div className={styles.split}>{changes}</div>
@@ -51,8 +58,10 @@ export function CommitToolSplit({ changes, commit }: CommitToolSplitProps) {
       <Separator className={styles.separator} aria-label={S.commitTool.resize} />
       <Panel
         id={COMMIT_MESSAGE_PANEL_ID}
-        defaultSize={COMMIT_MESSAGE_DEFAULT}
-        minSize={COMMIT_MESSAGE_MIN}
+        panelRef={repoPanel?.ref}
+        onResize={repoPanel ? (size) => repoPanel.onResize(size.inPixels) : undefined}
+        defaultSize={repo ? '54%' : COMMIT_MESSAGE_DEFAULT}
+        minSize={repo ? '96px' : COMMIT_MESSAGE_MIN}
         style={{ overflow: 'hidden' }}
       >
         <div className={styles.split}>{commit}</div>

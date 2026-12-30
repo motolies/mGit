@@ -1,5 +1,6 @@
 import { Button, S } from '@mgit/ui';
 import { useMemo, useState } from 'react';
+import { usePanelRef } from 'react-resizable-panels';
 import type { MenuItem } from '../../components/ContextMenu';
 import { useRovingToolbar } from '../../components/roving';
 import { TreeViewOptions } from '../../components/TreeViewOptions';
@@ -10,6 +11,7 @@ import type { IndexOp } from '../../store/folder-store';
 import { joinRoot, parentDir } from '../../store/fs-path';
 import { useCompactFolders } from '../../store/tree-view-preferences';
 import { toggleTreeCollapsed } from '../changes/path-tree';
+import { CommitToolSplit } from '../commit/CommitToolSplit';
 import {
   buildCommitRepos,
   type CommitFileRow,
@@ -34,7 +36,7 @@ import {
   rollbackGroups,
 } from '../project/file-actions-menu';
 import styles from './ChangesPanel.module.css';
-import { CommitForm } from './CommitForm';
+import { CommitForm, type CommitFormMode } from './CommitForm';
 import { indexRequest } from './repo-index';
 import { sessionChanges, sessionRepoSummary } from './session-changes';
 import { useRepoFileActions } from './use-repo-file-actions';
@@ -88,6 +90,8 @@ function ConflictBar({ conflicts }: { conflicts: number }) {
  * - 보는 diff 파일이 바뀌면(F7) 그 줄을 고른다. 접힌 줄·스크롤은 워크스페이스 스토어에 남는다
  */
 export function ChangesPanel() {
+  const repoPanel = usePanelRef();
+  const [formMode, setFormMode] = useState<CommitFormMode>('normal');
   const s = useSession((st) => ({
     id: st.id,
     path: st.path,
@@ -333,37 +337,62 @@ export function ChangesPanel() {
         />
       </div>
       <ConflictBar conflicts={repos[0]?.conflicts ?? 0} />
-      <div className={styles.lists}>
-        {rows.length === 0 ? (
-          <ToolWindowNote text={S.commitTool.empty} />
-        ) : (
-          <FolderCommitTree
-            // 저장소 탭마다 새로 마운트해 다른 탭의 선택·스크롤이 섞이지 않게 한다
-            key={s.id}
-            rows={rows}
-            busyRepos={busyRepos}
-            processing={processing}
-            locked={false}
-            onToggleCheck={(row) => void write(row)}
-            onIndex={(row, requested) => void write(row, requested)}
-            onResolve={resolve}
-            onDiscard={(row) => {
-              const groups = rollbackOf(row);
-              if (groups.length > 0) {
-                fileActions.actions.rollback(groups);
+      <CommitToolSplit
+        repoPanel={{
+          ref: repoPanel,
+          onResize: (height) => {
+            // 창이 작아 펼쳐도 본문이 다 들어가지 않으면 수동으로 펼친 상태를 유지한다.
+            setFormMode((mode) =>
+              height >= 145 ? 'normal' : mode === 'expanded' ? mode : 'collapsed',
+            );
+          },
+        }}
+        changes={
+          <div className={styles.lists}>
+            {rows.length === 0 ? (
+              <ToolWindowNote text={S.commitTool.empty} />
+            ) : (
+              <FolderCommitTree
+                // 저장소 탭마다 새로 마운트해 다른 탭의 선택·스크롤이 섞이지 않게 한다
+                key={s.id}
+                rows={rows}
+                busyRepos={busyRepos}
+                processing={processing}
+                locked={false}
+                onToggleCheck={(row) => void write(row)}
+                onIndex={(row, requested) => void write(row, requested)}
+                onResolve={resolve}
+                onDiscard={(row) => {
+                  const groups = rollbackOf(row);
+                  if (groups.length > 0) {
+                    fileActions.actions.rollback(groups);
+                  }
+                }}
+                onToggleExpand={toggleExpand}
+                onOpen={open}
+                menu={menu}
+                openId={openPath === null ? null : fileRowId(path, openPath)}
+                initialScrollTop={ws?.scrollTop()}
+                onScrollTopChange={ws?.rememberScroll}
+                {...reveal}
+              />
+            )}
+          </div>
+        }
+        commit={
+          <CommitForm
+            mode={formMode}
+            onToggle={() => {
+              if (formMode === 'expanded') {
+                setFormMode('collapsed');
+              } else {
+                setFormMode('expanded');
+                repoPanel.current?.resize('220px');
               }
             }}
-            onToggleExpand={toggleExpand}
-            onOpen={open}
-            menu={menu}
-            openId={openPath === null ? null : fileRowId(path, openPath)}
-            initialScrollTop={ws?.scrollTop()}
-            onScrollTopChange={ws?.rememberScroll}
-            {...reveal}
           />
-        )}
-      </div>
-      <CommitForm />
+        }
+      />
       {fileActions.element}
     </aside>
   );

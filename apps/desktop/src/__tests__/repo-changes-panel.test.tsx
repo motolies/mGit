@@ -10,7 +10,7 @@ import {
 } from '@mgit/ipc';
 import { formatShortcut, S } from '@mgit/ui';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { App } from '../App';
 import { getWorkspaceStore, useAppStore } from '../store';
 import { createRepoWorkspace, DEFAULT_DOCK, sessionRevealHooks } from '../store/app-store';
@@ -304,6 +304,33 @@ describe('저장소 탭 변경 트리', () => {
     expect((await menuOf('storefront-web'))[0]).toBe(
       S.project.menu.many(S.project.menu.rollback, 4),
     );
+  });
+
+  it('편집기에서 열기는 그 파일의 절대 경로를 연다. 지워진 파일에는 항목이 없다', async () => {
+    const { openInEditor } = useAppStore.getState();
+    const open = vi.fn(async (_path: string) => true);
+    act(() => useAppStore.setState({ openInEditor: open }));
+    onTestFinished(() => useAppStore.setState({ openInEditor }));
+    await mountRepo([
+      ...ENTRIES,
+      entry('gone.txt', 'unmodified', 'deleted'),
+      entry('gone-staged.txt', 'deleted', 'unmodified'),
+    ]);
+    for (const name of ['gone.txt', 'gone-staged.txt']) {
+      const labels = await menuOf(name);
+      expect(labels).toContain(S.actions.openTerminal);
+      expect(labels).not.toContain(S.actions.openEditor);
+      act(() => {
+        fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      });
+      await tick();
+    }
+    await menuOf('A.java');
+    act(() => {
+      fireEvent.click(screen.getByRole('menuitem', { name: S.actions.openEditor }));
+    });
+    await tick();
+    expect(open.mock.calls).toEqual([[`${REPO}/${DEEP}/A.java`]]);
   });
 
   it('머리의 되돌리기는 모든 변경을 고르지 않은 채 연다: 고른 묶음만 넘긴다', async () => {

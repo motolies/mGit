@@ -204,7 +204,7 @@ export const enTools: Pick<
   external: {
     editor: 'Editor',
     terminal: 'Terminal',
-    autoEditor: 'Auto (code → idea on PATH)',
+    autoEditor: 'Auto (mGit editor)',
     autoTerminal: (app: string) => `Auto (${app})`,
     vscode: 'Visual Studio Code',
     idea: 'IntelliJ IDEA',

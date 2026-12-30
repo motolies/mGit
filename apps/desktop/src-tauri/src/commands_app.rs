@@ -26,7 +26,7 @@ pub enum ExternalKind {
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalApps {
-    /// `vscode` | `idea` | `custom` | `` (자동)
+    /// `vscode` | `idea` | `custom` | `` (자동: 파일 하나를 열 때는 mGit 편집기, 그 밖은 PATH 의 code → idea → OS 기본)
     pub editor: String,
     pub editor_custom: String,
     /// `terminal` | `iterm` | `wt` | `custom` | `` (자동: macOS 는 mGit 터미널, 그 밖은 OS 기본 터미널)
@@ -216,6 +216,23 @@ pub async fn open_external(
     }
 }
 
+/// 편집기에서 열기 (UX-07). 설정이 자동이고 파일이면 아무것도 띄우지 않고 그 경로를 돌려준다 (프런트가 편집기 탭을 연다).
+/// 편집기를 골랐거나 폴더면 `open_external` 처럼 외부 편집기를 띄우고 null 이다
+#[tauri::command]
+#[specta::specta]
+pub async fn open_in_editor(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Option<String>, IpcError> {
+    let is_dir = existing_path(&path)?.is_dir();
+    let apps = external_apps_get(state.clone()).await?;
+    if uses_builtin_editor(&apps, is_dir) {
+        return Ok(Some(path));
+    }
+    launch(&state, &editor_commands(&apps, &path)).await?;
+    Ok(None)
+}
+
 /// 터미널에서 열기 (UX-07·08). 설정이 mGit 터미널이면 아무것도 띄우지 않고 열 폴더를 돌려준다 (프런트가 그 폴더로 터미널
 /// 탭을 연다). 외부 터미널이면 띄우고 null 이다. 파일이면 그 파일이 든 폴더를 연다. 경로를 여기서 확인하는 이유: PTY 는
 /// 폴더가 아닌 시작 위치를 오류 없이 홈으로 바꾼다
@@ -260,6 +277,11 @@ fn terminal_dir(path: &Path) -> PathBuf {
 /// 터미널을 앱 안에서 여는지: macOS 에서 터미널 앱을 따로 고르지 않았을 때 (자동). 다른 OS 의 자동은 OS 기본 터미널이다
 fn uses_builtin_terminal(os: &str, apps: &ExternalApps) -> bool {
     os == "macos" && apps.terminal.is_empty()
+}
+
+/// 파일을 앱 안의 편집기로 여는지: 편집기를 따로 고르지 않았을 때 (자동, 모든 OS). 폴더는 편집기 탭으로 열 수 없다
+fn uses_builtin_editor(apps: &ExternalApps, is_dir: bool) -> bool {
+    apps.editor.is_empty() && !is_dir
 }
 
 /// 로그인 셸의 PATH 로 후보 명령을 띄운다
@@ -447,6 +469,21 @@ mod tests {
         }
         assert!(!uses_builtin_terminal("windows", &apps("")));
         assert!(!uses_builtin_terminal("linux", &apps("")));
+    }
+
+    /// 편집기를 고르지 않았을 때 파일만 앱 안에서 연다. 고른 편집기와 폴더는 외부 편집기 그대로다
+    #[test]
+    fn builtin_editor_only_for_automatic_files() {
+        let apps = |editor: &str| ExternalApps {
+            editor: editor.into(),
+            ..ExternalApps::default()
+        };
+        assert!(uses_builtin_editor(&apps(""), false));
+        assert!(!uses_builtin_editor(&apps(""), true));
+        for chosen in ["vscode", "idea", "custom"] {
+            assert!(!uses_builtin_editor(&apps(chosen), false), "{chosen}");
+            assert!(!uses_builtin_editor(&apps(chosen), true), "{chosen}");
+        }
     }
 
     /// 파일은 그 파일이 든 폴더, 폴더와 폴더를 가리키는 링크는 자신에서 연다

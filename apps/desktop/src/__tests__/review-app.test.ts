@@ -170,6 +170,40 @@ describe('외부 앱 열기', () => {
   });
 });
 
+describe('편집기에서 열기', () => {
+  it('경로를 받으면 그 파일을 mGit 편집기 탭으로 연다', async () => {
+    const openInEditor = vi.fn(async () => '/r/a.txt');
+    const { store } = await setup({ openInEditor });
+    const openFileAt = vi.fn(async () => {});
+    store.setState({ openFileAt });
+    expect(await store.getState().openInEditor('/r/a.txt')).toBe(true);
+    expect(openInEditor).toHaveBeenCalledWith('/r/a.txt');
+    expect(openFileAt.mock.calls).toEqual([['/r/a.txt']]);
+  });
+
+  it('외부 편집기를 띄웠으면(null) 탭을 열지 않는다', async () => {
+    const { store } = await setup({ openInEditor: async () => null });
+    const openFileAt = vi.fn(async () => {});
+    store.setState({ openFileAt });
+    expect(await store.getState().openInEditor('/r/a.txt')).toBe(true);
+    expect(openFileAt).not.toHaveBeenCalled();
+  });
+
+  it('없는 경로처럼 실패하면 탭 없이 오류만 남긴다', async () => {
+    const { store } = await setup({
+      openInEditor: async () => {
+        throw { kind: 'internal', message: '경로가 없습니다: /gone' };
+      },
+    });
+    const openFileAt = vi.fn(async () => {});
+    store.setState({ openFileAt });
+    expect(await store.getState().openInEditor('/gone')).toBe(false);
+    expect(store.getState().lastError).toContain('/gone');
+    expect(openFileAt).not.toHaveBeenCalled();
+    expect(store.getState().openingExternal).toEqual([]);
+  });
+});
+
 describe('터미널에서 열기', () => {
   // 터미널 도구 창이 열린 채 저장되면 다음 스토어가 시작하면서 셸을 하나 띄운다
   afterEach(() => localStorage.clear());

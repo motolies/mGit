@@ -533,6 +533,8 @@ export interface IpcClient {
   externalAppsGet(): Promise<ExternalApps>;
   externalAppsSet(apps: ExternalApps): Promise<void>;
   openExternal(kind: ExternalKind, path: string): Promise<void>;
+  /** 편집기에서 열기. 앱 안에서 열면 편집기 탭으로 열 파일 경로, 외부 편집기를 띄웠으면 null */
+  openInEditor(path: string): Promise<string | null>;
   /** 터미널에서 열기. 앱 안에서 열면 터미널 탭을 열 폴더(파일이면 그 폴더), 외부 터미널을 띄웠으면 null */
   openInTerminal(path: string): Promise<string | null>;
 
@@ -1434,6 +1436,7 @@ export function createTauriClient(): IpcClient {
     externalAppsGet: () => call(() => commands.externalAppsGet()),
     externalAppsSet: (apps) => voidCall(() => commands.externalAppsSet(apps)),
     openExternal: (kind, path) => voidCall(() => commands.openExternal(kind, path)),
+    openInEditor: (path) => call(() => commands.openInEditor(path)),
     openInTerminal: (path) => call(() => commands.openInTerminal(path)),
     cliToolGet: () => call(() => commands.cliToolGet()),
     cliToolInstall: () => call(() => commands.cliToolInstall()),

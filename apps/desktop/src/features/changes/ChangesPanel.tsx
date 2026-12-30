@@ -117,7 +117,7 @@ export function ChangesPanel() {
     scrollTop: w.commitScrollTop,
   }));
   const notice = useAppStore((st) => st.notice);
-  const openExternal = useAppStore((st) => st.openExternal);
+  const openInEditor = useAppStore((st) => st.openInEditor);
   const fileActions = useRepoFileActions();
   const compactFolders = useCompactFolders('commit');
   const toolbar = useRovingToolbar<HTMLDivElement>('horizontal');
@@ -245,8 +245,8 @@ export function ChangesPanel() {
 
   /**
    * 줄의 우클릭 메뉴. 파일: 열기(충돌 파일은 충돌 해결과 해결 표시) · 이력 · 변경 되돌리기·ignore · 충돌 상태로 되돌리기 ·
-   * 편집기·Finder·터미널. 폴더·저장소: 변경 되돌리기(폴더는 ignore 도) · Finder·터미널. 지워진 파일은 디스크에 없으므로 부모
-   * 폴더를 연다
+   * 편집기(설정이 자동이면 mGit 편집기 탭)·Finder·터미널. 폴더·저장소: 변경 되돌리기(폴더는 ignore 도) · Finder·터미널.
+   * 지워진 파일은 디스크에 없으므로 편집기 항목이 없고 Finder·터미널은 부모 폴더를 연다
    */
   const menu = (row: CommitRow): MenuItem[] => {
     if (row.kind === 'root') {
@@ -271,10 +271,14 @@ export function ChangesPanel() {
     if (row.kind !== 'file') {
       return joinGroups([changes, openIn]);
     }
-    const editor: MenuItem = {
-      label: S.actions.openEditor,
-      onSelect: () => void openExternal('editor', joinRoot(path, target.path)),
-    };
+    const editor: MenuItem[] = gone
+      ? []
+      : [
+          {
+            label: S.actions.openEditor,
+            onSelect: () => void openInEditor(joinRoot(path, target.path)),
+          },
+        ];
     if (row.check === 'conflict') {
       return joinGroups([
         [
@@ -285,7 +289,7 @@ export function ChangesPanel() {
             onSelect: () => resolve(row),
           },
         ],
-        [editor, ...openIn],
+        [...editor, ...openIn],
       ]);
     }
     return joinGroups([
@@ -293,7 +297,7 @@ export function ChangesPanel() {
       historyItems(row),
       changes,
       resolvedItems(row),
-      [editor, ...openIn],
+      [...editor, ...openIn],
     ]);
   };
 

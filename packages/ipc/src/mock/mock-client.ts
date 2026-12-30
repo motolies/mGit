@@ -3000,6 +3000,17 @@ export function createMockClient(opts: MockClientOptions): IpcClient {
       return (typeof navigator === 'undefined' ? '' : navigator.language) || null;
     },
 
+    // 편집기에서 열기: 목의 설정은 늘 자동이므로 파일은 앱 안에서 연다. 열린 탭의 폴더면 코어처럼 null 이다
+    async openInEditor(path) {
+      const root = [...folders.keys(), ...sessions.keys()]
+        .map(fsRootOf)
+        .find((r) => path === r || path.startsWith(`${r}/`));
+      const folder =
+        root !== undefined &&
+        (path === root || scene?.fs.kind(root, path.slice(root.length + 1)) === 'dir');
+      return folder ? null : path;
+    },
+
     // 터미널에서 열기: 목의 설정은 늘 자동이므로 앱 안에서 연다. 파일이면 코어처럼 그 파일이 든 폴더다
     async openInTerminal(path) {
       const root = [...folders.keys(), ...sessions.keys()]

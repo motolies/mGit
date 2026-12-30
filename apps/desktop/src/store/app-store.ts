@@ -541,6 +541,10 @@ export interface AppStore extends WindowState {
   /** 외부 앱으로 연다. 성공 여부를 돌려주고, 같은 대상을 여는 중이면 다시 부르지 않고 false */
   openExternal(kind: ExternalKind, path: string): Promise<boolean>;
   /**
+   * 파일을 편집기에서 연다. 설정에 따라 mGit 편집기 탭이거나 외부 편집기다. 결과와 중복 막기는 `openExternal` 과 같다
+   */
+  openInEditor(path: string): Promise<boolean>;
+  /**
    * 터미널에서 연다 (파일이면 그 파일이 든 폴더). 설정에 따라 새 터미널 탭이거나 외부 터미널이다. 결과와 중복 막기는
    * `openExternal` 과 같다
    */
@@ -2367,6 +2371,13 @@ export function createAppStore(deps: AppStoreDeps) {
 
       openExternal(kind, path) {
         return openOnce(externalKey(kind, path), () => deps.client.openExternal(kind, path));
+      },
+
+      openInEditor(path) {
+        return openOnce(externalKey('editor', path), async () => {
+          const file = await deps.client.openInEditor(path);
+          if (file !== null) await get().openFileAt(file);
+        });
       },
 
       openInTerminal(path) {

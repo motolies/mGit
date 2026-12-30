@@ -108,6 +108,22 @@ describe('장면이 없는 목 클라이언트', () => {
     expect(await client.openInTerminal('/elsewhere/dir')).toBe('/elsewhere/dir');
   });
 
+  it('편집기에서 열기는 파일이면 받은 경로, 열린 탭의 폴더면 null 을 준다', async () => {
+    const { client, path } = await start('repo');
+    const session = await client.openRepo(path, ignore);
+    const listing = await client.fsListDir(session.session, '');
+    if (listing.kind !== 'listed') {
+      throw new Error('목록이 아니다');
+    }
+    const file = listing.entries.find((e) => e.kind === 'file');
+    const dir = listing.entries.find((e) => e.kind === 'dir');
+    expect(file).toBeDefined();
+    expect(dir).toBeDefined();
+    expect(await client.openInEditor(`${path}/${file?.name}`)).toBe(`${path}/${file?.name}`);
+    expect(await client.openInEditor(`${path}/${dir?.name}`)).toBeNull();
+    expect(await client.openInEditor(path)).toBeNull();
+  });
+
   it('터미널은 탭마다 새 PTY 번호와 안내 한 줄을 준다', async () => {
     const client = createMockClient({ rows: ROWS, progressIntervalMs: 0 });
     const lines: string[] = [];

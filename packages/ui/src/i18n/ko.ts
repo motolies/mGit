@@ -2725,8 +2725,8 @@ export const ko = {
   external: {
     editor: '편집기',
     terminal: '터미널',
-    // 편집기의 자동: PATH 의 code → idea → OS 기본 순서로 시도한다
-    autoEditor: '자동 (PATH의 code → idea)',
+    // 편집기의 자동: Commit 도구 창의 파일은 앱 안의 편집기, 그 밖은 PATH 의 code → idea → OS 기본 순서로 시도한다
+    autoEditor: '자동 (mGit 편집기)',
     // 터미널의 자동: macOS 는 앱 안의 터미널, 그 밖은 OS 기본 터미널 (Windows Terminal)
     autoTerminal: (app: string) => `자동 (${app})`,
     vscode: 'Visual Studio Code',

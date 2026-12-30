@@ -243,6 +243,7 @@ export function createNullClient(): IpcClient {
     }),
     externalAppsSet: async () => {},
     openExternal: async () => {},
+    openInEditor: async () => null,
     openInTerminal: async () => null,
     cliToolGet: async () => ({ state: 'unavailable', path: null, command: null }),
     cliToolInstall: async () => ({ state: 'unavailable', path: null, command: null }),

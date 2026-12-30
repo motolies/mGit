@@ -374,6 +374,11 @@ export const commands = {
 	 */
 	openExternal: (kind: ExternalKind, path: string) => __TAURI_INVOKE<null>("open_external", { kind, path }),
 	/**
+	 *  편집기에서 열기 (UX-07). 설정이 자동이고 파일이면 아무것도 띄우지 않고 그 경로를 돌려준다 (프런트가 편집기 탭을 연다).
+	 *  편집기를 골랐거나 폴더면 `open_external` 처럼 외부 편집기를 띄우고 null 이다
+	 */
+	openInEditor: (path: string) => __TAURI_INVOKE<string | null>("open_in_editor", { path }),
+	/**
 	 *  터미널에서 열기 (UX-07·08). 설정이 mGit 터미널이면 아무것도 띄우지 않고 열 폴더를 돌려준다 (프런트가 그 폴더로 터미널
 	 *  탭을 연다). 외부 터미널이면 띄우고 null 이다. 파일이면 그 파일이 든 폴더를 연다. 경로를 여기서 확인하는 이유: PTY 는
 	 *  폴더가 아닌 시작 위치를 오류 없이 홈으로 바꾼다
@@ -1798,7 +1803,7 @@ export type Eol = "lf" | "crLf";
 
 /**  외부 앱 설정 (UX-07). `custom` 은 공백으로 나눈 명령 + 경로 */
 export type ExternalApps = {
-	/**  `vscode` | `idea` | `custom` | `` (자동) */
+	/**  `vscode` | `idea` | `custom` | `` (자동: 파일 하나를 열 때는 mGit 편집기, 그 밖은 PATH 의 code → idea → OS 기본) */
 	editor: string,
 	editorCustom: string,
 	/**  `terminal` | `iterm` | `wt` | `custom` | `` (자동: macOS 는 mGit 터미널, 그 밖은 OS 기본 터미널) */

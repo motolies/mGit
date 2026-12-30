@@ -353,6 +353,7 @@ function SettingsForm({
           type: 'select',
           initial: apps.editor,
           options: [
+            // 자동은 파일을 앱 안의 편집기로 열고, 폴더는 PATH 의 code → idea 로 연다 (commands_app.rs `uses_builtin_editor`)
             { value: '', label: S.external.autoEditor },
             { value: 'vscode', label: S.external.vscode },
             { value: 'idea', label: S.external.idea },

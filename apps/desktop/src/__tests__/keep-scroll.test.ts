@@ -2,7 +2,12 @@
 import { EditorState, Text } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mapPosition, replaceState, restoreScroll } from '../features/workspace/editor/keep-scroll';
+import {
+  focusKeepingScroll,
+  mapPosition,
+  replaceState,
+  restoreScroll,
+} from '../features/workspace/editor/keep-scroll';
 
 const heightOf = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight');
 let view: EditorView | null = null;
@@ -88,5 +93,25 @@ describe('상태 바꾸기', () => {
     const { view } = editor(600, 'a\nb');
     expect(restoreScroll(view, { top: 300, left: 20 })).toBe(true);
     expect([view.scrollDOM.scrollTop, view.scrollDOM.scrollLeft]).toEqual([300, 20]);
+  });
+});
+
+describe('누를 때 포커스 주기', () => {
+  it('포커스를 주다가 브라우저가 옮긴 스크롤을 되돌린다', () => {
+    const { view } = editor(200, 'a\nb\nc');
+    view.scrollDOM.scrollTop = 120;
+    const focus = vi.spyOn(view.contentDOM, 'focus').mockImplementation(() => {
+      view.scrollDOM.scrollTop = 0;
+    });
+    focusKeepingScroll(view);
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(view.scrollDOM.scrollTop).toBe(120);
+  });
+  it('이미 포커스가 있으면 건드리지 않는다', () => {
+    const { view } = editor(200, 'a');
+    view.focus();
+    const focus = vi.spyOn(view.contentDOM, 'focus');
+    focusKeepingScroll(view);
+    expect(focus).not.toHaveBeenCalled();
   });
 });

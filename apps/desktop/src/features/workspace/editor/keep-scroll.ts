@@ -61,6 +61,23 @@ export function restoreScroll(view: EditorView, place: ScrollPlace): boolean {
   return true;
 }
 
+/**
+ * 포커스가 없는 편집기를 누를 때 보던 자리를 지키며 포커스를 준다. WebKit 26 부터 `focus({ preventScroll })` 이 듣지 않아 커서가
+ * 화면 밖이면 그쪽으로 스크롤한다. 그러면 누른 채인 마우스 밑의 글자가 바뀌어 누른 자리부터 거기까지가 선택된다. CodeMirror 는
+ * Safari 판 번호로 이 보정을 켜는데 앱의 웹뷰에는 판 번호가 없어, CodeMirror 가 포커스를 주기 전에 여기서 먼저 한다
+ */
+export function focusKeepingScroll(view: EditorView): void {
+  if (view.hasFocus) return;
+  const places: { node: Element; top: number; left: number }[] = [];
+  for (let node: Element | null = view.contentDOM; node; node = node.parentElement)
+    places.push({ node, top: node.scrollTop, left: node.scrollLeft });
+  view.contentDOM.focus({ preventScroll: true });
+  for (const { node, top, left } of places) {
+    if (node.scrollTop !== top) node.scrollTop = top;
+    if (node.scrollLeft !== left) node.scrollLeft = left;
+  }
+}
+
 /** 줄이 맨 위에 오는 스크롤 값 */
 function topOf(view: EditorView, line: { from: number; offset: number }): number {
   const block = view.lineBlockAt(Math.min(line.from, view.state.doc.length));

@@ -32,17 +32,17 @@ export function scrollMap(marks: LineMark[]) {
     if (!b) return a[to];
     return a[to] + ((b[to] - a[to]) * (value - a[from])) / (b[from] - a[from]);
   }
+  const topAt = (line: number) => interpolate(line, 'line', 'top');
   return {
     lineAt: (top: number) => interpolate(top, 'top', 'line'),
-    topAt: (line: number) => interpolate(line, 'line', 'top'),
+    topAt,
+    /** 줄이 든 블록이 화면에 걸쳤는지 본다. 블록 밖의 빈 줄은 앞뒤 블록 사이의 자리로 본다. */
     visible(line: number, top: number, bottom: number) {
-      return marks.some(
-        (mark) =>
-          mark.start <= line &&
-          line <= mark.end &&
-          mark.top < bottom &&
-          mark.top + mark.height > top,
-      );
+      const spans = marks
+        .filter((mark) => mark.start <= line && line <= mark.end)
+        .map((mark) => [mark.top, mark.top + mark.height] as const);
+      if (!spans.length) spans.push([topAt(line), topAt(line + 1)]);
+      return spans.some(([from, to]) => from <= bottom && to >= top);
     },
   };
 }

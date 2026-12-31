@@ -64,6 +64,7 @@ import { refreshFontMetrics } from './editor/font-metrics';
 import { formatText } from './editor/formatter';
 import { formatterParser } from './editor/formatter-language';
 import {
+  focusKeepingScroll,
   replaceState,
   resizeEditorFont,
   restoreScroll,
@@ -191,6 +192,11 @@ function extensions(
           !range.empty && pos !== null && pos >= range.from && pos <= range.to;
         if (pos !== null && !view.state.selection.ranges.some(inside))
           view.dispatch({ selection: { anchor: pos }, userEvent: 'select.pointer' });
+        return false;
+      },
+      // CodeMirror 의 마우스 처리보다 먼저 돈다 (확장의 처리기가 앞이다)
+      mousedown: (_event, view) => {
+        focusKeepingScroll(view);
         return false;
       },
       scroll: (_event, view) => {

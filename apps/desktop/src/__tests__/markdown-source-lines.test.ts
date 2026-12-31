@@ -133,6 +133,18 @@ describe('분할 스크롤 위치', () => {
     expect(map.visible(4, 1500, 2100)).toBe(true);
     expect(map.visible(24, 1500, 2100)).toBe(false);
   });
+  it('블록 밖의 빈 줄은 앞뒤 블록 사이의 자리가 화면에 있으면 보이는 줄이다', () => {
+    const map = scrollMap([
+      { start: 1, end: 1, top: 0, height: 40 },
+      { start: 3, end: 3, top: 60, height: 40 },
+    ]);
+    // 블록 사이의 빈 줄과 마지막 블록 뒤의 빈 줄
+    expect(map.visible(2, 0, 500)).toBe(true);
+    expect(map.visible(4, 0, 500)).toBe(true);
+    expect(map.visible(5, 0, 500)).toBe(true);
+    expect(map.visible(2, 200, 700)).toBe(false);
+    expect(map.visible(5, 200, 700)).toBe(false);
+  });
   it('한 줄 그림 안에서도 양방향으로 움직인다', () => {
     const map = scrollMap([{ start: 1, end: 1, top: 0, height: 2000 }]);
     expect(map.lineAt(500)).toBe(1.25);

@@ -152,8 +152,13 @@ async (page) => {
       },
       ready: () => document.querySelector('[data-panel="project"] [role="treeitem"]'),
       steps: async (_page, h) => {
-        for (const name of ['docs', 'adr', 'scripts', 'dev', 'src', 'features', 'cart', 'hooks']) {
-          await h.click(h.projectRow(name));
+        // 폴더 경로 압축(기본 켬)으로 하위 폴더가 하나뿐인 폴더는 `scripts/dev` 처럼 한 행이라, 없는 이름은 건너뛴다
+        for (const name of ['docs', 'adr', 'scripts', 'scripts/dev', 'dev', 'src', 'features', 'cart', 'hooks']) {
+          const row = h.projectRow(name);
+          if ((await row.count()) === 0 || (await row.getAttribute('aria-expanded')) === 'true') {
+            continue;
+          }
+          await h.click(row);
           await h.afterPaint();
         }
         await h.click(h.projectRow('CartSummary.tsx'));
@@ -318,7 +323,8 @@ async (page) => {
         });
         await h.click(h.button('Push', 'header'));
         await h.visible('dialog[open] input[type="checkbox"]');
-        await h.click(h.button('Push', 'dialog[open]'));
+        // 확인 단추에는 체크한 수가 붙는다 (`Push (3)`)
+        await h.click(page.locator('dialog[open] button').filter({ hasText: /^\s*Push \(\d+\)\s*$/ }).first());
         await h.visible('dialog[open] select');
         await page.locator('dialog[open] select').selectOption('rebase');
         await clearToasts(page);
@@ -423,7 +429,9 @@ async (page) => {
     {
       name: 'file-history',
       scene: 'repo',
-      // Project 트리에서 package.json 을 우클릭 → 파일 히스토리… 대화상자
+      // Project 트리에서 package.json 을 우클릭 → 파일 이력… → 파일 이력 탭의 변경 보기. 아래 도구 창을 숨겨 탭을 크게 보인다
+      storage: { 'mgit.bottomDock': { tool: null } },
+      ready: () => document.querySelector('[data-panel="project"] [role="treeitem"]'),
       steps: async (page, h) => {
         await page.locator('[data-panel="project"] [role="tree"]').evaluate((el) => {
           el.scrollTop = el.scrollHeight;
@@ -431,27 +439,30 @@ async (page) => {
         await h.afterPaint();
         await h.rightClick(h.projectRow('package.json'));
         await h.click(h.menuItem('파일 이력…'));
-        await h.visible('dialog[open] li');
+        await h.visible('[data-panel="editor"] [role="option"]');
+        await h.waitFor(() => !document.querySelector('[data-panel="editor"]')?.textContent.includes('불러오는 중'));
+        await h.afterPaint();
       },
-      clip: { selector: 'dialog[open]', pad: 8 },
+      clip: '[data-panel="editor"]',
     },
     {
       name: 'blame',
       scene: 'repo',
-      // package.json 을 파일 보기로 열고 위 줄의 Blame 단추 → 작업 트리 기준 blame 대화상자
+      // Project 트리에서 package.json 을 우클릭 → 줄별 수정 이력… → 파일 이력 탭의 줄별 이력 보기 (작업 트리 기준)
+      storage: { 'mgit.bottomDock': { tool: null } },
+      ready: () => document.querySelector('[data-panel="project"] [role="treeitem"]'),
       steps: async (page, h) => {
         await page.locator('[data-panel="project"] [role="tree"]').evaluate((el) => {
           el.scrollTop = el.scrollHeight;
         });
         await h.afterPaint();
-        await h.projectRow('package.json').dblclick();
-        await h.click(h.button('줄별 수정 이력', '[data-panel="editor"]'));
-        await h.waitFor(() => {
-          const d = document.querySelector('dialog[open]');
-          return d && !d.textContent.includes('불러오는 중');
-        });
+        await h.rightClick(h.projectRow('package.json'));
+        await h.click(h.menuItem('줄별 수정 이력…'));
+        await h.visible('[data-panel="editor"] [role="option"]');
+        await h.waitFor(() => !document.querySelector('[data-panel="editor"]')?.textContent.includes('불러오는 중'));
+        await h.afterPaint();
       },
-      clip: { selector: 'dialog[open]', pad: 8 },
+      clip: '[data-panel="editor"]',
     },
     {
       name: 'stash-tab',
@@ -773,7 +784,7 @@ async (page) => {
       // 칸 제목 줄은 낮아서 표식을 그 줄 오른쪽 끝에 둔다 (첫 줄 코드의 오른쪽 빈자리에 조금 걸친다)
       markers: [
         { n: 1, target: { css: '[data-panel="editor"] span', text: '양쪽 수정' }, at: 'l' },
-        { n: 2, target: { css: '[data-panel="editor"] label', text: '기준 내용 숨기기' }, at: 'r', dx: 8 },
+        { n: 2, target: { css: '[data-panel="editor"] label', text: '기준 숨기기' }, at: 'r', dx: 8 },
         { n: 3, target: { css: '[data-panel="editor"] div', text: 'main' }, at: 'tr', dy: -4 },
         { n: 4, target: { css: '[data-panel="editor"] div', text: 'base' }, at: 'tr', dy: -4 },
         { n: 5, target: { css: '[data-panel="editor"] div', text: 'feature/checkout-redesign' }, at: 'tr', dy: -4 },
@@ -1135,6 +1146,7 @@ async (page) => {
       // 사용법 2.4 여러 저장소 한꺼번에 clone: 시작 화면의 여러 저장소 복제… 첫 단계. 폴더 이름을 붙인 줄과 주석 줄을 섞어
       // 적는다 (주석 줄은 세지 않아 저장소 4개)
       steps: async (page, h) => {
+        await h.click(h.button('추가 작업'));
         await h.click(h.button('여러 저장소 복제…'));
         await h.visible('dialog[open] textarea');
         await page
@@ -1531,7 +1543,14 @@ async (page) => {
   async function openOverviewDialog(page, h, name) {
     await h.waitFor(() => /갱신 \d/.test(document.querySelector('[data-panel="editor"]')?.textContent ?? ''));
     for (let attempt = 0; attempt < 2; attempt++) {
-      await h.click(h.button(name, '[data-panel="editor"]'));
+      // 개요가 좁으면(1170px 미만) 부가 명령이 더보기 ▾ 안에 접혀 있다
+      const direct = h.button(name, '[data-panel="editor"]');
+      if (await direct.isVisible()) {
+        await h.click(direct);
+      } else {
+        await h.click(h.button('더보기 ▾', '[data-panel="editor"]'));
+        await h.click(h.button(name));
+      }
       const opened = await page
         .locator('dialog[open]')
         .first()
